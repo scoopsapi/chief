@@ -1,0 +1,11 @@
+# Keys never live in this repo. The CoinGecko key is kept outside it, in ~/.config/longtail/.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+node_modules/
+.venv/
+__pycache__/
+.DS_Store
+probe-output/
