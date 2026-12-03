@@ -9,9 +9,10 @@
   "durable_objects": {
     "bindings": [
       { "name": "ChiefAgent", "class_name": "ChiefAgent" },
-      { "name": "Budget", "class_name": "Budget" }
+      { "name": "Budget", "class_name": "Budget" },
+      { "name": "Watcher", "class_name": "Watcher" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChiefAgent", "Budget"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChiefAgent", "Budget"] }, { "tag": "v2", "new_sqlite_classes": ["Watcher"] }],
   "observability": { "enabled": true }
 }

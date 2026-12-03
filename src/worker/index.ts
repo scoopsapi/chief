@@ -1,5 +1,5 @@
 import { getAgentByName, routeAgentRequest } from "agents";
-import type { ChiefAgent as ChiefAgentClass } from "./agent";
+import { watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
 import { buildCard, submitCard } from "./cards";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { heliusRpcUrl, type AppEnv } from "./env";
@@ -9,6 +9,7 @@ import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySi
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
+export { Watcher } from "./watcher";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)), {
@@ -83,6 +84,24 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return memo === undefined ? json({ error: "transaction not found" }, 404) : json({ memo });
     }
 
+    // What the watcher is doing for a wallet (counts only; no token list).
+    if (path === "/api/watch/status" && request.method === "GET") {
+      const wallet = url.searchParams.get("wallet") ?? "";
+      if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
+      return json(await watcherStub(env).status(wallet));
+    }
+
+    // Local development only (DEV_TOOLS=1 in .dev.vars, never set on Cloudflare): drive the watcher by hand.
+    if (path === "/api/dev/watch" && request.method === "POST" && (env as unknown as { DEV_TOOLS?: string }).DEV_TOOLS === "1") {
+      const body = await readJson<{ wallet: string; tokens?: { mint: string; symbol?: string }[]; view?: boolean; move?: { mint: string; pct: number } }>(request);
+      if (!body?.wallet) return json({ error: "bad request" }, 400);
+      const w = watcherStub(env);
+      if (body.tokens) await w.track(body.wallet, body.tokens);
+      if (body.view) await w.viewing(body.wallet);
+      if (body.move) return json(await w.simulateMove(body.move.mint, body.move.pct));
+      return json({ ...(await w.status(body.wallet)), debug: await w.debug() });
+    }
+
     if (path === "/api/me") {
       return json({ address: await sessionAddress(env.SESSION_SECRET, request) });
     }
@@ -122,7 +141,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     }
 
     // Cards: only the wallet's signed-in owner may build, submit or reject them.
-    const cardMatch = path.match(/^\/api\/cards\/([^/]+)\/(build|submit|reject)$/);
+    const cardMatch = path.match(/^\/api\/cards\/([^/]+)\/(build|submit|reject|dismiss)$/);
     if (cardMatch && request.method === "POST") {
       const owner = await sessionAddress(env.SESSION_SECRET, request);
       if (!owner) return json({ error: "sign in with this wallet first" }, 401);
@@ -138,6 +157,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
         const r = await submitCard(env, agent, owner, cardId, body.signedTransaction);
         return json(r.body, r.status);
       }
+      if (cardMatch[2] === "dismiss") return json(await agent.dismissCard(cardId));
       const body = await readJson<{ reason?: string }>(request);
       const reason = body?.reason;
       if (reason !== "not_now" && reason !== "too_small" && reason !== "holding" && reason !== "wrong") return json({ error: "unknown reason" }, 400);

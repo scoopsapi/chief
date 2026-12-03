@@ -12,8 +12,10 @@ import { runDetectors } from "../core/detectors";
 import { Helius } from "../core/helius";
 import { look } from "../core/look";
 import { applyApproval, applyRejection, forgetRule, thresholdsFor, type RejectReason } from "../core/memory";
-import type { Card, ChiefState, InFlightCall, MemoryRule, RunSummary, WalletSnapshot } from "../core/types";
+import type { Candidate, Card, ChiefState, GuardrailBlock, InFlightCall, MemoryRule, RunSummary, Thresholds, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
+import type { MoveEvent, Watcher } from "./watcher";
+import type { Connection, ConnectionContext } from "agents";
 import type { AppEnv } from "./env";
 
 export type { ChiefState } from "../core/types";
@@ -27,6 +29,10 @@ const SLEEP_AFTER_IDLE_DAYS = 7;
 const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs" longer died partway
 
 /** Workers' shared cache, so popular tokens' info and pools cost one credit for everyone. */
+/** Detectors that need more than the snapshot (outside reads, the person's orders, the move that woke the run). Wired as each lands. */
+export type ExtraDetector = (args: { snapshot: WalletSnapshot; thresholds: Thresholds; state: ChiefState; cg: CoinGecko; event?: MoveEvent }) => Promise<{ candidates: Candidate[]; blocks: GuardrailBlock[] }>;
+export const pipeline: { extraDetectors: ExtraDetector[] } = { extraDetectors: [] };
+
 export function workersCache(): JsonCache {
   const cache = (globalThis as unknown as { caches?: { default: Cache } }).caches?.default;
   const keyUrl = (k: string) => `https://cache.chief.internal/${encodeURIComponent(k)}`;
@@ -43,6 +49,16 @@ export function workersCache(): JsonCache {
     },
   };
 }
+
+export function watcherStub(env: AppEnv) {
+  const ns = env.Watcher as unknown as DurableObjectNamespace<Watcher>;
+  return ns.get(ns.idFromName("global"));
+}
+
+/** Stablecoins never move enough to be worth watching. */
+const STABLE_SYMBOLS = new Set(["USDC", "USDT", "PYUSD", "USDS", "USDG", "FDUSD", "DAI", "USDE", "EURC"]);
+const WATCH_MIN_USD = 5;
+const WATCH_MAX = 10;
 
 export function budgetStub(env: AppEnv) {
   const ns = env.Budget as unknown as DurableObjectNamespace<import("./budget").Budget>;
@@ -106,6 +122,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const lastVisit = this.kvGet("lastVisit");
     if (lastVisit && Date.now() - Date.parse(lastVisit) > SLEEP_AFTER_IDLE_DAYS * 86400_000) {
       this.setState({ ...this.state, status: "sleeping", nextRunAt: null });
+      await watcherStub(this.env).track(this.state.wallet, []).catch(() => {});
       return;
     }
     this.clearStuckRun();
@@ -135,6 +152,45 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (!this.state.wallet) this.setState({ ...this.state, wallet });
     await this.run(trigger);
     return { started: true, runId: this.state.lastRun?.id ?? null };
+  }
+
+  /** The watcher saw one of this wallet's tokens move sharply: look again now, with that move in hand. */
+  async onMove(event: MoveEvent) {
+    if (!this.state.wallet || this.state.status === "sleeping") return;
+    this.clearStuckRun();
+    if (this.state.status === "running") return;
+    this.setState({ ...this.state, watch: { ...(this.state.watch ?? { tokens: 0, mode: "poll" }), lastEventAt: event.at, lastEvent: `${event.symbol ?? event.mint.slice(0, 4)} ${event.changePct > 0 ? "+" : ""}${event.changePct}% in ${event.windowMinutes} min` } });
+    await this.run("event", event);
+  }
+
+  /** Someone opened this inbox: ask the watcher to stream this wallet's tokens live while they look. */
+  async onConnect(connection: Connection, ctx: ConnectionContext) {
+    await super.onConnect?.(connection, ctx);
+    if (!this.state.wallet || this.name.startsWith("peek-") || !this.state.nextRunAt) return;
+    try {
+      const w = await watcherStub(this.env).viewing(this.state.wallet);
+      this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
+    } catch {
+      /* watching is a bonus; the inbox works without it */
+    }
+  }
+
+  /** After a run of an enrolled wallet: tell the watcher the largest holdings worth watching between runs. */
+  private async reportHoldings(snapshot: WalletSnapshot) {
+    if (this.name.startsWith("peek-") || !this.state.nextRunAt) return;
+    const tokens = snapshot.accounts
+      .filter((a) => a.amountRaw > 0n && !a.isNative)
+      .map((a) => {
+        const m = snapshot.markets[a.mint];
+        const usd = m?.priceUsd != null ? Math.max(a.uiAmount, Number(a.amountRaw) / 10 ** a.decimals) * m.priceUsd : 0;
+        return { mint: a.mint, symbol: m?.symbol, usd };
+      })
+      .filter((t) => t.usd >= WATCH_MIN_USD && !STABLE_SYMBOLS.has((t.symbol ?? "").toUpperCase()))
+      .sort((x, y) => y.usd - x.usd)
+      .slice(0, WATCH_MAX)
+      .map(({ mint, symbol }) => ({ mint, symbol }));
+    const w = await watcherStub(this.env).track(this.state.wallet!, tokens);
+    this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
   }
 
   getRun(runId: string): RunSummary | null {
@@ -193,6 +249,15 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return { ok: true, rule: changed };
   }
 
+  /** "Got it" on an information-only card: done, without teaching the memory anything. */
+  dismissCard(cardId: string) {
+    const card = this.state.cards.find((c) => c.id === cardId);
+    if (!card || card.status !== "open") return { ok: false };
+    const now = new Date().toISOString();
+    this.setState({ ...this.state, cards: this.state.cards.map((c) => (c.id === cardId ? { ...c, status: "rejected", updatedAt: now } : c)) });
+    return { ok: true };
+  }
+
   forget(key: string) {
     this.setState({ ...this.state, memory: forgetRule(this.state.memory, key) });
     return { ok: true };
@@ -219,12 +284,13 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     };
   }
 
-  private async run(trigger: RunSummary["trigger"]) {
+  private async run(trigger: RunSummary["trigger"], event?: MoveEvent) {
     const wallet = this.state.wallet!;
     const run: RunSummary = {
       id: `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`,
       wallet,
       trigger,
+      ...(event ? { event: { mint: event.mint, symbol: event.symbol, changePct: event.changePct, windowMinutes: event.windowMinutes } } : {}),
       startedAt: new Date().toISOString(),
       stage: "look",
       calls: [],
@@ -283,6 +349,11 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       // detect
       push({ stage: "detect" });
       const detected = runDetectors(snapshot, thresholdsNow);
+      for (const extra of pipeline.extraDetectors) {
+        const r = await extra({ snapshot, thresholds: thresholdsNow, state: this.state, cg, event });
+        detected.candidates.push(...r.candidates);
+        detected.blocks.push(...r.blocks);
+      }
       push({ blocks: detected.blocks });
 
       // decide (skipped when nothing changed since the last decision: quiet hours cost no Claude tokens)
@@ -328,6 +399,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       run.logHash = await logHash(run);
       await Promise.all([budget.record("coingecko_credits", run.credits.coingecko), budget.record("helius_credits", run.credits.helius)]);
       this.remember(run, cards);
+      await this.reportHoldings(snapshot).catch(() => {});
     } catch (e) {
       run.stage = "failed";
       run.error = (e as Error).message;
