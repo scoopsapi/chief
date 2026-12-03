@@ -40,9 +40,9 @@ describe("the portfolio the page leads with", () => {
     const p = buildPortfolio(s);
     // SOL: 1.5 native + 0.5 wrapped = 2 SOL at $100 = $200; WIF 200 x $1; JUP 1,000 x $0.50.
     expect(p.holdings.map((h) => [h.symbol, h.valueUsd])).toEqual([
-      [JUP.symbol, 500],
+      ["JUP", 500],
       ["SOL", 200],
-      [WIF.symbol, 200],
+      ["WIF", 200], // "$WIF" cleaned like every stranger-written symbol
     ]);
     expect(p.valueUsd).toBe(900);
     const sol = p.holdings.find((h) => h.native)!;
