@@ -93,6 +93,12 @@ describe("sign in as A, sign out, sign in as B", () => {
     expect((await chief.call(`/api/runs/${A.address}/${runId}`, { cookie: cookieA })).status).toBe(200);
     expect((await chief.call(`/api/watch/status?wallet=${A.address}`)).status).toBe(403);
     expect((await chief.call(`/api/watch/status?wallet=${A.address}`, { cookie: cookieA })).status).toBe(200);
+    // The same agent named through paths the router reads the same way (empty path pieces are dropped): still refused.
+    for (const p of [`/agents//chief-agent/${A.address}`, `/agents/chief-agent//${A.address}`, `//agents/chief-agent/${A.address}`, `/agents/chief-agent/${A.address}//`]) {
+      await expect(chief.socketAt(p), p).rejects.toThrow(/failed to open/);
+      await expect(chief.socketAt(p, cookieB), p).rejects.toThrow(/failed to open/);
+      expect((await chief.call(p)).status, p).not.toBe(200);
+    }
     // A read-only look at A's address is still open to anyone: it holds only public data.
     await chief.post("/api/peek", { address: A.address });
     const look = await chief.socket(`peek-${A.address}`);
