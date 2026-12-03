@@ -3096,3 +3096,60 @@ input {
   gap: 16px;
   padding: 0 14px 14px;
 }
+.holding {
+  grid-template-areas: "name value chg" "name buy buy" "why why why";
+}
+.h-why,
+.h-why-peek,
+.h-why-wait {
+  grid-area: why;
+  margin: 6px 0 2px;
+}
+.h-why-peek {
+  font-size: 0.84rem;
+  color: var(--ink-2);
+  line-height: 1.4;
+}
+.h-why-wait {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.h-why {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+.h-why p {
+  margin: 0;
+}
+.h-why-k {
+  font: 650 0.66rem/1 var(--sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ai);
+  margin-right: 6px;
+}
+.h-why-also {
+  color: var(--ink-2);
+}
+.h-why-checked summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+.h-why-checked ul {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 4px;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+}
+.h-why-btn {
+  font-size: 0.76rem;
+}

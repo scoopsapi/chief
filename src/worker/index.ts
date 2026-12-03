@@ -121,6 +121,16 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json(await (await agentFor(env, agentNameFor(owner, owner))).markSeen());
     }
 
+    // "Why?" on one holding: the owner's agent, or the read-only look's agent for any other wallet.
+    if (path === "/api/why" && request.method === "POST") {
+      const body = await readJson<{ wallet?: string; mint?: string }>(request);
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const wallet = (body?.wallet ?? "").trim();
+      const mint = (body?.mint ?? "").trim();
+      if (!isAddress(wallet) || !isAddress(mint)) return json({ error: "a wallet and a token address are needed" }, 400);
+      return json(await (await agentFor(env, agentNameFor(wallet, owner))).explainNow(mint));
+    }
+
     // Run now: the owner's own agent, a public demo or sample wallet's agent, or a read-only peek of any wallet.
     if (path === "/api/agent/run-now" && request.method === "POST") {
       const body = await readJson<{ wallet?: string }>(request);

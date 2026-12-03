@@ -195,3 +195,23 @@ describe("what makes a card the same", () => {
     expect(materialKey("reclaim:x", [{ unit: "count", value: 4 }])).not.toBe(materialKey("reclaim:x", [{ unit: "count", value: 5 }]));
   });
 });
+
+describe("the whys", () => {
+  const why = (mint: string, verdict: string) => ({ mint, at: NOW, windowMinutes: 1440, changePct: 25, verdict, also: ["Its sector rose 4% too."], checked: [], callIds: ["cg-30"] });
+  it("each mover carries what code found about why it moved, and the template says it", () => {
+    const i = input({ whys: { [WIF.mint]: why(WIF.mint, "One wallet bought 41% of the day's volume.") } });
+    const b = briefFacts(i);
+    const w = b.facts.find((f) => /^why WIF moved/.test(f.label))!;
+    expect(w).toMatchObject({ unit: "text", display: "One wallet bought 41% of the day's volume.", callIds: ["cg-30"], ours: true });
+    expect(b.facts.find((f) => /^more on WIF/.test(f.label))?.display).toBe("Its sector rose 4% too.");
+    expect(templateLines(i, b)).toContain("WIF +25% (+$40.00): One wallet bought 41% of the day's volume.");
+  });
+  it("keeps the newest looks only", async () => {
+    const { keepWhys, WHYS_KEEP } = await import("../src/core/why");
+    let all = {};
+    for (let n = 0; n < WHYS_KEEP + 4; n++) all = keepWhys(all, [{ ...why(`m${n}`, "x"), at: new Date(Date.parse(NOW) + n * 1000).toISOString() }]);
+    expect(Object.keys(all)).toHaveLength(WHYS_KEEP);
+    expect(Object.keys(all)).toContain(`m${WHYS_KEEP + 3}`);
+    expect(Object.keys(all)).not.toContain("m0");
+  });
+});

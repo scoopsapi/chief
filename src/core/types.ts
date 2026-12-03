@@ -187,6 +187,19 @@ export type Portfolio = {
   callIds: string[];
 };
 
+/** Why a holding moved: what code found in CoinGecko's data about it (trades, holders, news, sector, liquidity). */
+export type HoldingWhy = {
+  mint: string;
+  symbol?: string;
+  at: string;
+  windowMinutes: number; // the window the verdict judges (1440 for a day's move)
+  changePct: number | null; // the move it explains
+  verdict: string; // the main finding, in plain words by our rules ("no clear cause" when nothing explains it)
+  also: string[]; // other causes or context
+  checked: { title: string; finding: string; status: "ok" | "no_data" | "error" }[]; // every question asked
+  callIds: string[];
+};
+
 /** "Since you last looked": a few lines about what changed, numbers filled in by code. */
 export type Brief = {
   at: string;
@@ -214,6 +227,7 @@ export type ChiefState = {
   portfolio?: Portfolio | null;
   brief?: Brief | null;
   lastSeenAt?: string | null; // the owner's last visit (only the signed-in owner moves it)
+  whys?: Record<string, HoldingWhy>; // by mint: the latest look into why each holding moved
 };
 
 /** Everything the detectors read, gathered in the look stage. Each part names the calls behind it. */

@@ -48,6 +48,7 @@ export const SOURCE_NAME: Record<string, string> = { coingecko: "CoinGecko", hel
 /** "+23%", "−8.4%": a move, signed, one decimal under 10%. */
 export function movePct(n: number) {
   const a = Math.abs(n);
+  if (a < 0.05) return "0%";
   const v = a < 10 ? a.toFixed(1).replace(/\.0$/, "") : Math.round(a).toString();
   return `${n < 0 ? "−" : "+"}${v}%`;
 }

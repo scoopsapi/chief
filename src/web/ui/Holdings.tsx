@@ -1,7 +1,8 @@
 // The top of the page: what the wallet holds and what it is worth, with each holding's 24-hour move and how it stands
 // against what you paid (CoinGecko's profit and loss). A holding the agent has a card about is marked.
 import { useState } from "react";
-import type { Card, HoldingRow } from "../../core/types";
+import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
+import { askWhy } from "../api";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, movePct, shortAddr } from "./format";
@@ -28,10 +29,47 @@ function mintOf(c: Card): string | undefined {
   return c.caseFile?.subject.mint;
 }
 
+/** What the agent found about why one holding moved, with every question it asked behind a fold. */
+function WhyText({ why }: { why: HoldingWhy }) {
+  return (
+    <div className="h-why">
+      <p className="h-why-main">
+        <span className="h-why-k">Why</span> {why.verdict}
+      </p>
+      {why.also.map((a, i) => (
+        <p key={i} className="h-why-also">
+          {a}
+        </p>
+      ))}
+      {why.checked.length > 0 && (
+        <details className="h-why-checked">
+          <summary>What I checked</summary>
+          <ul>
+            {why.checked.map((c, i) => (
+              <li key={i} className={c.status !== "ok" ? "muted" : ""}>
+                <strong>{c.title}:</strong> {c.finding}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function Holdings() {
-  const { state } = useChief();
+  const { state, wallet, source } = useChief();
   const now = useNow(30_000);
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [asking, setAsking] = useState<Record<string, string>>({});
+  async function why(mint: string) {
+    setOpen((o) => ({ ...o, [mint]: !o[mint] }));
+    if (state?.whys?.[mint] || source === "mock") return;
+    setAsking((a) => ({ ...a, [mint]: "Looking into it: trades, holders, news, its sector and liquidity…" }));
+    const r = await askWhy(wallet, mint);
+    setAsking((a) => ({ ...a, [mint]: r.ok ? "" : `Couldn't look right now: ${r.reason ?? "no answer"}.` }));
+  }
   const p = state?.portfolio;
 
   if (!state) return <div className="skeleton" aria-hidden="true" />;
@@ -103,8 +141,15 @@ export function Holdings() {
               {h.change24hPct !== null ? movePct(h.change24hPct) : "—"}
             </span>
             <span className={`h-buy ${tone(h.vsBuyPct)}`} title="Price against your average buy price (CoinGecko PnL)">
-              {h.vsBuyPct !== null ? `${movePct(h.vsBuyPct)} vs buy` : ""}
+              {h.vsBuyPct !== null ? `${movePct(h.vsBuyPct)} vs buy · ` : ""}
+              <button className="linklike h-why-btn" onClick={() => void why(h.mint)} aria-expanded={!!open[h.mint]}>
+                {state.whys?.[h.mint] && !open[h.mint] ? "Why it moved" : open[h.mint] ? "Hide" : "Why?"}
+              </button>
             </span>
+            {state.whys?.[h.mint] && !open[h.mint] && Date.now() - Date.parse(state.whys[h.mint]!.at) < 12 * 3600_000 && (
+              <p className="h-why-peek">{state.whys[h.mint]!.verdict}</p>
+            )}
+            {open[h.mint] && (state.whys?.[h.mint] ? <WhyText why={state.whys[h.mint]!} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
           </li>
         ))}
       </ul>

@@ -89,6 +89,15 @@ export async function markSeen(): Promise<void> {
   }
 }
 
+/** "Why?" on one holding: the agent looks into why it moved (the answer also arrives in the agent's state). */
+export async function askWhy(wallet: string, mint: string): Promise<{ ok: boolean; reason?: string }> {
+  try {
+    return await post<{ ok: boolean; reason?: string }>("/api/why", { wallet, mint });
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+}
+
 /** One run as stored by the agent, for the receipt page. */
 export async function fetchRun(agentName: string, runId: string): Promise<RunSummary> {
   const res = await fetch(`/api/runs/${encodeURIComponent(agentName)}/${encodeURIComponent(runId)}`);
