@@ -1,0 +1,66 @@
+// One global ledger for everything the app spends: Claude dollars, CoinGecko credits and Helius credits. Every spend
+// is reserved at its worst case before the call and settled with the real figure after, so a cap can never be crossed
+// by calls running at the same time. Helius's cap protects the plan this key shares with another project.
+import { DurableObject } from "cloudflare:workers";
+
+export type BudgetKind = "claude_usd" | "coingecko_credits" | "helius_credits";
+
+export const DAILY_CAPS: Record<BudgetKind, number> = {
+  claude_usd: 15, // dollars per UTC day across all users
+  coingecko_credits: 15_000, // the 500k monthly plan is about 16k a day
+  helius_credits: 10_000, // keeps the shared Helius plan safe
+};
+
+type Day = { spent: number; reserved: number; tickets: Record<string, number> };
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+export class Budget extends DurableObject {
+  private async day(kind: BudgetKind, date = today()): Promise<Day> {
+    return (await this.ctx.storage.get<Day>(`${date}:${kind}`)) ?? { spent: 0, reserved: 0, tickets: {} };
+  }
+
+  private async save(kind: BudgetKind, d: Day, date = today()) {
+    await this.ctx.storage.put(`${date}:${kind}`, d);
+  }
+
+  /** Reserve `amount` against today's cap. Returns a ticket to settle, or ok=false when the cap would be crossed. */
+  async reserve(kind: BudgetKind, amount: number): Promise<{ ok: true; ticket: string } | { ok: false; left: number }> {
+    const d = await this.day(kind);
+    const left = DAILY_CAPS[kind] - d.spent - d.reserved;
+    if (amount > left) return { ok: false, left: Math.max(0, left) };
+    const ticket = `${today()}:${kind}:${crypto.randomUUID()}`;
+    d.reserved += amount;
+    d.tickets[ticket] = amount;
+    await this.save(kind, d);
+    return { ok: true, ticket };
+  }
+
+  /** Replace a reservation with what was really spent (0 if the call never reached the provider). */
+  async settle(ticket: string, actual: number): Promise<void> {
+    const [date, kind] = ticket.split(":") as [string, BudgetKind];
+    const d = await this.day(kind, date);
+    const held = d.tickets[ticket];
+    if (held === undefined) return; // settled already
+    delete d.tickets[ticket];
+    d.reserved = Math.max(0, d.reserved - held);
+    d.spent += Math.max(0, actual);
+    await this.save(kind, d, date);
+  }
+
+  /** Record spend that needed no reservation (cheap reads counted after the fact). */
+  async record(kind: BudgetKind, amount: number): Promise<void> {
+    const d = await this.day(kind);
+    d.spent += Math.max(0, amount);
+    await this.save(kind, d);
+  }
+
+  async usage(): Promise<Record<BudgetKind, { spent: number; reserved: number; cap: number }>> {
+    const out = {} as Record<BudgetKind, { spent: number; reserved: number; cap: number }>;
+    for (const kind of Object.keys(DAILY_CAPS) as BudgetKind[]) {
+      const d = await this.day(kind);
+      out[kind] = { spent: Math.round(d.spent * 1e4) / 1e4, reserved: d.reserved, cap: DAILY_CAPS[kind] };
+    }
+    return out;
+  }
+}

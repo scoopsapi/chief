@@ -4,7 +4,8 @@ import { heliusRpcUrl, type AppEnv } from "./env";
 import { issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
 import { buildForUser, COMPUTE_BUDGET_PROGRAM, inspectSigned, MEMO_PROGRAM, memoInstruction, simulate, WALLET_GUARD_PROGRAMS } from "../core/solana";
 
-export { ChiefAgent, Budget } from "./agent";
+export { ChiefAgent } from "./agent";
+export { Budget } from "./budget";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)), {

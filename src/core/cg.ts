@@ -1,0 +1,278 @@
+// CoinGecko API reader (Pro API, Analyst plan). Each function returns plain, typed data plus the call that produced it,
+// so a card can cite "cg-4" for every number. Parsing is separate from fetching, so tests run on recorded answers.
+import { CallLog, fetchJson, type CallRecord, type JsonCache } from "./calls";
+
+export const CG_BASE = "https://pro-api.coingecko.com/api/v3";
+export const NATIVE_SOL = "11111111111111111111111111111111"; // how wallet balances name native SOL
+export const WSOL_MINT = "So11111111111111111111111111111111111111112";
+
+type Num = number | null;
+const num = (v: unknown): Num => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+export type Holding = {
+  mint: string; // native SOL is mapped to the wrapped SOL mint so it can be priced like a token
+  native: boolean;
+  symbol: string;
+  name: string;
+  decimals: number;
+  amount: Num;
+  priceUsd: Num;
+  valueUsd: Num; // null means CoinGecko could not value it (look-alike or illiquid token)
+  change24hPct: Num;
+  reserveUsd: Num; // liquidity across the token's pools
+  coinId: string | null;
+};
+
+export type PnlEntry = {
+  mint: string;
+  realizedUsd: Num;
+  unrealizedUsd: Num;
+  avgBuyUsd: Num;
+  avgSellUsd: Num;
+  buys: number;
+  sells: number;
+  boughtUsd: Num;
+  soldUsd: Num;
+};
+
+export type TokenMarket = {
+  mint: string;
+  symbol: string;
+  name: string;
+  priceUsd: Num;
+  reserveUsd: Num;
+  volume24hUsd: Num;
+  marketCapUsd: Num;
+  fdvUsd: Num;
+  coinId: string | null;
+  topPool: string | null;
+};
+
+export type TokenInfo = {
+  mint: string;
+  gtScore: Num;
+  mintAuthority: "yes" | "no" | "unknown";
+  freezeAuthority: "yes" | "no" | "unknown";
+  holderCount: Num;
+  top10Pct: Num;
+  developerAddress: string | null;
+  coinId: string | null;
+};
+
+export type PoolStats = {
+  pool: string;
+  name: string;
+  reserveUsd: Num;
+  volume24hUsd: Num;
+  change24hPct: Num;
+  createdAt: string | null;
+  lockedLiquidityPct: Num;
+};
+
+type JsonApi = { data?: unknown; included?: unknown[] };
+const attrs = (x: unknown) => ((x as { attributes?: Record<string, unknown> })?.attributes ?? {}) as Record<string, unknown>;
+
+// ----------------------------------------------------------------------------------------------- parsers (pure)
+
+export function parseBalances(body: JsonApi): { totalValueUsd: Num; totalHoldings: number; holdings: Holding[] } {
+  const a = attrs(body.data);
+  const list = (a.balances as Record<string, unknown>[] | undefined) ?? [];
+  return {
+    totalValueUsd: num(a.total_value_usd),
+    totalHoldings: Number(a.total_holdings ?? list.length),
+    holdings: list
+      .filter((b) => (b.network ?? "solana") === "solana")
+      .map((b) => {
+        const address = String(b.address);
+        const native = address === NATIVE_SOL;
+        return {
+          mint: native ? WSOL_MINT : address,
+          native,
+          symbol: String(b.symbol ?? ""),
+          name: String(b.name ?? ""),
+          decimals: Number(b.decimals ?? 0),
+          amount: num(b.balance),
+          priceUsd: num(b.price_usd),
+          valueUsd: num(b.value_usd),
+          change24hPct: num(b.h24_price_change_percentage),
+          reserveUsd: num(b.total_reserve_in_usd),
+          coinId: (b.coingecko_coin_id as string | null) ?? null,
+        };
+      }),
+  };
+}
+
+export function parsePnl(body: JsonApi): { realizedUsd: Num; unrealizedUsd: Num; tokens: PnlEntry[] } {
+  const a = attrs(body.data);
+  const list = (a.token_stats as Record<string, unknown>[] | undefined) ?? [];
+  return {
+    realizedUsd: num(a.total_realized_pnl_usd),
+    unrealizedUsd: num(a.total_unrealized_pnl_usd),
+    tokens: list
+      .filter((t) => (t.network ?? "solana") === "solana")
+      .map((t) => ({
+        mint: String(t.address),
+        realizedUsd: num(t.realized_pnl_usd),
+        unrealizedUsd: num(t.unrealized_pnl_usd),
+        avgBuyUsd: num(t.average_buy_price_usd),
+        avgSellUsd: num(t.average_sell_price_usd),
+        buys: Number(t.total_buy_count ?? 0),
+        sells: Number(t.total_sell_count ?? 0),
+        boughtUsd: num(t.total_buy_usd),
+        soldUsd: num(t.total_sell_usd),
+      })),
+  };
+}
+
+export function parseTokensMulti(body: JsonApi): TokenMarket[] {
+  const list = (body.data as unknown[] | undefined) ?? [];
+  return list.map((t) => {
+    const a = attrs(t);
+    const pools = (t as { relationships?: { top_pools?: { data?: { id: string }[] } } }).relationships?.top_pools?.data ?? [];
+    const top = pools[0]?.id ?? null;
+    return {
+      mint: String(a.address),
+      symbol: String(a.symbol ?? ""),
+      name: String(a.name ?? ""),
+      priceUsd: num(a.price_usd),
+      reserveUsd: num(a.total_reserve_in_usd),
+      volume24hUsd: num((a.volume_usd as Record<string, unknown> | undefined)?.h24),
+      marketCapUsd: num(a.market_cap_usd),
+      fdvUsd: num(a.fdv_usd),
+      coinId: (a.coingecko_coin_id as string | null) ?? null,
+      topPool: top ? top.replace(/^solana_/, "") : null,
+    };
+  });
+}
+
+export function parseTokenInfo(body: JsonApi): TokenInfo {
+  const a = attrs(body.data);
+  const holders = (a.holders as { count?: unknown; distribution_percentage?: { top_10?: unknown } | null } | undefined) ?? {};
+  const yn = (v: unknown) => (v === "yes" || v === "no" ? v : "unknown");
+  return {
+    mint: String(a.address),
+    gtScore: num(a.gt_score),
+    mintAuthority: yn(a.mint_authority),
+    freezeAuthority: yn(a.freeze_authority),
+    holderCount: num(holders.count),
+    top10Pct: num(holders.distribution_percentage?.top_10),
+    developerAddress: (a.developer_address as string | null) ?? null,
+    coinId: (a.coingecko_coin_id as string | null) ?? null,
+  };
+}
+
+export function parsePoolsMulti(body: JsonApi): PoolStats[] {
+  const list = (body.data as unknown[] | undefined) ?? [];
+  return list.map((p) => {
+    const a = attrs(p);
+    return {
+      pool: String(a.address),
+      name: String(a.name ?? ""),
+      reserveUsd: num(a.reserve_in_usd),
+      volume24hUsd: num((a.volume_usd as Record<string, unknown> | undefined)?.h24),
+      change24hPct: num((a.price_change_percentage as Record<string, unknown> | undefined)?.h24),
+      createdAt: (a.pool_created_at as string | null) ?? null,
+      lockedLiquidityPct: num(a.locked_liquidity_percentage),
+    };
+  });
+}
+
+/** Candles: [unix seconds, open, high, low, close, volume usd], newest first as CoinGecko sends them. */
+export function parseOhlcv(body: JsonApi): number[][] {
+  const list = (attrs(body.data).ohlcv_list as number[][] | undefined) ?? [];
+  return list.filter((c) => Array.isArray(c) && c.length >= 6);
+}
+
+// ----------------------------------------------------------------------------------------------- client
+
+export class CoinGecko {
+  constructor(
+    private readonly key: string,
+    private readonly log: CallLog,
+    private readonly cache: JsonCache,
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {}
+
+  private get<T>(label: string, path: string, shownPath: string, params: Record<string, string | number> = {}, opts: { timeoutMs?: number; cacheTtl?: number; retries?: number } = {}) {
+    const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
+    const url = `${CG_BASE}${path}${qs ? `?${qs}` : ""}`;
+    return fetchJson<T>(
+      this.log,
+      this.cache,
+      {
+        source: "coingecko",
+        label,
+        path: shownPath,
+        url,
+        init: { headers: { "x-cg-pro-api-key": this.key, accept: "application/json" } },
+        timeoutMs: opts.timeoutMs,
+        retries: opts.retries,
+        cacheKey: opts.cacheTtl ? `cg:${path}?${qs}` : undefined,
+        cacheTtl: opts.cacheTtl,
+      },
+      this.fetchImpl,
+    );
+  }
+
+  async walletBalances(wallet: string) {
+    // Slow (about 20 s in our checks), so callers treat it as optional extra detail.
+    const r = await this.get<JsonApi>("what your wallet holds, priced", `/onchain/wallets/${wallet}/balances`, "/onchain/wallets/{address}/balances", { networks: "solana" }, { timeoutMs: 30_000, retries: 0 });
+    return { ...parseBalances(r.data), call: r.call };
+  }
+
+  async walletPnl(wallet: string) {
+    const r = await this.get<JsonApi>("your profit and loss per token", `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", { networks: "solana", per_page: 300 }, { timeoutMs: 20_000 });
+    return { ...parsePnl(r.data), call: r.call };
+  }
+
+  /** Market data for up to 30 tokens per call; returns what it fetched and which mints it left out. */
+  async tokensMulti(mints: string[], maxCalls = 25): Promise<{ tokens: TokenMarket[]; calls: CallRecord[]; leftOut: string[] }> {
+    const unique = [...new Set(mints)];
+    const batches: string[][] = [];
+    for (let i = 0; i < unique.length && batches.length < maxCalls; i += 30) batches.push(unique.slice(i, i + 30));
+    const leftOut = unique.slice(batches.length * 30);
+    const results = await Promise.allSettled(
+      batches.map((b) =>
+        this.get<JsonApi>(`prices and liquidity for ${b.length} tokens`, `/onchain/networks/solana/tokens/multi/${b.join(",")}`, "/onchain/networks/solana/tokens/multi/{addresses}", { include: "top_pools" }, { cacheTtl: 120 }),
+      ),
+    );
+    const tokens: TokenMarket[] = [];
+    const calls: CallRecord[] = [];
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled") {
+        tokens.push(...parseTokensMulti(r.value.data));
+        calls.push(r.value.call);
+      } else {
+        leftOut.push(...batches[i]);
+        const rec = (r.reason as { record?: CallRecord }).record;
+        if (rec) calls.push(rec);
+      }
+    });
+    return { tokens, calls, leftOut };
+  }
+
+  async tokenInfo(mint: string) {
+    const r = await this.get<JsonApi>("safety details for one token", `/onchain/networks/solana/tokens/${mint}/info`, "/onchain/networks/solana/tokens/{address}/info", {}, { cacheTtl: 3600 });
+    return { info: parseTokenInfo(r.data), call: r.call };
+  }
+
+  async poolsMulti(pools: string[]) {
+    const list = [...new Set(pools)].slice(0, 30);
+    const r = await this.get<JsonApi>(`liquidity and volume for ${list.length} pools`, `/onchain/networks/solana/pools/multi/${list.join(",")}`, "/onchain/networks/solana/pools/multi/{addresses}", {}, { cacheTtl: 120 });
+    return { pools: parsePoolsMulti(r.data), call: r.call };
+  }
+
+  async poolOhlcv(pool: string, timeframe: "hour" | "day" = "hour", limit = 48) {
+    const r = await this.get<JsonApi>(`price candles for one pool (${timeframe})`, `/onchain/networks/solana/pools/${pool}/ohlcv/${timeframe}`, `/onchain/networks/solana/pools/{pool}/ohlcv/${timeframe}`, { aggregate: 1, limit, currency: "usd" }, { cacheTtl: 900 });
+    return { candles: parseOhlcv(r.data), call: r.call };
+  }
+
+  async solPriceUsd() {
+    const r = await this.get<Record<string, { usd?: number }>>("the price of SOL", "/simple/price", "/simple/price", { ids: "solana", vs_currencies: "usd" }, { cacheTtl: 60 });
+    return { priceUsd: num(r.data.solana?.usd), call: r.call };
+  }
+}
