@@ -189,6 +189,7 @@ export type Portfolio = {
 
 /** Why a holding moved: what code found in CoinGecko's data about it (trades, holders, news, sector, liquidity). */
 export type HoldingWhy = {
+  v?: number; // the rules version it was made with; an older one is looked into again
   mint: string;
   symbol?: string;
   at: string;
@@ -198,7 +199,11 @@ export type HoldingWhy = {
   also: string[]; // other causes or context
   checked: { title: string; finding: string; status: "ok" | "no_data" | "error" }[]; // every question asked
   callIds: string[];
+  desk?: { trader: string; at: string; outcome: string; pnlPct: number | null; note: string }; // Bumpwise Traders' note on this token, when they traded it
 };
+
+/** Bumpwise Traders' public read of the market today (bumpwise.dev), credited wherever it is shown. */
+export type MarketMood = { at: string; label: string; fearGreed: number | null; fearGreedLabel: string; why: string; callId: string };
 
 /** "Since you last looked": a few lines about what changed, numbers filled in by code. */
 export type Brief = {
@@ -228,6 +233,7 @@ export type ChiefState = {
   brief?: Brief | null;
   lastSeenAt?: string | null; // the owner's last visit (only the signed-in owner moves it)
   whys?: Record<string, HoldingWhy>; // by mint: the latest look into why each holding moved
+  market?: MarketMood | null; // Bumpwise Traders' market read, when fresh
 };
 
 /** Everything the detectors read, gathered in the look stage. Each part names the calls behind it. */

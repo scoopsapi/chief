@@ -5,8 +5,8 @@ import type { CoinGecko } from "./cg";
 import type { RwaDetail } from "./rwa";
 import type { HoldingWhy, WalletSnapshot } from "./types";
 
-/** A look into the same holding is reused for this long before it is done again. */
-export const WHY_FRESH_MS = 3 * 3600_000;
+import { WHY_VERSION } from "./whyFresh";
+export { WHY_FRESH_MS, WHY_VERSION, whyIsFresh } from "./whyFresh";
 /** The most holdings one run looks into on its own: the day's biggest movers, as many as the brief lists. */
 export const WHYS_PER_RUN = 3;
 /** The state keeps at most this many looks, the newest. */
@@ -82,6 +82,7 @@ export async function explainHolding(
     verdict = `A small move for one day (${pctWords(move.changePct)}): nothing in its trades, holders, news or sector stands out.`;
   }
   return {
+    v: WHY_VERSION,
     mint,
     ...(c.subject.symbol ? { symbol: c.subject.symbol } : {}),
     at: now.toISOString(),

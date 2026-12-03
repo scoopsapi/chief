@@ -215,3 +215,18 @@ describe("the whys", () => {
     expect(Object.keys(all)).not.toContain("m0");
   });
 });
+
+describe("the market backdrop from Bumpwise Traders' desk", () => {
+  const market = { at: NOW, label: "bear", fearGreed: 13, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average; a broad sell-off", callId: "bw-1" };
+  it("is a fact credited to the desk, and a template line", () => {
+    const i = input({ market });
+    const b = briefFacts(i);
+    expect(b.facts.find((f) => /Bumpwise Traders' public desk/.test(f.label))).toMatchObject({ display: "Extreme Fear (fear and greed index 13); SOL below its 50-day average; a broad sell-off", callIds: ["bw-1"] });
+    expect(templateLines(i, b)[1]).toBe("The market: Extreme Fear; SOL below its 50-day average; a broad sell-off (Bumpwise Traders' desk).");
+  });
+  it("adds a trader's note on a mover they traded", () => {
+    const note = { mint: WIF.mint, symbol: "WIF", trader: "Breakout", at: NOW, outcome: "Hit its stop", pnlPct: -7.7, note: "Volume faded and the spike reversed." };
+    const b = briefFacts(input({ market, deskNotes: { [WIF.mint]: note } }));
+    expect(b.facts.find((f) => /Breakout trader noted about WIF/.test(f.label))?.display).toBe("Volume faded and the spike reversed.");
+  });
+});

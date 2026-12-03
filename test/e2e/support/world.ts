@@ -50,7 +50,7 @@ export type MarketSpec = {
 export type PoolSpec = { pool: string; name?: string; reserveUsd: number | null; change24hPct?: number | null };
 export type InfoSpec = { mint: string; gtScore?: number | null; mintAuthority?: "yes" | "no"; freezeAuthority?: "yes" | "no"; top10Pct?: number | null; holders?: number };
 
-export type Recorded = { service: "helius" | "coingecko" | "jupiter" | "claude" | "claude_brief" | "unexpected"; method: string; url: string; body?: unknown; at: number };
+export type Recorded = { service: "helius" | "coingecko" | "jupiter" | "claude" | "claude_brief" | "bumpwise" | "unexpected"; method: string; url: string; body?: unknown; at: number };
 export type SentTx = { signature: string; wire: string; at: number };
 
 /** A Claude answer (`turn` counts Claude's earlier answers in the same conversation): the content blocks (tool calls, text) and why it stopped, or an HTTP failure. */
@@ -129,7 +129,9 @@ export class World {
           ? "coingecko"
           : url.host === "api.jup.ag"
             ? "jupiter"
-            : url.host === "api.anthropic.com"
+            : url.host === "bumpwise.dev"
+              ? "bumpwise"
+              : url.host === "api.anthropic.com"
               ? isBriefRequest(body)
                 ? "claude_brief"
                 : "claude"
@@ -161,6 +163,10 @@ export class World {
         this.claudeTurn++;
         if ("status" in reply) return json({ type: "error", error: { type: "api_error", message: reply.error } }, reply.status);
         return json({ ...clone(CLAUDE_MESSAGE), id: `msg_e2e_${this.claudeTurn}`, content: reply.content, stop_reason: reply.stop_reason ?? "tool_use" });
+      }
+      case "bumpwise": {
+        // Bumpwise Traders' public desk: a calm market read, and no trade notes.
+        return json({ market: { at: new Date().toISOString(), label: "neutral", fear_greed: "50", fear_greed_label: "Neutral", why: "SOL near its 50-day average; 30 of 60 tracked tokens up over 24h" }, trades: [] });
       }
       case "claude_brief": {
         // "Since you last looked": a fixed answer citing the first fact, so the brief is written by "Claude".

@@ -19,7 +19,8 @@ import { rwaFor, type RwaDetail } from "../core/rwa";
 import { investigate } from "../core/investigate";
 import { templateCard } from "../core/templates";
 import { movers, writeBrief, type BriefInput } from "../core/brief";
-import { explainHolding, keepWhys, WHY_FRESH_MS, WHYS_PER_RUN } from "../core/why";
+import { explainHolding, keepWhys, whyIsFresh, WHYS_PER_RUN } from "../core/why";
+import { readDesk, type DeskNote } from "../core/bumpwise";
 import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
 import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../core/portfolio";
 import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, HoldingWhy, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
@@ -428,6 +429,17 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       const rows = holdingRows(snapshot);
       const portfolio = buildPortfolio(snapshot);
       const previous = this.snapshotAt();
+      // Bumpwise Traders' public desk: today's market read, and their notes on tokens this wallet holds. Optional.
+      let deskNotes: Record<string, DeskNote> = {};
+      try {
+        const desk = await readDesk(log, cache);
+        const held = new Set(rows.map((r) => r.mint));
+        deskNotes = Object.fromEntries(Object.entries(desk.notes).filter(([m]) => held.has(m)));
+        this.kvSet("deskNotes", JSON.stringify(deskNotes));
+        this.setState({ ...this.state, market: desk.market ? { ...desk.market, callId: desk.call.id } : null });
+      } catch {
+        run.skipped.push({ reason: "Bumpwise Traders' desk did not answer; the brief goes without its market read", count: 1 });
+      }
 
       // detect
       push({ stage: "detect" });
@@ -523,11 +535,12 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       const fresh: HoldingWhy[] = [];
       for (const m of movers({ now: portfolio, rows, then: null }).slice(0, WHYS_PER_RUN)) {
         if (event && m.mint === event.mint) continue;
-        const known = this.state.whys?.[m.mint];
-        if (known && Date.now() - Date.parse(known.at) < WHY_FRESH_MS) continue;
+        if (whyIsFresh(this.state.whys?.[m.mint])) continue;
         const row = rows.find((r) => r.mint === m.mint);
         try {
-          fresh.push(await explainHolding(m.mint, snapshot, { changePct: row?.change24hPct ?? null, priceUsd: row?.priceUsd ?? null }, { cg }, snapshot.rwa?.[m.mint] as RwaDetail | undefined));
+          const w = await explainHolding(m.mint, snapshot, { changePct: row?.change24hPct ?? null, priceUsd: row?.priceUsd ?? null }, { cg }, snapshot.rwa?.[m.mint] as RwaDetail | undefined);
+          const n = deskNotes[m.mint];
+          fresh.push(n ? { ...w, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : w);
         } catch (e) {
           run.skipped.push({ reason: `why ${m.symbol} moved: ${(e as Error).message}`, count: 1 });
         }
@@ -631,14 +644,14 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   /**
    * "Why?" on one holding: look into why it moved over the last day. Only for a token this wallet holds, reused for
-   * WHY_FRESH_MS, and at most one fresh look every 20 seconds per wallet (each costs up to 8 CoinGecko calls).
+   * three hours, and at most one fresh look every 20 seconds per wallet (each costs up to 8 CoinGecko calls).
    */
   async explainNow(mint: string): Promise<{ ok: true; why: HoldingWhy } | { ok: false; reason: string }> {
     const rows = JSON.parse(this.kvGet("rowsNow") ?? "[]") as HoldingRow[];
     const row = rows.find((r) => r.mint === mint);
     if (!row) return { ok: false, reason: "this wallet doesn't hold that token" };
     const known = this.state.whys?.[mint];
-    if (known && Date.now() - Date.parse(known.at) < WHY_FRESH_MS) return { ok: true, why: known };
+    if (whyIsFresh(known)) return { ok: true, why: known };
     const last = Number(this.kvGet("whyAt") ?? "0");
     if (Date.now() - last < 20_000) return { ok: false, reason: "one look at a time; try again in a few seconds" };
     this.kvSet("whyAt", String(Date.now()));
@@ -662,7 +675,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       unpriced: [],
     };
     const rwaNow = JSON.parse(this.kvGet("rwaNow") ?? "{}") as Record<string, RwaDetail>;
-    const why = await explainHolding(mint, snapshot, { changePct: row.change24hPct, priceUsd: row.priceUsd }, { cg }, rwaNow[mint]);
+    const found = await explainHolding(mint, snapshot, { changePct: row.change24hPct, priceUsd: row.priceUsd }, { cg }, rwaNow[mint]);
+    const n = (JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote>)[mint];
+    const why = n ? { ...found, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : found;
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
     this.setState({ ...this.state, whys: keepWhys(this.state.whys ?? {}, [why]) });
     return { ok: true, why };
@@ -691,7 +706,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       }
     }
     const ordersTripped = (this.state.orders ?? []).filter((o) => o.lastTrippedAt && (!since || o.lastTrippedAt > since)).map((o) => o.text);
-    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {} };
+    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {}, market: this.state.market && Date.now() - Date.parse(this.state.market.at) < 3 * 3600_000 ? this.state.market : null, deskNotes: JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote> };
     const log = new CallLog(1);
     const r = await writeBrief(input, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log });
     this.setState({ ...this.state, brief: r.brief, lastSeenAt: since });

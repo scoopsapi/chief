@@ -3153,3 +3153,50 @@ input {
 .h-why-btn {
   font-size: 0.76rem;
 }
+.mood {
+  margin: 2px 0 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+.mood-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--med);
+  align-self: center;
+}
+.mood-dot.bear {
+  background: var(--bad);
+}
+.mood-dot.bull {
+  background: var(--ok);
+}
+.mood-n {
+  color: var(--muted);
+}
+.mood-why {
+  flex-basis: 100%;
+  color: var(--ink-2);
+}
+.mood-src {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.h-why-desk {
+  color: var(--ink-2);
+}
+.h-why-desk a {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+.src-bumpwise {
+  background: color-mix(in srgb, var(--accent) 70%, white);
+}

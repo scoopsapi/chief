@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
+import { whyIsFresh } from "../../core/whyFresh";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, movePct, shortAddr } from "./format";
@@ -41,6 +42,15 @@ function WhyText({ why }: { why: HoldingWhy }) {
           {a}
         </p>
       ))}
+      {why.desk && (
+        <p className="h-why-desk">
+          <span className="h-why-k">Bumpwise note</span> {why.desk.trader} trader, {new Date(why.desk.at).toLocaleDateString([], { day: "numeric", month: "short" })} ({why.desk.outcome}
+          {why.desk.pnlPct !== null ? `, ${why.desk.pnlPct > 0 ? "+" : ""}${why.desk.pnlPct.toFixed(1)}%` : ""}): {why.desk.note}{" "}
+          <a href="https://bumpwise.dev" target="_blank" rel="noreferrer">
+            bumpwise.dev
+          </a>
+        </p>
+      )}
       {why.checked.length > 0 && (
         <details className="h-why-checked">
           <summary>What I checked</summary>
@@ -65,7 +75,7 @@ export function Holdings() {
   const [asking, setAsking] = useState<Record<string, string>>({});
   async function why(mint: string) {
     setOpen((o) => ({ ...o, [mint]: !o[mint] }));
-    if (state?.whys?.[mint] || source === "mock") return;
+    if (whyIsFresh(state?.whys?.[mint]) || source === "mock") return;
     setAsking((a) => ({ ...a, [mint]: "Looking into it: trades, holders, news, its sector and liquidity…" }));
     const r = await askWhy(wallet, mint);
     setAsking((a) => ({ ...a, [mint]: r.ok ? "" : `Couldn't look right now: ${r.reason ?? "no answer"}.` }));

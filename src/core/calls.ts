@@ -2,7 +2,7 @@
 // took, how old its answer is, whether it came from cache) and every number on a card can point back to its call.
 // Keys never appear in a record: only the source, a label and a key-free path are kept.
 
-export type Source = "coingecko" | "helius" | "jupiter" | "claude";
+export type Source = "coingecko" | "helius" | "jupiter" | "claude" | "bumpwise";
 
 export type CallRecord = {
   id: string; // short id shown in the page and cited by cards, e.g. "cg-3"
@@ -45,7 +45,7 @@ export class CallLog {
   }
 
   nextId(source: Source): string {
-    const prefix = { coingecko: "cg", helius: "hel", jupiter: "jup", claude: "ai" }[source];
+    const prefix = ({ coingecko: "cg", helius: "hel", jupiter: "jup", claude: "ai", bumpwise: "bw" } as const)[source];
     this.counters[prefix] = (this.counters[prefix] ?? 0) + 1;
     return `${prefix}-${this.counters[prefix]}`;
   }

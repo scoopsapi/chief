@@ -42,8 +42,8 @@ export function until(iso: string | null | undefined, now = Date.now()) {
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 export const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`);
 
-export const SOURCE_TAG: Record<string, string> = { coingecko: "CG", helius: "HEL", jupiter: "JUP", claude: "AI" };
-export const SOURCE_NAME: Record<string, string> = { coingecko: "CoinGecko", helius: "Helius", jupiter: "Jupiter", claude: "Claude" };
+export const SOURCE_TAG: Record<string, string> = { coingecko: "CG", helius: "HEL", jupiter: "JUP", claude: "AI", bumpwise: "BW" };
+export const SOURCE_NAME: Record<string, string> = { coingecko: "CoinGecko", helius: "Helius", jupiter: "Jupiter", claude: "Claude", bumpwise: "Bumpwise Traders" };
 
 /** "+23%", "−8.4%": a move, signed, one decimal under 10%. */
 export function movePct(n: number) {

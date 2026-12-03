@@ -27,6 +27,17 @@ export function BriefPanel() {
         </h2>
         {b?.since && kind === "own" && <span className="brief-since">{sinceText(b.since, now)}</span>}
       </div>
+      {state.market && Date.now() - Date.parse(state.market.at) < 3 * 3600_000 && (
+        <p className="mood">
+          <span className={`mood-dot ${state.market.label}`} aria-hidden="true" />
+          <strong>The market: {state.market.fearGreedLabel}</strong>
+          {state.market.fearGreed !== null && <span className="mood-n">fear and greed {state.market.fearGreed}</span>}
+          <span className="mood-why">{state.market.why}</span>
+          <a className="mood-src" href="https://bumpwise.dev" target="_blank" rel="noreferrer">
+            Market read by Bumpwise Traders
+          </a>
+        </p>
+      )}
       {!b ? (
         <p className="brief-wait">{state.currentRun ? "Looking at your wallet now; the brief follows." : "The brief comes with the first look at this wallet."}</p>
       ) : (

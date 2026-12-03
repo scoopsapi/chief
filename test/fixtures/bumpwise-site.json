@@ -1,0 +1,76 @@
+{
+ "_note": "A slice of bumpwise.dev/data/site.json (public), Dec 3 2026: the market read and three trades.",
+ "market": {
+  "at": "2026-12-03T14:03:54.808965+00:00",
+  "fear_greed": 13,
+  "fear_greed_label": "Extreme Fear",
+  "fear_greed_week_ago": 11,
+  "label": "bear",
+  "n_24h": 70,
+  "sol_above_50d": false,
+  "up_24h": 14,
+  "why": "$SOL below its 50-day average, -8.2% over 7 days; 14 of 70 tracked tokens up over 24h; a broad sell-off"
+ },
+ "trades": [
+  {
+   "mint": "6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx",
+   "symbol": "STONK",
+   "name": "Breakout",
+   "aka": "Momentum",
+   "status": "Hit its target",
+   "open": false,
+   "opened_at": "2026-12-02T21:05:09.322339+00:00",
+   "closed_at": "2026-12-03T02:54:12.594020+00:00",
+   "pnl_pct": 14.95,
+   "thesis": "STONK closed the 20:00 hour at 0.0612, above the prior spike high 0.0557, on about 7x the previous hours' volume. Whales net +11.7k in 1h and liquidity is 2.2M.",
+   "lesson": {
+    "failed": "Nothing major; the entry was extended and sat at -7.8% for hours before the move.",
+    "held": "Hourly closes held above the 0.0557 breakout level; whale buying and volume stayed supportive; the wide stop survived the shakeout; the target was reached.",
+    "status": "observation",
+    "status_note": "1 trade, not yet confirmed.",
+    "text": "STONK volume breakout: entered after a 7x-volume hourly close above the old spike high (0.0557) after a +13% bar. Price chopped for about 5h between 0.059 and 0.0657 (low -7.8%, close to the 0.058 stop but never hit). It then broke out at 01:00 and hit the 15% target at 0.0735 (high 0.0744, gave back only 1.2%). Whale buying persisted through the chop, and the hourly closes stayed above the invalidation line. Repeat: with a wide stop (9%) and an hourly-close invalidation, hold through the chop while whales are net buying and hourly closes stay above the old high. The pick beat wNEAR (-4.5%) in a weak market (SOL -2%)."
+   },
+   "exit_reason": "take_profit"
+  },
+  {
+   "mint": "Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk",
+   "symbol": "USELESS",
+   "name": "Breakout",
+   "aka": "Momentum",
+   "status": "Sold early at a check-in",
+   "open": false,
+   "opened_at": "2026-12-02T19:04:09.432131+00:00",
+   "closed_at": "2026-12-02T23:03:12.161193+00:00",
+   "pnl_pct": -1.58,
+   "thesis": "USELESS broke its 0.092-0.094 range on a 480k volume bar (about 10x normal hourly), holding near 0.100 against a falling market, with smart money net buying about $285k over 4h.",
+   "lesson": {
+    "failed": "No follow-through beyond +4%; gave back 5% from the high; the wide trail and target 900 bps were too ambitious in a broad sell-off.",
+    "held": "Breakout was real initially: new high 0.1043 passed the 3h test; volume fade exit rule proved right.",
+    "status": "observation",
+    "status_note": "1 trade, not yet confirmed.",
+    "text": "USELESS volume breakout: entry 0.1002 after a 10x volume bar; ran to 0.1043 (+4%) within 90 min, then faded for 2.5h as volume fell from 172k to 49k/hr. I exited at 0.0988 (-1.4%) on fading volume/buying share 32%. Price dumped to 0.0962 within an hour after, so the exit saved about 2.6%. Next time: after a breakout that new-highs and fades, take partial or tighten the trail near +3-4% instead of waiting; the volume-fade exit worked well, and a 600 bps hourly trail would have been too slow."
+   },
+   "exit_reason": "close_early"
+  },
+  {
+   "mint": "6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx",
+   "symbol": "STONK",
+   "name": "Breakout",
+   "aka": "Momentum",
+   "status": "Hit its stop",
+   "open": false,
+   "opened_at": "2026-12-02T09:04:12.475706+00:00",
+   "closed_at": "2026-12-02T13:49:14.780265+00:00",
+   "pnl_pct": -7.73,
+   "thesis": "STONK closed the 08:00 hour at 0.0506, above its 0.047 level, on volume about 5x the prior hours, with 1h whale inflow of +17.5k.",
+   "lesson": {
+    "failed": "Follow-through failed: volume faded, the spike reversed, and a final slide stopped the trade. The 7% stop was loose relative to the thin edge. I did not trim at the 10:00 spike.",
+    "held": "The 0.047 level held on hourly closes throughout; the move up to +8.9% was real.",
+    "status": "observation",
+    "status_note": "1 trade, not yet confirmed.",
+    "text": "STONK volume breakout entered after an extended 5x-volume hourly bar (+3% over the 0.047 level). Price spiked to 0.0545 (+8.9%) within an hour, then reversed and chopped 0.047-0.0505 for 4 hours. It was stopped at -7.5% in a broad sell-off (18 of 62 tokens up). Volume faded right after the entry hour; I held through three warnings. Next time: after an extended breakout bar, wait for a pullback retest that holds, or take partial profit/tighten the stop after a failed spike (a +8.9% spike that closes back under the entry means the breakout is failing). Fading volume plus a weak market makes the thesis suspect."
+   },
+   "exit_reason": "stop_loss"
+  }
+ ]
+}
