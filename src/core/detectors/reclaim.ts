@@ -2,16 +2,17 @@
 // accounts are closed; dust (our rule: under $1, or unpriced with no pool of $10k or more) is burned and then closed;
 // wrapped SOL is unwrapped by closing it. One candidate holds what fits in one transaction; the rest waits for the
 // next run.
-import { judgeForReclaim, symbolOf, tokenLabel } from "../policy";
+import { clampThresholds, heldUi, judgeForReclaim, symbolOf, tokenLabel } from "../policy";
 import { packAccounts } from "../tx";
 import type { AccountRef, Candidate, Detector, GuardrailBlock } from "../types";
 import type { TokenAccount } from "../helius";
-import { FactList, formatSol, formatTokens, formatUsd, formatUsdRule, ids, LAMPORTS_PER_SOL, stableHash, toBigInt } from "./format";
+import { FactList, formatSol, formatUi, formatUsd, formatUsdRule, ids, LAMPORTS_PER_SOL, stableHash, toBigInt } from "./format";
 
 type Item = { a: TokenAccount; use: "unwrap" | "empty" | "burn"; valueUsd: number | null };
 const ORDER = { unwrap: 0, empty: 1, burn: 2 } as const;
 
-export const reclaim: Detector = (snapshot, t) => {
+export const reclaim: Detector = (snapshot, thresholds) => {
+  const t = clampThresholds(thresholds); // memory may only make the burn rules stricter
   const blocks: GuardrailBlock[] = [];
   const items: Item[] = [];
   for (const a of snapshot.accounts) {
@@ -84,7 +85,8 @@ export const reclaim: Detector = (snapshot, t) => {
   }
   if (burns.length === 1) {
     const b = burns[0];
-    f.add({ label: `amount of ${tokenLabel(snapshot, b.a.mint)} burned`, value: formatTokens(toBigInt(b.a.amountRaw), b.a.decimals), unit: "tokens", display: `${formatTokens(toBigInt(b.a.amountRaw), b.a.decimals)} ${tokenLabel(snapshot, b.a.mint)}`, callIds: ids(snapshot.callIds.accounts) });
+    const shown = formatUi(heldUi(b.a), b.a.decimals);
+    f.add({ label: `amount of ${tokenLabel(snapshot, b.a.mint)} burned`, value: heldUi(b.a), unit: "tokens", display: `${shown} ${tokenLabel(snapshot, b.a.mint)}`, callIds: ids(snapshot.callIds.accounts) });
   }
   if (pricedBurns.length) {
     f.add({ label: "our dust rule: we only burn holdings worth less than this", value: t.dustUsd, unit: "usd", display: formatUsdRule(t.dustUsd), callIds: [], ours: true });

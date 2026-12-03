@@ -8,7 +8,6 @@ import {
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   type AccountMeta,
-
   type Instruction,
   type ReadonlyUint8Array,
 } from "@solana/kit";
@@ -24,28 +23,52 @@ import * as token from "@solana-program/token";
 import * as token2022 from "@solana-program/token-2022";
 import { cleanSymbol, formatUsd, formatUsdRule, shortAddress, toBigInt, uiAmount } from "./detectors/format";
 import type { TokenAccount } from "./helius";
-import { WALLET_GUARD_PROGRAMS } from "./solana";
-import type { AccountRef, Candidate, CandidateAction, GuardrailBlock, Thresholds, WalletSnapshot } from "./types";
+import { MAX_PRIORITY_FEE_LAMPORTS, WALLET_GUARD_PROGRAMS } from "./solana";
+import { DEFAULT_THRESHOLDS, type AccountRef, type Candidate, type CandidateAction, type GuardrailBlock, type Thresholds, type WalletSnapshot } from "./types";
 
-export { WALLET_GUARD_PROGRAMS };
+export { MAX_PRIORITY_FEE_LAMPORTS, WALLET_GUARD_PROGRAMS };
 
 const TOKEN: string = token.TOKEN_PROGRAM_ADDRESS;
 const TOKEN_2022: string = token2022.TOKEN_2022_PROGRAM_ADDRESS;
 const ASSOCIATED_TOKEN: string = token.ASSOCIATED_TOKEN_PROGRAM_ADDRESS;
 const COMPUTE_BUDGET: string = COMPUTE_BUDGET_PROGRAM_ADDRESS;
 const MEMO: string = MEMO_PROGRAM_ADDRESS;
+const SYSTEM = "11111111111111111111111111111111";
 
 /** Every program a card's transaction may call, all from the program libraries, plus the wallets' guard programs. */
 export const ALLOWED_PROGRAMS: readonly string[] = [TOKEN, TOKEN_2022, ASSOCIATED_TOKEN, COMPUTE_BUDGET, MEMO, ...WALLET_GUARD_PROGRAMS];
 
-/** A ceiling on the priority fee (compute unit price × limit) any card may carry: 0.001 SOL. */
-export const MAX_PRIORITY_FEE_LAMPORTS = 1_000_000n;
+/** At most this many wallet guard instructions (Phantom adds one) and memos (our receipt) in one transaction. */
+export const MAX_GUARD_INSTRUCTIONS = 3;
+export const MAX_MEMO_INSTRUCTIONS = 1;
+/**
+ * Lighthouse instructions that write or close Lighthouse's own memory accounts instead of asserting (discriminators
+ * from Lighthouse's generated client: MemoryWrite = 0, MemoryClose = 1; the assertions start at 2). Refused: a
+ * wallet's guard only ever asserts.
+ */
+export const GUARD_WRITE_DISCRIMINATORS: readonly number[] = [0, 1];
 
 // ================================================================================================ rule helpers
 
 const CONFIDENTIAL = /^confidential/i;
 
-export const isNft = (a: Pick<TokenAccount, "decimals" | "amountRaw">) => a.decimals === 0 && toBigInt(a.amountRaw) === 1n;
+/**
+ * Our thresholds, never looser than the defaults: memory may only make the burn rules stricter. A value that is not a
+ * finite, non-negative number counts as 0, the strictest (no burns at all).
+ */
+export function clampThresholds(t: Thresholds): Thresholds {
+  const strict = (v: number, max: number) => (Number.isFinite(v) && v >= 0 ? Math.min(v, max) : 0);
+  return {
+    ...t,
+    dustUsd: strict(t.dustUsd, DEFAULT_THRESHOLDS.dustUsd),
+    burnPoolLiquidityUsd: strict(t.burnPoolLiquidityUsd, DEFAULT_THRESHOLDS.burnPoolLiquidityUsd),
+  };
+}
+
+/** Any holding in whole units only (no decimals) is treated as an NFT or a collectible and never burned. */
+export const isNft = (a: Pick<TokenAccount, "decimals" | "amountRaw">) => a.decimals === 0 && toBigInt(a.amountRaw) > 0n;
+export const isNonTransferable = (a: Pick<TokenAccount, "program" | "extensions">) =>
+  a.program === "token-2022" && a.extensions.includes("nonTransferableAccount");
 export const hasConfidentialExtension = (a: Pick<TokenAccount, "program" | "extensions">) =>
   a.program === "token-2022" && a.extensions.some((e) => CONFIDENTIAL.test(e));
 export const hasWithheldFees = (a: Pick<TokenAccount, "program" | "withheldFeeRaw">) =>
@@ -54,46 +77,79 @@ export const hasWithheldFees = (a: Pick<TokenAccount, "program" | "withheldFeeRa
 /** The symbol CoinGecko gives a mint, cleaned, if any. */
 export const symbolOf = (snapshot: WalletSnapshot, mint: string) => cleanSymbol(snapshot.markets[mint]?.symbol);
 
-/** How a token is named in plain words: "BONK" or "token 7xKX…3fPq". */
-export const tokenLabel = (snapshot: WalletSnapshot, mint: string) => symbolOf(snapshot, mint) ?? `token ${shortAddress(mint)}`;
+/**
+ * How a token is named in plain words, always with its short mint address so a look-alike ticker can't pass as the real
+ * one: "BONK (DezX…B263)" or "token 7xKX…3fPq".
+ */
+export const tokenLabel = (snapshot: WalletSnapshot, mint: string) => {
+  const sym = symbolOf(snapshot, mint);
+  return sym ? `${sym} (${shortAddress(mint)})` : `token ${shortAddress(mint)}`;
+};
 
-/** The holding's value from CoinGecko's price, or null when CoinGecko has no price for it. */
-export function holdingValueUsd(a: Pick<TokenAccount, "mint" | "amountRaw" | "decimals">, snapshot: WalletSnapshot): number | null {
-  const price = snapshot.markets[a.mint]?.priceUsd;
-  if (price === null || price === undefined) return null;
-  return uiAmount(toBigInt(a.amountRaw), a.decimals) * price;
+/**
+ * Whole tokens held. Token-2022 interest-bearing and scaled-UI-amount mints show more than raw/10^decimals, so the
+ * larger of that and the chain's own uiAmount is used: a holding is never undervalued.
+ */
+export function heldUi(a: Pick<TokenAccount, "amountRaw" | "decimals" | "uiAmount">): number {
+  const raw = uiAmount(toBigInt(a.amountRaw), a.decimals);
+  return Number.isFinite(a.uiAmount) ? Math.max(raw, a.uiAmount) : raw;
 }
 
-/** The deepest liquidity CoinGecko reports for a mint: its total reserve or its top pool's, whichever is larger. */
-export function poolLiquidityUsd(mint: string, snapshot: WalletSnapshot): { usd: number | null; callIds: string[] } {
-  const m = snapshot.markets[mint];
-  if (!m) return { usd: null, callIds: [] };
+/** Multiplier from raw units to what the chain shows (1 for ordinary mints, above 1 for scaled or interest-bearing). */
+export function uiScale(a: Pick<TokenAccount, "amountRaw" | "decimals" | "uiAmount">): number {
+  const raw = uiAmount(toBigInt(a.amountRaw), a.decimals);
+  return raw > 0 ? Math.max(1, heldUi(a) / raw) : 1;
+}
+
+/** The holding's value from CoinGecko's price, or null when CoinGecko has no price for it. */
+export function holdingValueUsd(a: Pick<TokenAccount, "mint" | "amountRaw" | "decimals" | "uiAmount">, snapshot: WalletSnapshot): number | null {
+  const price = snapshot.markets[a.mint]?.priceUsd;
+  if (price === null || price === undefined || !Number.isFinite(price)) return null;
+  return heldUi(a) * price;
+}
+
+/**
+ * The liquidity CoinGecko reports for a mint, only when there is positive evidence: a market entry with a known
+ * reserve, and, when it names a top pool, that pool's stats with a known reserve too. The larger value counts.
+ */
+export function poolLiquidityUsd(
+  mint: string,
+  snapshot: WalletSnapshot,
+): { known: true; usd: number; callIds: string[] } | { known: false; why: "no_market" | "pool_stats_missing" | "liquidity_unknown"; callIds: string[] } {
+  const m = Object.hasOwn(snapshot.markets, mint) ? snapshot.markets[mint] : undefined;
+  if (!m) return { known: false, why: "no_market", callIds: [] };
   const values: number[] = [];
   const callIds: string[] = [];
-  if (m.reserveUsd !== null) {
-    values.push(m.reserveUsd);
-    const c = snapshot.callIds.markets[mint];
-    if (c) callIds.push(c);
-  }
-  const pool = m.topPool ? snapshot.pools[m.topPool] : undefined;
-  if (pool && pool.reserveUsd !== null) {
+  const marketCall = snapshot.callIds.markets[mint];
+  if (marketCall) callIds.push(marketCall);
+  if (m.reserveUsd !== null && Number.isFinite(m.reserveUsd)) values.push(m.reserveUsd);
+  if (m.topPool) {
+    const pool = Object.hasOwn(snapshot.pools, m.topPool) ? snapshot.pools[m.topPool] : undefined;
+    if (!pool) return { known: false, why: "pool_stats_missing", callIds };
+    if (pool.reserveUsd === null || !Number.isFinite(pool.reserveUsd)) return { known: false, why: "liquidity_unknown", callIds };
     values.push(pool.reserveUsd);
-    const c = m.topPool ? snapshot.callIds.pools[m.topPool] : undefined;
+    const c = snapshot.callIds.pools[m.topPool];
     if (c) callIds.push(c);
   }
-  return { usd: values.length ? Math.max(...values) : null, callIds };
+  if (!values.length) return { known: false, why: "liquidity_unknown", callIds };
+  return { known: true, usd: Math.max(...values), callIds };
 }
 
 /** What the reclaim rules make of one token account. */
 export type ReclaimVerdict =
   | { use: "empty" }
   | { use: "unwrap" } // wrapped SOL with a balance: closing it returns the SOL
-  | { use: "burn"; valueUsd: number | null; liquidityUsd: number | null }
+  | { use: "burn"; valueUsd: number | null; liquidityUsd: number }
   | { use: "skip"; rule: string; detail: string }
   | { use: "none" }; // nothing to do and nothing worth logging (an uninitialized account)
 
-/** The burn and skip rules for one account, in the order the plan lists them. */
-export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, t: Thresholds): ReclaimVerdict {
+/**
+ * The burn and skip rules for one account, in the order the plan lists them. A burn needs positive evidence that the
+ * holding is dust: CoinGecko market data for the token with known liquidity, and then either a price that values it
+ * under our dust rule, or no price and liquidity under our pool rule. Thresholds are clamped to the defaults.
+ */
+export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, thresholds: Thresholds): ReclaimVerdict {
+  const t = clampThresholds(thresholds);
   const label = tokenLabel(snapshot, a.mint);
   const amount = toBigInt(a.amountRaw);
   if (a.state === "uninitialized") return { use: "none" };
@@ -103,19 +159,24 @@ export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, t: Th
   if (hasWithheldFees(a)) return { use: "skip", rule: "withheld_fees", detail: `Left alone: your ${label} account holds withheld transfer fees that must be harvested before it can close (skipped in version 1).` };
   if (a.closeAuthority && a.closeAuthority !== snapshot.wallet) return { use: "skip", rule: "close_authority_other", detail: `Left alone: someone other than you holds the right to close your ${label} account.` };
   if (a.isNative) return amount > 0n ? { use: "unwrap" } : { use: "empty" };
-  if (amount === 0n) return { use: "empty" };
-  if (isNft(a)) return { use: "skip", rule: "nft", detail: `Left alone: ${label} looks like an NFT (one token, no decimals), and we never burn NFTs.` };
+  if (amount === 0n) return { use: "empty" }; // also empty non-transferable and whole-unit accounts: closing them is allowed
+  if (isNft(a)) return { use: "skip", rule: "nft", detail: `Left alone: ${label} comes in whole units only (no decimals), like an NFT, and we never burn those.` };
+  if (isNonTransferable(a)) return { use: "skip", rule: "non_transferable", detail: `Left alone: ${label} is a non-transferable token (often a badge or receipt), and we never burn those.` };
+
   const value = holdingValueUsd(a, snapshot);
-  if (value !== null) {
-    if (value >= t.dustUsd) return { use: "skip", rule: "burn_value_over_1usd", detail: `Kept: your ${label} is worth ${formatUsd(value)}, at or above our ${formatUsdRule(t.dustUsd)} dust rule, so it is never burned.` };
-    return { use: "burn", valueUsd: value, liquidityUsd: poolLiquidityUsd(a.mint, snapshot).usd };
+  if (value !== null && value >= t.dustUsd) {
+    return { use: "skip", rule: "burn_value_over_1usd", detail: `Kept: your ${label} is worth ${formatUsd(value)}, at or above our ${formatUsdRule(t.dustUsd)} dust rule, so it is never burned.` };
   }
-  // No price. Only burn when CoinGecko answered for this token and knows no pool at or above our rule.
-  const known = Object.hasOwn(snapshot.markets, a.mint) || snapshot.unpriced.includes(a.mint);
-  if (!known) return { use: "skip", rule: "no_market_data", detail: `Kept: CoinGecko gave no answer about ${label} this run, so we can't show it is dust.` };
-  const liq = poolLiquidityUsd(a.mint, snapshot).usd;
-  if (liq !== null && liq >= t.burnPoolLiquidityUsd) return { use: "skip", rule: "unpriced_pool_over_10k", detail: `Kept: ${label} has no price, but a pool with ${formatUsd(liq)} of liquidity, at or above our ${formatUsdRule(t.burnPoolLiquidityUsd)} rule, so it is never burned.` };
-  return { use: "burn", valueUsd: null, liquidityUsd: liq };
+  const liq = poolLiquidityUsd(a.mint, snapshot);
+  if (!liq.known) {
+    if (liq.why === "no_market") return { use: "skip", rule: "no_market_data", detail: `Kept: CoinGecko has no market data for ${label}, so we can't show it is dust.` };
+    return { use: "skip", rule: "liquidity_unknown", detail: `Kept: CoinGecko gave no liquidity figure for ${label} this run, so we can't show it is dust.` };
+  }
+  if (value !== null) return { use: "burn", valueUsd: value, liquidityUsd: liq.usd };
+  if (liq.usd >= t.burnPoolLiquidityUsd) {
+    return { use: "skip", rule: "unpriced_pool_over_10k", detail: `Kept: ${label} has no price, but ${formatUsd(liq.usd)} of liquidity, at or above our ${formatUsdRule(t.burnPoolLiquidityUsd)} pool rule, so it is never burned.` };
+  }
+  return { use: "burn", valueUsd: null, liquidityUsd: liq.usd };
 }
 
 // ================================================================================================ checkProposal
@@ -283,15 +344,29 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
   let cuLimit: number | null = null;
   let cuPrice: bigint | null = null;
   let actionCount = 0;
+  let guards = 0;
+  let memos = 0;
+  const PROGRAM_ACCOUNTS = [SYSTEM, TOKEN, TOKEN_2022, ASSOCIATED_TOKEN];
 
   for (const ix of ixs) {
     const program: string = ix.programAddress;
     if (!ALLOWED_PROGRAMS.includes(program)) {
-      if (program === "11111111111111111111111111111111") refuse("It calls the System program, which can send your SOL away; our cards never do.");
+      if (program === SYSTEM) refuse("It calls the System program, which can send your SOL away; our cards never do.");
       else refuse(`It calls a program we don't allow (${shortAddress(program)}).`);
       continue;
     }
-    if (WALLET_GUARD_PROGRAMS.includes(program) || program === MEMO) continue; // checks and notes only; they move nothing
+    if (WALLET_GUARD_PROGRAMS.includes(program)) {
+      // A wallet's guard may only assert. Writing or closing its memory pays out of your SOL, and an assertion has no
+      // reason to name the System or token programs.
+      if (++guards === MAX_GUARD_INSTRUCTIONS + 1) refuse(`It has more than ${MAX_GUARD_INSTRUCTIONS} wallet guard instructions.`);
+      if (ix.data.length === 0 || GUARD_WRITE_DISCRIMINATORS.includes(ix.data[0])) refuse("It has a wallet guard instruction that writes or closes accounts instead of only checking them.");
+      if (ix.accounts.some((a) => PROGRAM_ACCOUNTS.includes(a.address))) refuse("It has a wallet guard instruction that names the System or a token program.");
+      continue;
+    }
+    if (program === MEMO) {
+      if (++memos === MAX_MEMO_INSTRUCTIONS + 1) refuse("It carries more than one memo; ours carries only the receipt.");
+      continue;
+    }
     if (program === ASSOCIATED_TOKEN) {
       refuse("It creates a token account; reclaim and revoke cards never do.");
       continue;

@@ -34,8 +34,9 @@ import {
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
 import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
-import { ALLOWED_PROGRAMS, checkTransaction, WALLET_GUARD_PROGRAMS } from "../src/core/policy";
-import { buildAction } from "../src/core/tx";
+import { ALLOWED_PROGRAMS, checkTransaction, MAX_PRIORITY_FEE_LAMPORTS, WALLET_GUARD_PROGRAMS } from "../src/core/policy";
+import { buildAction, receiptMemoText } from "../src/core/tx";
+import { buildForUser, maxMicroLamports } from "../src/core/solana";
 import type { AccountRef, CandidateAction } from "../src/core/types";
 import { addr, OWNER, RENT } from "./support/wallet";
 
@@ -277,5 +278,52 @@ describe("checkTransaction fuzzed with hostile instructions", () => {
       refused++;
     }
     expect(refused).toBeGreaterThan(250);
+  });
+});
+
+describe("checkTransaction: wallet guard and memo limits", () => {
+  const guard = (data: number[], accounts: Address[] = [owner]): Instruction => ({
+    programAddress: LIGHTHOUSE,
+    accounts: accounts.map((a) => ({ address: a, role: AccountRole.READONLY })),
+    data: new Uint8Array(data),
+  });
+  const receipt = () => getAddMemoInstruction({ memo: receiptMemoText("run-2026-12-03T06-00", "ab".repeat(32)) });
+
+  it("accepts up to three assertions and one receipt memo", () => {
+    expect(checkTransaction(wire([...built(CLOSE), guard([2, 1]), guard([5]), guard([9, 0, 0]), receipt()]), OWNER, CLOSE)).toEqual({ ok: true, reasons: [] });
+  });
+
+  it("refuses guard instructions that write or close memory, or carry no data", () => {
+    expectRefused(checkTransaction(wire([...built(CLOSE), guard([0, 0, 0])]), OWNER, CLOSE), /writes or closes/);
+    expectRefused(checkTransaction(wire([...built(CLOSE), guard([1])]), OWNER, CLOSE), /writes or closes/);
+    expectRefused(checkTransaction(wire([...built(CLOSE), guard([])]), OWNER, CLOSE), /writes or closes/);
+  });
+
+  it("refuses guard instructions that name the System or a token program", () => {
+    for (const p of [address("11111111111111111111111111111111"), TOKEN_PROGRAM_ADDRESS, TOKEN_2022_PROGRAM_ADDRESS, address(ALLOWED_PROGRAMS[2])]) {
+      expectRefused(checkTransaction(wire([...built(CLOSE), guard([2], [owner, p])]), OWNER, CLOSE), /names the System or a token program/);
+    }
+  });
+
+  it("refuses a fourth guard instruction and a second memo", () => {
+    expectRefused(checkTransaction(wire([...built(CLOSE), guard([2]), guard([2]), guard([2]), guard([2])]), OWNER, CLOSE), /more than 3 wallet guard/);
+    expectRefused(checkTransaction(wire([...built(CLOSE), receipt(), getAddMemoInstruction({ memo: "second" })]), OWNER, CLOSE), /more than one memo/);
+  });
+});
+
+describe("buildForUser keeps our own fee under the policy's ceiling", () => {
+  it("clamps an outsized priority fee estimate", async () => {
+    const units = buildAction(CLOSE, OWNER).computeUnits;
+    const rpc = { getLatestBlockhash: () => ({ send: async () => ({ value: { blockhash: blockhash("EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"), lastValidBlockHeight: 9n } }) }) };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ result: { priorityFeeEstimate: 50_000_000_000 } }))) as typeof fetch;
+    try {
+      const out = await buildForUser(rpc as never, "https://example.invalid", owner, built(CLOSE), units);
+      expect(out.microLamports).toBe(maxMicroLamports(units));
+      expect((BigInt(out.microLamports) * BigInt(units)) / 1_000_000n).toBeLessThanOrEqual(MAX_PRIORITY_FEE_LAMPORTS);
+      expect(checkTransaction(out.wire, OWNER, CLOSE)).toEqual({ ok: true, reasons: [] });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });

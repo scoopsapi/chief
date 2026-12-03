@@ -10,6 +10,8 @@ import {
   MAX_PER_TX,
   measureActionBytes,
   packAccounts,
+  RECEIPT_MEMO_MAX_BYTES,
+  receiptMemoText,
   TX_SIZE_LIMIT,
   WALLET_GUARD_CU,
   WALLET_GUARD_RESERVE_BYTES,
@@ -117,4 +119,11 @@ describe("per-transaction limits, measured by compiling with @solana/kit", () =>
     expect(measureActionBytes({ type: "close_accounts", accounts: taken }, OWNER)).toBeLessThanOrEqual(TX_SIZE_LIMIT - WALLET_GUARD_RESERVE_BYTES);
   });
 
+
+  it("counts the receipt memo at its largest", () => {
+    const longest = receiptMemoText("x".repeat(80) + "<script>", "F".repeat(64));
+    expect(longest).toBe(`chief:v1 run=${"x".repeat(24)} h=${"f".repeat(16)}`);
+    expect(new TextEncoder().encode(longest).length).toBeLessThanOrEqual(RECEIPT_MEMO_MAX_BYTES);
+    expect(receiptMemoText("run 1; drop", "zz12")).toBe("chief:v1 run=run1drop h=12");
+  });
 });

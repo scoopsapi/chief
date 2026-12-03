@@ -17,6 +17,7 @@ import {
   type Instruction,
 } from "@solana/kit";
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
+import { getAddMemoInstruction } from "@solana-program/memo";
 import {
   getBurnCheckedInstruction,
   getCloseAccountInstruction,
@@ -119,9 +120,23 @@ export const WALLET_GUARD_RESERVE_BYTES = 200;
 
 const SIZE_BLOCKHASH = blockhash("EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N");
 
+/** The receipt memo every card transaction carries is at most this many bytes. */
+export const RECEIPT_MEMO_MAX_BYTES = 60;
+
+/**
+ * The receipt memo: `chief:v1 run=<run id, up to 24 characters> h=<first 16 hex characters of the run log hash>`.
+ * The run id keeps only letters, digits, "-" and "_"; the result is at most 56 bytes.
+ */
+export function receiptMemoText(runId: string, logHash: string): string {
+  const run = runId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 24);
+  const h = logHash.toLowerCase().replace(/[^0-9a-f]/g, "").slice(0, 16);
+  return `chief:v1 run=${run} h=${h}`;
+}
+
 /**
  * The size in bytes of the signed transaction `buildForUser` would make for this action (same instruction layout:
- * compute unit limit, compute unit price, then the action), with the signature slot counted.
+ * compute unit limit, compute unit price, the action, then the receipt memo at its largest), with the signature slot
+ * counted.
  */
 export function measureActionBytes(action: CandidateAction, owner: string): number {
   const ownerAddr = address(owner);
@@ -135,6 +150,7 @@ export function measureActionBytes(action: CandidateAction, owner: string): numb
           getSetComputeUnitLimitInstruction({ units: estimateComputeUnits(action) }),
           getSetComputeUnitPriceInstruction({ microLamports: 1_000_000n }),
           ...buildActionInstructions(action, owner),
+          getAddMemoInstruction({ memo: "m".repeat(RECEIPT_MEMO_MAX_BYTES) }),
         ],
         m,
       ),
@@ -142,18 +158,18 @@ export function measureActionBytes(action: CandidateAction, owner: string): numb
   return getTransactionSize(compileTransaction(msg));
 }
 
-/** True when the action fits one transaction with room left for the wallet's guard instruction. */
+/** True when the action and its receipt memo fit one transaction with room left for the wallet's guard instruction. */
 export function fitsOneTransaction(action: CandidateAction, owner: string): boolean {
   return measureActionBytes(action, owner) + WALLET_GUARD_RESERVE_BYTES <= TX_SIZE_LIMIT;
 }
 
 /**
  * Accounts per transaction, measured by compiling worst-case transactions (every account and mint distinct, both token
- * programs present) against 1,232 bytes minus the wallet guard reserve. Measured on Dec 3 with @solana/kit 8.6:
- * 20 closes, 8 burn-and-close pairs, 20 revokes (one program only: 20, 9, 21; with no reserve: 25, 11, 25).
+ * programs present, the receipt memo at its largest) against 1,232 bytes minus the wallet guard reserve. Measured on
+ * Dec 3 with @solana/kit 8.6: 17 closes, 7 burn-and-close pairs, 18 revokes (with no reserve: 22, 10, 23).
  * `test/tx.test.ts` re-measures them. Packing still compiles each batch, so a batch never exceeds the limit.
  */
-export const MAX_PER_TX = { closes: 20, burnClosePairs: 8, revokes: 20 } as const;
+export const MAX_PER_TX = { closes: 17, burnClosePairs: 7, revokes: 18 } as const;
 
 /**
  * Takes accounts in order into one action until the next one would not fit, by compiled size and by the caps above
