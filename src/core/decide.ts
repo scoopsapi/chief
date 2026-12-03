@@ -266,6 +266,8 @@ export function fill(text: string, values: Record<string, string>): string {
       return v + (tail ?? "");
     })
     .replace(/\s+/g, " ")
+    // "It moved alone: It moved alone: …" when the wording repeats the start of a filled-in phrase.
+    .replace(/(\b[\p{L}][\p{L} ]{4,40}:)\s+\1/giu, "$1")
     .trim();
 }
 

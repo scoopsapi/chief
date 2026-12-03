@@ -449,3 +449,10 @@ describe("filling placeholders", () => {
     expect(fill("{f1} and {f2}", { f1: "$1", f2: "$2" })).toBe("$1 and $2");
   });
 });
+
+describe("filling placeholders: a repeated lead-in", () => {
+  it("collapses a phrase the wording repeats before the filled-in text", async () => {
+    const { fill } = await import("../src/core/decide");
+    expect(fill("No clear cause. It moved alone: {f1}", { f1: "It moved alone: the Cat sector moved +62% in 24 hours." })).toBe("No clear cause. It moved alone: the Cat sector moved +62% in 24 hours.");
+  });
+});

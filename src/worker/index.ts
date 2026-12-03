@@ -138,9 +138,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const wallet = (body?.wallet ?? owner ?? "").trim();
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
-      const agent = await agentFor(env, name);
-      // The demo and sample wallets keep a light hourly loop of their own while people visit them.
-      const r = PUBLIC_WALLETS.has(wallet) && wallet !== owner ? await agent.visitPublic(wallet) : await agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
+      const r = await (await agentFor(env, name)).runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
       return json({ ...r, agentName: name });
     }
 
@@ -150,7 +148,9 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const wallet = (body?.address ?? body?.wallet ?? "").trim();
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
-      const r = await (await agentFor(env, name)).runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
+      const agent = await agentFor(env, name);
+      // The demo and sample wallets keep a light hourly loop of their own while people visit them.
+      const r = PUBLIC_WALLETS.has(wallet) && wallet !== owner ? await agent.visitPublic(wallet) : await agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
       return json({ ...r, agentName: name });
     }
 
