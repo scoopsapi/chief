@@ -81,11 +81,14 @@ export async function explainHolding(
   // Nothing token-specific behind it: did it simply move with the market? SOL itself moves with the whole market; another
   // token counts as "with the market" when it moved the same way as SOL, between half and twice as far. Our rule.
   const sol = market?.solChangePct ?? null;
-  if (/^no clear cause/i.test(verdict) && move.changePct !== null && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
+  const quiet = /^(no clear cause|nothing in its trades, holders or sector explains it)/i.test(verdict);
+  if (quiet && move.changePct !== null && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
+    // Keep any headline next to the market reading.
+    if (/in the news:/i.test(verdict)) also.unshift(sentence(verdict.replace(/^nothing in its trades, holders or sector explains it, but /i, "")));
     const own = move.changePct;
     const mood = market?.mood ? ` Bumpwise Traders' desk reads the market as ${market.mood}.` : "";
     if (mint === "So11111111111111111111111111111111111111112") {
-      verdict = `SOL ${own < 0 ? "fell" : "rose"} with the wider market (${pctWords(own)} over the day); nothing in its own trades or news stands out.${mood}`;
+      verdict = `SOL ${own < 0 ? "fell" : "rose"} with the wider market (${pctWords(own)} over the day); nothing in its own trades stands out.${mood}`;
     } else if (Math.sign(own) === Math.sign(sol) && Math.abs(own) >= Math.abs(sol) / 2 && Math.abs(own) <= Math.abs(sol) * 2) {
       verdict = `It moved with the market: SOL itself moved ${pctWords(sol)} over the day, and nothing token-specific stands out.${mood}`;
     }

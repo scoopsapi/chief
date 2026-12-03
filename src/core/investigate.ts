@@ -50,6 +50,8 @@ const NOT_A_SECTOR = /(-launchpad$|^pump-fun$|^sun-pump$|^timefun$|^spore-fun$|^
 const LIQUIDITY_EVENT_DEXES = new Set(["pumpswap", "meteora-damm-v2"]);
 
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+/** CoinGecko ids of wrapped or bridged copies of a coin on Solana. Our reading of CoinGecko's naming. */
+const WRAPPED = /(^wrapped-|bridged|wormhole|portal|allbridge|omnibridge|sollet)/;
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,80}$/;
 
 // ----------------------------------------------------------------------------------------------- types
@@ -284,6 +286,7 @@ export type Evidence = {
   liquidityCallIds: string[];
   news48h: number; // CoinGecko news and insights in the last 48 hours
   newsCallIds: string[];
+  newsTop?: { title: string; source: string } | null; // the latest headline, when there is one
   holdersChange24hPct: number | null; // only for tokens old enough to have holder data
   holderCallIds: string[];
 };
@@ -342,7 +345,12 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
   }
   if (!v.some((x) => x.cause)) {
     const all = ids(e.moveCallIds, e.tradeCallIds, e.sector?.callIds, e.liquidityCallIds, e.newsCallIds, e.holderCallIds);
-    v.unshift({ code: "no_clear_cause", text: "no clear cause found", callIds: all, cause: false });
+    if (e.newsTop) {
+      // Nothing on chain explains it, but there is fresh news: lead with the headline (news, not proof).
+      const n = v.findIndex((x) => x.code === "news_recent");
+      if (n >= 0) v.splice(n, 1);
+      v.unshift({ code: "in_the_news", text: `nothing in its trades, holders or sector explains it, but it is in the news: "${e.newsTop.title}" (${e.newsTop.source})`, callIds: e.newsCallIds.length ? e.newsCallIds : all, cause: false });
+    } else v.unshift({ code: "no_clear_cause", text: "no clear cause found", callIds: all, cause: false });
   }
   const codes = new Set(v.map((x) => x.code));
   const severity: Candidate["severity"] =
@@ -414,7 +422,10 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
   const symbol = cleanSymbol(market?.symbol || info?.symbol);
   const name = cleanName(market?.name || info?.name) || undefined;
   const label = symbol ? `${symbol} (${shortAddress(mint)})` : `token ${shortAddress(mint)}`;
-  const coinId = [market?.coinId, info?.coinId].find((x): x is string => typeof x === "string" && SLUG.test(x)) ?? null;
+  const ownCoinId = [market?.coinId, info?.coinId].find((x): x is string => typeof x === "string" && SLUG.test(x)) ?? null;
+  // News is filed under the coin itself, not under a wrapped or bridged copy of it on Solana ("wrapped-solana",
+  // "omnibridge-bridged-zcash-solana"): find the coin it tracks, by an exact symbol match on CoinGecko's search.
+  const coinId = ownCoinId && WRAPPED.test(ownCoinId) ? ((await trackedCoin(ownCoinId, cleanSymbol(market?.symbol || info?.symbol || "") ?? "")) ?? ownCoinId) : ownCoinId;
   const poolAge = pool?.createdAt ? (now - Date.parse(pool.createdAt)) / 3_600_000 : null;
 
   // The window the verdict judges: the trigger's, or (scheduled) whichever of 1 h and 24 h moved more.
@@ -457,6 +468,26 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
       ? read<unknown>("liquidity added and removed on its main pool", `/onchain/networks/solana/pools/${pool.address}/liquidity_events`, "/onchain/networks/solana/pools/{pool}/liquidity_events", { per_page: 50 }, 120)
       : null,
   ]);
+
+  async function trackedCoin(own: string, sym: string): Promise<string | null> {
+    if (own === "wrapped-solana") return "solana";
+    if (!sym) return null;
+    try {
+      const r = await cg.request<{ coins?: { id?: string; symbol?: string; market_cap_rank?: number | null }[] }>(
+        `the coin ${sym} tracks`,
+        "/search",
+        "/search",
+        { query: sym },
+        { cacheTtl: 86_400, timeoutMs: 10_000, retries: 1 },
+      );
+      const best = (r.data.coins ?? [])
+        .filter((c) => typeof c.id === "string" && SLUG.test(c.id) && !WRAPPED.test(c.id) && (c.symbol ?? "").toUpperCase() === sym.toUpperCase() && typeof c.market_cap_rank === "number")
+        .sort((a, b) => (a.market_cap_rank as number) - (b.market_cap_rank as number))[0];
+      return best?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   async function newsRead(id: string): Promise<Read<NewsItem[]>> {
     if (!budget.take()) return { ok: false, why: "skipped" };
@@ -661,6 +692,29 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
       }
       ev.news48h = n;
       ev.newsCallIds = callIdsNews;
+      // The headline most likely about this move: it names the coin, and says the price went the same way; then the
+      // newest. Only headlines we would also link to (a safe URL). Our own scoring.
+      const coinWords = [cleanSymbol(market?.symbol || info?.symbol || ""), cleanName(market?.name || info?.name || ""), coinId?.split("-")[0] ?? ""]
+        .map((w) => (w ?? "").toLowerCase().replace(/^wrapped\s+/, "").trim())
+        .filter((w) => w.length >= 3);
+      const UP = /\b(jumps?|surges?|soars?|rall(y|ies)|rises?|gains?|climbs?|spikes?|pumps?|rockets?|breaks? out)\b/i;
+      const DOWN = /\b(drops?|falls?|plunges?|sinks?|slides?|tumbles?|crash(es)?|dumps?|declines?|slumps?)\b/i;
+      const score = (t: string) => {
+        const low = t.toLowerCase();
+        let n = coinWords.some((w) => low.includes(w)) ? 2 : 0;
+        if (movePct !== null && (movePct >= 0 ? UP : DOWN).test(t)) n += 2;
+        if (/\d+(\.\d+)?%/.test(t)) n += 1;
+        return n;
+      };
+      const linkable = articles
+        .filter((x) => safeUrl(x.url) && cleanText(x.title, 120))
+        .map((x, i) => ({ x, s: score(x.title) * 100 - i }))
+        .sort((a, b) => b.s - a.s)[0]?.x;
+      ev.newsTop = linkable
+        ? { title: cleanText(linkable.title, 120), source: cleanText(linkable.source, 40) || "CoinGecko" }
+        : insights[0] && cleanText(insights[0].title, 120)
+          ? { title: cleanText(insights[0].title, 120), source: "CoinGecko insight" }
+          : null;
       const missing = [newsR && !newsR.ok ? "news" : null, insightsR && !insightsR.ok ? "insights" : null].filter(Boolean);
       const finding =
         (n === 0

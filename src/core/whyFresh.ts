@@ -2,7 +2,7 @@
 import type { HoldingWhy } from "./types";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 3;
+export const WHY_VERSION = 4;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
