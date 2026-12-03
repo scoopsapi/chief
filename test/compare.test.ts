@@ -42,6 +42,13 @@ describe("signed transaction must match the one we built", () => {
     expect(matchesBuilt(wire(base), wire(base))).toBeNull();
     expect(matchesBuilt(wire(base), wire([...base, guard]))).toBeNull();
   });
+  it("lets the wallet re-estimate the compute limit and priority fee (regression: Dec 3, a cleanup refused for that)", async () => {
+    const { getSetComputeUnitPriceInstruction } = await import("@solana-program/compute-budget");
+    const walletTuned = [getSetComputeUnitLimitInstruction({ units: 34_567 }), getSetComputeUnitPriceInstruction({ microLamports: 12_345 }), base[1]];
+    expect(matchesBuilt(wire(base), wire(walletTuned))).toBeNull();
+    expect(matchesBuilt(wire(base), wire([base[1]]))).toBeNull(); // compute budget dropped: checkTransaction refuses that on its own
+    expect(matchesBuilt(wire(base), wire([...walletTuned.slice(0, 2), memoInstruction("something else")]))).toMatch(/differs/); // everything else stays exact
+  });
   it("refuses an extra instruction, a changed instruction, a dropped one and a different blockhash", () => {
     const steal = getTransferSolInstruction({ source: createNoopSigner(owner), destination: address("11111111111111111111111111111112"), amount: 1n });
     expect(matchesBuilt(wire(base), wire([...base, steal]))).toMatch(/different instructions/);

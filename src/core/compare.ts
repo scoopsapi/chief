@@ -1,5 +1,6 @@
 // Comparing the transaction a wallet signed with the one the server built.
 import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
+import { COMPUTE_BUDGET_PROGRAM_ADDRESS } from "@solana-program/compute-budget";
 import { WALLET_GUARD_PROGRAMS } from "./policy";
 
 type FlatIx = { program: string; accounts: string[]; data: string };
@@ -36,7 +37,10 @@ function flatten(wireBase64: string, tables: Record<string, readonly string[]>):
 
 /**
  * The signed transaction must be exactly the one we built: same blockhash, same lookup tables, same instructions in the
- * same order acting on the same addresses, with only the wallet's guard instructions added. Anything else is refused.
+ * same order acting on the same addresses. Two things a wallet may change are set aside here: its own guard
+ * instructions, and the compute budget (wallets re-estimate the compute limit and priority fee before signing; a
+ * cleanup signed in a wallet was refused on Dec 3 for exactly that). checkTransaction still checks the signed compute
+ * budget on its own: one limit, one price, and a priority fee under our cap. Anything else is refused.
  */
 export function matchesBuilt(builtWire: string, signedWire: string, tables: Record<string, readonly string[]> = {}): string | null {
   let a, b;
@@ -48,11 +52,12 @@ export function matchesBuilt(builtWire: string, signedWire: string, tables: Reco
   }
   if (a.blockhash !== b.blockhash) return "the signed transaction has a different blockhash from the one we built";
   if (a.tables !== b.tables) return "the signed transaction uses different lookup tables from the one we built";
-  const guards = new Set(WALLET_GUARD_PROGRAMS);
-  const ours = b.ixs.filter((ix) => !guards.has(ix.program));
-  if (ours.length !== a.ixs.length) return "the signed transaction has different instructions from the one we built";
-  for (let i = 0; i < a.ixs.length; i++) {
-    const x = a.ixs[i];
+  const walletMay = new Set<string>([...WALLET_GUARD_PROGRAMS, COMPUTE_BUDGET_PROGRAM_ADDRESS]);
+  const built = a.ixs.filter((ix) => ix.program !== COMPUTE_BUDGET_PROGRAM_ADDRESS);
+  const ours = b.ixs.filter((ix) => !walletMay.has(ix.program));
+  if (ours.length !== built.length) return "the signed transaction has different instructions from the one we built";
+  for (let i = 0; i < built.length; i++) {
+    const x = built[i];
     const y = ours[i];
     if (x.program !== y.program || x.data !== y.data || x.accounts.join() !== y.accounts.join()) return `instruction ${i + 1} differs from the one we built`;
   }

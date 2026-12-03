@@ -19,7 +19,7 @@ import type { Card, ChiefState } from "../../src/core/types";
 import { addr } from "../support/wallet";
 import { startChief, type Chief } from "./support/harness";
 import { newKey, signWire, type TestKey } from "./support/keys";
-import { lighthouseAssertion, withBlockhash, withExtraInstruction, withFeePayer, withLookupIndex, withLookupTable } from "./support/tx";
+import { lighthouseAssertion, withBlockhash, withExtraInstruction, withFeePayer, withLookupIndex, withLookupTable, withWalletComputeBudget } from "./support/tx";
 import { standardWallet } from "./support/wallets";
 import { World } from "./support/world";
 
@@ -127,6 +127,22 @@ describe("a wallet guard check per account (regression: Dec 3, a 9-account clean
     let wire = (await chief.post<Built>(`/api/cards/${card.id}/build`, {}, cookie)).body.transaction;
     for (let i = 0; i < n + 1; i++) wire = await withExtraInstruction(wire, key, key.address, {}, lighthouseAssertion(key.address));
     const r = await submit(cookie, card, wire);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.ok).toBe(true);
+  });
+});
+
+describe("a wallet re-estimating the compute budget (regression: Dec 3, a cleanup was refused because the wallet changed it)", () => {
+  it("accepts a wallet's own compute limit and priority fee, and still refuses a fee far above our cap", async () => {
+    const { key, cookie, state } = await owner();
+    const card = open(state, "reclaim");
+    const built = (await chief.post<Built>(`/api/cards/${card.id}/build`, {}, cookie)).body.transaction;
+    const greedy = await withWalletComputeBudget(built, key, 200_000, 50_000_000); // 10 SOL of priority fee
+    const refused = await submit(cookie, card, greedy);
+    expect(refused.status).toBe(403);
+    expect(JSON.stringify(refused.body)).toMatch(/priority fee/);
+    const tuned = await withWalletComputeBudget(built, key, 120_000, 5_000); // what a wallet typically sets
+    const r = await submit(cookie, card, tuned);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.ok).toBe(true);
   });

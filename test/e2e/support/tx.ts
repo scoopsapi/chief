@@ -114,6 +114,20 @@ async function signMessageBytes(messageBytes: Uint8Array, keys: TestKey[]): Prom
   return getBase64Decoder().decode(getTransactionEncoder().encode({ messageBytes: messageBytes as unknown as TransactionMessageBytes, signatures: signatures as never }));
 }
 
+/** What a wallet does before signing: drops our compute budget and sets its own limit and priority fee, at the front. */
+export async function withWalletComputeBudget(wire: string, key: TestKey, units: number, microLamports: number, tables: Tables = {}) {
+  const { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction, COMPUTE_BUDGET_PROGRAM_ADDRESS } = await import("@solana-program/compute-budget");
+  return rebuild(
+    wire,
+    tables,
+    (m) => {
+      const kept = (m.instructions as unknown as { programAddress: string }[]).filter((ix) => ix.programAddress !== COMPUTE_BUDGET_PROGRAM_ADDRESS);
+      return { ...m, instructions: [getSetComputeUnitLimitInstruction({ units }), getSetComputeUnitPriceInstruction({ microLamports }), ...kept] } as never;
+    },
+    [key],
+  );
+}
+
 /** Adds an instruction at the end: by default a System transfer of 1 SOL from the owner to `to`. */
 export function withExtraInstruction(wire: string, key: TestKey, to: string, tables: Tables = {}, ix?: Instruction) {
   const extra = ix ?? getTransferSolInstruction({ source: key as never, destination: address(to), amount: 1_000_000_000n });

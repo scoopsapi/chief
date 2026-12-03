@@ -215,7 +215,9 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
     await page.goto(`${chief.url.origin}/?mock=1&w=${sample}`);
     await page.getByText("Mock mode is on (?mock=1)").waitFor();
     await page.goto(`${chief.url.origin}/?w=${sample}`);
-    await page.getByText("No run yet for this wallet.").waitFor({ timeout: 15_000 });
+    // The live agent, not sample data: a sample wallet starts its own look at once, so the page shows either that look
+    // under way or (in a fake world with no holdings for it) that there is no run yet.
+    await page.locator(".brief-h").filter({ hasText: /No run yet for this wallet|Looking over this wallet now|Here's this wallet/ }).waitFor({ timeout: 15_000 });
     expect(await page.getByText("Mock mode is on").count()).toBe(0);
     expect(await page.getByText("Sample data.").count()).toBe(0);
     // The agent unreachable: the page says so and shows nothing in its place.
