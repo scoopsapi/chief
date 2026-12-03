@@ -1,13 +1,16 @@
-// The safety rules for cards A (Reclaim SOL) and B (Revoke a forgotten approval), checked three times: by the detectors
-// when they propose (the rule helpers below), by `checkProposal` before a card is built or tapped (with the freshest
-// snapshot), and by `checkTransaction` on the built or signed transaction itself, which trusts nothing but the bytes.
-// Every refusal carries plain words for the page.
+// The safety rules for cards A (Reclaim SOL), B (Revoke a forgotten approval) and C (Exit a decaying position),
+// checked three times: by the detectors when they propose (the rule helpers below), by `checkProposal` before a card
+// is built or tapped (with the freshest snapshot), and by `checkTransaction` on the built or signed transaction itself,
+// which trusts nothing but the bytes (and, for swaps, lookup tables read from Solana). Every refusal carries plain words.
 import {
   AccountRole,
+  address,
+  fetchAddressesForLookupTables,
   getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   type AccountMeta,
+  type Address,
   type Instruction,
   type ReadonlyUint8Array,
 } from "@solana/kit";
@@ -22,7 +25,9 @@ import { MEMO_PROGRAM_ADDRESS } from "@solana-program/memo";
 import * as token from "@solana-program/token";
 import * as token2022 from "@solana-program/token-2022";
 import { cleanSymbol, formatUsd, formatUsdRule, shortAddress, toBigInt, uiAmount } from "./detectors/format";
+import { WSOL_MINT } from "./cg";
 import type { TokenAccount } from "./helius";
+import { decodeRouteArgs, JUPITER_PROGRAM, USDC_DECIMALS, USDC_MINT, type JupBuild } from "./jupiter";
 import { MAX_PRIORITY_FEE_LAMPORTS, WALLET_GUARD_PROGRAMS } from "./solana";
 import { DEFAULT_THRESHOLDS, type AccountRef, type Candidate, type CandidateAction, type GuardrailBlock, type Thresholds, type WalletSnapshot } from "./types";
 
@@ -179,6 +184,168 @@ export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, thres
   return { use: "burn", valueUsd: null, liquidityUsd: liq.usd };
 }
 
+// ================================================================================================ exit and swap rules
+
+/** Swap caps from the plan, all ours. */
+export const SWAP_SLIPPAGE_BPS = 100; // 1%
+export const SWAP_SLIPPAGE_THIN_BPS = 300; // 3% when the pool holds less than THIN_POOL_USD
+export const THIN_POOL_USD = 50_000;
+export const MAX_PRICE_IMPACT = 0.05; // refuse above 5%
+export const MAX_PRICE_GAP = 0.1; // refuse when Jupiter's price is more than 10% from CoinGecko's
+
+/** The programs an exit card's transaction may call: no token program at the top level, no System program. */
+export const SWAP_PROGRAMS: readonly string[] = [COMPUTE_BUDGET, ASSOCIATED_TOKEN, JUPITER_PROGRAM, MEMO, ...WALLET_GUARD_PROGRAMS];
+
+/** How far a swap's USD value is from CoinGecko's valuation of what it sells, as a fraction; null when unknowable. */
+export function priceGap(soldUi: number, usdcOut: number, priceUsd: number): number | null {
+  const expected = soldUi * priceUsd;
+  if (!(expected > 0) || !Number.isFinite(usdcOut)) return null;
+  return Math.abs(usdcOut / expected - 1);
+}
+
+/**
+ * The exit thresholds, never looser than the defaults: memory may only raise the position bar, and the signals may
+ * only get harder to trip. Anything that is not a finite number falls back to the default.
+ */
+export function clampExitThresholds(t: Thresholds): Thresholds {
+  const d = DEFAULT_THRESHOLDS;
+  const ok = (v: number) => Number.isFinite(v);
+  return {
+    ...t,
+    exitMinPositionUsd: ok(t.exitMinPositionUsd) ? Math.max(t.exitMinPositionUsd, d.exitMinPositionUsd) : d.exitMinPositionUsd,
+    exitReserveDropPct: ok(t.exitReserveDropPct) ? Math.max(t.exitReserveDropPct, d.exitReserveDropPct) : d.exitReserveDropPct,
+    exitTop10Pct: ok(t.exitTop10Pct) ? Math.max(t.exitTop10Pct, d.exitTop10Pct) : d.exitTop10Pct,
+    exitLowGtScore: ok(t.exitLowGtScore) ? Math.min(t.exitLowGtScore, d.exitLowGtScore) : d.exitLowGtScore,
+  };
+}
+
+export type ExitSignal = {
+  code: "pool_down_24h" | "authority_live" | "low_gt_score" | "top10_concentrated";
+  label: string;
+  value: number | string;
+  unit: "pct" | "text" | "count";
+  display: string;
+  callIds: string[];
+  rule?: { label: string; value: number; display: string }; // our threshold it crossed
+};
+
+/**
+ * The decay signals for one token, from the snapshot's token info (CoinGecko onchain `tokens/{address}/info`) and its
+ * top pool's stats (`pools/multi`). CoinGecko gives a pool's reserve now but not 24 hours ago, so "pool down in 24 h"
+ * reads the top pool's 24-hour price change (`price_change_percentage.h24`): for a pool, a price that fell that far
+ * means its reserve value fell with it.
+ */
+export function exitSignals(mint: string, snapshot: WalletSnapshot, thresholds: Thresholds): ExitSignal[] {
+  const t = clampExitThresholds(thresholds);
+  const out: ExitSignal[] = [];
+  const info = Object.hasOwn(snapshot.info, mint) ? snapshot.info[mint] : undefined;
+  const infoCall = snapshot.callIds.info[mint];
+  const topPool = snapshot.markets[mint]?.topPool;
+  const pool = topPool && Object.hasOwn(snapshot.pools, topPool) ? snapshot.pools[topPool] : undefined;
+  if (pool && pool.change24hPct !== null && Number.isFinite(pool.change24hPct) && pool.change24hPct <= -t.exitReserveDropPct) {
+    out.push({
+      code: "pool_down_24h",
+      label: "change in its main pool over 24 hours",
+      value: pool.change24hPct,
+      unit: "pct",
+      display: `${Math.round(pool.change24hPct)}%`,
+      callIds: [snapshot.callIds.pools[topPool!]].filter(Boolean),
+      rule: { label: "our rule: a pool down more than this in 24 hours", value: t.exitReserveDropPct, display: `${t.exitReserveDropPct}%` },
+    });
+  }
+  if (info) {
+    const live = [info.mintAuthority === "yes" ? "mint" : null, info.freezeAuthority === "yes" ? "freeze" : null].filter((x): x is string => x !== null);
+    if (live.length) {
+      out.push({
+        code: "authority_live",
+        label: "who can still change this token",
+        value: live.join(" and "),
+        unit: "text",
+        display: live.length === 2 ? "its creator can still mint more and freeze accounts" : live[0] === "mint" ? "its creator can still mint more" : "its creator can still freeze accounts",
+        callIds: [infoCall].filter(Boolean),
+      });
+    }
+    if (info.gtScore !== null && Number.isFinite(info.gtScore) && info.gtScore < t.exitLowGtScore) {
+      out.push({
+        code: "low_gt_score",
+        label: "GeckoTerminal trust score (0 to 100)",
+        value: info.gtScore,
+        unit: "count",
+        display: String(Math.round(info.gtScore)),
+        callIds: [infoCall].filter(Boolean),
+        rule: { label: "our rule: a trust score below this", value: t.exitLowGtScore, display: String(t.exitLowGtScore) },
+      });
+    }
+    if (info.top10Pct !== null && Number.isFinite(info.top10Pct) && info.top10Pct > t.exitTop10Pct) {
+      out.push({
+        code: "top10_concentrated",
+        label: "share held by the top 10 holders",
+        value: info.top10Pct,
+        unit: "pct",
+        display: `${Math.round(info.top10Pct)}%`,
+        callIds: [infoCall].filter(Boolean),
+        rule: { label: "our rule: top 10 holders owning more than this", value: t.exitTop10Pct, display: `${t.exitTop10Pct}%` },
+      });
+    }
+  }
+  return out;
+}
+
+/** The slippage cap for selling this token: 1%, or 3% when its pool liquidity is known and under $50k. */
+export function swapSlippageCapBps(mint: string, snapshot: WalletSnapshot): number {
+  const liq = poolLiquidityUsd(mint, snapshot);
+  return liq.known && liq.usd < THIN_POOL_USD ? SWAP_SLIPPAGE_THIN_BPS : SWAP_SLIPPAGE_BPS;
+}
+
+/** Why a holding can't be sold by an exit card at all, or null when it can. */
+export function unsellable(a: TokenAccount, snapshot: WalletSnapshot): string | null {
+  if (a.owner !== snapshot.wallet) return "it belongs to another wallet";
+  if (a.mint === USDC_MINT) return "it is already USDC";
+  if (a.isNative || a.mint === WSOL_MINT) return "it is SOL";
+  if (a.state !== "initialized") return "the account is frozen or not set up";
+  if (toBigInt(a.amountRaw) === 0n) return "it is empty";
+  if (isNft(a)) return "it comes in whole units only, like an NFT";
+  if (isNonTransferable(a)) return "it is non-transferable";
+  if (hasConfidentialExtension(a)) return "it uses confidential balances";
+  return null;
+}
+
+/**
+ * Checks a Jupiter /build answer before anything is assembled from it: the right tokens and amount, exact-in, slippage
+ * within our cap, price impact at most 5%, Jupiter's price within 10% of CoinGecko's, no fees, tips or extra
+ * instructions, and a swap instruction we can read. Returns the plain-words reasons for refusing (empty when fine).
+ */
+export function checkSwapQuote(b: JupBuild, action: Extract<CandidateAction, { type: "swap_to_usdc" }>, snapshot: WalletSnapshot): string[] {
+  const reasons: string[] = [];
+  const cap = Math.min(swapSlippageCapBps(action.mint, snapshot), action.maxSlippageBps);
+  if (b.inputMint !== action.mint || b.outputMint !== USDC_MINT) reasons.push("Jupiter quoted a different pair of tokens.");
+  if (b.swapMode !== "ExactIn" || b.inAmount !== action.amountRaw) reasons.push("Jupiter quoted a different amount to sell.");
+  if (b.slippageBps > cap) reasons.push(`Jupiter's route allows ${b.slippageBps / 100}% slippage, above our ${cap / 100}% cap.`);
+  if (!(b.priceImpactPct <= MAX_PRICE_IMPACT)) reasons.push(`Selling this much would move the price ${(b.priceImpactPct * 100).toFixed(1)}%, above our 5% limit.`);
+  const price = snapshot.markets[action.mint]?.priceUsd;
+  const holding = snapshot.accounts.filter((a) => a.mint === action.mint).sort((x, y) => (toBigInt(y.amountRaw) > toBigInt(x.amountRaw) ? 1 : -1))[0];
+  const scale = holding ? uiScale(holding) : 1;
+  const gap = price == null ? null : priceGap(Number(b.inAmount) / 10 ** action.decimals * scale, Number(b.outAmount) / 10 ** USDC_DECIMALS, price);
+  if (gap === null) reasons.push("There is no CoinGecko price to compare Jupiter's quote with.");
+  else if (gap > MAX_PRICE_GAP) reasons.push(`Jupiter's price is ${Math.round(gap * 100)}% away from CoinGecko's, above our 10% limit.`);
+  const minOut = BigInt(b.otherAmountThreshold);
+  const quoted = BigInt(b.outAmount);
+  if (minOut * 10_000n < quoted * BigInt(10_000 - cap)) reasons.push("Jupiter's minimum output is lower than our slippage cap allows.");
+  if (b.cleanupInstruction || b.otherInstructions.length || b.tipInstruction) reasons.push("Jupiter's route adds instructions we don't accept (cleanup, extras or a tip).");
+  if (b.transactionVersion !== 0) reasons.push("Jupiter's route is not for a version 0 transaction.");
+  if (b.setupInstructions.some((i) => i.programId !== ASSOCIATED_TOKEN)) reasons.push("Jupiter's route sets up something other than your USDC account.");
+  if (b.swapInstruction.programId !== JUPITER_PROGRAM) reasons.push("Jupiter's swap instruction is for another program.");
+  const args = decodeRouteArgs(getBase64Encoder().encode(b.swapInstruction.data));
+  if (!args) reasons.push("Jupiter's swap instruction is not the exact-in swap we accept.");
+  else {
+    if (args.inAmount !== BigInt(action.amountRaw)) reasons.push("Jupiter's swap instruction sells a different amount than its quote.");
+    if (args.quotedOutAmount !== quoted) reasons.push("Jupiter's swap instruction quotes a different output than its answer.");
+    if (args.slippageBps > cap) reasons.push("Jupiter's swap instruction allows more slippage than our cap.");
+    if (args.platformFeeBps !== 0) reasons.push("Jupiter's swap instruction pays a platform fee.");
+  }
+  return reasons;
+}
+
 // ================================================================================================ checkProposal
 
 export type ProposalCheck = { ok: boolean; blocks: GuardrailBlock[] };
@@ -186,7 +353,9 @@ export type ProposalCheck = { ok: boolean; blocks: GuardrailBlock[] };
 /**
  * Re-checks a candidate against the snapshot and the burn and skip rules (defence in depth: run it on the freshest
  * snapshot before a card is built and again at the tap). Every account must still be the wallet's, match what the
- * candidate says about it, and pass the rules; a burn must be of the whole balance, exactly.
+ * candidate says about it, and pass the rules; a burn must be of the whole balance, exactly. An exit card must still
+ * be held in that amount, sellable, priced, worth our bar, within the slippage cap, and show two warning signs (so the
+ * snapshot needs token info and pool stats for the token).
  */
 export function checkProposal(candidate: Candidate, snapshot: WalletSnapshot, t: Thresholds): ProposalCheck {
   const blocks: GuardrailBlock[] = [];
@@ -195,8 +364,37 @@ export function checkProposal(candidate: Candidate, snapshot: WalletSnapshot, t:
   const action = candidate.action;
 
   if (action.type === "swap_to_usdc") {
-    block("not_checked_here", "Refused: swaps are checked by the swap rules, which this check does not cover.");
-    return { ok: false, blocks };
+    const ref = { mint: action.mint } as AccountRef;
+    const label = tokenLabel(snapshot, action.mint);
+    if (candidate.kind !== "exit") block("kind_mismatch", `Refused: a ${candidate.kind} card can't carry a swap.`, ref);
+    const t2 = clampExitThresholds(t);
+    let amount: bigint;
+    try {
+      amount = BigInt(action.amountRaw);
+    } catch {
+      amount = 0n;
+    }
+    if (amount <= 0n) block("swap_amount", `Refused: the card's amount of ${label} to sell is not a positive number.`, ref);
+    // The swap sells from one account: one of yours must hold at least the amount, and be sellable.
+    const holding = snapshot.accounts
+      .filter((a) => a.mint === action.mint && a.owner === snapshot.wallet && toBigInt(a.amountRaw) >= amount)
+      .sort((x, y) => (toBigInt(y.amountRaw) > toBigInt(x.amountRaw) ? 1 : -1))[0];
+    if (!holding) {
+      block("not_held", `Refused: you no longer hold that much ${label}.`, ref);
+      return { ok: false, blocks };
+    }
+    const why = unsellable(holding, snapshot);
+    if (why) block("unsellable", `Left alone: ${label} can't be sold here because ${why}.`, ref);
+    if (holding.decimals !== action.decimals) block("account_mismatch", `Refused: the card's details for ${label} no longer match the chain.`, ref);
+    const cap = swapSlippageCapBps(action.mint, snapshot);
+    if (!(action.maxSlippageBps > 0 && action.maxSlippageBps <= cap)) block("slippage_over_cap", `Refused: the card allows ${action.maxSlippageBps / 100}% slippage, above our ${cap / 100}% cap.`, ref);
+    const price = snapshot.markets[action.mint]?.priceUsd;
+    const value = price == null || !Number.isFinite(price) ? null : (Number(amount) / 10 ** holding.decimals) * uiScale(holding) * price;
+    if (value === null) block("no_price", `Kept: CoinGecko has no price for ${label} right now, so we won't sell it.`, ref);
+    else if (value < t2.exitMinPositionUsd) block("position_too_small", `Kept: your ${label} is worth ${formatUsd(value)}, under our ${formatUsdRule(t2.exitMinPositionUsd)} bar for exit cards.`, ref);
+    const signals = exitSignals(action.mint, snapshot, t);
+    if (signals.length < 2) block("signals_gone", `Kept: ${label} no longer shows two warning signs (${signals.length} now), so we won't suggest selling it.`, ref);
+    return { ok: blocks.length === 0, blocks };
   }
   const expectedKind = action.type === "close_accounts" ? "reclaim" : "revoke";
   if (candidate.kind !== expectedKind) block("kind_mismatch", `Refused: a ${candidate.kind} card can't carry a ${action.type} action.`);
@@ -287,45 +485,86 @@ const TOKEN_REFUSALS: Record<string, string> = {
 type DecodedIx = Instruction & { accounts: AccountMeta[]; data: ReadonlyUint8Array };
 
 /**
- * Decodes a built or signed v0 transaction and refuses anything outside the rules for this card's action:
- * programs from the allowed list only; the owner as the only signer and the fee payer; for a reclaim card only
- * `burnChecked` of the listed accounts and exact amounts and `closeAccount` of listed accounts refunding to the owner;
- * for a revoke card only `revoke` of listed accounts; compute settings set explicitly with a capped priority fee.
+ * What a swap check needs that the bytes alone don't say. `swapContext` reads it fresh: lookup table contents from
+ * Solana (never from Jupiter's answer), the owner's USDC account, the owner's token accounts and today's price.
  */
-export function checkTransaction(wireBase64: string, owner: string, action: CandidateAction): TransactionCheck {
+export type SwapContext = {
+  lookupTables: Record<string, readonly string[]>;
+  usdcAccount: string; // the owner's USDC associated token account
+  ownerTokenAccounts: string[]; // every token account the owner holds
+  priceUsd: number; // CoinGecko's price of the token being sold
+  uiScale: number; // raw to shown amount (above 1 only for scaled Token-2022 mints)
+  slippageCapBps: number;
+};
+
+/**
+ * Decodes a built or signed v0 transaction and refuses anything outside the rules for this card's action:
+ * programs from the allowed list only; the owner as the only signer and the fee payer; compute settings set
+ * explicitly with a capped priority fee; at most 3 assertion-only wallet guard instructions and 1 memo.
+ * - Reclaim: only `burnChecked` of the listed accounts and exact amounts and `closeAccount` of listed accounts
+ *   refunding to the owner. Revoke: only `revoke` of listed accounts. Neither may use lookup tables.
+ * - Exit (swap to USDC, needs `swap`): exactly one Jupiter exact-in shared-accounts swap of the listed amount of the
+ *   listed token from one of the owner's accounts into the owner's own USDC account, slippage within the cap, no
+ *   platform fee, a quoted output within 10% of CoinGecko's price; optionally one idempotent creation of the owner's
+ *   USDC account. Lookup tables are allowed only here, resolved from `swap.lookupTables`, and every rule applies to the
+ *   resolved addresses.
+ */
+export function checkTransaction(wireBase64: string, owner: string, action: CandidateAction, swap?: SwapContext): TransactionCheck {
   const reasons: string[] = [];
   const refuse = (r: string) => {
     if (!reasons.includes(r)) reasons.push(r);
   };
+  const isSwap = action.type === "swap_to_usdc";
 
   let ixs: DecodedIx[];
   try {
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(wireBase64));
     const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
     if (msg.version !== 0) return { ok: false, reasons: ["It is not a version 0 transaction, which is the only kind we build."] };
-    if (msg.addressTableLookups && msg.addressTableLookups.length > 0) {
+    const lookups = msg.addressTableLookups ?? [];
+    if (lookups.length > 0 && !isSwap) {
       return { ok: false, reasons: ["It loads accounts from lookup tables, which hides addresses; we never build that."] };
     }
-    const keys = msg.staticAccounts;
+    if (isSwap && !swap) return { ok: false, reasons: ["We can't check a swap without first reading its lookup tables, your USDC account and today's price."] };
+    const keys = [...msg.staticAccounts] as string[];
+    const nStatic = keys.length;
     const { numSignerAccounts, numReadonlySignerAccounts, numReadonlyNonSignerAccounts } = msg.header;
     if (keys[0] !== owner) refuse("Someone other than you would pay the fee.");
     if (numSignerAccounts !== 1) refuse(`It needs ${numSignerAccounts} signatures; you must be the only signer.`);
     const signers = Object.keys(tx.signatures);
     if (signers.length !== 1 || signers[0] !== owner) refuse("It asks for a signature from someone other than you.");
 
+    // Accounts loaded from lookup tables come after the static ones: every table's writable entries, then every
+    // table's read-only entries. Their addresses come only from what we read from Solana.
+    const writableLoaded: string[] = [];
+    const readonlyLoaded: string[] = [];
+    for (const l of lookups) {
+      const table = swap?.lookupTables[l.lookupTableAddress];
+      if (!table) return { ok: false, reasons: [`It loads accounts from a lookup table we did not read from Solana (${shortAddress(l.lookupTableAddress)}).`] };
+      for (const [indexes, into] of [[l.writableIndexes, writableLoaded], [l.readonlyIndexes, readonlyLoaded]] as const) {
+        for (const i of indexes) {
+          if (i >= table.length) return { ok: false, reasons: [`It points past the end of a lookup table (${shortAddress(l.lookupTableAddress)}).`] };
+          into.push(table[i]);
+        }
+      }
+    }
+    const all = [...keys, ...writableLoaded, ...readonlyLoaded];
     const roleOf = (i: number): AccountRole => {
+      if (i >= nStatic) return i < nStatic + writableLoaded.length ? AccountRole.WRITABLE : AccountRole.READONLY;
       const signer = i < numSignerAccounts;
-      const writable = signer ? i < numSignerAccounts - numReadonlySignerAccounts : i < keys.length - numReadonlyNonSignerAccounts;
+      const writable = signer ? i < numSignerAccounts - numReadonlySignerAccounts : i < nStatic - numReadonlyNonSignerAccounts;
       return signer ? (writable ? AccountRole.WRITABLE_SIGNER : AccountRole.READONLY_SIGNER) : writable ? AccountRole.WRITABLE : AccountRole.READONLY;
     };
     ixs = msg.instructions.map((ix) => {
+      // A program must be named directly: Solana never runs a program loaded from a lookup table, nor do we.
+      if (ix.programAddressIndex >= nStatic) throw new Error("program loaded from a lookup table");
       const at = (i: number) => {
-        if (i >= keys.length) throw new Error("account index out of range");
-        return keys[i];
+        if (i >= all.length) throw new Error("account index out of range");
+        return all[i];
       };
       return {
-        programAddress: at(ix.programAddressIndex),
-        accounts: (ix.accountIndices ?? []).map((i) => ({ address: at(i), role: roleOf(i) })),
+        programAddress: at(ix.programAddressIndex) as Address,
+        accounts: (ix.accountIndices ?? []).map((i) => ({ address: at(i) as Address, role: roleOf(i) })),
         data: ix.data ?? new Uint8Array(),
       };
     });
@@ -333,12 +572,52 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
     return { ok: false, reasons: ["We could not read the transaction."] };
   }
 
-  if (action.type === "swap_to_usdc") {
-    refuse("Swaps are checked by the swap rules, which this check does not cover.");
-    return { ok: false, reasons };
-  }
+  const refs = new Map<string, AccountRef>(action.type === "swap_to_usdc" ? [] : action.accounts.map((r) => [r.account, r]));
+  let jupiterCount = 0;
+  let ataCreates = 0;
+  /** The one Jupiter instruction of an exit card: what it sells, where the USDC goes, and how far it may slip. */
+  const checkRoute = (ix: DecodedIx) => {
+    if (action.type !== "swap_to_usdc" || !swap) return;
+    const args = decodeRouteArgs(ix.data);
+    if (!args) {
+      refuse("It has a Jupiter instruction other than the exact-in swap we accept.");
+      return;
+    }
+    const L = args.layout;
+    if (ix.accounts.length <= L.program) {
+      refuse("Its Jupiter instruction is missing accounts.");
+      return;
+    }
+    const at = (i: number): string => ix.accounts[i].address;
+    if (at(L.authority) !== owner) refuse("Its swap is authorised by someone other than you.");
+    if (at(L.destination) !== swap.usdcAccount) refuse("Its swap would send the USDC to an account that isn't your USDC account.");
+    if (L.destinationOverride !== undefined && ![JUPITER_PROGRAM, swap.usdcAccount].includes(at(L.destinationOverride))) {
+      refuse("Its swap would send the USDC to an account that isn't your USDC account.");
+    }
+    if (at(L.destinationMint) !== USDC_MINT) refuse("Its swap buys something other than USDC.");
+    if (at(L.sourceMint) !== action.mint) refuse("Its swap sells a different token than the card names.");
+    if (!swap.ownerTokenAccounts.includes(at(L.source))) refuse("Its swap takes tokens from an account that isn't yours.");
+    if (![TOKEN, TOKEN_2022].includes(at(L.sourceTokenProgram)) || ![TOKEN, TOKEN_2022].includes(at(L.destinationTokenProgram))) {
+      refuse("Its swap names a token program we don't know.");
+    }
+    if (at(L.program) !== JUPITER_PROGRAM) refuse("Its Jupiter instruction names another program as Jupiter.");
+    // Your other token accounts have no place in the route, nor does the System program (without it no step can move
+    // your SOL). Your wallet may appear again only in route_v2, whose pool steps it authorises directly; the shared
+    // variant routes through Jupiter's own accounts and needs it only once.
+    const allowedYours = new Set([at(L.source), at(L.destination)]);
+    ix.accounts.forEach((a, i) => {
+      if (a.address === owner && i !== L.authority && args.kind !== "route_v2") refuse("Its swap route uses your wallet beyond authorising the swap.");
+      if (a.address === SYSTEM) refuse("Its swap route names the System program, which could move your SOL.");
+      if (swap.ownerTokenAccounts.includes(a.address) && !allowedYours.has(a.address)) refuse(`Its swap route touches another of your token accounts (${shortAddress(a.address)}).`);
+    });
+    if (args.inAmount !== BigInt(action.amountRaw)) refuse("Its swap sells a different amount than the card lists.");
+    const cap = Math.min(swap.slippageCapBps, action.maxSlippageBps);
+    if (args.slippageBps > cap) refuse(`Its swap allows ${args.slippageBps / 100}% slippage, above our ${cap / 100}% cap.`);
+    if (args.platformFeeBps !== 0) refuse("Its swap pays a platform fee; our cards take no fees.");
+    const gap = priceGap((Number(args.inAmount) / 10 ** action.decimals) * swap.uiScale, Number(args.quotedOutAmount) / 10 ** USDC_DECIMALS, swap.priceUsd);
+    if (gap === null || gap > MAX_PRICE_GAP) refuse("Its swap's quoted price is more than 10% away from CoinGecko's price.");
+  };
 
-  const refs = new Map(action.accounts.map((r) => [r.account, r]));
   const closed = new Set<string>();
   const burned = new Set<string>();
   let cuLimit: number | null = null;
@@ -350,8 +629,9 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
 
   for (const ix of ixs) {
     const program: string = ix.programAddress;
-    if (!ALLOWED_PROGRAMS.includes(program)) {
+    if (!(isSwap ? SWAP_PROGRAMS : ALLOWED_PROGRAMS).includes(program)) {
       if (program === SYSTEM) refuse("It calls the System program, which can send your SOL away; our cards never do.");
+      else if (isSwap && (program === TOKEN || program === TOKEN_2022)) refuse("It has a token instruction outside the swap; on an exit card your tokens move only inside Jupiter's swap.");
       else refuse(`It calls a program we don't allow (${shortAddress(program)}).`);
       continue;
     }
@@ -368,7 +648,31 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
       continue;
     }
     if (program === ASSOCIATED_TOKEN) {
-      refuse("It creates a token account; reclaim and revoke cards never do.");
+      if (!isSwap) {
+        refuse("It creates a token account; reclaim and revoke cards never do.");
+        continue;
+      }
+      // Only the idempotent creation of your own USDC account, paid by you.
+      try {
+        if (token.identifyAssociatedTokenInstruction(ix) !== token.AssociatedTokenInstruction.CreateAssociatedTokenIdempotent) {
+          refuse("It uses an associated token instruction other than creating your USDC account.");
+          continue;
+        }
+        const p = token.parseCreateAssociatedTokenIdempotentInstruction(ix);
+        if (++ataCreates > 1) refuse("It creates more than one token account.");
+        if (p.accounts.payer.address !== owner || p.accounts.owner.address !== owner) refuse("It creates a token account for someone other than you.");
+        if (p.accounts.mint.address !== USDC_MINT || p.accounts.ata.address !== swap!.usdcAccount || p.accounts.tokenProgram.address !== TOKEN) {
+          refuse("It creates a token account other than your USDC account.");
+        }
+      } catch {
+        refuse("It has an associated token instruction we could not read.");
+      }
+      continue;
+    }
+    if (program === JUPITER_PROGRAM) {
+      actionCount++;
+      if (++jupiterCount > 1) refuse("It has more than one Jupiter instruction.");
+      checkRoute(ix);
       continue;
     }
     if (program === COMPUTE_BUDGET) {
@@ -459,3 +763,40 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
   return { ok: reasons.length === 0, reasons };
 }
 
+/**
+ * Reads what `checkTransaction` needs to check a swap: the contents of every lookup table the transaction uses, read
+ * from Solana (never Jupiter's word for them), the owner's USDC account, the owner's token accounts from the snapshot,
+ * and today's price. Lookup tables only grow; entries already written never change, so what is read here is what runs.
+ */
+export async function swapContext(
+  rpc: Parameters<typeof fetchAddressesForLookupTables>[1],
+  wireBase64: string,
+  owner: string,
+  action: Extract<CandidateAction, { type: "swap_to_usdc" }>,
+  snapshot: WalletSnapshot,
+): Promise<SwapContext> {
+  const tx = getTransactionDecoder().decode(getBase64Encoder().encode(wireBase64));
+  const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+  const tables = msg.version === 0 ? (msg.addressTableLookups ?? []).map((l) => l.lookupTableAddress) : [];
+  const lookupTables = tables.length ? await fetchAddressesForLookupTables(tables, rpc) : {};
+  return swapContextFrom(lookupTables, owner, action, snapshot);
+}
+
+/** The same context from lookup table contents the caller has just read from Solana. */
+export async function swapContextFrom(
+  lookupTables: Record<string, readonly string[]>,
+  owner: string,
+  action: Extract<CandidateAction, { type: "swap_to_usdc" }>,
+  snapshot: WalletSnapshot,
+): Promise<SwapContext> {
+  const [usdcAccount] = await token.findAssociatedTokenPda({ owner: address(owner), mint: address(USDC_MINT), tokenProgram: token.TOKEN_PROGRAM_ADDRESS });
+  const holding = snapshot.accounts.filter((a) => a.mint === action.mint).sort((x, y) => (toBigInt(y.amountRaw) > toBigInt(x.amountRaw) ? 1 : -1))[0];
+  return {
+    lookupTables,
+    usdcAccount,
+    ownerTokenAccounts: snapshot.accounts.filter((a) => a.owner === owner).map((a) => a.account),
+    priceUsd: snapshot.markets[action.mint]?.priceUsd ?? Number.NaN,
+    uiScale: holding ? uiScale(holding) : 1,
+    slippageCapBps: swapSlippageCapBps(action.mint, snapshot),
+  };
+}
