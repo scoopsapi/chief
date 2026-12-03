@@ -1,4 +1,148 @@
-# longtail
+# Chief of Staff
 
-An entry for the CoinGecko API and Superteam "Long Tail" hackathon on Solana (build window Dec 1 to 15, 2026).
-Work in progress; the README will say what it is, how to run it, how the CoinGecko API is used and how Solana is used.
+**What's happening in your Solana wallet, and why.**
+
+Your own AI agent watches your holdings every hour. When you open it, it tells you what changed since you last looked,
+and why: one wallet dumped the token, the whole market sold off, or the tokenized stock moved because the share itself
+did. Nothing happens without your signature.
+
+Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superteam "Long Tail" hackathon (Consumer Apps).
+
+![The landing page](docs/screenshots/1-landing.png)
+
+## What it does
+
+- **Your wallet first.** Every holding, SOL included, priced with its 24-hour move and how it compares with what you
+  paid (CoinGecko's wallet profit and loss).
+- **Since you last looked.** A short brief of what changed since your last visit; on the first visit of the day it is
+  your daily brief. Claude writes it and code fills in every number, so no figure is ever made up.
+- **The why behind every move.** For each big mover the agent checks recent trades (is one wallet behind it?), holders,
+  news, the token's sector and its pool's liquidity. For a tokenized stock it also checks the other issuers' versions,
+  to tell "the share moved" from "this token's thin market moved". Tap **Why?** on any holding to see what it found and
+  everything it checked. When nothing explains a move, it says so.
+- **The market backdrop.** Today's market read (fear and greed, SOL against its 50-day average, how many tokens rose)
+  comes from Bumpwise Traders' public desk, along with their traders' notes on tokens they traded. It's credited
+  wherever it appears.
+- **Woken by moves.** Between the hourly checks, a watcher reads prices every minute (and streams them while you look).
+  It wakes your agent when something you hold moves 12% within 15 minutes.
+- **Only what needs you.** Cards appear only when something calls for a decision:
+  - a forgotten token approval someone could still use;
+  - a position falling apart;
+  - one of your own standing orders tripping, written in plain words ("tell me if MEANCOIN drops below $0.001").
+
+  The transaction is built and checked before you see it, and you sign it in your own wallet.
+- **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
+- **Housekeeping, out of the way.** Getting rent back from empty token accounts waits under Housekeeping until you
+  want it.
+
+| | |
+|---|---|
+| ![Holdings and the brief](docs/screenshots/2-demo-holdings-and-brief.png) | ![Why it moved](docs/screenshots/3-why-it-moved.png) |
+
+<img src="docs/screenshots/4-phone.png" alt="On a phone" width="300" />
+
+## Try it in a minute
+
+From the landing page:
+1. **Watch the live agent:** a public demo wallet, read-only, with its hourly check-ins.
+2. **Try a sample wallet:** tokenized stocks, a memecoin trader, or one big bet. These are real public wallets, read-only.
+3. **Paste any wallet:** a read-only look at any Solana address in about 25 seconds.
+4. **Connect your wallet:** sign in once (it costs nothing and moves no funds) and your own agent starts watching.
+
+## How the CoinGecko API is used
+
+CoinGecko is the agent's main data source. Every number on the page links back to the call it came from (turn on
+"Show the sources"), and the page carries "Data by Coingecko API".
+
+| Endpoint | What for |
+|---|---|
+| `/onchain/networks/solana/tokens/multi/{addresses}` | Price, liquidity and top pool of every token the wallet holds |
+| `/onchain/simple/networks/solana/token_price/{addresses}` | Price and 24-hour change for the holdings view, and the watcher's minute-by-minute checks (up to 100 tokens a call) |
+| WebSocket `stream.coingecko.com/v1` (`OnchainSimpleTokenPrice`) | Live prices while the page is open |
+| `/onchain/wallets/{address}/pnl` | Your average buy price per token ("vs buy"), and standing orders like "tell me if it's down 50% from what I paid" |
+| `/simple/price` | SOL's price, and the 24-hour change of a tokenized stock's other versions |
+| `/onchain/networks/solana/tokens/{address}/info` | Safety details (mint and freeze authority, top-10 holders, GeckoTerminal score) and categories |
+| `/onchain/networks/solana/pools/multi/{addresses}`, `/pools/{pool}`, `/tokens/{address}/pools` | Pool liquidity and price moves, for the exit warning and the why |
+| `/onchain/networks/solana/pools/{pool}/trades` | Who traded in the last 24 hours: one wallet behind the move, big sells against big buys |
+| `/onchain/networks/solana/tokens/{address}/holders_chart` | Whether holders are arriving or leaving |
+| `/onchain/categories/{id}/pools` | Whether the token's whole sector moved |
+| `/onchain/networks/solana/pools/{pool}/liquidity_events` | Liquidity pulled from a pool |
+| `/onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}` | Candles Claude may look at when deciding a card |
+| `/news`, `/insights` | Recent news and insights about a token |
+| `/rwas/issuers/list`, `/rwas/issuers/{id}`, `/rwas/list`, `/rwas/{id}` | Which holdings are tokenized stocks, ETFs or commodities, who issues them, and the other issuers' versions |
+
+Answers every wallet can share (token details, pools, the tokenized-stock directory) are cached in one Durable Object.
+A typical hourly check costs about 6 to 20 credits, and a "why" look about 8.
+
+## How Solana is used
+
+- **Reading the wallet:** every token account (Token and Token-2022, empty ones included) and the SOL balance, through
+  Helius RPC.
+- **Sign In With Solana,** with a signed-message fallback for wallets without it. Sessions are signed cookies, and no
+  keys ever reach the server.
+- **Transactions you sign:** built on the server with `@solana/kit` and simulated first. They can:
+  - revoke a token approval;
+  - exit a position to USDC through Jupiter's route (with its address lookup tables);
+  - close empty accounts, or burn dust worth under $1 and then close.
+
+  Each carries a memo receipt (`chief:v1 run=<id> h=<hash>`) tying it to the run that proposed it.
+- **Safety checks:** the transaction is checked when it's built and again when you tap, and the signed bytes are
+  compared with what was built before anything is sent. The checks allow:
+  - only the expected programs;
+  - nothing sent to anyone else, and no fees to us;
+  - no burn of anything worth $1 or more, or of anything without a price.
+
+  The page only ever sends a card id. The model never sees or writes addresses or amounts.
+
+## Other services
+
+- **Anthropic (Claude Sonnet 5.5 and Haiku 5.5):** writes the brief and the card wording, decides which cards are
+  worth showing, and reads standing orders written in plain words. Numbers are placeholders that code fills in.
+- **Helius:** Solana RPC (reads, simulation, priority fees, sending).
+- **Jupiter:** swap routes for exit cards (no key needed).
+- **Bumpwise Traders' public desk** (`bumpwise.dev/data/site.json`): the market read and trade notes. Public data,
+  cached for 10 minutes and credited on the page.
+
+## Run it yourself
+
+You need Node 24 and a Cloudflare account (Workers and Durable Objects).
+
+```bash
+npm install
+cp env.example .dev.vars   # then fill in your keys
+npm run dev                # http://localhost:5173
+```
+
+Tests:
+
+```bash
+npm test            # unit tests (no network)
+npm run test:e2e    # the real Worker and agents in workerd, a fake outside world, and Chrome if installed
+```
+
+To deploy your own copy:
+1. Change the Worker `name` in `wrangler.jsonc` and in `scripts/check-target.mjs` (the deploy guard only allows one
+   name).
+2. Set each secret with `npx wrangler secret put <NAME>`.
+3. Run `npm run deploy`.
+
+## How it's built
+
+- **Cloudflare Workers:** one Worker serves the page and the API.
+- **Durable Objects:**
+  - `ChiefAgent` (Cloudflare Agents SDK), one per wallet, with its own SQLite: the hourly schedule, holdings snapshots
+    kept for 30 days, memory and standing orders, and live state streamed to the page.
+  - `Watcher`: price polling and the live stream.
+  - `Budget`: daily caps for Claude, CoinGecko and Helius.
+  - `SharedCache`: answers shared across wallets.
+- **The page:** React 19, Vite and Wallet Standard.
+
+## What's new
+
+Everything in this repository was written during the hackathon (first commit Dec 2, 2026); it doesn't extend an
+earlier codebase. The only outside piece it relies on is Bumpwise Traders' public data file. Bumpwise is the author's
+separate project; the file is read over HTTPS like any visitor would, and no Bumpwise code is used.
+
+---
+
+Built by [Bumpwise Traders](https://bumpwise.dev) · Data by [Coingecko API](https://www.coingecko.com/en/api)

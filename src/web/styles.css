@@ -1730,8 +1730,8 @@ input {
 }
 @keyframes rise {
   from {
-    opacity: 0;
-    transform: translateY(10px);
+    opacity: 0.4; /* never starts invisible: a stalled or slow first frame stays readable */
+    transform: translateY(8px);
   }
 }
 @keyframes land {

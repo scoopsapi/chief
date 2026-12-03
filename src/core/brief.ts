@@ -121,7 +121,7 @@ export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; 
     const words = input.ordersTripped.map((o) => `“${cleanText(o, 60)}”`).join(", ");
     add({ label: "your standing orders that tripped (your own words)", value: words, unit: "text", display: words, callIds: [] });
   }
-  if (input.needsYou > 0) add({ label: "cards that need a decision from you", value: input.needsYou, unit: "count", display: String(input.needsYou), callIds: [] });
+  if (input.needsYou > 0) add({ label: "cards that need a decision from you", value: input.needsYou, unit: "count", display: `${input.needsYou} card${input.needsYou === 1 ? "" : "s"}`, callIds: [] });
   if (input.cleanup) {
     add({ label: "SOL you can get back by closing empty token accounts (in Housekeeping)", value: input.cleanup.lamports / 1e9, unit: "sol", display: formatSol(input.cleanup.lamports) });
   }
