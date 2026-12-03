@@ -627,7 +627,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       const lastMention = this.kvGet("cleanupMentioned");
       const [mentionedAt, mentionedId] = lastMention ? (JSON.parse(lastMention) as [string, string]) : ["", ""];
       const due = !mentionedAt || Date.now() - Date.parse(mentionedAt) > CLEANUP_MENTION_DAYS * 86400_000 || mentionedId !== cleanupCard.candidateId;
-      if (due && ((usd ?? 0) >= 1 || mentionedId !== cleanupCard.candidateId)) {
+      if (due && (usd ?? 0) >= 1) {
         cleanup = { lamports, usd };
         this.kvSet("cleanupMentioned", JSON.stringify([new Date().toISOString(), cleanupCard.candidateId]));
       }
