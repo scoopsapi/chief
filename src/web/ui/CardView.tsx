@@ -57,8 +57,11 @@ export function receiptRunId(card: Card, lastRun: { id: string; cardIds: string[
 /** A refusal or wallet error in plain words. */
 function plainError(e: string): string {
   if (/user rejected|rejected the request|declined|cancel/i.test(e)) return "You cancelled it in your wallet.";
-  if (/wallet changed the transaction/i.test(e)) return `Your wallet altered the transaction after we built it, so we refused to send it. ${e}`;
-  if (/final safety check/i.test(e)) return `Our last safety check refused the signed transaction. ${e.replace(/^our final safety check stopped it: /i, "")}`;
+  if (/wallet changed the transaction/i.test(e)) {
+    const detail = e.match(/\(([^)]*)\)/)?.[1];
+    return `Your wallet changed part of the transaction after we built it, so we didn't send it${detail ? ` (${detail})` : ""}.`;
+  }
+  if (/final safety check/i.test(e)) return `Our last safety check refused the signed transaction: ${e.replace(/^our final safety check stopped it: /i, "")}`;
   if (/build this card again/i.test(e)) return "That took too long and the transaction expired. Try again and sign within a minute.";
   return e;
 }
