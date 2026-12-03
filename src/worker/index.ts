@@ -2,7 +2,9 @@ import { getAgentByName, routeAgentRequest } from "agents";
 import type { ChiefAgent as ChiefAgentClass } from "./agent";
 import { buildCard, submitCard } from "./cards";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
-import type { AppEnv } from "./env";
+import { heliusRpcUrl, type AppEnv } from "./env";
+import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
+import { MEMO_PROGRAM } from "../core/solana";
 import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
 
 export { ChiefAgent } from "./agent";
@@ -72,6 +74,13 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     // Sign out: used when the wallet switches accounts, so the page never shows one wallet's inbox under another.
     if (path === "/api/auth/logout" && request.method === "POST") {
       return json({ ok: true }, 200, { "set-cookie": clearSessionCookie(url.protocol === "https:") });
+    }
+
+    // The receipt page reads a signed card's memo through our connection (Solana's public endpoint refuses browsers).
+    const memoMatch = path.match(/^\/api\/tx\/([1-9A-HJ-NP-Za-km-z]{64,90})\/memo$/);
+    if (memoMatch && request.method === "GET") {
+      const memo = await readMemo(env, memoMatch[1]);
+      return memo === undefined ? json({ error: "transaction not found" }, 404) : json({ memo });
     }
 
     if (path === "/api/me") {
@@ -148,4 +157,18 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     if (path.startsWith("/api/")) return json({ error: "not found" }, 404);
     return new Response("Not found", { status: 404 });
+}
+
+/** The text of our receipt memo in a transaction, or null when it has none; undefined when the transaction is unknown. */
+async function readMemo(env: AppEnv, signature: string): Promise<string | null | undefined> {
+  const rpc = createSolanaRpc(heliusRpcUrl(env));
+  const tx = await rpc.getTransaction(signature as Signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send();
+  if (!tx) return undefined;
+  const keys: readonly string[] = tx.transaction.message.accountKeys;
+  for (const ix of tx.transaction.message.instructions) {
+    if (keys[ix.programIdIndex] !== MEMO_PROGRAM) continue;
+    const text = new TextDecoder().decode(getBase58Encoder().encode(ix.data as string));
+    if (text.startsWith("chief:")) return text.slice(0, 200);
+  }
+  return null;
 }

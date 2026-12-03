@@ -2257,3 +2257,27 @@ input {
     padding: 8px 10px 0;
   }
 }
+
+/* Header on phones: the round mark never squeezes into an oval, and the header keeps to one line. */
+.mark-seal,
+.icon-btn {
+  flex: none;
+  aspect-ratio: 1;
+}
+.mark,
+.top-tools {
+  flex: none;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .top-powered .cg-powered-text {
+    display: none;
+  }
+  .top-powered {
+    padding: 5px;
+    margin-left: 0;
+  }
+  .top {
+    gap: 8px;
+  }
+}

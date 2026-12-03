@@ -136,16 +136,16 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return { card, wallet: this.state.wallet, memory: this.state.memory, receipt: run?.logHash ? { runId: run.id, hash16: run.logHash.slice(0, 16) } : null };
   }
 
-  /** The exact transaction last built for a card, so the signed one can be compared with it. */
-  rememberBuild(cardId: string, wire: string) {
-    this.kvSet(`built:${cardId}`, JSON.stringify({ wire, at: Date.now() }));
+  /** The exact transaction last built for a card (and a swap's checking context), so the signed one can be compared. */
+  rememberBuild(cardId: string, wire: string, context: string | null) {
+    this.kvSet(`built:${cardId}`, JSON.stringify({ wire, context, at: Date.now() }));
   }
 
-  builtFor(cardId: string): string | null {
+  builtFor(cardId: string): { wire: string; context: string | null } | null {
     const raw = this.kvGet(`built:${cardId}`);
     if (!raw) return null;
-    const b = JSON.parse(raw) as { wire: string; at: number };
-    return Date.now() - b.at < 10 * 60_000 ? b.wire : null; // a blockhash is dead after about 2 minutes anyway
+    const b = JSON.parse(raw) as { wire: string; context: string | null; at: number };
+    return Date.now() - b.at < 10 * 60_000 ? { wire: b.wire, context: b.context ?? null } : null; // a blockhash dies within about 2 minutes anyway
   }
 
   cardSigned(cardId: string, signature: string, lamports: number) {
