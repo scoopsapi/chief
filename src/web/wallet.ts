@@ -4,7 +4,7 @@
 import { getWallets } from "@wallet-standard/app";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
 import type { SolanaSignInFeature, SolanaSignMessageFeature, SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
-import type { StandardConnectFeature } from "@wallet-standard/features";
+import type { StandardConnectFeature, StandardEventsFeature } from "@wallet-standard/features";
 
 export type { Wallet, WalletAccount };
 export const SOLANA_MAINNET = "solana:mainnet";
@@ -126,4 +126,49 @@ export function inWalletLinks(url: string) {
     phantom: `https://phantom.app/ul/browse/${u}?ref=${ref}`,
     solflare: `https://solflare.com/ul/v1/browse/${u}?ref=${ref}`,
   };
+}
+
+// ---------------------------------------------------------------------------------------------- account switching
+
+/** The wallet last used to sign in here, so a second installed wallet's account is never mistaken for a switch. */
+const WALLET_KEY = "chief-wallet";
+export const rememberWallet = (w: Wallet) => {
+  try {
+    localStorage.setItem(WALLET_KEY, w.name);
+  } catch {
+    /* private mode */
+  }
+};
+export const rememberedWallet = (): string | null => {
+  try {
+    return localStorage.getItem(WALLET_KEY);
+  } catch {
+    return null;
+  }
+};
+
+/** Addresses the wallet has already shared with this page, without asking. */
+export const sharedAddresses = (w: Wallet): string[] => w.accounts.map((a) => a.address);
+
+/**
+ * Asks for accounts already authorized for this page without a prompt (`standard:connect` with silent: true). Wallets
+ * that ignore the flag could prompt, so the page calls this only when a session already exists, once per load.
+ */
+export async function silentAccounts(w: Wallet): Promise<string[]> {
+  const feature = (w.features as Partial<StandardConnectFeature>)["standard:connect"];
+  if (!feature) return sharedAddresses(w);
+  try {
+    const { accounts } = await feature.connect({ silent: true });
+    return accounts.map((a) => a.address);
+  } catch {
+    return sharedAddresses(w);
+  }
+}
+
+/** Calls back when the wallet reports an account change (Phantom does on an account switch). Returns the unsubscribe. */
+export function onAccountsChange(w: Wallet, cb: (addresses: string[] | null) => void): () => void {
+  const events = (w.features as Partial<StandardEventsFeature>)["standard:events"];
+  if (!events) return () => {};
+  // accounts is only present when it changed; the wallet's own list is the truth either way.
+  return events.on("change", (props) => cb(props.accounts ? props.accounts.map((a) => a.address) : null));
 }

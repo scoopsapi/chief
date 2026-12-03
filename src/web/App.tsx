@@ -7,8 +7,9 @@ import { WalletView } from "./ui/WalletView";
 const Receipt = lazy(() => import("./ui/Receipt").then((m) => ({ default: m.Receipt })));
 import { PhoneQR } from "./ui/PhoneQR";
 import { CgAttribution, PoweredByCoinGecko, useView, ViewProvider } from "./ui/shared";
-import { fetchMe } from "./api";
-import { connect, errorText, onWalletsChange, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
+import { fetchMe, logout } from "./api";
+import { useAccountWatch, type Mismatch } from "./live/accountWatch";
+import { connect, errorText, onWalletsChange, rememberWallet, sharedAddresses, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "./config";
 import { isAddress, shortAddr } from "./ui/format";
 
@@ -90,6 +91,49 @@ function Header({ route, onHome, onTheme }: { route: Route; onHome: () => void; 
   );
 }
 
+type Prompt = { wallet: Wallet; address: string | null; inbox?: string };
+
+/** "Sign in as …" when the wallet's account is not the signed-in one; "Switch to …" when Sign found another account. */
+function AccountPrompt(props: { prompt: Prompt | null; signingIn: string | null; error: string | null; onSignIn: (w: Wallet) => void; onSwitch: (p: Prompt) => void; onDismiss: () => void }) {
+  const p = props.prompt;
+  if (!p) return null;
+  const who = p.address ? shortAddr(p.address) : null;
+  return (
+    <div className="acct" role="status" aria-live="polite">
+      <div className="acct-in">
+        <p className="acct-text">
+          {p.inbox && who ? (
+            <>
+              Your wallet is on <strong className="mono">{who}</strong> now, but this inbox belongs to <span className="mono">{shortAddr(p.inbox)}</span>.
+            </>
+          ) : who ? (
+            <>
+              {p.wallet.name} is on <strong className="mono">{who}</strong>. You are viewing it read-only; sign in as it to see its own agent and sign its cards.
+            </>
+          ) : (
+            <>{p.wallet.name} switched to an account this page has not seen. You were signed out; connect to continue.</>
+          )}
+        </p>
+        <div className="acct-actions">
+          {p.inbox && p.address ? (
+            <button className="btn btn-primary btn-small" onClick={() => props.onSwitch(p)}>
+              Switch to {who}
+            </button>
+          ) : (
+            <button className="btn btn-primary btn-small" onClick={() => props.onSignIn(p.wallet)} disabled={props.signingIn !== null}>
+              {props.signingIn ? "Check your wallet…" : who ? `Sign in as ${who}` : `Connect ${p.wallet.name}`}
+            </button>
+          )}
+          <button className="btn btn-link btn-small" onClick={props.onDismiss}>
+            Not now
+          </button>
+        </div>
+        {props.error && <p className="err">{props.error}</p>}
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const [me, setMe] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(() => readRoute(null));
@@ -100,10 +144,21 @@ export function App() {
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const [signInError, setSignInError] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ resolve: (w: Wallet | null) => void } | null>(null);
+  const [meKnown, setMeKnown] = useState(FORCE_MOCK);
+  // Shown when the wallet is on another account than the session: sign in as it (a tap), or switch to it first.
+  const [prompt, setPrompt] = useState<{ wallet: Wallet; address: string | null; inbox?: string } | null>(null);
+
+  // The session, once per load: after a sign-out the page keeps me = null even if an old cookie lingers.
+  useEffect(() => {
+    if (FORCE_MOCK) return;
+    fetchMe().then((a) => {
+      setMe(a);
+      setMeKnown(true);
+    });
+  }, []);
 
   useEffect(() => {
     const off = onWalletsChange(setWallets);
-    if (!FORCE_MOCK) fetchMe().then(setMe);
     const onPop = () => {
       setRoute(readRoute(me));
       setReceipt(readReceipt());
@@ -134,12 +189,37 @@ export function App() {
     scrollTo(0, 0);
   }, []);
 
+  // The wallet is on another account than the session: end the session (no silent sign-in, that needs a tap), forget
+  // the signer, and show the account the wallet is on now, with a "Sign in as …" prompt.
+  const switchTo = useCallback(
+    async (m: Mismatch) => {
+      signer.current = null;
+      setMe(null);
+      setPrompt({ wallet: m.wallet, address: m.address });
+      await logout();
+      if (m.address) go({ wallet: m.address, kind: "pasted" });
+      else {
+        // The account it switched to is unknown: the wallet on screen is no longer "yours" in this session.
+        setRoute((r) => (r && r.kind === "own" ? { ...r, kind: "pasted" } : r));
+        const p = new URLSearchParams(location.search);
+        if (p.get("k") === "own") {
+          p.delete("k");
+          history.replaceState(null, "", `/?${p.toString()}`);
+        }
+      }
+    },
+    [go],
+  );
+  const connected = useAccountWatch({ me, meKnown, wallets, enabled: !FORCE_MOCK, onMismatch: switchTo });
+
   async function doSignIn(w: Wallet) {
     setSignInError(null);
     setSigningIn(w.name);
     try {
       const s = await signIn(w);
       signer.current = s;
+      rememberWallet(w);
+      setPrompt(null);
       setMe(s.address);
       go({ wallet: s.address, kind: "own" });
     } catch (e) {
@@ -150,15 +230,26 @@ export function App() {
   }
 
   // Signing a card needs a connected wallet; after a reload the session cookie remains but the wallet object does not.
+  // Before each Sign the account is checked again (in-app browsers may send no change event): if the wallet moved to
+  // another account, the page offers to switch to it instead of signing for the wrong inbox.
   const getSigner = useCallback(async (): Promise<Signer> => {
-    if (signer.current) return signer.current;
+    if (signer.current) {
+      const shared = sharedAddresses(signer.current.wallet);
+      const still = shared.length === 0 || shared.includes(signer.current.account.address);
+      if (still && (!route || signer.current.account.address === route.wallet)) return signer.current;
+      signer.current = null;
+    }
     const list = solanaWallets();
     if (list.length === 0) throw new Error("No Solana wallet in this browser. Open this page inside Phantom or Solflare.");
     const w = list.length === 1 ? list[0]! : await new Promise<Wallet | null>((resolve) => setPicker({ resolve }));
     setPicker(null);
     if (!w) throw new Error("No wallet chosen.");
     const s = await connect(w);
-    if (route && s.account.address !== route.wallet) throw new Error(`${w.name} shared ${shortAddr(s.account.address)}, but this inbox belongs to ${shortAddr(route.wallet)}.`);
+    if (route && s.account.address !== route.wallet) {
+      setPrompt({ wallet: w, address: s.account.address, inbox: route.wallet });
+      throw new Error(`${w.name} is on ${shortAddr(s.account.address)} now, not ${shortAddr(route.wallet)}. Nothing was signed; switch at the top of the page to see that wallet.`);
+    }
+    rememberWallet(w);
     signer.current = s;
     return s;
   }, [route]);
@@ -166,12 +257,26 @@ export function App() {
   return (
     <ViewProvider>
       <Header route={route} onHome={() => go(null)} onTheme={cycleTheme} />
+      <AccountPrompt
+        prompt={!route ? null : (prompt ?? (connected && route.wallet === connected.address && me !== connected.address ? { wallet: connected.wallet, address: connected.address } : null))}
+        signingIn={signingIn}
+        error={signInError}
+        onSignIn={doSignIn}
+        onSwitch={(p) => switchTo({ wallet: p.wallet, address: p.address })}
+        onDismiss={() => setPrompt(null)}
+      />
       {receipt ? (
         <Suspense fallback={<main id="main" className="receipt" aria-busy="true" />}>
           <Receipt agentName={receipt.agentName} runId={receipt.runId} tx={receipt.tx} />
         </Suspense>
+      ) : route && !meKnown && route.kind === "pasted" ? (
+        // Until the session is known, a wallet that may be yours is not opened as a read-only peek (which could start
+        // a run under the wrong agent); /api/me answers in a moment.
+        <main id="main" className="wallet-view" aria-busy="true">
+          <div className="skeleton" aria-hidden="true" />
+        </main>
       ) : route ? (
-        <ChiefProvider key={route.wallet} wallet={route.wallet} kind={route.kind} forceMock={FORCE_MOCK} getSigner={getSigner}>
+        <ChiefProvider key={route.wallet} wallet={route.wallet} kind={me && route.wallet === me ? "own" : route.kind} forceMock={FORCE_MOCK} getSigner={getSigner}>
           <WalletView me={me} />
         </ChiefProvider>
       ) : (
