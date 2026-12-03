@@ -54,7 +54,7 @@ export function Counter() {
   }, [lamports]);
   const lastSigned = [...(state?.cards ?? [])].reverse().find((c) => c.kind === "reclaim" && c.status === "signed" && c.signature);
   return (
-    <section className="counter" aria-label="SOL recovered">
+    <section className={`counter ${delta !== null ? "counter-glow" : ""}`} aria-label="SOL recovered">
       <p className="counter-k">SOL recovered</p>
       <p className="counter-v" aria-live="polite">
         <span className="counter-n">{(shown / LAMPORTS).toFixed(4)}</span>

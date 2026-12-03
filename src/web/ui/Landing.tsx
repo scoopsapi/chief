@@ -32,7 +32,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, signInError, signingIn 
 
       <ol className="doors" aria-label="Four ways in">
         <li className="door door-live">
-          <p className="door-n">I</p>
+          <p className="door-n">01</p>
           <h2 className="door-h">Watch the live agent</h2>
           <p className="door-p">Our demo wallet's real inbox, its overnight runs and what it has learned. Read-only.</p>
           <button className="btn btn-primary" onClick={() => onOpen(DEMO_WALLET, "demo")}>
@@ -41,7 +41,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, signInError, signingIn 
         </li>
 
         <li className="door">
-          <p className="door-n">II</p>
+          <p className="door-n">02</p>
           <h2 className="door-h">Try a sample wallet</h2>
           <p className="door-p">Each had a run within the hour. Press Run now to watch one live.</p>
           <ul className="samples">
@@ -60,7 +60,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, signInError, signingIn 
         </li>
 
         <li className="door">
-          <p className="door-n">III</p>
+          <p className="door-n">03</p>
           <h2 className="door-h">Paste any wallet</h2>
           <p className="door-p">A read-only look at any Solana address. About 25 seconds.</p>
           <form
@@ -98,7 +98,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, signInError, signingIn 
         </li>
 
         <li className="door">
-          <p className="door-n">IV</p>
+          <p className="door-n">04</p>
           <h2 className="door-h">Connect your wallet</h2>
           {me ? (
             <>
