@@ -7,6 +7,7 @@ import { DEFAULT_THRESHOLDS } from "../../core/types";
 import type { ChiefActions, LiveState, RejectReason, SignStep } from "../live/types";
 import { blocksFor, cardsFor, emptyState, finishedCalls, initialState, runFor, scenarioFor, scriptFor } from "./data";
 import { solscanTx } from "../config";
+import { understandOrder } from "./features";
 
 const states = new Map<string, LiveState>();
 const listeners = new Map<string, Set<() => void>>();
@@ -192,6 +193,27 @@ export function mockActions(wallet: string): ChiefActions {
           memory: rule ? [rule, ...st.memory.filter((r) => r.key !== rule.key)] : st.memory,
         };
       });
+    },
+    async dismissCard(cardId) {
+      await sleep(300);
+      // Done without a lesson: memory is untouched. The live agent picks the status; the page reads any non-open
+      // status on an information-only card as seen.
+      patch(wallet, (st) => ({ cards: st.cards.map((c) => (c.id === cardId ? { ...c, status: "expired", updatedAt: iso(Date.now()) } : c)) }));
+    },
+    async previewOrder(text) {
+      await sleep(650);
+      return understandOrder(text);
+    },
+    async createOrder(text, rule) {
+      await sleep(400);
+      const read = understandOrder(text);
+      const order = { id: `ord-${Date.now().toString(36)}`, text: text.trim(), understood: read.ok ? read.understood : text.trim(), rule, active: true, createdAt: iso(Date.now()) };
+      patch(wallet, (st) => ({ orders: [...(st.orders ?? []), order] }));
+      return order;
+    },
+    async deleteOrder(id) {
+      await sleep(300);
+      patch(wallet, (st) => ({ orders: (st.orders ?? []).filter((o) => o.id !== id) }));
     },
     async forgetRule(key) {
       await sleep(250);

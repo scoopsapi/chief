@@ -4,7 +4,7 @@ import type { MemoryRule } from "../../core/types";
 import { DEFAULT_THRESHOLDS } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import { useNow, useView } from "./shared";
-import { ago, clock, LAMPORTS, until } from "./format";
+import { ago, clock, eventText, LAMPORTS, until } from "./format";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
 
@@ -159,6 +159,37 @@ export function Memory() {
   );
 }
 
+/** "Watching 34 tokens live": the agent's live watch between hourly runs, and the last move it noticed. */
+export function WatchStatus() {
+  const { state } = useChief();
+  const { sources } = useView();
+  const now = useNow(15_000);
+  const w = state?.watch;
+  if (!w) return null;
+  if (w.mode === "off" || w.tokens === 0)
+    return (
+      <p className="watch watch-off">
+        <span className="watch-dot" aria-hidden="true" /> Live watch is off for this wallet; I look every hour.
+      </p>
+    );
+  return (
+    <p className="watch" aria-live="polite">
+      <span className="watch-dot" aria-hidden="true" />
+      <span>
+        Watching <strong>{w.tokens}</strong> token{w.tokens === 1 ? "" : "s"} live
+      </span>
+      <span className="watch-mode">{w.mode === "stream" ? "streaming" : "polling"}</span>
+      {w.lastEventAt && (
+        <span className="watch-last">
+          last move {ago(w.lastEventAt, now)}
+          {w.lastEvent ? `: ${w.lastEvent}` : ""}
+        </span>
+      )}
+      {sources && <span className="fact-src">the agent's own watch · {w.mode}</span>}
+    </p>
+  );
+}
+
 export function Timeline() {
   const { state } = useChief();
   const now = useNow(30_000);
@@ -179,19 +210,30 @@ export function Timeline() {
   const list = [...runs].reverse();
   const shown = all ? list : list.slice(0, 5);
   const scheduled = runs.filter((r) => r.trigger === "schedule").length;
+  const woke = runs.filter((r) => r.trigger === "event").length;
+  // Timeline entries carry no event detail; the runs the page holds in full do.
+  const eventOf = (runId: string) => [state?.currentRun, state?.lastRun].find((x) => x?.id === runId && x.event)?.event;
   return (
     <section className="panel timeline" aria-labelledby="tl-h">
       <h2 id="tl-h" className="panel-h">
         Overnight
       </h2>
       <p className="panel-sub">
-        {scheduled > 0 ? `${scheduled} hourly runs` : `${runs.length} run${runs.length > 1 ? "s" : ""}`} since {clock(new Date(t0).toISOString())}. Quiet hours cost nothing.
+        {scheduled > 0 ? `${scheduled} hourly runs` : `${runs.length} run${runs.length > 1 ? "s" : ""}`}
+        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a move` : ""} since {clock(new Date(t0).toISOString())}. Quiet hours cost nothing.
       </p>
       <div className="strip" role="img" aria-label={`${runs.length} runs, ${runs.filter((r) => r.cards > 0).length} found something`}>
         {runs.map((r) => {
           const x = ((Date.parse(r.at) - t0) / span) * 100;
           const h = r.cards ? 28 + (r.cards / maxCards) * 72 : 12;
-          return <span key={r.runId} className={`stem ${r.cards ? "stem-on" : ""}`} style={{ left: `${x}%`, height: `${h}%` }} title={`${clock(r.at)}: ${r.headline}`} />;
+          return (
+            <span
+              key={r.runId}
+              className={`stem ${r.cards ? "stem-on" : ""} ${r.trigger === "event" ? "stem-ev" : ""}`}
+              style={{ left: `${x}%`, height: `${h}%` }}
+              title={`${clock(r.at)}${r.trigger === "event" ? " · woke on a move" : ""}: ${r.headline}`}
+            />
+          );
         })}
         <span className="strip-now" style={{ left: "100%" }} aria-hidden="true" />
       </div>
@@ -200,13 +242,29 @@ export function Timeline() {
         <span>now</span>
       </div>
       <ol className="runs">
-        {shown.map((r) => (
-          <li key={r.runId} className={`run ${r.cards ? "" : "run-quiet"}`}>
-            <span className="run-time mono">{clock(r.at)}</span>
-            <span className="run-head">{r.headline}</span>
-            <span className="run-meta">{r.trigger === "schedule" ? (r.cards ? `${r.cards} card${r.cards > 1 ? "s" : ""}` : "quiet") : r.trigger === "run_now" ? "run now" : "look"}</span>
-          </li>
-        ))}
+        {shown.map((r) => {
+          const ev = r.trigger === "event" ? eventOf(r.runId) : undefined;
+          return (
+            <li key={r.runId} className={`run ${r.cards ? "" : "run-quiet"} ${r.trigger === "event" ? "run-ev" : ""}`}>
+              <span className="run-time mono">{clock(r.at)}</span>
+              <span className="run-head">
+                {r.trigger === "event" && <span className="run-ev-tag">{ev ? `Woke on ${eventText(ev)}` : "Woke on a move"}</span>}
+                {r.headline}
+              </span>
+              <span className="run-meta">
+                {r.trigger === "schedule"
+                  ? r.cards
+                    ? `${r.cards} card${r.cards > 1 ? "s" : ""}`
+                    : "quiet"
+                  : r.trigger === "run_now"
+                    ? "run now"
+                    : r.trigger === "event"
+                      ? "woke on a move"
+                      : "look"}
+              </span>
+            </li>
+          );
+        })}
       </ol>
       {list.length > 5 && (
         <button className="btn btn-link" onClick={() => setAll((a) => !a)} aria-expanded={all}>

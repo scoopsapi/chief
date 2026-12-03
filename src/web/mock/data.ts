@@ -5,6 +5,7 @@ import type { Card, Fact, GuardrailBlock, MemoryRule, RunStage, RunSummary } fro
 import type { CallRecord } from "../../core/calls";
 import type { LiveState } from "../live/types";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../config";
+import { decayingFeatureCalls, demoEvent, demoFeatureCalls, demoOrders, insightCard, kelpyInsightCard, orderCard, rwaCard } from "./features";
 
 export type Scenario = "demo" | "dusty" | "approval" | "decaying" | "pasted";
 
@@ -34,6 +35,8 @@ export function scriptFor(s: Scenario): Script {
     // The slow one: CoinGecko's wallet balances took 21 s in our live check. Optional, with a 30 s timeout.
     { id: "cg-5", source: "coingecko", label: "what your wallet holds, priced", path: "/onchain/wallets/{address}/balances", status: 200, ms: 7900, cached: false, credits: 1, start: 420, note: "optional detail; waits up to 30 s" },
     { id: "cg-6", source: "coingecko", label: "liquidity and volume for 3 pools", path: "/onchain/networks/solana/pools/multi/{addresses}", status: 200, ms: 620, cached: false, credits: 1, start: 1420 },
+    // The newer cards: a case file on a token that moved, a tokenized stock (demo), and KELPY's case file (fading).
+    ...(s === "demo" ? demoFeatureCalls(1500) : s === "decaying" ? decayingFeatureCalls(1500) : []),
   ];
   const t0 = 8500; // decide starts after the slow call answers
   const decide: CallStep[] = [
@@ -52,6 +55,7 @@ export function scriptFor(s: Scenario): Script {
     ...(s === "demo" || s === "decaying"
       ? [{ id: "jup-1", source: "jupiter", label: "exit quote: KELPY to USDC", path: "/swap/v1/quote", status: 200, ms: 430, cached: false, credits: 0, start: t1 } as CallStep]
       : []),
+    ...(s === "demo" ? [{ id: "jup-2", source: "jupiter", label: "exit quote: PIXL to USDC", path: "/swap/v1/quote", status: 200, ms: 380, cached: false, credits: 0, start: t1 } as CallStep] : []),
     { id: "hel-5", source: "helius", label: "simulate each card's transaction", path: "simulateTransaction", status: 200, ms: 380, cached: false, credits: 3, start: t1 + 460 },
   ];
   const t2 = t1 + 900;
@@ -158,13 +162,13 @@ function exitCard(wallet: string, at: number): Card {
 export function cardsFor(s: Scenario, wallet: string, at: number): Card[] {
   switch (s) {
     case "demo":
-      return [reclaimCard(wallet, at, 15, 5, 0.41), exitCard(wallet, at), revokeCard(wallet, at)];
+      return [insightCard(wallet, at, at - 40_000), orderCard(wallet, at), reclaimCard(wallet, at, 15, 5, 0.41), exitCard(wallet, at), revokeCard(wallet, at), rwaCard(wallet, at)];
     case "dusty":
       return [reclaimCard(wallet, at, 24, 7, 0.88)];
     case "approval":
       return [revokeCard(wallet, at, "JUP", "1,250", 1312.5, "claude"), revokeCard(wallet, at)];
     case "decaying":
-      return [exitCard(wallet, at)];
+      return [kelpyInsightCard(wallet, at, at - 40_000)];
     case "pasted":
       return [reclaimCard(wallet, at, 6, 2, 0.12)];
   }
@@ -191,17 +195,30 @@ const HEADLINES: Record<Scenario, string> = {
   pasted: "8 dead accounts worth closing; 15 tokens left alone",
 };
 
+/** What woke an event run in each scenario that has one. */
+export function eventFor(s: Scenario): RunSummary["event"] | undefined {
+  if (s === "demo") return demoEvent();
+  if (s === "decaying") return { mint: "KeLPy", symbol: "KELPY", changePct: -31, windowMinutes: 60 };
+  return undefined;
+}
+const EVENT_HEADLINES: Partial<Record<Scenario, string>> = {
+  demo: "MOSSY moved +23% in 15 min: looked into it, case file added",
+  decaying: "KELPY fell 31% in an hour: case file with an exit added",
+};
+
 export function runFor(s: Scenario, wallet: string, startedAt: number, trigger: RunSummary["trigger"], id: string): RunSummary {
   const script = scriptFor(s);
   const cards = cardsFor(s, wallet, startedAt + script.end);
+  const event = trigger === "event" ? eventFor(s) : undefined;
   return {
     id,
     wallet,
     trigger,
+    ...(event ? { event } : {}),
     startedAt: iso(startedAt),
     finishedAt: iso(startedAt + script.end),
     stage: "done",
-    headline: HEADLINES[s],
+    headline: (event && EVENT_HEADLINES[s]) || HEADLINES[s],
     calls: finishedCalls(script, startedAt),
     blocks: blocksFor(s),
     cardIds: cards.map((c) => c.id),
@@ -258,7 +275,7 @@ const NIGHT: [string, number][] = [
   ["Quiet hour: nothing changed, no Claude call", 0],
 ];
 
-function timeline(now: number, lastRun: RunSummary, scheduled: boolean): LiveState["timeline"] {
+function timeline(now: number, recent: RunSummary[], scheduled: boolean): LiveState["timeline"] {
   const runs: LiveState["timeline"] = [];
   if (scheduled) {
     // An hourly loop that started at 23:12 the night before (agents start at sign-in, so runs spread across the hour).
@@ -266,7 +283,7 @@ function timeline(now: number, lastRun: RunSummary, scheduled: boolean): LiveSta
       runs.push({ runId: `run-${1000 + i}`, at: iso(now - (NIGHT.length - i) * 3600_000 - 13 * 60_000), headline, cards, trigger: "schedule" });
     });
   }
-  runs.push({ runId: lastRun.id, at: lastRun.finishedAt ?? lastRun.startedAt, headline: lastRun.headline ?? "", cards: lastRun.cardIds.length, trigger: lastRun.trigger });
+  for (const r of recent) runs.push({ runId: r.id, at: r.finishedAt ?? r.startedAt, headline: r.headline ?? "", cards: r.cardIds.length, trigger: r.trigger });
   return runs;
 }
 
@@ -279,23 +296,38 @@ export function scenarioFor(wallet: string): Scenario {
 
 export function initialState(wallet: string, now = Date.now()): LiveState {
   const s = scenarioFor(wallet);
-  const minutesAgo = { demo: 13, dusty: 22, approval: 38, decaying: 47, pasted: 0 }[s];
-  const startedAt = now - minutesAgo * 60_000 - scriptFor(s).end;
-  const lastRun = runFor(s, wallet, startedAt, s === "demo" ? "schedule" : "peek", `run-${s}-${Math.floor(startedAt / 1000) % 100000}`);
+  const end = scriptFor(s).end;
+  const minutesAgo = { demo: 19, dusty: 22, approval: 38, decaying: 47, pasted: 0 }[s];
+  const startedAt = now - minutesAgo * 60_000 - end;
+  const first = runFor(s, wallet, startedAt, s === "demo" ? "schedule" : "peek", `run-${s}-${Math.floor(startedAt / 1000) % 100000}`);
+  // The demo and the fading wallet then woke on a move: an event run a few minutes ago is the last run.
+  const evStart = now - (s === "demo" ? 6 : 31) * 60_000 - end;
+  const event = eventFor(s) ? runFor(s, wallet, evStart, "event", `run-${s}-ev-${Math.floor(evStart / 1000) % 100000}`) : null;
+  const lastRun = event ?? first;
+  const movedAt = evStart - 25_000;
   return {
     wallet,
     status: "idle",
     currentRun: null,
     lastRun,
-    cards: cardsFor(s, wallet, Date.parse(lastRun.finishedAt!)),
+    cards: cardsFor(s, wallet, Date.parse(lastRun.finishedAt!)).map((c) =>
+      c.caseFile?.trigger.kind === "move" ? { ...c, caseFile: { ...c.caseFile, trigger: { ...c.caseFile.trigger, at: iso(movedAt) } } } : c,
+    ),
     memory: s === "demo" ? demoMemory(now) : [],
-    timeline: timeline(now, lastRun, s === "demo"),
+    timeline: timeline(now, event ? [first, event] : [first], s === "demo"),
     reclaimedLamports: 0,
-    nextRunAt: s === "demo" ? iso(Date.parse(lastRun.startedAt) + 3600_000) : null,
+    nextRunAt: s === "demo" ? iso(Date.parse(first.startedAt) + 3600_000) : null,
+    orders: s === "demo" ? demoOrders(now, Date.parse(first.finishedAt!)) : [],
+    watch:
+      s === "demo"
+        ? { tokens: 34, mode: "stream", lastEventAt: iso(movedAt), lastEvent: "MOSSY +23% in 15 min" }
+        : s === "decaying"
+          ? { tokens: 9, mode: "poll", lastEventAt: iso(movedAt), lastEvent: "KELPY −31% in 1 h" }
+          : { tokens: 0, mode: "off" },
   };
 }
 
 /** A pasted wallet starts with no run at all: the page shows the first run arriving live. */
 export function emptyState(wallet: string): LiveState {
-  return { wallet, status: "idle", currentRun: null, lastRun: null, cards: [], memory: [], timeline: [], reclaimedLamports: 0, nextRunAt: null };
+  return { wallet, status: "idle", currentRun: null, lastRun: null, cards: [], memory: [], timeline: [], reclaimedLamports: 0, nextRunAt: null, orders: [] };
 }

@@ -1,8 +1,8 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, RejectReason, RunNowResult, SignResult, SignStep } from "./live/types";
-import type { RunSummary } from "../core/types";
+import type { ChiefActions, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep } from "./live/types";
+import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
 
@@ -27,6 +27,46 @@ export async function signCard(cardId: string, signer: Signer, onStep: (s: SignS
 
 export async function rejectCard(cardId: string, reason: RejectReason, text?: string): Promise<void> {
   await post(card(cardId, "reject"), { reason, text: text?.trim() || undefined });
+}
+
+/**
+ * "Got it" on an information-only card (action.type "none"). INTEGRATION: the lead adds the route; it marks the card
+ * done without teaching memory anything. Any 2xx answer will do; the new card status arrives with the agent's state.
+ */
+export async function dismissCard(cardId: string): Promise<void> {
+  await post(card(cardId, "dismiss"));
+}
+
+/**
+ * Standing orders. INTEGRATION: the lead builds these routes.
+ * - POST /api/orders/preview { text } -> { ok: true, understood, rule } | { ok: false, why }
+ * - POST /api/orders { text, rule } -> { order: StandingOrder }
+ * - POST /api/orders/:id/delete -> any 2xx
+ * The list itself comes with the agent's state (ChiefState.orders).
+ */
+export async function previewOrder(text: string): Promise<OrderPreview> {
+  // A refusal may come as 200 or as a 4xx with { ok: false, why }: read the body either way so the reason shows.
+  const res = await fetch("/api/orders/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+  type Answer = { ok?: boolean; understood?: string; rule?: OrderRule; why?: string; error?: string };
+  let r: Answer | null = null;
+  try {
+    r = (await res.json()) as Answer;
+  } catch {
+    /* not JSON */
+  }
+  if (res.ok && r?.ok && r.understood && r.rule) return { ok: true, understood: r.understood, rule: r.rule };
+  if (r?.why) return { ok: false, why: r.why };
+  if (!res.ok) throw new Error(r?.error ?? `HTTP ${res.status}`);
+  return { ok: false, why: "I could not turn that into an order I know how to watch." };
+}
+
+export async function createOrder(text: string, rule: OrderRule): Promise<StandingOrder> {
+  const r = await post<{ order: StandingOrder }>("/api/orders", { text, rule });
+  return r.order;
+}
+
+export async function deleteOrder(id: string): Promise<void> {
+  await post(`/api/orders/${encodeURIComponent(id)}/delete`);
 }
 
 /** Forgets one learned rule (owner only). */
@@ -88,7 +128,11 @@ export function liveActions(wallet: string, getSigner: () => Promise<Signer>): C
       return signCard(cardId, signer, onStep);
     },
     rejectCard,
+    dismissCard,
     forgetRule,
     runNow: () => runNow(wallet),
+    previewOrder,
+    createOrder,
+    deleteOrder,
   };
 }

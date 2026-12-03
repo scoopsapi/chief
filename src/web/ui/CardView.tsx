@@ -6,6 +6,7 @@ import { CgAttribution, FactChip, oursLabel, SourceTag, useCalls, useFactText, u
 import { age, ago, ms, sol, SOURCE_NAME } from "./format";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
+import { allFacts, CaseFileView, OrderQuote, RwaSheet } from "./CardParts";
 
 const KIND: Record<Card["kind"], { word: string; verb: string }> = {
   reclaim: { word: "Reclaim", verb: "Sign to reclaim" },
@@ -13,10 +14,15 @@ const KIND: Record<Card["kind"], { word: string; verb: string }> = {
   exit: { word: "Exit", verb: "Sign to exit" },
   trim: { word: "Trim", verb: "Sign to trim" },
   insight: { word: "Why it moved", verb: "Sign to exit" },
-  order: { word: "Your order", verb: "Sign" },
+  order: { word: "Your order", verb: "Sign to swap to USDC" },
   rwa: { word: "Real-world asset", verb: "Sign" },
 };
 const SEVERITY: Record<Card["severity"], string> = { high: "Worth doing today", medium: "Worth doing", low: "When you have a minute" };
+// Information-only cards ask for attention, not an action.
+const SEVERITY_INFO: Record<Card["severity"], string> = { high: "Worth a look today", medium: "Worth a look", low: "For your information" };
+
+/** The card has nothing to sign: it shows "Got it" instead. */
+export const isInfoOnly = (card: Card) => card.action.type === "none";
 const STEP_TEXT: Record<SignStep, string> = {
   connect: "Connecting your wallet…",
   build: "Building a fresh transaction and simulating it…",
@@ -29,7 +35,7 @@ function actionSummary(card: Card): string {
   const a = card.action;
   if (a.type === "close_accounts") return "Burns only the dust listed, then closes each account. Every lamport of rent comes back to you.";
   if (a.type === "revoke") return "Removes the delegate from your token account. Your tokens do not move.";
-  if (a.type === "none") return "Information only: nothing to sign.";
+  if (a.type === "none") return "Information only: nothing to sign. Got it marks it as seen; it does not teach my memory anything.";
   return `Swaps to USDC through Jupiter with at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% slippage. Proceeds land in your own account.`;
 }
 
@@ -59,6 +65,8 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   const [result, setResult] = useState<SignResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [seen, setSeen] = useState(false);
+  const info = isInfoOnly(card);
   const { parts, unplaced } = useFactText(card.body, card.facts);
   const ids = useId();
   const drawerId = `${ids}-why`;
@@ -86,6 +94,19 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
     }
   }
 
+  async function dismiss() {
+    setError(null);
+    setBusy(true);
+    try {
+      await actions.dismissCard(card.id);
+      setSeen(true);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function reject() {
     if (!reason) return;
     setBusy(true);
@@ -105,6 +126,17 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         <p className="kicker">{KIND[card.kind].word} · set aside</p>
         <p className="closed-title">{card.title}</p>
         <p className="closed-note">Noted. It's in the memory panel, and the next run will take it into account.</p>
+      </article>
+    );
+  }
+
+  // An information-only card that was acknowledged: the agent marks it done (any status but open or rejected).
+  if (info && (seen || card.status !== "open")) {
+    return (
+      <article className="card card-closed card-seen" aria-label={`Seen: ${card.title}`}>
+        <p className="kicker">{KIND[card.kind].word} · seen</p>
+        <p className="closed-title">{card.title}</p>
+        <p className="closed-note">Marked as seen. Nothing moved, and nothing was added to memory.</p>
       </article>
     );
   }
@@ -143,14 +175,20 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
     );
   }
 
-  const cg = usesCoinGecko(card.facts);
+  const facts = allFacts(card);
+  // RWA data and case files come from CoinGecko even when a fact's own call is not a cg- call.
+  const cg = usesCoinGecko(facts) || card.kind === "rwa";
+  const caseFile = card.kind === "insight" || card.caseFile ? card.caseFile : undefined;
+  // Facts the case file or the RWA sheet already shows are not repeated as fine print.
+  const caseIds = new Set((caseFile?.sections ?? []).flatMap((x) => x.facts.map((f) => `${f.id}|${f.display}`)));
+  const fine = card.kind === "rwa" ? [] : unplaced.filter((f) => !caseIds.has(`${f.id}|${f.display}`));
   return (
     <article className={`card sev-${card.severity}`} style={{ animationDelay: `${index * 90}ms` }} aria-labelledby={`${ids}-t`}>
       <header className="card-head">
         <p className="kicker">
           <span className="kind">{KIND[card.kind].word}</span>
           <span className="sev">
-            <span className="sev-dot" aria-hidden="true" /> {SEVERITY[card.severity]}
+            <span className="sev-dot" aria-hidden="true" /> {(info ? SEVERITY_INFO : SEVERITY)[card.severity]}
           </span>
         </p>
         {card.wording === "template" && (
@@ -162,10 +200,14 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       <h3 className="card-title" id={`${ids}-t`}>
         {card.title}
       </h3>
+      {card.kind === "order" && <OrderQuote card={card} />}
+      {card.kind === "order" && card.orderId && <p className="kicker body-k">What tripped</p>}
       <p className="card-body">
         {parts.map((p, i) => (typeof p === "string" ? <span key={i}>{p}</span> : <FactChip key={i} fact={p} onOpen={openFact} />))}
       </p>
-      {unplaced.length > 0 && <FinePrint facts={unplaced} onOpen={openFact} />}
+      {caseFile && <CaseFileView card={card} caseFile={caseFile} />}
+      {card.kind === "rwa" && <RwaSheet facts={card.facts} unplaced={unplaced} />}
+      {fine.length > 0 && <FinePrint facts={fine} onOpen={openFact} />}
       {card.simulation && (
         <p className={`sim ${card.simulation.ok ? "sim-ok" : "sim-bad"}`}>
           <span aria-hidden="true">{card.simulation.ok ? "✓" : "✕"}</span> Simulated {ago(card.simulation.at)}
@@ -186,9 +228,15 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       )}
 
       <div className="card-actions">
-        <button className="btn btn-primary" onClick={sign} disabled={!canAct || busy} aria-describedby={!canAct ? `${ids}-ro` : undefined}>
-          {KIND[card.kind].verb}
-        </button>
+        {info ? (
+          <button className="btn btn-primary" onClick={dismiss} disabled={!canAct || busy} aria-describedby={!canAct ? `${ids}-ro` : undefined}>
+            Got it
+          </button>
+        ) : (
+          <button className="btn btn-primary" onClick={sign} disabled={!canAct || busy} aria-describedby={!canAct ? `${ids}-ro` : undefined}>
+            {KIND[card.kind].verb}
+          </button>
+        )}
         <button className="btn btn-ghost" onClick={() => setRejecting((r) => !r)} aria-expanded={rejecting} aria-controls={rejectId} disabled={!canAct || busy}>
           Not this one
         </button>
@@ -198,7 +246,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       </div>
       {!canAct && (
         <p className="ro-note" id={`${ids}-ro`}>
-          Read-only: connect this wallet to sign or reject.
+          {info ? "Read-only: connect this wallet to mark it seen or set it aside." : "Read-only: connect this wallet to sign or reject."}
         </p>
       )}
 
@@ -229,7 +277,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         </div>
       )}
 
-      {why && <WhyDrawer id={drawerId} card={card} focusFact={focusFact} />}
+      {why && <WhyDrawer id={drawerId} card={card} facts={facts} focusFact={focusFact} />}
       {cg && (
         <p className="card-foot">
           <CgAttribution />
@@ -270,7 +318,7 @@ function FinePrint({ facts, onOpen }: { facts: Fact[]; onOpen: (f: Fact) => void
   );
 }
 
-function WhyDrawer({ id, card, focusFact }: { id: string; card: Card; focusFact: string | null }) {
+function WhyDrawer({ id, card, facts, focusFact }: { id: string; card: Card; facts: Fact[]; focusFact: string | null }) {
   const calls = useCalls();
   const { focusCall } = useView();
   const now = useNow(5000);
@@ -278,8 +326,8 @@ function WhyDrawer({ id, card, focusFact }: { id: string; card: Card; focusFact:
     <section className="why" id={id} aria-label="Why this card">
       <p className="why-lead">{actionSummary(card)}</p>
       <ul className="why-list">
-        {card.facts.map((f) => (
-          <li key={f.id} className={`why-fact ${focusFact === f.id ? "why-focus" : ""}`}>
+        {facts.map((f) => (
+          <li key={`${f.id}|${f.display}`} className={`why-fact ${focusFact === f.id ? "why-focus" : ""}`}>
             <div className="why-row">
               <span className="why-val">{f.display}</span>
               <span className="why-label">{f.label}</span>
@@ -308,7 +356,8 @@ function WhyDrawer({ id, card, focusFact }: { id: string; card: Card; focusFact:
         ))}
       </ul>
       <p className="why-foot">
-        Wording by {card.wording === "claude" ? "Claude, with every number filled in by our code" : "our template (Claude was not used)"}. Checked by our safety rules when built, and again when you tap.
+        Wording by {card.wording === "claude" ? "Claude, with every number filled in by our code" : "our template (Claude was not used)"}.
+        {card.action.type === "none" ? " There is no transaction on this card." : " Checked by our safety rules when built, and again when you tap."}
       </p>
     </section>
   );
