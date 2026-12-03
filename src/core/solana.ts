@@ -17,11 +17,16 @@ import {
   type Base64EncodedWireTransaction,
   type Instruction,
 } from "@solana/kit";
-import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
-import { getAddMemoInstruction } from "@solana-program/memo";
+import {
+  COMPUTE_BUDGET_PROGRAM_ADDRESS,
+  getSetComputeUnitLimitInstruction,
+  getSetComputeUnitPriceInstruction,
+} from "@solana-program/compute-budget";
+import { getAddMemoInstruction, MEMO_PROGRAM_ADDRESS } from "@solana-program/memo";
 
-export const MEMO_PROGRAM = "MemoSq4gqABAXKb96qWH1RxkTDCjKFiEoL3CSgbLAhh";
-export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
+// Program addresses come from the program libraries themselves, never typed by hand.
+export const MEMO_PROGRAM: string = MEMO_PROGRAM_ADDRESS;
+export const COMPUTE_BUDGET_PROGRAM: string = COMPUTE_BUDGET_PROGRAM_ADDRESS;
 
 export type Rpc = ReturnType<typeof createSolanaRpc>;
 

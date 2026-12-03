@@ -2,7 +2,8 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { getWallets } from "@wallet-standard/app";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
-import type { SolanaSignInFeature, SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
+import type { SolanaSignInFeature, SolanaSignMessageFeature, SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
+import type { StandardConnectFeature } from "@wallet-standard/features";
 
 const SOLANA_MAINNET = "solana:mainnet";
 
@@ -44,7 +45,29 @@ function Spike() {
       const n = await post<{ domain: string; uri: string; nonce: string; nonceToken: string; issuedAt: string; expirationTime: string }>("/api/auth/nonce");
       const feature = (w.features as Partial<SolanaSignInFeature>)["solana:signIn"];
       if (!feature) {
-        say(`${w.name} does not offer Sign In With Solana; the fallback (connect + sign message) comes next`);
+        // Fallback for wallets without Sign In With Solana (Solflare's in-app browser): connect, then sign the same
+        // sign-in text as a plain message. The server checks it exactly like a signIn answer.
+        const connect = (w.features as Partial<StandardConnectFeature>)["standard:connect"];
+        const signMessage = (w.features as Partial<SolanaSignMessageFeature>)["solana:signMessage"];
+        if (!connect || !signMessage) return say(`${w.name} cannot sign a message`);
+        const { accounts } = await connect.connect();
+        const acct = accounts[0];
+        if (!acct) return say(`${w.name} shared no account`);
+        const text =
+          `${n.domain} wants you to sign in with your Solana account:\n${acct.address}\n\n` +
+          `Sign in to Chief of Staff. This costs nothing and moves no funds.\n\n` +
+          `URI: ${n.uri}\nVersion: 1\nChain ID: mainnet\nNonce: ${n.nonce}\nIssued At: ${n.issuedAt}\nExpiration Time: ${n.expirationTime}`;
+        const message = new TextEncoder().encode(text);
+        const [signed] = await signMessage.signMessage({ account: acct, message });
+        setAccount(acct);
+        const v = await post<{ address: string }>("/api/auth/verify", {
+          address: acct.address,
+          signedMessage: toB64(signed.signedMessage ?? message),
+          signature: toB64(signed.signature),
+          nonceToken: n.nonceToken,
+        });
+        setMe(v.address);
+        say(`signed in as ${v.address.slice(0, 4)}…${v.address.slice(-4)} with ${w.name} (message fallback)`);
         return;
       }
       const [out] = await feature.signIn({

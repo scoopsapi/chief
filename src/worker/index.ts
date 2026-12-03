@@ -84,9 +84,14 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       }
       // Only what the spike builds may go out: the user pays and signs alone, and only memo and compute budget run.
       const allowed = new Set([MEMO_PROGRAM, COMPUTE_BUDGET_PROGRAM]);
-      if (tx.feePayer !== owner || tx.signerCount !== 1 || !tx.signed || !tx.programs.every((p) => allowed.has(p))) {
-        return json({ error: "transaction refused by policy" }, 403);
-      }
+      const outside = tx.programs.find((p) => !allowed.has(p));
+      const refusal =
+        tx.feePayer !== owner ? "the fee payer is not your wallet"
+        : tx.signerCount !== 1 ? "the transaction needs more than one signer"
+        : !tx.signed ? "the transaction is not signed"
+        : outside ? `it calls a program outside the allowed list (${outside})`
+        : null;
+      if (refusal) return json({ error: `transaction refused by policy: ${refusal}` }, 403);
       const rpc = createSolanaRpc(heliusRpcUrl(env));
       const signature = await rpc
         .sendTransaction(tx.wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n })
