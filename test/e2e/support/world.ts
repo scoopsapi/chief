@@ -77,6 +77,13 @@ export class World {
   simulateErr: unknown = null;
   /** How Solana answers a sent transaction's status: confirmed by default. */
   landErr: unknown = null;
+  /**
+   * How the next sends go wrong, one entry per send: "refused" (the node answers with a preflight failure, nothing
+   * sent), "answer-lost" (sent, but the answer back is an HTTP error), "http-error" (an HTTP error, nothing sent).
+   */
+  sendFaults: ("refused" | "answer-lost" | "http-error")[] = [];
+  /** This many status reads answer with an HTTP error before they work again. */
+  statusFaults = 0;
   jupiter: (q: URLSearchParams) => unknown = () => ({ error: "no route" });
   claude: ClaudeScript = compliantClaude();
   /** Per-test failures or delays, consulted before the normal answer. */
@@ -213,6 +220,9 @@ export class World {
         return ok({ context: { slot: 381000000 }, value });
       }
       case "sendTransaction": {
+        const fault = this.sendFaults.shift();
+        if (fault === "refused") return json({ jsonrpc: "2.0", id: req.id, error: { code: -32002, message: "Transaction simulation failed: Blockhash not found", data: { accounts: null, err: "BlockhashNotFound", logs: [], unitsConsumed: 0 } } });
+        if (fault === "http-error") return new Response("upstream unavailable", { status: 503 });
         const wire = p[0] as string;
         const tx = getTransactionDecoder().decode(getBase64Encoder().encode(wire));
         // Like Solana's preflight: every signature must verify against its signer's key.
@@ -223,9 +233,14 @@ export class World {
         const first = Object.values(tx.signatures)[0];
         const signature = getBase58Decoder().decode(first as Uint8Array);
         this.sent.push({ signature, wire, at: Date.now() });
+        if (fault === "answer-lost") return new Response("gateway timeout", { status: 504 });
         return ok(signature);
       }
       case "getSignatureStatuses": {
+        if (this.statusFaults > 0) {
+          this.statusFaults--;
+          return new Response("rate limited", { status: 429 });
+        }
         const [sigs] = p as [string[]];
         const value = sigs.map((s) => (this.sent.some((t) => t.signature === s) ? { ...clone(RPC.getSignatureStatuses.value[0]), err: this.landErr, status: this.landErr ? { Err: this.landErr } : { Ok: null } } : null));
         return ok({ ...clone(RPC.getSignatureStatuses), value });

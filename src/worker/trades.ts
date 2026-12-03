@@ -1,13 +1,13 @@
 // The Trade tab's two server steps. Quote: read the wallet fresh, check the trade, ask Jupiter, build and check the
 // transaction, and keep it server-side under an id. Submit: check the signed bytes against what was built and the trade
 // rules, then send, confirm and record. Only the wallet's signed-in owner reaches either.
-import { createSolanaRpc, type Signature } from "@solana/kit";
+import { createSolanaRpc } from "@solana/kit";
 import { CallLog } from "../core/calls";
 import { CoinGecko } from "../core/cg";
 import { matchesBuilt } from "../core/compare";
 import { Helius } from "../core/helius";
 import { Jupiter } from "../core/jupiter";
-import { inspectSigned } from "../core/solana";
+import { inspectSigned, sendAndWatch } from "../core/solana";
 import { checkTradeTransaction, type TradeAction, type TradeContext, type TradeQuote, type TradeSide } from "../core/trade";
 import { buildTradeForUser } from "../core/tx/trade";
 import { SwapRefused } from "../core/tx/swap";
@@ -76,7 +76,7 @@ export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, b
 export async function submitTrade(env: AppEnv, agent: AgentStub, owner: string, body: { tradeId?: unknown; signedTransaction?: unknown }) {
   if (typeof body.tradeId !== "string" || typeof body.signedTransaction !== "string") return { status: 400, body: { error: "bad request" } };
   const raw = await agent.tradeFor(body.tradeId);
-  if (!raw || raw === "{}") return { status: 409, body: { error: "this quote has expired or was already used: get a new quote", notSent: true } };
+  if (!raw || raw === "{}") return { status: 409, body: { error: "this quote has expired or was already used: check your wallet's activity, then get a new quote" } };
   const t = JSON.parse(raw) as Stored;
   let tx;
   try {
@@ -94,19 +94,23 @@ export async function submitTrade(env: AppEnv, agent: AgentStub, owner: string, 
   const mismatch = matchesBuilt(t.wire, body.signedTransaction, t.context.lookupTables);
   if (mismatch) return refused(`your wallet changed the transaction (${mismatch}), so we didn't send it`);
 
-  const rpc = createSolanaRpc(heliusRpcUrl(env));
-  const signature = await rpc.sendTransaction(tx.wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
+  // Used once: from here this quote can't be sent again, by a second tap or a retry while this one is on its way.
+  const claimed = await agent.claimTrade(body.tradeId);
+  if (!claimed) return { status: 409, body: { error: "this trade was already sent; check your wallet's activity before trading again" } };
+  const signature = tx.signature!;
+  const solscan = `https://solscan.io/tx/${signature}`;
   const record = (status: TradeRecord["status"]): TradeRecord => ({ id: body.tradeId as string, at: new Date().toISOString(), side: t.action.side, mint: t.action.mint, symbol: t.symbol, quote: t.action.quote, inUi: t.inUi, outUi: t.outUi, minOutUi: t.minOutUi, signature, status });
-  for (let i = 0; i < 15; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    const { value } = await rpc.getSignatureStatuses([signature as Signature]).send();
-    const s = value[0];
-    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
-      const ok = !s.err;
-      await agent.tradeDone(record(ok ? "confirmed" : "failed"));
-      return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok } };
-    }
+  const rpc = createSolanaRpc(heliusRpcUrl(env));
+  const outcome = await sendAndWatch(rpc, tx.wire, signature);
+  if (outcome.kind === "refused") {
+    console.warn(JSON.stringify({ event: "trade_refused", trade: body.tradeId, side: t.action.side, why: `Solana refused it: ${outcome.why}` }));
+    return { status: 422, body: { error: `Solana refused it before sending (${outcome.why}). Get a new quote to try again.`, notSent: true } };
   }
+  if (outcome.kind === "landed") {
+    await agent.tradeDone(record(outcome.ok ? "confirmed" : "failed"));
+    return { status: 200, body: { signature, solscan, confirmed: true, ok: outcome.ok } };
+  }
+  // Sent, or maybe sent: either way never "nothing left your wallet". The page says to check before trading again.
   await agent.tradeDone(record("sent"));
-  return { status: 202, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: false } };
+  return { status: 202, body: { signature, solscan, confirmed: false, ...(outcome.kind === "unknown" ? { unknown: true } : {}) } };
 }

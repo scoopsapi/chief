@@ -77,6 +77,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   const [step, setStep] = useState<SignStep | null>(null);
   const [result, setResult] = useState<SignResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [maybeSent, setMaybeSent] = useState(false); // the error came after the transaction may have been sent
   const [busy, setBusy] = useState(false);
   const [seen, setSeen] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -100,6 +101,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   async function sign(accounts?: string[]) {
     setPicking(false);
     setError(null);
+    setMaybeSent(false);
     setBusy(true);
     // The memo is built from the run the agent holds when the card is built: remember it for the receipt link.
     setSignedFrom(state?.lastRun?.id ?? null);
@@ -108,6 +110,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       setResult(r);
       if (r.ok === false) setError("Solana confirmed the transaction, but it failed onchain. Nothing was closed or sent; see Solscan for the reason.");
     } catch (e) {
+      setMaybeSent(Boolean((e as { maybeSent?: boolean }).maybeSent));
       setError(errorText(e));
     } finally {
       setStep(null);
@@ -175,7 +178,9 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         <p className="kicker">{KIND[card.kind].word} · {pending ? "sent, confirming" : "done"}</p>
         <h3 className="card-title">{card.title}</h3>
         <p className="done-line">
-          {pending ? (
+          {pending && result?.unknown ? (
+            <>We couldn't confirm whether it went out. Check it on Solscan or in your wallet's activity before signing again. </>
+          ) : pending ? (
             <>Sent to Solana; it has not confirmed yet. This usually takes a few seconds. </>
           ) : card.kind === "reclaim" && (result?.lamports || card.simulation?.solChangeLamports) ? (
             <strong>Confirmed on Solana: +{sol(result?.lamports ?? card.simulation!.solChangeLamports!)} SOL back in your wallet. </strong>
@@ -246,7 +251,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       )}
       {error && (
         <div className="notsent" role="alert" ref={outcomeRef}>
-          <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : "Not sent: nothing left your wallet"}</p>
+          <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : maybeSent ? "Not confirmed: check your wallet's activity" : "Not sent: nothing left your wallet"}</p>
           <p className="notsent-why">{plainError(error)}</p>
           {canAct && (
             <button className="btn btn-ghost" onClick={() => (pickable ? (setError(null), setPicking(true)) : void sign())} disabled={busy}>

@@ -11,8 +11,9 @@ export type InFlightCall = { id: string; source: Source; label: string; path: st
 export type LiveState = ChiefState & { inFlight?: InFlightCall[] };
 
 export type SignStep = "connect" | "build" | "wallet" | "send" | "confirm";
-/** confirmed: false means sent but not confirmed yet (HTTP 202); ok: false means it landed with an error. */
-export type SignResult = { signature: string; solscan: string; confirmed?: boolean; ok?: boolean; runId?: string; lamports?: number };
+/** confirmed: false means sent but not confirmed yet (HTTP 202); ok: false means it landed with an error; unknown: we
+ * couldn't tell whether it went out (check Solscan before trying again). */
+export type SignResult = { signature: string; solscan: string; confirmed?: boolean; ok?: boolean; runId?: string; lamports?: number; unknown?: boolean };
 export type RunNowResult = { started: boolean; reason?: string };
 export type TradeRequest = { mint: string; side: "sell" | "buy"; quote: "SOL" | "USDC"; amountRaw: string };
 export type TradeQuoteView = { tradeId: string; transaction: string; quote: { inUi: number; outUi: number; minOutUi: number; priceImpactPct: number; gapPct: number | null; route: string[]; symbol: string | null } };

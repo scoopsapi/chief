@@ -5,6 +5,7 @@ import {
   compileTransaction,
   createSolanaRpc,
   createTransactionMessage,
+  getBase58Decoder,
   getBase64Decoder,
   getBase64EncodedWireTransaction,
   getBase64Encoder,
@@ -16,6 +17,7 @@ import {
   type Address,
   type Base64EncodedWireTransaction,
   type Instruction,
+  isSolanaError,
 } from "@solana/kit";
 import {
   COMPUTE_BUDGET_PROGRAM_ADDRESS,
@@ -120,7 +122,11 @@ export function inspectSigned(signedBase64: string) {
   const keys = msg.staticAccounts;
   const programs: string[] = msg.instructions.map((ix) => keys[ix.programAddressIndex]);
   const signers = Object.entries(tx.signatures);
+  const first = signers[0]?.[1];
   return {
+    // The fee payer's signature names the transaction on Solana: known before it is sent, so an outcome we couldn't
+    // read can still be looked up.
+    signature: first ? getBase58Decoder().decode(first) : null,
     feePayer: keys[0],
     programs,
     signerCount: msg.header.numSignerAccounts,
@@ -130,3 +136,46 @@ export function inspectSigned(signedBase64: string) {
 }
 
 export const asAddress = (s: string) => address(s);
+
+/**
+ * Whether sending failed because the Solana node answered and refused the transaction (a JSON-RPC error, such as its
+ * preflight simulation failing): then it was not passed on and nothing left the wallet. Anything else (a timeout, a
+ * dropped connection, an HTTP error) leaves it unknown whether the transaction went out.
+ */
+export function refusedByNode(e: unknown): boolean {
+  if (!isSolanaError(e)) return false;
+  const code = (e.context as { __code?: unknown }).__code;
+  // Solana's own server errors (-32000 to -32099: preflight failure, bad signature, node behind...) and invalid
+  // params. A generic internal error (-32603) may come from a proxy after the node took the transaction, so it counts
+  // as unknown, the safe side.
+  return typeof code === "number" && ((code <= -32000 && code >= -32099) || code === -32602);
+}
+
+/** How a send ended: refused by Solana (nothing went out), landed (ok or failed on chain), sent, or unknown. */
+export type SendOutcome = { kind: "refused"; why: string } | { kind: "landed"; ok: boolean } | { kind: "sent" } | { kind: "unknown" };
+
+/**
+ * Sends a signed transaction and watches for it (about 30 seconds). Only a refusal by the Solana node counts as not
+ * sent. When the send's answer was lost, it may still have gone out, so we keep watching for its signature and report
+ * "unknown" if it never shows: never "nothing left your wallet" for something that may have left it.
+ */
+export async function sendAndWatch(rpc: Rpc, wire: Base64EncodedWireTransaction, signature: string, opts: { polls?: number; waitMs?: number } = {}): Promise<SendOutcome> {
+  let unsure = false;
+  try {
+    await rpc.sendTransaction(wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
+  } catch (e) {
+    if (refusedByNode(e)) return { kind: "refused", why: String((e as Error).message ?? "refused").slice(0, 160) };
+    unsure = true;
+  }
+  for (let i = 0; i < (opts.polls ?? 15); i++) {
+    await new Promise((r) => setTimeout(r, opts.waitMs ?? 2000));
+    try {
+      const { value } = await rpc.getSignatureStatuses([signature as Parameters<Rpc["getSignatureStatuses"]>[0][number]]).send();
+      const s = value[0];
+      if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) return { kind: "landed", ok: !s.err };
+    } catch {
+      /* a status read failed: the transaction may still land; keep watching */
+    }
+  }
+  return { kind: unsure ? "unknown" : "sent" };
+}

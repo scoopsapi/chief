@@ -34,6 +34,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
   const [step, setStep] = useState<SignStep | null>(null);
   const [result, setResult] = useState<SignResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [maybeSent, setMaybeSent] = useState(false); // the error came after the trade may have been sent
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!q) return;
@@ -94,11 +95,13 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
     if (!q) return;
     setBusy(true);
     setError(null);
+    setMaybeSent(false);
     try {
       const r = await actions.signTrade(q, setStep);
       setResult(r);
       if (r.ok === false) setError("It reached Solana but failed onchain; nothing changed hands. See Solscan for the reason.");
     } catch (e) {
+      setMaybeSent(Boolean((e as { maybeSent?: boolean }).maybeSent));
       setError(errorText(e));
     } finally {
       setStep(null);
@@ -114,9 +117,9 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
   if (result && result.ok !== false) {
     return (
       <div className="trade done" role="status">
-        <p className="trade-h">{result.confirmed === false ? "Sent: waiting for Solana to confirm" : "Done: confirmed on Solana"}</p>
+        <p className="trade-h">{result.unknown ? "We couldn't confirm it went out" : result.confirmed === false ? "Sent: waiting for Solana to confirm" : "Done: confirmed on Solana"}</p>
         <p className="trade-line">
-          You {side === "sell" ? "sold" : "spent"} {give} for about {get}.{" "}
+          {result.unknown ? <>It may have gone through. Check it on Solscan or in your wallet's activity before trading again. </> : <>You {side === "sell" ? "sold" : "spent"} {give} for about {get}. </>}
           <a href={result.solscan} target="_blank" rel="noreferrer">
             View on Solscan ↗
           </a>
@@ -224,7 +227,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
 
       {error && (
         <div className="notsent" role="alert">
-          <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : "Not traded: nothing left your wallet"}</p>
+          <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : maybeSent ? "Not confirmed: check your wallet's activity" : "Not traded: nothing left your wallet"}</p>
           <p className="notsent-why">{/user rejected|declined|cancel/i.test(error) ? "You cancelled it in your wallet." : error}</p>
         </div>
       )}

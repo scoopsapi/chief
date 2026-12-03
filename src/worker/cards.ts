@@ -10,7 +10,7 @@ import { Helius } from "../core/helius";
 import { thresholdsFor } from "../core/memory";
 import { Jupiter } from "../core/jupiter";
 import { checkProposal, checkTransaction, type SwapContext } from "../core/policy";
-import { buildForUser, inspectSigned, memoInstruction, simulate } from "../core/solana";
+import { buildForUser, inspectSigned, memoInstruction, sendAndWatch, simulate } from "../core/solana";
 import { buildAction, receiptMemoText } from "../core/tx";
 import { buildSwapForUser, SwapRefused } from "../core/tx/swap";
 import { narrowCard } from "../core/pick";
@@ -110,24 +110,24 @@ export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, ca
 
 export async function submitCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string, signedTransaction: string) {
   const got = await agent.getCard(cardId);
-  if (!got || got.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet" } };
+  if (!got || got.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet", notSent: true } };
   if (got.card.status !== "open") return { status: 409, body: { error: `this card is already ${got.card.status}` } };
 
   let tx;
   try {
     tx = inspectSigned(signedTransaction);
   } catch {
-    return { status: 400, body: { error: "not a transaction" } };
+    return { status: 400, body: { error: "not a transaction", notSent: true } };
   }
-  if (!tx.signed) return { status: 400, body: { error: "the transaction is not signed" } };
+  if (!tx.signed) return { status: 400, body: { error: "the transaction is not signed", notSent: true } };
   const built = await agent.builtFor(cardId);
-  if (!built) return { status: 409, body: { error: "build this card again before signing" } };
+  if (!built) return { status: 409, body: { error: "build this card again before signing", notSent: true } };
   // The swap context (lookup table contents read from Solana at build time, your USDC account) is ours, kept server-side;
   // for a cleanup card the build keeps the accounts that were picked instead.
   const stored = built.context ? (JSON.parse(built.context) as SwapContext & { selected?: string[] }) : undefined;
   const picked = got.card.action.type === "close_accounts" ? stored?.selected : undefined;
   const narrowed = narrowCard(got.card, picked);
-  if ("error" in narrowed) return { status: 409, body: { error: "build this card again before signing" } };
+  if ("error" in narrowed) return { status: 409, body: { error: "build this card again before signing", notSent: true } };
   const action = narrowed.card.action;
   const context = got.card.action.type === "swap_to_usdc" ? stored : undefined;
   const check = checkTransaction(signedTransaction, owner, action, context);
@@ -140,23 +140,24 @@ export async function submitCard(env: AppEnv, agent: AgentStub, owner: string, c
   const mismatch = matchesBuilt(built.wire, signedTransaction, context?.lookupTables ?? {});
   if (mismatch) return refused(`your wallet changed the transaction (${mismatch}), so we didn't send it`);
 
-  const rpc = createSolanaRpc(heliusRpcUrl(env));
-  const signature = await rpc.sendTransaction(tx.wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
-
-  // Wait for confirmation (up to about 30 s), then record the outcome in the agent so the page updates.
-  for (let i = 0; i < 15; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    const { value } = await rpc.getSignatureStatuses([signature]).send();
-    const s = value[0];
-    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
-      if (s.err) {
-        await agent.cardFailed(cardId, "the transaction failed on Solana");
-        return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: false } };
-      }
-      const lamports = action.type === "close_accounts" ? action.accounts.reduce((sum, a) => sum + a.lamports, 0) : 0;
-      await agent.cardSigned(cardId, signature, lamports);
-      return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: true, lamports } };
-    }
+  // Sent once: a second tap, or a retry while this one is on its way, is refused until the first can no longer land.
+  if (!(await agent.claimCardSend(cardId))) return { status: 409, body: { error: "this card was just sent; check your wallet's activity before signing it again" } };
+  const signature = tx.signature!;
+  const solscan = `https://solscan.io/tx/${signature}`;
+  const outcome = await sendAndWatch(createSolanaRpc(heliusRpcUrl(env)), tx.wire, signature);
+  if (outcome.kind === "refused") {
+    await agent.releaseCardSend(cardId);
+    console.warn(JSON.stringify({ event: "submit_refused", card: cardId, kind: got.card.kind, why: `Solana refused it: ${outcome.why}` }));
+    return { status: 422, body: { error: `Solana refused it before sending (${outcome.why}). Tap the card to try again.`, notSent: true } };
   }
-  return { status: 202, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: false } };
+  if (outcome.kind === "landed") {
+    if (!outcome.ok) {
+      await agent.cardFailed(cardId, "the transaction failed on Solana");
+      return { status: 200, body: { signature, solscan, confirmed: true, ok: false } };
+    }
+    const lamports = action.type === "close_accounts" ? action.accounts.reduce((sum, a) => sum + a.lamports, 0) : 0;
+    await agent.cardSigned(cardId, signature, lamports);
+    return { status: 200, body: { signature, solscan, confirmed: true, ok: true, lamports } };
+  }
+  return { status: 202, body: { signature, solscan, confirmed: false, ...(outcome.kind === "unknown" ? { unknown: true } : {}) } };
 }

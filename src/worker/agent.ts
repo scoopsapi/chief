@@ -44,6 +44,7 @@ const KEEP_DAYS = 30; // stored snapshots and runs
 const SAME_VISIT_MS = 30 * 60_000; // page opens within this long of the last count as one visit (a reload keeps the brief)
 const FRESH_RUN_MS = 10 * 60_000; // a visit after a run this old looks again before writing the brief
 const CLEANUP_MENTION_DAYS = 7; // the brief mentions housekeeping at most this often
+const SENDING_HOLD_MS = 3 * 60_000; // a sent card can't be sent again this long (a blockhash lives about 1 to 2 minutes)
 
 /** Workers' shared cache, so popular tokens' info and pools cost one credit for everyone. */
 /** Detectors that need more than the snapshot (outside reads, the person's orders, the move that woke the run). Wired as each lands. */
@@ -323,6 +324,35 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (!raw) return null;
     const t = JSON.parse(raw) as { body: string; at: number };
     return Date.now() - t.at < 10 * 60_000 ? t.body : null;
+  }
+
+  /**
+   * Takes a built trade for sending, once: the first caller gets it and the quote is used up, so two taps (or a retry
+   * while the first is still on its way) can never send the same trade twice. Atomic: no await between read and write.
+   */
+  claimTrade(id: string): string | null {
+    const body = this.tradeFor(id);
+    if (!body || body === "{}") return null;
+    this.kvSet(`trade:${id}`, JSON.stringify({ body: "{}", at: 0 }));
+    return body;
+  }
+
+  /**
+   * Marks a card as being sent, once: a second send of the same card is refused for SENDING_HOLD_MS, by which time the
+   * first transaction's blockhash has expired (it either landed or never will). Atomic like claimTrade.
+   */
+  claimCardSend(cardId: string): boolean {
+    const card = this.state.cards.find((c) => c.id === cardId);
+    if (!card || card.status !== "open") return false;
+    const at = Number(this.kvGet(`sending:${cardId}`) ?? "0");
+    if (Date.now() - at < SENDING_HOLD_MS) return false;
+    this.kvSet(`sending:${cardId}`, String(Date.now()));
+    return true;
+  }
+
+  /** Solana refused the card's transaction outright (nothing was sent): it may be signed again. */
+  releaseCardSend(cardId: string) {
+    this.kvSet(`sending:${cardId}`, "0");
   }
 
   /** A trade went out: keep it in your history (newest first) and in the check-ins. */

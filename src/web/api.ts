@@ -3,10 +3,29 @@
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
 import type { ChiefActions, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
 import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
-import { post, signTransaction, type Signer } from "./wallet";
+import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
 
 const card = (id: string, what: string) => `/api/cards/${encodeURIComponent(id)}/${what}`;
+
+type Submitted = { signature: string; solscan?: string; confirmed?: boolean; ok?: boolean; lamports?: number; unknown?: boolean };
+
+/**
+ * Hands the signed transaction to our server, which checks it and sends it. Only an answer marked notSent means nothing
+ * left the wallet. A lost answer or a server error may come after it was sent, so that is "unknown" (with the
+ * transaction's own signature to look up), never an error that invites a second try; any other refusal is marked
+ * maybeSent so the page doesn't say nothing left.
+ */
+async function submitSigned(path: string, body: Record<string, unknown>, signedTransaction: string): Promise<Submitted> {
+  try {
+    return await post<Submitted>(path, { ...body, signedTransaction });
+  } catch (e) {
+    const err = e as Error & { status?: number; notSent?: boolean };
+    if (err.notSent) throw err;
+    if (err.status === undefined || err.status >= 500) return { signature: signatureOf(signedTransaction), confirmed: false, unknown: true };
+    throw Object.assign(err, { maybeSent: true });
+  }
+}
 
 /**
  * Tap to sign: the server builds the card's transaction with a fresh blockhash and simulates it, the wallet signs it,
@@ -21,8 +40,8 @@ export async function signCard(cardId: string, signer: Signer, onStep: (s: SignS
   // Submit answers once Solana confirms (200, ok true or false) or says it is sent but not confirmed yet (202).
   // The agent then marks the card signed and adds the reclaimed lamports in its state, which the page shows.
   onStep("confirm");
-  const sent = await post<{ signature: string; solscan?: string; confirmed?: boolean; ok?: boolean; lamports?: number }>(card(cardId, "submit"), { signedTransaction });
-  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok, lamports: sent.lamports };
+  const sent = await submitSigned(card(cardId, "submit"), {}, signedTransaction);
+  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok, lamports: sent.lamports, unknown: sent.unknown };
 }
 
 export async function rejectCard(cardId: string, reason: RejectReason, text?: string): Promise<void> {
@@ -146,8 +165,8 @@ export async function signTrade(q: TradeQuoteView, signer: Signer, onStep: (s: S
   onStep("wallet");
   const signedTransaction = await signTransaction(signer, q.transaction);
   onStep("confirm");
-  const sent = await post<{ signature: string; solscan?: string; confirmed?: boolean; ok?: boolean }>("/api/trade/submit", { tradeId: q.tradeId, signedTransaction });
-  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok };
+  const sent = await submitSigned("/api/trade/submit", { tradeId: q.tradeId }, signedTransaction);
+  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok, unknown: sent.unknown };
 }
 
 export function liveActions(wallet: string, getSigner: () => Promise<Signer>): ChiefActions {
