@@ -9,3 +9,8 @@ node_modules/
 __pycache__/
 .DS_Store
 probe-output/
+# Cloudflare local secrets and build state
+.dev.vars
+.dev.vars.*
+.wrangler/
+dist/

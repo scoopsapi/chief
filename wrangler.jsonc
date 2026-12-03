@@ -1,0 +1,17 @@
+{
+  // The hackathon entry's own Worker. It shares nothing with any other project on this Cloudflare account.
+  "name": "chief",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "assets": { "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/agents/*", "/r/*"] },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ChiefAgent", "class_name": "ChiefAgent" },
+      { "name": "Budget", "class_name": "Budget" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChiefAgent", "Budget"] }],
+  "observability": { "enabled": true }
+}
