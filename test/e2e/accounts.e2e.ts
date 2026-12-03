@@ -97,13 +97,54 @@ describe("sign in as A, sign out, sign in as B", () => {
     for (const p of [`/agents//chief-agent/${A.address}`, `/agents/chief-agent//${A.address}`, `//agents/chief-agent/${A.address}`, `/agents/chief-agent/${A.address}//`]) {
       await expect(chief.socketAt(p), p).rejects.toThrow(/failed to open/);
       await expect(chief.socketAt(p, cookieB), p).rejects.toThrow(/failed to open/);
-      expect((await chief.call(p)).status, p).not.toBe(200);
+      const r = await chief.call(p);
+      // "//agents/..." is outside the Worker-first paths (/agents/*), so it never reaches the Worker: the static page
+      // shell answers it, with no agent data. Every other spelling reaches the Worker and is refused there.
+      if (p.startsWith("//")) expect([r.status, r.headers.get("content-type"), String(r.body).includes('id="root"')], p).toEqual([200, "text/html; charset=utf-8", true]);
+      else expect(r.status, p).toBe(403);
+    }
+    // A name the router would pass on undecoded (a percent-encoded letter) is not an agent name at all: not found, even
+    // with A's own session, so no spelling of the path opens an object other than the one the guard checked.
+    const last = A.address.slice(-1);
+    const encodedLast = `%${last.charCodeAt(0).toString(16).toUpperCase()}`;
+    for (const p of [`/agents/chief-agent/${A.address.slice(0, -1)}${encodedLast}`, `/agents/chief-agent/peek-${A.address.slice(0, -1)}${encodedLast}`, `/agents/chief-agent/%70eek-${A.address}`]) {
+      await expect(chief.socketAt(p, cookieA), p).rejects.toThrow(/failed to open/);
+      expect((await chief.call(p, { cookie: cookieA })).status, p).toBe(404);
+    }
+    // Only the agents namespace pages use is served: the global objects behind other bindings are not reachable here.
+    for (const p of ["/agents/budget/global", `/agents/watcher/${A.address}`, `/agents/shared-cache/${A.address}`]) {
+      expect((await chief.call(p, { cookie: cookieA })).status, p).toBe(404);
     }
     // A read-only look at A's address is still open to anyone: it holds only public data.
     await chief.post("/api/peek", { address: A.address });
     const look = await chief.socket(`peek-${A.address}`);
     expect((await look.waitState(() => true)).memory).toEqual([]);
     look.close();
+  });
+
+  it("a page on another site cannot act or listen with the owner's cookie; the site's own pages can", async () => {
+    const own = chief.url.origin;
+    const order = { text: "tell me if SOL drops 10%" };
+    const ordersPost = (headers: Record<string, string>) => chief.call("/api/orders", { method: "POST", body: order, cookie: cookieA, headers });
+    const asked = world.claudeRequests.length;
+    const foreign: Record<string, string>[] = [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }, { origin: own, "sec-fetch-site": "cross-site" }];
+    for (const headers of foreign) {
+      const r = await ordersPost(headers);
+      expect(r.status, JSON.stringify(headers)).toBe(403);
+    }
+    expect(world.claudeRequests.length).toBe(asked); // refused before the agent read the order
+    expect((await chief.state(A.address)).orders ?? []).toEqual([]);
+    // The site's own page (Origin is this site, Sec-Fetch-Site same-origin) reaches the route as before.
+    const mine = await ordersPost({ origin: own, "sec-fetch-site": "same-origin" });
+    expect(mine.status).not.toBe(403);
+    expect(world.claudeRequests.length).toBeGreaterThan(asked);
+    // The live connection: another site's page is refused even with A's cookie; A's own page connects.
+    await expect(chief.socket(A.address, cookieA, { origin: "https://evil.example" })).rejects.toThrow(/failed to open/);
+    await expect(chief.socket(A.address, cookieA, { "sec-fetch-site": "cross-site" })).rejects.toThrow(/failed to open/);
+    expect((await chief.call(`/agents/chief-agent/${A.address}`, { cookie: cookieA, headers: { origin: "https://evil.example" } })).status).toBe(403);
+    const ws = await chief.socket(A.address, cookieA, { origin: own, "sec-fetch-site": "same-origin" });
+    expect((await ws.waitState(() => true)).wallet).toBe(A.address);
+    ws.close();
   });
 
   it("forget with B's session changes only B's memory", async () => {

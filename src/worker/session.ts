@@ -1,4 +1,5 @@
-// Sign In With Solana: a stateless, signed nonce, then an HMAC-signed session cookie tied to the wallet address.
+// Sign In With Solana: a signed nonce (checked without storing it, then claimed once when used), then an HMAC-signed
+// session cookie tied to the wallet address.
 import { address, getBase64Encoder, getPublicKeyFromAddress, signatureBytes, verifySignature } from "@solana/kit";
 
 const enc = new TextEncoder();
@@ -32,21 +33,35 @@ export async function issueNonce(secret: string, now = Date.now()) {
   return { nonce, token, issuedAt: new Date(now).toISOString(), expirationTime: new Date(expires).toISOString() };
 }
 
-async function checkNonceToken(secret: string, token: string, now = Date.now()): Promise<string | null> {
+/** The nonce and its expiry (ms) when the token is ours and still fresh; null otherwise. */
+async function checkNonceToken(secret: string, token: string, now = Date.now()): Promise<{ nonce: string; expires: number } | null> {
   const [nonce, expires, mac] = token.split(".");
   if (!nonce || !expires || !mac) return null;
   if (Number(expires) < now) return null;
-  return safeEqual(mac, await hmac(secret, `nonce:${nonce}.${expires}`)) ? nonce : null;
+  return safeEqual(mac, await hmac(secret, `nonce:${nonce}.${expires}`)) ? { nonce, expires: Number(expires) } : null;
 }
 
-/** Checks a wallet's Sign In With Solana answer: our nonce, our domain, and a valid ed25519 signature by the address. */
+/**
+ * Marks a nonce as used until the given time (ms). Resolves true the first time for a nonce, false every time after.
+ * The Worker backs it with the SharedCache object, so one signed answer can sign in only once.
+ */
+export type ClaimNonce = (nonce: string, expiresAtMs: number) => Promise<boolean>;
+
+export const NONCE_ALREADY_USED = "this sign-in was already used; sign in again";
+
+/**
+ * Checks a wallet's Sign In With Solana answer: our nonce, our domain, and a valid ed25519 signature by the address.
+ * Only when all of that holds is the nonce claimed, so a signed answer that was seen (or sent twice) cannot sign in again.
+ */
 export async function verifySignIn(
   secret: string,
   host: string,
   input: { address: string; signedMessage: string; signature: string; nonceToken: string },
+  claimNonce: ClaimNonce,
 ): Promise<{ ok: true; address: string } | { ok: false; reason: string }> {
-  const nonce = await checkNonceToken(secret, input.nonceToken);
-  if (!nonce) return { ok: false, reason: "sign-in request expired or invalid; try again" };
+  const checked = await checkNonceToken(secret, input.nonceToken);
+  if (!checked) return { ok: false, reason: "sign-in request expired or invalid; try again" };
+  const { nonce, expires } = checked;
   const b64 = getBase64Encoder();
   const message = b64.encode(input.signedMessage) as Uint8Array;
   const text = new TextDecoder().decode(message);
@@ -62,7 +77,9 @@ export async function verifySignIn(
   const key = await getPublicKeyFromAddress(addr);
   const sig = signatureBytes(b64.encode(input.signature));
   const valid = await verifySignature(key, sig, message);
-  return valid ? { ok: true, address: input.address } : { ok: false, reason: "signature does not match" };
+  if (!valid) return { ok: false, reason: "signature does not match" };
+  if (!(await claimNonce(nonce, expires))) return { ok: false, reason: NONCE_ALREADY_USED };
+  return { ok: true, address: input.address };
 }
 
 export async function sessionCookie(secret: string, walletAddress: string, secure: boolean, now = Date.now()) {
