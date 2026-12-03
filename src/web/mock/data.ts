@@ -102,7 +102,7 @@ function reclaimCard(wallet: string, at: number, empty: number, dust: number, du
       fact("f4", "what that dust is worth, together", dustUsd, "usd", `$${dustUsd.toFixed(2)}`, ["cg-2"], at),
       fact("f5", "our dust rule: burn only under", 1, "usd", "$1", [], at, true),
     ],
-    action: { type: "close_accounts", accounts: [] },
+    action: { type: "close_accounts", accounts: mockAccounts(empty, dust) },
     severity: "medium",
     status: "open",
     wording: "claude",
@@ -157,6 +157,16 @@ function exitCard(wallet: string, at: number): Card {
     createdAt: iso(at),
     updatedAt: iso(at),
   };
+}
+
+/** Sample accounts for the cleanup card in mock mode: the empties, then a few dust holdings to burn (made-up mints). */
+function mockAccounts(empty: number, dust: number): import("../../core/types").AccountRef[] {
+  const DUST = [["MOSSY", 1_250_000_000], ["KELPY", 88_000_000], ["WEN", 3_400_000_000], ["SLERF", 9_000_000], ["POPCAT", 120_000], ["MYRO", 40_000_000], ["TREMP", 77_000]] as const;
+  const fake = (i: number, tag: string) => `${tag}${String(i).padStart(2, "0")}mockAccount1111111111111111111111111`.slice(0, 44);
+  const out: import("../../core/types").AccountRef[] = [];
+  for (let i = 0; i < empty; i++) out.push({ account: fake(i, "Emp"), mint: fake(i, "Mnt"), program: "token", amountRaw: "0", decimals: 6, lamports: 2_039_280, symbol: undefined });
+  DUST.slice(0, dust).forEach(([symbol, raw], i) => out.push({ account: fake(i, "Dst"), mint: fake(i, "Dmt"), program: "token", amountRaw: String(raw), decimals: 6, lamports: 2_039_280, symbol }));
+  return out;
 }
 
 export function cardsFor(s: Scenario, wallet: string, at: number): Card[] {

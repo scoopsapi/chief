@@ -28,7 +28,8 @@ export type OrderPreview = { ok: true; understood: string; rule: OrderRule } | {
 
 /** What the inbox can ask of the agent. One implementation talks to the Worker, the other drives the mock. */
 export interface ChiefActions {
-  signCard(cardId: string, onStep: (s: SignStep) => void): Promise<SignResult>;
+  /** accounts: for a cleanup card, the accounts the person picked (a subset of the card's own). */
+  signCard(cardId: string, onStep: (s: SignStep) => void, accounts?: string[]): Promise<SignResult>;
   rejectCard(cardId: string, reason: RejectReason, text?: string): Promise<void>;
   /** "Got it" on an information-only card: marks it done without teaching memory anything. */
   dismissCard(cardId: string): Promise<void>;

@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { Card, Fact } from "../../core/types";
 import { REJECT_REASONS, type RejectReason, type SignResult, type SignStep } from "../live/types";
 import { useChief } from "../live/ChiefProvider";
+import { ReclaimPicker } from "./ReclaimPicker";
 import { CgAttribution, FactChip, oursLabel, SourceTag, useCalls, useFactText, useNow, useView, usesCoinGecko } from "./shared";
 import { age, ago, ms, sol, SOURCE_NAME } from "./format";
 import { solscanTx } from "../config";
@@ -66,6 +67,8 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [seen, setSeen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const pickable = card.action.type === "close_accounts";
   const info = isInfoOnly(card);
   const { parts, unplaced } = useFactText(card.body, card.facts);
   const ids = useId();
@@ -77,13 +80,14 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
     setWhy(true);
   };
 
-  async function sign() {
+  async function sign(accounts?: string[]) {
+    setPicking(false);
     setError(null);
     setBusy(true);
     // The memo is built from the run the agent holds when the card is built: remember it for the receipt link.
     setSignedFrom(state?.lastRun?.id ?? null);
     try {
-      const r = await actions.signCard(card.id, setStep);
+      const r = await actions.signCard(card.id, setStep, accounts);
       setResult(r);
       if (r.ok === false) setError("Solana confirmed the transaction, but it failed onchain. Nothing was closed or sent; see Solscan for the reason.");
     } catch (e) {
@@ -227,14 +231,16 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         </p>
       )}
 
-      <div className="card-actions">
+      {picking && <ReclaimPicker card={card} onCancel={() => setPicking(false)} onConfirm={(accounts) => void sign(accounts)} />}
+
+      <div className="card-actions" hidden={picking}>
         {info ? (
           <button className="btn btn-primary" onClick={dismiss} disabled={!canAct || busy} aria-describedby={!canAct ? `${ids}-ro` : undefined}>
             Got it
           </button>
         ) : (
-          <button className="btn btn-primary" onClick={sign} disabled={!canAct || busy} aria-describedby={!canAct ? `${ids}-ro` : undefined}>
-            {KIND[card.kind].verb}
+          <button className="btn btn-primary" onClick={() => (pickable ? setPicking(true) : void sign())} disabled={!canAct || busy} aria-describedby={!canAct ? `${ids}-ro` : undefined}>
+            {pickable ? "Review and pick" : KIND[card.kind].verb}
           </button>
         )}
         <button className="btn btn-ghost" onClick={() => setRejecting((r) => !r)} aria-expanded={rejecting} aria-controls={rejectId} disabled={!canAct || busy}>

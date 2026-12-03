@@ -499,3 +499,43 @@ describe("guardrail log stays readable", () => {
     expect(c.action.accounts.some((a) => a.mint === WIF.mint)).toBe(false); // still never burned
   });
 });
+
+describe("well-known tokens are never proposed for burning (regression: Dec 3, a few cents of USDC and JUP were offered)", () => {
+  const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  it("keeps a few cents of USDC and of JUP, and says why", async () => {
+    const { reclaim: rc } = await import("../src/core/detectors/reclaim");
+    const { JUP_LISTED, poolOf: pool } = await import("./support/wallet");
+    const s = snapshot(
+      [
+        ...empties(3),
+        { label: "usdc-crumbs", mint: USDC, amount: 30_000n, decimals: 6 }, // $0.03
+        { label: "jup-crumbs", mint: JUP_LISTED.mint, amount: 100_000n, decimals: 6 }, // about $0.02
+      ],
+      { markets: [{ ...market(USDC, "USDC", 1, 50_000_000), coinId: "usd-coin", marketCapUsd: 70_000_000_000 }, JUP_LISTED], pools: [pool(JUP_LISTED)].filter(Boolean) },
+    );
+    const r = rc(s, T);
+    const c = only(r);
+    if (c.action.type !== "close_accounts") throw new Error();
+    expect(c.action.accounts.filter((a) => a.amountRaw !== "0")).toEqual([]); // nothing burned
+    expect(r.blocks.filter((b) => b.rule === "well_known_kept").map((b) => b.mint).sort()).toEqual([USDC, JUP_LISTED.mint].sort());
+  });
+  it("a copied stablecoin symbol with no CoinGecko coin is not treated as well known", async () => {
+    const { isWellKnown } = await import("../src/core/policy");
+    const fake = addr("fake-usdc");
+    expect(isWellKnown(fake, snapshot([], { markets: [market(fake, "USDC", 0.0001, 100)] }))).toBe(false);
+    expect(isWellKnown(USDC, snapshot([], { markets: [] }))).toBe(true);
+  });
+});
+
+describe("picking accounts on a cleanup card", () => {
+  it("only narrows the card: an account not on it is refused, and at least one is needed", async () => {
+    const { narrowCard } = await import("../src/core/pick");
+    const refs = ["a1", "a2", "a3"].map((x) => ({ account: addr(x), mint: addr(`m-${x}`), program: "token" as const, amountRaw: x === "a3" ? "5" : "0", decimals: 6, lamports: RENT }));
+    const card = { id: "c", candidateId: "reclaim:x", kind: "reclaim", title: "", body: "", facts: [], action: { type: "close_accounts", accounts: refs }, severity: "low", status: "open", wording: "template", createdAt: "", updatedAt: "" } as never;
+    const ok = narrowCard(card, [addr("a1"), addr("a2")]);
+    expect("card" in ok && ok.card.action.type === "close_accounts" ? ok.card.action.accounts.map((a) => a.account) : []).toEqual([addr("a1"), addr("a2")]); // the burn (a3) left out
+    expect(narrowCard(card, [addr("a1"), addr("not-on-card")])).toEqual({ error: "you picked an account that isn't on this card" });
+    expect(narrowCard(card, [])).toEqual({ error: "pick at least one account" });
+    expect(narrowCard(card, undefined)).toEqual({ card });
+  });
+});

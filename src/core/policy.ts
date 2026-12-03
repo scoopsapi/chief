@@ -179,6 +179,11 @@ export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, thres
   if (isNonTransferable(a)) return { use: "skip", rule: "non_transferable", detail: `Left alone: ${label} is a non-transferable token (often a badge or receipt), and we never burn those.` };
 
   const value = holdingValueUsd(a, snapshot);
+  // Well-known tokens are never proposed for burning, however small the balance: stablecoins, and established tokens
+  // (a CoinGecko coin with a market cap of $50M or more). Swap them or keep them; closing needs an empty account.
+  if (amount > 0n && isWellKnown(a.mint, snapshot)) {
+    return { use: "skip", rule: "well_known_kept", detail: `Kept: ${label} is a well-known token, so we never suggest burning it, however small the balance.`, ...(value !== null ? { valueUsd: value } : {}) };
+  }
   if (value !== null && value >= t.dustUsd) {
     return { use: "skip", rule: "burn_value_over_1usd", detail: `Kept: your ${label} is worth ${formatUsd(value)}, at or above our ${formatUsdRule(t.dustUsd)} dust rule, so it is never burned.`, valueUsd: value };
   }
@@ -251,6 +256,25 @@ export type ExitSignal = {
 /** Listed on CoinGecko with a market cap of $50M or more: mint authority and concentrated holders are structural there
  * (stake pools mint, vaults hold), so they don't count as warning signs. */
 export const ESTABLISHED_CAP_USD = 50_000_000;
+/** Stablecoins by mint (USDC, USDT, PYUSD, USDS, USDG) and by symbol, for the burn rule. Our list. */
+const STABLE_MINTS = new Set([
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA",
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
+]);
+const STABLE_SYMBOLS = new Set(["USDC", "USDT", "PYUSD", "USDS", "USDG", "FDUSD", "DAI", "USDE", "EURC", "USD1"]);
+
+/** A token we never suggest burning: a stablecoin, or an established token. */
+export function isWellKnown(mint: string, snapshot: WalletSnapshot): boolean {
+  if (STABLE_MINTS.has(mint)) return true;
+  const sym = (snapshot.markets[mint]?.symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  // A symbol alone can be copied by anyone, so it only counts with a CoinGecko coin behind it.
+  if (STABLE_SYMBOLS.has(sym) && snapshot.markets[mint]?.coinId) return true;
+  return isEstablished(mint, snapshot);
+}
+
 export function isEstablished(mint: string, snapshot: WalletSnapshot): boolean {
   const m = snapshot.markets[mint];
   const cap = m?.marketCapUsd ?? m?.fdvUsd ?? null;

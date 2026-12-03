@@ -64,6 +64,23 @@ describe("cards appear, and each kind signs end to end", () => {
     expect(state.lastRun!.blocks).toContainEqual(expect.objectContaining({ mint: w.mints.MEAN, rule: "no_price" }));
   });
 
+  it("reclaim with a pick: only the picked accounts are built, signed and counted; a burn left unticked is not touched", async () => {
+    const { key, w, cookie, state } = await owner();
+    const card = open(state, "reclaim")[0];
+    const picked = [w.accounts.empty1, w.accounts.empty2];
+    expect((await chief.post(`/api/cards/${card.id}/build`, { accounts: [...picked, w.accounts.mean] }, cookie)).status).toBe(400); // not on the card
+    const built = await chief.post<Built>(`/api/cards/${card.id}/build`, { accounts: picked }, cookie);
+    expect(built.status).toBe(200);
+    const tx = describeTx(built.body.transaction);
+    expect(tx.ixs.filter((i) => i.name === "BurnChecked")).toEqual([]); // the dust burn was not picked
+    expect(tx.ixs.filter((i) => i.name === "CloseAccount").map((c) => c.accounts[0]).sort()).toEqual([...picked].sort());
+    const res = await chief.post<Submitted>(`/api/cards/${card.id}/submit`, { signedTransaction: await signWire(built.body.transaction, key) }, cookie);
+    expect(res.body).toMatchObject({ confirmed: true, ok: true });
+    const after = await chief.state(key.address);
+    const refs = card.action.type === "close_accounts" ? card.action.accounts.filter((a) => picked.includes(a.account)) : [];
+    expect(after.reclaimedLamports).toBe(refs.reduce((n, a) => n + a.lamports, 0)); // only what was picked
+  });
+
   it("reclaim: build, sign, submit; the card turns signed, the counter grows, the receipt and history hold", async () => {
     const { key, w, cookie, state } = await owner();
     const card = open(state, "reclaim")[0];

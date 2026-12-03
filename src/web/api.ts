@@ -12,9 +12,9 @@ const card = (id: string, what: string) => `/api/cards/${encodeURIComponent(id)}
  * Tap to sign: the server builds the card's transaction with a fresh blockhash and simulates it, the wallet signs it,
  * and the server sends it through our connection. INTEGRATION: the response shapes below are what the page expects.
  */
-export async function signCard(cardId: string, signer: Signer, onStep: (s: SignStep) => void): Promise<SignResult> {
+export async function signCard(cardId: string, signer: Signer, onStep: (s: SignStep) => void, accounts?: string[]): Promise<SignResult> {
   onStep("build");
-  const built = await post<{ transaction: string }>(card(cardId, "build"));
+  const built = await post<{ transaction: string }>(card(cardId, "build"), accounts ? { accounts } : undefined);
   onStep("wallet");
   const signedTransaction = await signTransaction(signer, built.transaction);
   onStep("send");
@@ -140,10 +140,10 @@ export async function fetchMe(): Promise<string | null> {
 
 export function liveActions(wallet: string, getSigner: () => Promise<Signer>): ChiefActions {
   return {
-    async signCard(cardId, onStep) {
+    async signCard(cardId, onStep, accounts) {
       onStep("connect");
       const signer = await getSigner();
-      return signCard(cardId, signer, onStep);
+      return signCard(cardId, signer, onStep, accounts);
     },
     rejectCard,
     dismissCard,

@@ -161,7 +161,7 @@ function ruleFor(card: Card, reason: RejectReason, text: string | undefined, mem
 
 export function mockActions(wallet: string): ChiefActions {
   return {
-    async signCard(cardId: string, onStep: (s: SignStep) => void) {
+    async signCard(cardId: string, onStep: (s: SignStep) => void, _accounts?: string[]) {
       onStep("build");
       await sleep(700);
       onStep("wallet");

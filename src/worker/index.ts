@@ -168,7 +168,10 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const cardId = decodeURIComponent(cardMatch[1]);
       const agent = await agentFor(env, owner);
       if (cardMatch[2] === "build") {
-        const r = await buildCard(env, agent, owner, cardId);
+        // A cleanup card may come with the accounts the person picked (a subset of the card's own).
+        const body = await readJson<{ accounts?: unknown }>(request).catch(() => null);
+        const picked = Array.isArray(body?.accounts) ? body!.accounts.filter((a): a is string => typeof a === "string" && isAddress(a)).slice(0, 64) : undefined;
+        const r = await buildCard(env, agent, owner, cardId, picked);
         return json(r.body, r.status);
       }
       if (cardMatch[2] === "submit") {

@@ -13,6 +13,7 @@ import { checkProposal, checkTransaction, type SwapContext } from "../core/polic
 import { buildForUser, inspectSigned, memoInstruction, simulate } from "../core/solana";
 import { buildAction, receiptMemoText } from "../core/tx";
 import { buildSwapForUser, SwapRefused } from "../core/tx/swap";
+import { narrowCard } from "../core/pick";
 import type { Candidate, Card, WalletSnapshot } from "../core/types";
 import { workersCache, type ChiefAgent } from "./agent";
 import { heliusRpcUrl, type AppEnv } from "./env";
@@ -66,11 +67,14 @@ async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<Wa
 
 const asCandidate = (card: Card): Candidate => ({ id: card.candidateId, kind: card.kind, subject: {}, severity: card.severity, facts: card.facts, action: card.action, reasonCodes: [], ...(card.orderId ? { orderId: card.orderId } : {}) });
 
-export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string) {
-  const got = await agent.getCard(cardId);
-  if (!got || got.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet" } };
-  if (got.card.status !== "open") return { status: 409, body: { error: `this card is already ${got.card.status}` } };
-  if (got.card.action.type === "none") return { status: 400, body: { error: "this card is information only: there is nothing to sign" } };
+export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string, selected?: string[]) {
+  const got0 = await agent.getCard(cardId);
+  if (!got0 || got0.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet" } };
+  if (got0.card.status !== "open") return { status: 409, body: { error: `this card is already ${got0.card.status}` } };
+  if (got0.card.action.type === "none") return { status: 400, body: { error: "this card is information only: there is nothing to sign" } };
+  const narrowed = narrowCard(got0.card, selected);
+  if ("error" in narrowed) return { status: 400, body: { error: narrowed.error } };
+  const got = { ...got0, card: narrowed.card };
 
   const snapshot = await freshSnapshot(env, owner, got.card);
   const proposal = checkProposal(asCandidate(got.card), snapshot, thresholdsFor(got.memory), got.card.orderId ? await agent.getOrders() : undefined);
@@ -99,7 +103,8 @@ export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, ca
   if (!check.ok) return { status: 403, body: { error: `refused by our safety rules: ${check.reasons.join("; ")}` } };
   const sim = await simulate(rpc, built.wire);
   if (!sim.ok) return { status: 422, body: { error: "this transaction would fail right now; the next run will update the card", simulation: sim } };
-  await agent.rememberBuild(cardId, built.wire, null);
+  // What was picked is kept with the build: the signed transaction is checked against exactly that.
+  await agent.rememberBuild(cardId, built.wire, selected ? JSON.stringify({ selected }) : null);
   return { status: 200, body: { transaction: built.wire, simulation: { ok: true, unitsConsumed: sim.unitsConsumed }, microLamports: built.microLamports } };
 }
 
@@ -117,9 +122,15 @@ export async function submitCard(env: AppEnv, agent: AgentStub, owner: string, c
   if (!tx.signed) return { status: 400, body: { error: "the transaction is not signed" } };
   const built = await agent.builtFor(cardId);
   if (!built) return { status: 409, body: { error: "build this card again before signing" } };
-  // The swap context (lookup table contents read from Solana at build time, your USDC account) is ours, kept server-side.
-  const context = built.context ? (JSON.parse(built.context) as SwapContext) : undefined;
-  const check = checkTransaction(signedTransaction, owner, got.card.action, context);
+  // The swap context (lookup table contents read from Solana at build time, your USDC account) is ours, kept server-side;
+  // for a cleanup card the build keeps the accounts that were picked instead.
+  const stored = built.context ? (JSON.parse(built.context) as SwapContext & { selected?: string[] }) : undefined;
+  const picked = got.card.action.type === "close_accounts" ? stored?.selected : undefined;
+  const narrowed = narrowCard(got.card, picked);
+  if ("error" in narrowed) return { status: 409, body: { error: "build this card again before signing" } };
+  const action = narrowed.card.action;
+  const context = got.card.action.type === "swap_to_usdc" ? stored : undefined;
+  const check = checkTransaction(signedTransaction, owner, action, context);
   if (!check.ok) return { status: 403, body: { error: `refused by our safety rules: ${check.reasons.join("; ")}` } };
   const mismatch = matchesBuilt(built.wire, signedTransaction, context?.lookupTables ?? {});
   if (mismatch) return { status: 403, body: { error: `refused: ${mismatch}` } };
@@ -137,7 +148,7 @@ export async function submitCard(env: AppEnv, agent: AgentStub, owner: string, c
         await agent.cardFailed(cardId, "the transaction failed on Solana");
         return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: false } };
       }
-      const lamports = got.card.action.type === "close_accounts" ? got.card.action.accounts.reduce((sum, a) => sum + a.lamports, 0) : 0;
+      const lamports = action.type === "close_accounts" ? action.accounts.reduce((sum, a) => sum + a.lamports, 0) : 0;
       await agent.cardSigned(cardId, signature, lamports);
       return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: true } };
     }
