@@ -43,6 +43,7 @@ export async function explainHolding(
   move: { changePct: number | null; priceUsd: number | null },
   deps: { cg: CoinGecko; now?: () => Date },
   rwa?: RwaDetail,
+  market?: { solChangePct: number | null; mood?: string | null },
 ): Promise<HoldingWhy> {
   const now = deps.now?.() ?? new Date();
   const c = await investigate(
@@ -75,6 +76,18 @@ export async function explainHolding(
         also.unshift(...own_);
         verdict = `Not ${name}'s price: its other tokenized versions moved only ${pctWords(a.medianPct)} over the day (the middle of ${a.versions}), so this ${pctWords(own)} is this token's own market.`;
       }
+    }
+  }
+  // Nothing token-specific behind it: did it simply move with the market? SOL itself moves with the whole market; another
+  // token counts as "with the market" when it moved the same way as SOL, between half and twice as far. Our rule.
+  const sol = market?.solChangePct ?? null;
+  if (/^no clear cause/i.test(verdict) && move.changePct !== null && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
+    const own = move.changePct;
+    const mood = market?.mood ? ` Bumpwise Traders' desk reads the market as ${market.mood}.` : "";
+    if (mint === "So11111111111111111111111111111111111111112") {
+      verdict = `SOL ${own < 0 ? "fell" : "rose"} with the wider market (${pctWords(own)} over the day); nothing in its own trades or news stands out.${mood}`;
+    } else if (Math.sign(own) === Math.sign(sol) && Math.abs(own) >= Math.abs(sol) / 2 && Math.abs(own) <= Math.abs(sol) * 2) {
+      verdict = `It moved with the market: SOL itself moved ${pctWords(sol)} over the day, and nothing token-specific stands out.${mood}`;
     }
   }
   // A small day's move with nothing behind it is just that: say so rather than "no clear cause".

@@ -1,11 +1,12 @@
-// Addresses the landing page offers. The lead replaces the placeholders with the real demo and sample wallets; the
-// mock data is keyed by these same strings, so mock mode keeps working either way.
-export const DEMO_WALLET = "CHiEF4dvq8sWm3J2kZbY7pXr9TnLcQeVuGhA6oN5RsW1"; // TODO(lead): the real demo wallet
+// Addresses the landing page offers: the demo wallet (its agent runs hourly while people visit) and three samples.
+export const DEMO_WALLET = "FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT"; // an active public trader's wallet, read-only
 
+// Public wallets chosen on Dec 3 2026 because each tells a different story; shown read-only, by address only. The
+// scenario keys name the mock data used under ?mock=1.
 export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; scenario: "dusty" | "approval" | "decaying" }[] = [
-  { address: "DusTy7kq2WmV9pR3xYbN8cZ4tH6jLfA5sE1uGoQwKe2M", title: "The dusty one", blurb: "31 dead accounts holding rent", scenario: "dusty" }, // TODO(lead)
-  { address: "APPRv3nB8mK2cX7wQ9tZ5yH4jR6sL1fD2gVuNeTo9Pa", title: "The forgotten approval", blurb: "A delegate can still move tokens", scenario: "approval" }, // TODO(lead)
-  { address: "DeCAy9pT4wR7mQ2xK8vN3bZ6yH5jF1sL4gCuAeWo3Mk", title: "The fading position", blurb: "A pool draining under a holding", scenario: "decaying" }, // TODO(lead)
+  { address: "7ANWqbfHRqRr4Y7KgZguXJXoPk3HFoWLqq6ET8e9HRmb", title: "Tokenized stocks", blurb: "Stocks, ETFs and gold on Solana, next to a big SOL position", scenario: "dusty" },
+  { address: "BNViKxmXDoEs4heJB2S9fC6fRaQ4dbd3fe3wtsnhfgTR", title: "A memecoin trader", blurb: "Fast movers and thin pools", scenario: "approval" },
+  { address: "DGoxevJPE6tCu9rpYt6PAjQ6ZX4gW5agBbW464oJnTRw", title: "One big bet", blurb: "Most of the wallet in a single token", scenario: "decaying" },
 ];
 
 export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";

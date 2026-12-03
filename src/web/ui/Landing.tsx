@@ -22,12 +22,12 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
   return (
     <main id="main" className="landing">
       <section className="hero">
-        <p className="kicker">An agent for your Solana wallet</p>
+        <p className="kicker">An AI agent for your Solana wallet</p>
         <h1 className="hero-h">
-          Your own chief of staff for the <em>long tail</em> of your wallet.
+          What's happening in your wallet, and <em>why</em>.
         </h1>
         <p className="hero-sub">
-          Every hour it looks over your wallet, decides what's worth your time, and builds the transaction. <strong>You sign every action.</strong>
+          Your own agent watches your holdings every hour with CoinGecko data. Open it and it tells you what changed since you last looked and why: who sold, whether the whole market moved, what the news says. <strong>Nothing happens without your signature.</strong>
         </p>
       </section>
 
@@ -35,7 +35,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
         <li className="door door-live">
           <p className="door-n">01</p>
           <h2 className="door-h">Watch the live agent</h2>
-          <p className="door-p">Our demo wallet's real inbox, its overnight runs and what it has learned. Read-only.</p>
+          <p className="door-p">Our demo wallet: its holdings, today's brief and every hourly check-in. Read-only.</p>
           <button className="btn btn-primary" onClick={() => onOpen(DEMO_WALLET, "demo")}>
             Open the demo wallet
           </button>
@@ -44,7 +44,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
         <li className="door">
           <p className="door-n">02</p>
           <h2 className="door-h">Try a sample wallet</h2>
-          <p className="door-p">Each had a run within the hour. Press Run now to watch one live.</p>
+          <p className="door-p">Real wallets, read-only. Read the brief, then tap Why? on any holding.</p>
           <ul className="samples">
             {SAMPLE_WALLETS.map((s) => (
               <li key={s.address}>
@@ -63,7 +63,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
         <li className="door">
           <p className="door-n">03</p>
           <h2 className="door-h">Paste any wallet</h2>
-          <p className="door-p">A read-only look at any Solana address. About 25 seconds.</p>
+          <p className="door-p">A read-only look at any Solana address: what it holds, what moved and why. About 25 seconds.</p>
           <form
             className="paste"
             onSubmit={(e) => {
@@ -104,11 +104,11 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
           {me ? (
             <>
               <p className="door-p">
-                Signed in as <span className="mono">{me.slice(0, 4)}…{me.slice(-4)}</span>. Your agent runs every hour from now on.
+                Signed in as <span className="mono">{me.slice(0, 4)}…{me.slice(-4)}</span>. Your agent watches your holdings every hour and keeps your brief ready.
               </p>
               <div className="wallet-btns">
                 <button className="btn btn-primary" onClick={() => onOpen(me, "own")}>
-                  Open my inbox
+                  Open my wallet
                 </button>
                 <button className="btn" onClick={onSignOut}>
                   Not you? Sign out
@@ -117,7 +117,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
             </>
           ) : wallets.length > 0 ? (
             <>
-              <p className="door-p">Sign in once (it costs nothing and moves no funds). Your agent starts its hourly loop.</p>
+              <p className="door-p">Sign in once (it costs nothing and moves no funds). Your agent starts watching your holdings every hour.</p>
               <div className="wallet-btns">
                 {wallets.map((w) => (
                   <button key={w.name} className="btn btn-wallet" onClick={() => onSignIn(w)} disabled={signingIn !== null}>
@@ -154,20 +154,20 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
         </h2>
         <ol className="loop-steps">
           <li>
-            <strong>Look.</strong> Every token account, priced, including the empty and dead ones.
+            <strong>Watch.</strong> Every holding priced with its 24-hour move, SOL included. A sharp move wakes it between hours.
           </li>
           <li>
-            <strong>Decide.</strong> Our rules find candidates; Claude picks what's worth your time and can check CoinGecko itself.
+            <strong>Explain.</strong> For each big move it checks trades, holders, news, the token's sector and its liquidity, and for a tokenized stock the share itself. Claude writes the brief; code fills in every number.
           </li>
           <li>
-            <strong>Act.</strong> The transaction is built and simulated before you see it. One tap, your wallet signs.
+            <strong>Suggest.</strong> Only when something needs you: a forgotten approval, a position falling apart, one of your own standing orders. The transaction is built and checked before you see it.
           </li>
           <li>
-            <strong>Remember.</strong> Say "not this one" and why; the next run takes it into account.
+            <strong>Remember.</strong> Tell it "not this one" and why; the next look takes it into account.
           </li>
         </ol>
         <p className="never">
-          It never sends your funds to anyone else, never burns anything worth $1 or more, takes no fee, and you are the only signer.
+          It can't move anything without your signature. It never sends your funds anywhere else, takes no fee, and you are the only signer. Market mood comes from Bumpwise Traders' public desk.
         </p>
       </section>
     </main>

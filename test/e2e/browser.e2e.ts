@@ -116,7 +116,7 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
     await expect.poll(() => page.locator(".brief-kicker").textContent()).toContain("Your wallet");
     await page.getByRole("button", { name: "Chief of Staff, home" }).click();
     await page.getByText(`Signed in as ${short(A.address)}`).waitFor();
-    await page.getByRole("button", { name: "Open my inbox" }).click();
+    await page.getByRole("button", { name: "Open my wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === A.address && u.searchParams.get("k") === "own");
     await openHousekeeping();
     await page.getByRole("button", { name: "Sign to reclaim" }).waitFor();

@@ -39,6 +39,7 @@ const MIN_GAP_OWNER_S = 30;
 const MIN_GAP_OTHERS_S = 120;
 const SLEEP_AFTER_IDLE_DAYS = 7;
 const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs" longer died partway
+const WSOL_MINT = "So11111111111111111111111111111111111111112";
 const KEEP_DAYS = 30; // stored snapshots and runs
 const SAME_VISIT_MS = 30 * 60_000; // page opens within this long of the last count as one visit (a reload keeps the brief)
 const FRESH_RUN_MS = 10 * 60_000; // a visit after a run this old looks again before writing the brief
@@ -538,7 +539,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         if (whyIsFresh(this.state.whys?.[m.mint])) continue;
         const row = rows.find((r) => r.mint === m.mint);
         try {
-          const w = await explainHolding(m.mint, snapshot, { changePct: row?.change24hPct ?? null, priceUsd: row?.priceUsd ?? null }, { cg }, snapshot.rwa?.[m.mint] as RwaDetail | undefined);
+          const mood = this.state.market ? `${this.state.market.fearGreedLabel.toLowerCase()} (${this.state.market.why})` : null;
+          const solChangePct = rows.find((r) => r.native)?.change24hPct ?? snapshot.prices?.[WSOL_MINT]?.change24hPct ?? null;
+          const w = await explainHolding(m.mint, snapshot, { changePct: row?.change24hPct ?? null, priceUsd: row?.priceUsd ?? null }, { cg }, snapshot.rwa?.[m.mint] as RwaDetail | undefined, { solChangePct, mood });
           const n = deskNotes[m.mint];
           fresh.push(n ? { ...w, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : w);
         } catch (e) {
@@ -634,9 +637,31 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return { ok: true, since };
   }
 
+  /**
+   * A visit to one of the public demo or sample wallets: keeps its hourly loop going while people look (it sleeps after
+   * a week without visits, like any agent) and starts a look when the last one is over half an hour old.
+   */
+  async visitPublic(wallet: string) {
+    if (this.state.wallet && this.state.wallet !== wallet) return { started: false, reason: "wrong wallet" };
+    const now = Date.now();
+    this.kvSet("public", "1");
+    this.kvSet("lastVisit", new Date(now).toISOString());
+    if (!this.state.wallet) this.setState({ ...this.state, wallet });
+    if (!this.state.nextRunAt || this.state.status === "sleeping") {
+      await this.scheduleEvery(HOUR, "tick");
+      this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(now + HOUR * 1000).toISOString() });
+    }
+    this.clearStuckRun();
+    const last = this.state.lastRun?.startedAt;
+    if (this.state.status === "running" || (last && now - Date.parse(last) < 30 * 60_000)) return { started: false, reason: "looked at recently", runId: this.state.lastRun?.id ?? null };
+    await this.run("peek");
+    return { started: true, runId: this.state.lastRun?.id ?? null };
+  }
+
   /** After a run: write the brief the owner's visit asked for, or a first one, or one for a read-only look. */
   private async briefAfterRun(trigger: RunSummary["trigger"]) {
-    if (this.kvGet("briefPending") === "1" || trigger === "peek" || !this.state.brief) {
+    const publicStale = this.kvGet("public") === "1" && (!this.state.brief || Date.now() - Date.parse(this.state.brief.at) > HOUR * 1000);
+    if (this.kvGet("briefPending") === "1" || trigger === "peek" || !this.state.brief || publicStale) {
       this.kvSet("briefPending", "0");
       await this.writeBriefNow();
     }
@@ -675,7 +700,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       unpriced: [],
     };
     const rwaNow = JSON.parse(this.kvGet("rwaNow") ?? "{}") as Record<string, RwaDetail>;
-    const found = await explainHolding(mint, snapshot, { changePct: row.change24hPct, priceUsd: row.priceUsd }, { cg }, rwaNow[mint]);
+    const mood = this.state.market ? `${this.state.market.fearGreedLabel.toLowerCase()} (${this.state.market.why})` : null;
+    const found = await explainHolding(mint, snapshot, { changePct: row.change24hPct, priceUsd: row.priceUsd }, { cg }, rwaNow[mint], { solChangePct: rows.find((r) => r.native)?.change24hPct ?? null, mood });
     const n = (JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote>)[mint];
     const why = n ? { ...found, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : found;
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
@@ -691,7 +717,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const then = since ? this.snapshotAt(since) : null;
     const open = this.state.cards.filter((c) => c.status === "open");
     // Housekeeping gets a line at most once a week, and only when it is worth a dollar or something new turned up.
-    const cleanupCard = open.find((c) => c.kind === "reclaim");
+    // Only the owner can act on housekeeping, so read-only looks and the public wallets never mention it.
+    const ownAgent = !this.name.startsWith("peek-") && this.kvGet("public") !== "1";
+    const cleanupCard = ownAgent ? open.find((c) => c.kind === "reclaim") : undefined;
     let cleanup: BriefInput["cleanup"] = null;
     if (cleanupCard && cleanupCard.action.type === "close_accounts") {
       const lamports = cleanupCard.action.accounts.reduce((n, a) => n + a.lamports, 0);
