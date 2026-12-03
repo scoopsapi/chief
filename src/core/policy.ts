@@ -29,7 +29,8 @@ import { WSOL_MINT } from "./cg";
 import type { TokenAccount } from "./helius";
 import { decodeRouteArgs, JUPITER_PROGRAM, USDC_DECIMALS, USDC_MINT, type JupBuild } from "./jupiter";
 import { MAX_PRIORITY_FEE_LAMPORTS, WALLET_GUARD_PROGRAMS } from "./solana";
-import { DEFAULT_THRESHOLDS, type AccountRef, type Candidate, type CandidateAction, type GuardrailBlock, type Thresholds, type WalletSnapshot } from "./types";
+import { orderSaleStillDue } from "./detectors/orders";
+import { DEFAULT_THRESHOLDS, type AccountRef, type Candidate, type CandidateAction, type GuardrailBlock, type StandingOrder, type Thresholds, type WalletSnapshot } from "./types";
 
 export { MAX_PRIORITY_FEE_LAMPORTS, WALLET_GUARD_PROGRAMS };
 
@@ -356,9 +357,11 @@ export type ProposalCheck = { ok: boolean; blocks: GuardrailBlock[] };
  * snapshot before a card is built and again at the tap). Every account must still be the wallet's, match what the
  * candidate says about it, and pass the rules; a burn must be of the whole balance, exactly. An exit card must still
  * be held in that amount, sellable, priced, worth our bar, within the slippage cap, and show two warning signs (so the
- * snapshot needs token info and pool stats for the token).
+ * snapshot needs token info and pool stats for the token). An order card's sale passes the same rules, except that in
+ * place of the warning signs its standing order (from `orders`) must exist, be active, and still be tripped for that
+ * token on this snapshot; a share sale may sell no more than the fresh excess (plus a small tolerance).
  */
-export function checkProposal(candidate: Candidate, snapshot: WalletSnapshot, t: Thresholds): ProposalCheck {
+export function checkProposal(candidate: Candidate, snapshot: WalletSnapshot, t: Thresholds, orders?: readonly StandingOrder[]): ProposalCheck {
   const blocks: GuardrailBlock[] = [];
   const block = (rule: string, detail: string, ref?: AccountRef) =>
     blocks.push({ kind: candidate.kind, mint: ref?.mint, symbol: ref ? symbolOf(snapshot, ref.mint) : undefined, rule, detail });
@@ -367,7 +370,7 @@ export function checkProposal(candidate: Candidate, snapshot: WalletSnapshot, t:
   if (action.type === "swap_to_usdc") {
     const ref = { mint: action.mint } as AccountRef;
     const label = tokenLabel(snapshot, action.mint);
-    if (candidate.kind !== "exit") block("kind_mismatch", `Refused: a ${candidate.kind} card can't carry a swap.`, ref);
+    if (candidate.kind !== "exit" && candidate.kind !== "order") block("kind_mismatch", `Refused: a ${candidate.kind} card can't carry a swap.`, ref);
     const t2 = clampExitThresholds(t);
     let amount: bigint;
     try {
@@ -393,6 +396,16 @@ export function checkProposal(candidate: Candidate, snapshot: WalletSnapshot, t:
     const value = price == null || !Number.isFinite(price) ? null : (Number(amount) / 10 ** holding.decimals) * uiScale(holding) * price;
     if (value === null) block("no_price", `Kept: CoinGecko has no price for ${label} right now, so we won't sell it.`, ref);
     else if (value < t2.exitMinPositionUsd) block("position_too_small", `Kept: your ${label} is worth ${formatUsd(value)}, under our ${formatUsdRule(t2.exitMinPositionUsd)} bar for exit cards.`, ref);
+    if (candidate.kind === "order") {
+      const order = candidate.orderId ? orders?.find((o) => o.id === candidate.orderId) : undefined;
+      if (!order) block("order_missing", `Refused: the standing order behind this ${label} sale no longer exists.`, ref);
+      else if (!order.active) block("order_inactive", `Refused: the standing order behind this ${label} sale is switched off.`, ref);
+      else {
+        const why = orderSaleStillDue(order, snapshot, action);
+        if (why) block("order_not_tripped", `Kept: ${why}, so we won't sell it.`, ref);
+      }
+      return { ok: blocks.length === 0, blocks };
+    }
     const signals = exitSignals(action.mint, snapshot, t);
     if (signals.length < 2) block("signals_gone", `Kept: ${label} no longer shows two warning signs (${signals.length} now), so we won't suggest selling it.`, ref);
     return { ok: blocks.length === 0, blocks };
