@@ -187,6 +187,23 @@ export function parseOhlcv(body: JsonApi): number[][] {
   return list.filter((c) => Array.isArray(c) && c.length >= 6);
 }
 
+/** One article from CoinGecko's /news. Titles are third-party text: callers clean them before showing or quoting. */
+export type NewsItem = { title: string; url: string; postedAt: string | null; source: string; type: string; coinIds: string[] };
+
+export function parseNews(body: unknown): NewsItem[] {
+  const list = Array.isArray(body) ? body : (((body as { data?: unknown })?.data as unknown[] | undefined) ?? []);
+  return list
+    .filter((a): a is Record<string, unknown> => !!a && typeof a === "object")
+    .map((a) => ({
+      title: String(a.title ?? ""),
+      url: String(a.url ?? ""),
+      postedAt: (a.posted_at as string | null) ?? null,
+      source: String(a.source_name ?? ""),
+      type: String(a.type ?? ""),
+      coinIds: Array.isArray(a.related_coin_ids) ? a.related_coin_ids.map(String) : [],
+    }));
+}
+
 // ----------------------------------------------------------------------------------------------- client
 
 export class CoinGecko {
@@ -274,5 +291,25 @@ export class CoinGecko {
   async solPriceUsd() {
     const r = await this.get<Record<string, { usd?: number }>>("the price of SOL", "/simple/price", "/simple/price", { ids: "solana", vs_currencies: "usd" }, { cacheTtl: 60 });
     return { priceUsd: num(r.data.solana?.usd), call: r.call };
+  }
+
+  /** Latest CoinGecko news for up to 3 coins (Analyst plan), one call per coin id, cached for 15 minutes. */
+  async news(coinIds: string[], perPage = 5): Promise<{ articles: NewsItem[]; calls: CallRecord[] }> {
+    const ids = [...new Set(coinIds.filter(Boolean))].slice(0, 3);
+    const results = await Promise.allSettled(
+      ids.map((id) => this.get<unknown>(`news about ${id}`, "/news", "/news", { coin_id: id, per_page: perPage, type: "news", language: "en" }, { cacheTtl: 900 })),
+    );
+    const articles: NewsItem[] = [];
+    const calls: CallRecord[] = [];
+    for (const r of results) {
+      if (r.status === "fulfilled") {
+        articles.push(...parseNews(r.value.data));
+        calls.push(r.value.call);
+      } else {
+        const rec = (r.reason as { record?: CallRecord }).record;
+        if (rec) calls.push(rec);
+      }
+    }
+    return { articles, calls };
   }
 }
