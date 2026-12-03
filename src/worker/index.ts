@@ -3,7 +3,7 @@ import type { ChiefAgent as ChiefAgentClass } from "./agent";
 import { buildCard, submitCard } from "./cards";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import type { AppEnv } from "./env";
-import { issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
+import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
@@ -67,6 +67,11 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const cookie = await sessionCookie(env.SESSION_SECRET, result.address, url.protocol === "https:");
       const enrolled = await (await agentFor(env, result.address)).enroll(result.address);
       return json({ address: result.address, nextRunAt: enrolled.nextRunAt }, 200, { "set-cookie": cookie });
+    }
+
+    // Sign out: used when the wallet switches accounts, so the page never shows one wallet's inbox under another.
+    if (path === "/api/auth/logout" && request.method === "POST") {
+      return json({ ok: true }, 200, { "set-cookie": clearSessionCookie(url.protocol === "https:") });
     }
 
     if (path === "/api/me") {

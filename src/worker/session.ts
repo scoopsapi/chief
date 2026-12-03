@@ -79,3 +79,7 @@ export async function sessionAddress(secret: string, request: Request, now = Dat
   if (!addr || !expires || !mac || Number(expires) < now) return null;
   return safeEqual(mac, await hmac(secret, `session:${addr}.${expires}`)) ? addr : null;
 }
+
+export function clearSessionCookie(secure: boolean) {
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? "; Secure" : ""}`;
+}
