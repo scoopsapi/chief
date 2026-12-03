@@ -68,6 +68,30 @@ describe("sign-in", () => {
     expect((await chief.post("/api/auth/verify", "not json")).status).toBe(400);
   });
 
+  it("a signed answer signs in once: the same answer sent again is refused, and a fresh sign-in still works", async () => {
+    const key = await newKey();
+    await standardWallet(world, key.address);
+    const n = await nonce();
+    const answer = { address: key.address, ...(await signText(key, siwsMessage(n, key.address))), nonceToken: n.nonceToken };
+    const first = await chief.post<{ address: string }>("/api/auth/verify", answer);
+    expect(first.status).toBe(200);
+    expect(first.setCookie).toMatch(/chief_session=/);
+    const again = await chief.post<{ error: string }>("/api/auth/verify", answer);
+    expect([again.status, again.body.error]).toEqual([401, "this sign-in was already used; sign in again"]);
+    expect(again.setCookie).toBeNull();
+    // A refused answer (wrong signature) does not use up the nonce: the wallet's own answer to it still signs in.
+    const n2 = await nonce();
+    const other = await newKey();
+    const wrong = await chief.post("/api/auth/verify", { address: key.address, ...(await signText(other, siwsMessage(n2, key.address))), nonceToken: n2.nonceToken });
+    expect(wrong.status).toBe(401);
+    const right = await chief.post("/api/auth/verify", { address: key.address, ...(await signText(key, siwsMessage(n2, key.address))), nonceToken: n2.nonceToken });
+    expect(right.status).toBe(200);
+    // TEST-ONLY: the claim sits in the shared cache's own storage, where its reads (and the hourly prune) see it.
+    const ns = (await chief.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
+    const cache = ns.get(ns.idFromName("global")) as unknown as { get(k: string): Promise<{ value: string } | null> };
+    expect((await cache.get(`signin-nonce:${n.nonce}`))?.value).toBe("claimed");
+  });
+
   it("starts the first run about two seconds after sign-in, as the schedule (enrol)", async () => {
     const key = await newKey();
     await standardWallet(world, key.address);

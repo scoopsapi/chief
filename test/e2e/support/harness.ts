@@ -106,15 +106,19 @@ export class Chief {
   // ------------------------------------------------------------------------------------------------ the agent
 
   /** Opens the page's live connection to an agent (the same WebSocket useAgent opens). */
-  async socket(name: string, cookie?: string): Promise<AgentSocket> {
-    return this.socketAt(`/agents/chief-agent/${encodeURIComponent(name)}`, cookie);
+  async socket(name: string, cookie?: string, headers: Record<string, string> = {}): Promise<AgentSocket> {
+    return this.socketAt(`/agents/chief-agent/${encodeURIComponent(name)}`, cookie, headers);
   }
 
-  /** The same connection opened at a path given as is (to try paths a hostile page might send). */
-  async socketAt(path: string, cookie?: string): Promise<AgentSocket> {
+  /**
+   * The same connection opened at a path given as is (to try paths a hostile page might send). `headers` adds what a
+   * browser would send with it, such as the Origin of the page that opened it.
+   */
+  async socketAt(path: string, cookie?: string, headers: Record<string, string> = {}): Promise<AgentSocket> {
     // A wallet's own agent is private: the page's connection carries the owner's session cookie, as a browser's would.
     const url = new URL(path, this.url.href.replace(/^http/, "ws"));
-    const ws = cookie ? new WebSocket(url, { headers: { cookie } } as unknown as string[]) : new WebSocket(url);
+    const all = cookie ? { ...headers, cookie } : headers;
+    const ws = Object.keys(all).length ? new WebSocket(url, { headers: all } as unknown as string[]) : new WebSocket(url);
     const s = new AgentSocket(ws);
     await new Promise<void>((resolve, reject) => {
       ws.addEventListener("open", () => resolve(), { once: true });

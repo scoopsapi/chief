@@ -1,0 +1,57 @@
+// Sign-in checks in src/worker/session.ts: a nonce is claimed only once every other check has passed, and a nonce that
+// was claimed already is refused. The claim store is an in-memory stand-in for the SharedCache object.
+import { generateKeyPairSigner, getBase64Decoder, signBytes, type KeyPairSigner } from "@solana/kit";
+import { describe, expect, it } from "vitest";
+import { issueNonce, NONCE_ALREADY_USED, verifySignIn, type ClaimNonce } from "../src/worker/session";
+
+const SECRET = "unit-session-secret";
+const HOST = "chief.example";
+
+async function answer(key: KeyPairSigner, n: Awaited<ReturnType<typeof issueNonce>>, signer: KeyPairSigner = key) {
+  const text = `${HOST} wants you to sign in with your Solana account:\n${key.address}\n\nURI: https://${HOST}\nVersion: 1\nChain ID: mainnet\nNonce: ${n.nonce}\nIssued At: ${n.issuedAt}\nExpiration Time: ${n.expirationTime}`;
+  const message = new TextEncoder().encode(text);
+  const signature = await signBytes(signer.keyPair.privateKey, message);
+  const b64 = getBase64Decoder();
+  return { address: key.address, signedMessage: b64.decode(message), signature: b64.decode(signature), nonceToken: n.token };
+}
+
+/** A claim store like SharedCache.claimOnce, recording each claim. */
+function memoryClaims() {
+  const held = new Map<string, number>();
+  const calls: { nonce: string; expiresAtMs: number }[] = [];
+  const claim: ClaimNonce = async (nonce, expiresAtMs) => {
+    calls.push({ nonce, expiresAtMs });
+    if (held.has(nonce)) return false;
+    held.set(nonce, expiresAtMs);
+    return true;
+  };
+  return { claim, calls };
+}
+
+describe("verifySignIn with single-use nonces", () => {
+  it("accepts a signed answer once and refuses the same answer after that", async () => {
+    const key = await generateKeyPairSigner();
+    const n = await issueNonce(SECRET);
+    const body = await answer(key, n);
+    const { claim, calls } = memoryClaims();
+    expect(await verifySignIn(SECRET, HOST, body, claim)).toEqual({ ok: true, address: key.address });
+    expect(await verifySignIn(SECRET, HOST, body, claim)).toEqual({ ok: false, reason: NONCE_ALREADY_USED });
+    expect(calls).toEqual([
+      { nonce: n.nonce, expiresAtMs: Date.parse(n.expirationTime) },
+      { nonce: n.nonce, expiresAtMs: Date.parse(n.expirationTime) },
+    ]);
+  });
+
+  it("does not claim the nonce when the answer is refused for any other reason", async () => {
+    const key = await generateKeyPairSigner();
+    const other = await generateKeyPairSigner();
+    const n = await issueNonce(SECRET);
+    const { claim, calls } = memoryClaims();
+    const forged = await answer(key, n, other);
+    expect(await verifySignIn(SECRET, HOST, forged, claim)).toEqual({ ok: false, reason: "signature does not match" });
+    expect(await verifySignIn(SECRET, "evil.example", await answer(key, n), claim)).toEqual({ ok: false, reason: "wrong domain" });
+    expect(calls).toEqual([]);
+    // The wallet's own answer to the same nonce still signs in.
+    expect(await verifySignIn(SECRET, HOST, await answer(key, n), claim)).toEqual({ ok: true, address: key.address });
+  });
+});

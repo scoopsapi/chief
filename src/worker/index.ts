@@ -6,7 +6,8 @@ import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { heliusRpcUrl, type AppEnv } from "./env";
 import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
 import { MEMO_PROGRAM } from "../core/solana";
-import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
+import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySignIn, type ClaimNonce } from "./session";
+import type { SharedCache } from "./sharedCache";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
@@ -63,9 +64,57 @@ function agentFor(env: AppEnv, name: string) {
   return getAgentByName(env.ChiefAgent as unknown as DurableObjectNamespace<ChiefAgentClass>, name);
 }
 
+/** The only agent names the live route serves: a wallet's own agent ("<address>") or a read-only look ("peek-<address>"). */
+const AGENT_NAME = /^(peek-)?[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/**
+ * The path's pieces exactly as the Agents SDK router reads them: split on "/", empty pieces dropped. So
+ * "/agents//chief-agent/X", "/agents/chief-agent//X" and "//agents/chief-agent/X" all name agent X, here as there.
+ */
+const routerPieces = (path: string) => path.split("/").filter(Boolean);
+
+/**
+ * Refuses a request to an agent unless it names an agent the caller may read: 404 for anything but a plain
+ * "chief-agent/<address>" or "chief-agent/peek-<address>" as written (never decoded, so no percent-encoding can name a
+ * different object than the one checked), 403 for a wallet's own agent without that wallet's session. Null lets it on.
+ */
+async function agentRouteRefusal(env: AppEnv, request: Request, path: string): Promise<Response | null> {
+  const [first, namespace, name = ""] = routerPieces(path);
+  if (first !== "agents") return null;
+  if (namespace !== "chief-agent" || !AGENT_NAME.test(name)) return new Response("Not found", { status: 404 });
+  if (await canRead(env, request, name)) return null;
+  return new Response("This wallet's agent is private: sign in as this wallet to see it.", { status: 403 });
+}
+
+/**
+ * A browser page on another site trying to act here. The session cookie is SameSite=Strict already; this is a second
+ * lock on every POST under /api/ and everything under /agents/ (the WebSocket too). Browsers say where a request comes
+ * from: Origin must be this site, and Sec-Fetch-Site must be same-origin (or none, typed by the person). A request with
+ * neither header is not from a web page and cannot carry a visitor's cookie (scripts, tests), so it is let through.
+ */
+function isCrossSite(request: Request, url: URL): boolean {
+  const guarded = (request.method === "POST" && url.pathname.startsWith("/api/")) || routerPieces(url.pathname)[0] === "agents";
+  if (!guarded) return false;
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== url.origin) return true;
+  const site = request.headers.get("sec-fetch-site");
+  return site !== null && site !== "same-origin" && site !== "none";
+}
+
+/** Marks a sign-in nonce used until its token expires; false when it was used already. */
+function claimNonce(env: AppEnv): ClaimNonce {
+  const ns = env.SharedCache as unknown as DurableObjectNamespace<SharedCache>;
+  const cache = ns.get(ns.idFromName("global"));
+  return (nonce, expiresAtMs) => cache.claimOnce(`signin-nonce:${nonce}`, Math.ceil((expiresAtMs - Date.now()) / 1000));
+}
+
 async function handle(request: Request, env: AppEnv): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (isCrossSite(request, url)) {
+      return json({ error: "this request came from another site and was refused" }, 403);
+    }
 
     if (path === "/api/health") {
       return json({ ok: true, service: "chief", time: new Date().toISOString() });
@@ -79,7 +128,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     if (path === "/api/auth/verify" && request.method === "POST") {
       const body = await readJson<{ address: string; signedMessage: string; signature: string; nonceToken: string }>(request);
       if (!body) return json({ error: "bad request" }, 400);
-      const result = await verifySignIn(env.SESSION_SECRET, url.host, body);
+      const result = await verifySignIn(env.SESSION_SECRET, url.host, body, claimNonce(env));
       if (!result.ok) return json({ error: result.reason }, 401);
       const cookie = await sessionCookie(env.SESSION_SECRET, result.address, url.protocol === "https:");
       const enrolled = await (await agentFor(env, result.address)).enroll(result.address);
@@ -247,10 +296,8 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     }
 
     // The live connection to an agent (WebSocket and HTTP alike): a wallet's own agent only for its signed-in owner.
-    const agentPath = path.match(/^\/agents\/[^/]+\/([^/]+)/);
-    if (agentPath && !(await canRead(env, request, decodeURIComponent(agentPath[1])))) {
-      return new Response("This wallet's agent is private: sign in as this wallet to see it.", { status: 403 });
-    }
+    const refused = await agentRouteRefusal(env, request, path);
+    if (refused) return refused;
     const agentResponse = await routeAgentRequest(request, env);
     if (agentResponse) return agentResponse;
 

@@ -26,6 +26,20 @@ export class SharedCache extends DurableObject {
     if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + PRUNE_MS);
   }
 
+  /**
+   * Claims a key once: true the first time (the key is then held until its TTL runs out), false while it is held. Used
+   * so a sign-in nonce works only once. The read and the write use the object's synchronous storage with no await
+   * between them, so two claims racing for the same key can never both win. Claims expire and are pruned like entries.
+   */
+  async claimOnce(key: string, ttlSeconds: number): Promise<boolean> {
+    const now = Date.now();
+    const held = this.ctx.storage.kv.get<Entry>(key);
+    if (held && held.exp > now) return false;
+    this.ctx.storage.kv.put(key, { v: "claimed", at: new Date(now).toISOString(), exp: now + Math.max(1, ttlSeconds) * 1000 } satisfies Entry);
+    if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(now + PRUNE_MS);
+    return true;
+  }
+
   /** Empties the cache. No route reaches it: for tests, and by hand if a bad answer was ever cached. */
   async clear(): Promise<void> {
     await this.ctx.storage.deleteAll();
