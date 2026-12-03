@@ -8,6 +8,7 @@ import type { WalletSnapshot } from "./types";
 
 const SMALL_HOLDING_USD = 5; // fetch pool stats for holdings under this, so dust can be judged on evidence
 const MAX_POOL_CALLS = 4;
+const WSOL_MINT = "So11111111111111111111111111111111111111112";
 
 export type LookResult = { snapshot: WalletSnapshot; problems: string[] };
 
@@ -62,13 +63,15 @@ export async function look(
 
   // 2. Market data for every token the wallet still holds an amount of.
   const held = [...new Set(snapshot.accounts.filter((a) => a.amountRaw > 0n).map((a) => a.mint))];
-  if (held.length) {
-    const m = await deps.cg.tokensMulti(held);
+  // SOL itself, through the wrapped SOL mint, so a move in SOL can be looked into like any token's.
+  const lookup = snapshot.solLamports > 0 && !held.includes(WSOL_MINT) ? [WSOL_MINT, ...held] : held;
+  if (lookup.length) {
+    const m = await deps.cg.tokensMulti(lookup);
     const byMintCall = new Map<string, string>();
     // tokensMulti batches in order; map each returned token to the call of its batch.
     let i = 0;
     for (const call of m.calls) {
-      const batch = held.slice(i, i + 30);
+      const batch = lookup.slice(i, i + 30);
       for (const mint of batch) byMintCall.set(mint, call.id);
       i += 30;
     }
@@ -81,6 +84,23 @@ export async function look(
     const notLooked = new Set(m.leftOut);
     snapshot.unpriced = held.filter((mint) => !snapshot.markets[mint] && !notLooked.has(mint));
     if (m.leftOut.length) problems.push(`${m.leftOut.length} tokens not looked up (call limit or errors)`);
+  }
+
+  // 2b. Price and 24-hour change for SOL and the priced holdings, largest first, in one batched call (two at most).
+  const byValue = held
+    .filter((mint) => snapshot.markets[mint]?.priceUsd != null)
+    .map((mint) => {
+      const amount = snapshot.accounts.filter((a) => a.mint === mint).reduce((n, a) => n + Math.max(a.uiAmount, Number(a.amountRaw) / 10 ** a.decimals), 0);
+      return { mint, usd: amount * (snapshot.markets[mint]!.priceUsd as number) };
+    })
+    .sort((x, y) => y.usd - x.usd)
+    .map((x) => x.mint);
+  try {
+    const p = await deps.cg.tokenPrices([WSOL_MINT, ...byValue.filter((m) => m !== WSOL_MINT)].slice(0, 200));
+    snapshot.prices = p.prices;
+    snapshot.priceCallIds = p.calls.filter((c) => c.status === 200).map((c) => c.id);
+  } catch (e) {
+    problems.push(`24-hour prices: ${errText(e)}`);
   }
 
   // 3. Safety details and pool stats only where a detector needs them (the caller decides which tokens).

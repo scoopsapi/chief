@@ -39,6 +39,26 @@ export type PnlEntry = {
   soldUsd: Num;
 };
 
+/** One token from the batched onchain price call. */
+export type TokenPrice = { priceUsd: number | null; change24hPct: number | null; marketCapUsd: number | null; volume24hUsd: number | null };
+
+/** { data: { attributes: { token_prices, h24_price_change_percentage, market_cap_usd, h24_volume_usd } } }, keyed by address. */
+export function parseTokenPrices24h(body: unknown): Record<string, TokenPrice> {
+  const a = (body as { data?: { attributes?: Record<string, Record<string, unknown> | undefined> } })?.data?.attributes ?? {};
+  const prices = a.token_prices ?? {};
+  const out: Record<string, TokenPrice> = {};
+  for (const mint of Object.keys(prices)) {
+    const price = num(prices[mint]);
+    out[mint] = {
+      priceUsd: price !== null && price > 0 ? price : null,
+      change24hPct: num(a.h24_price_change_percentage?.[mint]),
+      marketCapUsd: num(a.market_cap_usd?.[mint]),
+      volume24hUsd: num(a.h24_volume_usd?.[mint]),
+    };
+  }
+  return out;
+}
+
 export type TokenMarket = {
   mint: string;
   symbol: string;
@@ -277,6 +297,39 @@ export class CoinGecko {
       }
     });
     return { tokens, calls, leftOut };
+  }
+
+  /**
+   * Price, 24-hour change, market cap and 24-hour volume for up to 100 tokens per call (1 credit each), from the
+   * batched onchain price endpoint. Wrapped SOL's mint gives SOL's own price and change.
+   */
+  async tokenPrices(mints: string[], maxCalls = 2): Promise<{ prices: Record<string, TokenPrice>; calls: CallRecord[] }> {
+    const unique = [...new Set(mints)];
+    const batches: string[][] = [];
+    for (let i = 0; i < unique.length && batches.length < maxCalls; i += 100) batches.push(unique.slice(i, i + 100));
+    const results = await Promise.allSettled(
+      batches.map((b) =>
+        this.get<unknown>(
+          `price and 24-hour change for ${b.length} token${b.length > 1 ? "s" : ""}`,
+          `/onchain/simple/networks/solana/token_price/${b.join(",")}`,
+          "/onchain/simple/networks/solana/token_price/{addresses}",
+          { include_24hr_price_change: "true", include_market_cap: "true", include_24hr_vol: "true" },
+          { cacheTtl: 60 },
+        ),
+      ),
+    );
+    const prices: Record<string, TokenPrice> = {};
+    const calls: CallRecord[] = [];
+    for (const r of results) {
+      if (r.status === "fulfilled") {
+        Object.assign(prices, parseTokenPrices24h(r.value.data));
+        calls.push(r.value.call);
+      } else {
+        const rec = (r.reason as { record?: CallRecord }).record;
+        if (rec) calls.push(rec);
+      }
+    }
+    return { prices, calls };
   }
 
   async tokenInfo(mint: string) {

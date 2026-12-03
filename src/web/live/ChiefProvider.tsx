@@ -3,7 +3,7 @@
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ChiefActions, LiveState, ViewKind } from "./types";
 import { mockActions, startPeek, useMockState } from "../mock/store";
-import { liveActions, peekAgentName, peekWallet } from "../api";
+import { liveActions, markSeen, peekAgentName, peekWallet } from "../api";
 import type { Signer } from "../wallet";
 
 const AgentBridge = lazy(() => import("./AgentBridge"));
@@ -66,6 +66,12 @@ export function ChiefProvider(props: { wallet: string; kind: ViewKind; forceMock
         /* the agent's own state still tells the story; a refused peek just means no new run */
       });
   }, [forceMock, kind, wallet, live]);
+
+  // Your own wallet: tell your agent you're looking, so it can say what changed since your last visit.
+  useEffect(() => {
+    if (forceMock || kind !== "own") return;
+    void markSeen();
+  }, [forceMock, kind, wallet]);
 
   // No inbox state in time: say so, and keep listening (a late answer still replaces the message).
   useEffect(() => {

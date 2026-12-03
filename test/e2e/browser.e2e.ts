@@ -64,14 +64,49 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
     return out;
   }
 
+  /** Cleanup lives under Housekeeping, folded away; open it before touching a cleanup card. */
+  async function openHousekeeping() {
+    const fold = page.locator("details.fold", { hasText: "Housekeeping" });
+    await fold.waitFor();
+    if (!(await fold.evaluate((e) => (e as HTMLDetailsElement).open))) await fold.locator("summary").click();
+  }
+
   async function signInFromLanding(key: TestKey) {
     await page.goto(chief.url.href);
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address && u.searchParams.get("k") === "own");
     await expect.poll(me).toBe(key.address);
-    // The first run starts about two seconds after sign-in and streams in.
+    // The first run starts about two seconds after sign-in and streams in: the holdings lead the page.
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
+    await openHousekeeping();
     await page.getByRole("button", { name: "Sign to reclaim" }).waitFor({ timeout: 20_000 });
   }
+
+  it("leads with your holdings and what changed since you last looked; cleanup is folded away under Housekeeping", async () => {
+    const [A] = await keys(1);
+    await installWallet(page, [A]);
+    await page.goto(chief.url.href);
+    await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
+    // Order on the page: your wallet, then the brief, then what needs you.
+    const tops = await page.evaluate(() => ["section.holdings", "section.brief-panel", "#inbox-h"].map((q) => document.querySelector(q)!.getBoundingClientRect().top));
+    expect(tops[0]).toBeLessThan(tops[1]);
+    expect(tops[1]).toBeLessThan(tops[2]);
+    expect(await page.locator(".holdings .holding").count()).toBeGreaterThan(1);
+    expect(await page.locator(".holdings .holding").first().innerText()).toMatch(/\$/);
+    // The brief arrives from the first run, written by "Claude" with code's figures in it.
+    await expect.poll(() => page.locator(".brief-lines li").first().textContent(), { timeout: 15_000 }).toMatch(/^Your wallet is \$[\d,]+\.\d\d\.$/);
+    // No "SOL recovered" hero: it sits inside the folded Housekeeping section.
+    const fold = page.locator("details.fold", { hasText: "Housekeeping" });
+    expect(await fold.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
+    expect(await page.locator(".counter-n").isVisible()).toBe(false);
+    expect(await page.getByRole("button", { name: "Sign to reclaim" }).isVisible()).toBe(false);
+    // Check-ins lead with the holdings and never claim a clean-up.
+    const s = await chief.state(A.address);
+    expect(s.timeline[0].headline).toMatch(/^Watched \d+ holdings · \$/);
+    expect(s.timeline.map((t) => t.headline).join(" ")).not.toMatch(/tidy|clean|returned|recovered/i);
+    expect(world.briefRequests.length).toBeGreaterThan(0);
+  });
 
   it("signs in, opens my inbox from the start page, and signs out", async () => {
     const [A] = await keys(1);
@@ -83,6 +118,7 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
     await page.getByText(`Signed in as ${short(A.address)}`).waitFor();
     await page.getByRole("button", { name: "Open my inbox" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === A.address && u.searchParams.get("k") === "own");
+    await openHousekeeping();
     await page.getByRole("button", { name: "Sign to reclaim" }).waitFor();
     await page.getByRole("button", { name: "Chief of Staff, home" }).click();
     await page.getByRole("button", { name: "Not you? Sign out" }).click();
@@ -127,6 +163,7 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
     await page.getByRole("button", { name: `Sign in as ${short(B.address)}` }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === B.address && u.searchParams.get("k") === "own");
     await expect.poll(me).toBe(B.address);
+    await openHousekeeping();
     await page.getByRole("button", { name: "Sign to reclaim" }).waitFor({ timeout: 20_000 });
     expect(await page.getByRole("button", { name: "Sign to reclaim" }).isEnabled()).toBe(true);
     expect(await page.locator(".brief-kicker").textContent()).toContain("Your wallet");

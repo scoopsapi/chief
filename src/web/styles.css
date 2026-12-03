@@ -2902,3 +2902,197 @@ input {
     text-align: left;
   }
 }
+
+/* ---------- holdings first (your wallet, since you last looked, folds) ---------- */
+.col-stack {
+  display: grid;
+  gap: 22px;
+}
+.holdings {
+  padding: 20px 20px 14px;
+  background:
+    radial-gradient(90% 140% at 100% 0%, rgba(var(--accent-rgb), 0.16), transparent 60%),
+    radial-gradient(70% 120% at 0% 100%, rgba(111, 216, 255, 0.08), transparent 60%),
+    var(--glass-strong);
+}
+.holdings .section-h {
+  margin-bottom: 6px;
+}
+.holdings-total {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font: 700 clamp(2.1rem, 6.4vw, 3rem) / 1.05 var(--display);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.holdings-total .chg {
+  font: 600 1rem/1 var(--sans);
+  letter-spacing: 0;
+}
+.chg.up,
+.h-buy.up {
+  color: var(--ok);
+}
+.chg.down,
+.h-buy.down {
+  color: var(--bad);
+}
+.chg.flat {
+  color: var(--muted);
+}
+.holdings-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+}
+.holding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 4.6rem;
+  grid-template-areas: "name value chg" "name buy buy";
+  align-items: center;
+  gap: 2px 14px;
+  padding: 10px 2px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.h-name {
+  grid-area: name;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.h-name small {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.h-value {
+  grid-area: value;
+  text-align: right;
+  font-weight: 600;
+}
+.h-chg {
+  grid-area: chg;
+  text-align: right;
+  font-size: 0.92rem;
+}
+.h-buy {
+  grid-area: buy;
+  text-align: right;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.h-mark {
+  font: 600 0.64rem/1 var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 3px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  color: var(--ink-2);
+}
+.h-mark.needs {
+  color: var(--med);
+  border-color: color-mix(in srgb, var(--med) 45%, transparent);
+}
+.h-mark.order {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.holdings-more {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.linklike:hover {
+  text-decoration: underline;
+}
+.brief-panel {
+  border-color: color-mix(in srgb, var(--ai) 30%, var(--edge));
+}
+.brief-panel-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.brief-since {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.brief-lines {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+.brief-lines li {
+  position: relative;
+  padding-left: 16px;
+  font-size: 1.02rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.brief-lines li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--grad);
+}
+.brief-by,
+.brief-wait {
+  margin: 12px 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.folds .fold {
+  padding: 0;
+}
+.fold > summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary .panel-h::after {
+  content: " ›";
+  color: var(--muted);
+}
+.fold[open] > summary .panel-h::after {
+  content: " ⌄";
+}
+.fold-sub {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.fold-body {
+  display: grid;
+  gap: 16px;
+  padding: 0 14px 14px;
+}

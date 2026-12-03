@@ -1,0 +1,197 @@
+// Holdings first: the portfolio the page leads with, the "since you last looked" brief, the hourly check-in line, and
+// what makes a card "the same" (so SOL's price drifting never asks Claude again, and "Got it" sticks).
+import { describe, expect, it } from "vitest";
+import { CallLog } from "../src/core/calls";
+import { briefFacts, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
+import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
+import { parseTokenPrices24h } from "../src/core/cg";
+import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
+import type { AnthropicLike } from "../src/core/decide";
+import type { Portfolio } from "../src/core/types";
+import { JUP, WIF, snapshot } from "./support/wallet";
+
+const NOW = "2026-12-03T14:00:00.000Z";
+const YESTERDAY = "2026-12-02T20:00:00.000Z";
+
+function wallet() {
+  const s = snapshot(
+    [
+      { label: "wif", mint: WIF.mint, amount: 200_000_000n, decimals: 6 }, // 200 WIF
+      { label: "jup", mint: JUP.mint, amount: 1_000_000_000n, decimals: 6 }, // 1,000 JUP
+      { label: "wsol", mint: WSOL, native: true, amount: 500_000_000n, decimals: 9 }, // 0.5 wrapped SOL
+      { label: "dead", mint: "Dead1111111111111111111111111111111111111111", amount: 0n, decimals: 6 },
+    ],
+    { markets: [{ ...WIF, priceUsd: 1 }, { ...JUP, priceUsd: 0.5 }], solUsd: 100 },
+  );
+  s.asOf = NOW;
+  s.prices = {
+    [WSOL]: { priceUsd: 100, change24hPct: -10, marketCapUsd: null, volume24hUsd: null },
+    [WIF.mint]: { priceUsd: 1, change24hPct: 25, marketCapUsd: null, volume24hUsd: null },
+    [JUP.mint]: { priceUsd: 0.5, change24hPct: 0, marketCapUsd: null, volume24hUsd: null },
+  };
+  s.priceCallIds = ["cg-9"];
+  s.pnl = { [WIF.mint]: { mint: WIF.mint, realizedUsd: 0, unrealizedUsd: 0, avgBuyUsd: 2, avgSellUsd: null, buys: 1, sells: 0, boughtUsd: 400, soldUsd: 0 } as never };
+  return s;
+}
+
+describe("the portfolio the page leads with", () => {
+  it("lists SOL (native plus wrapped) and each priced holding, largest first, with 24h moves and against your buy price", () => {
+    const s = wallet();
+    const p = buildPortfolio(s);
+    // SOL: 1.5 native + 0.5 wrapped = 2 SOL at $100 = $200; WIF 200 x $1; JUP 1,000 x $0.50.
+    expect(p.holdings.map((h) => [h.symbol, h.valueUsd])).toEqual([
+      [JUP.symbol, 500],
+      ["SOL", 200],
+      [WIF.symbol, 200],
+    ]);
+    expect(p.valueUsd).toBe(900);
+    const sol = p.holdings.find((h) => h.native)!;
+    expect(sol).toMatchObject({ mint: WSOL, amount: 2, change24hPct: -10 });
+    const wif = p.holdings.find((h) => h.mint === WIF.mint)!;
+    expect(wif).toMatchObject({ change24hPct: 25, avgBuyUsd: 2, vsBuyPct: -50 });
+    // 24h ago: SOL 200/0.9, WIF 200/1.25, JUP 500/1 = 222.22 + 160 + 500 = 882.22 → +2.01%
+    expect(p.change24hPct).toBeCloseTo(2.01, 1);
+    expect(p.callIds).toContain("cg-9");
+  });
+
+  it("reads CoinGecko's batched price answer with its 24h change", () => {
+    const parsed = parseTokenPrices24h({
+      data: { attributes: { token_prices: { A: "1.5", B: null }, h24_price_change_percentage: { A: "-4.8" }, market_cap_usd: { A: "1000" }, h24_volume_usd: {} } },
+    });
+    expect(parsed.A).toEqual({ priceUsd: 1.5, change24hPct: -4.8, marketCapUsd: 1000, volume24hUsd: null });
+    expect(parsed.B.priceUsd).toBeNull();
+  });
+});
+
+function input(over: Partial<BriefInput> = {}): BriefInput {
+  const s = wallet();
+  const now = buildPortfolio(s);
+  return { now, rows: holdingRows(s), then: null, since: null, ordersTripped: [], needsYou: 0, cleanup: null, at: NOW, ...over };
+}
+
+const thenSnap = (now: Portfolio, prices: Record<string, number>, value?: number): StoredSnapshot => {
+  const stored = toStored(now, now.holdings);
+  const rows = stored.rows.map((r) => ({ ...r, priceUsd: prices[r.mint] ?? r.priceUsd, valueUsd: r.amount * (prices[r.mint] ?? r.priceUsd ?? 0) }));
+  return { at: YESTERDAY, valueUsd: value ?? rows.reduce((n, r) => n + (r.valueUsd ?? 0), 0), rows };
+};
+
+describe("since you last looked", () => {
+  it("finds the biggest moves since the last visit, by what they did to your money", () => {
+    const i = input();
+    const then = thenSnap(i.now, { [WIF.mint]: 0.5, [WSOL]: 110 }); // WIF doubled, SOL fell 9%
+    const m = movers({ ...i, then });
+    expect(m.map((x) => x.symbol)).toEqual(["WIF", "SOL"]); // "$WIF" cleaned to plain characters
+    expect(m[0]).toMatchObject({ basis: "since", usd: 100 });
+    expect(m[0].pct).toBeCloseTo(100);
+    expect(m[1].usd).toBeCloseTo(-20);
+  });
+
+  it("uses the 24-hour change on a first visit", () => {
+    const m = movers(input());
+    expect(m.map((x) => [x.symbol, x.basis])).toEqual([
+      ["WIF", "24h"],
+      ["SOL", "24h"],
+    ]);
+  });
+
+  it("gives facts with code-formatted figures, and new and gone holdings", () => {
+    const i = input({ since: YESTERDAY, ordersTripped: ["keep 1 SOL for fees"], needsYou: 2 });
+    const then = thenSnap(i.now, { [WIF.mint]: 0.5 }, 800);
+    then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
+    const b = briefFacts({ ...i, then });
+    const byLabel = (re: RegExp) => b.facts.find((f) => re.test(f.label));
+    expect(byLabel(/worth now/)?.display).toBe("$900.00");
+    expect(byLabel(/when you last looked/)?.display).toBe("$800.00");
+    expect(byLabel(/since you last looked, in dollars/)?.display).toBe("+$100.00");
+    expect(byLabel(/since you last looked, in percent/)?.display).toBe("+13%");
+    expect(byLabel(/no longer have/)?.display).toBe("GONE");
+    expect(byLabel(/standing orders that tripped/)?.display).toContain("keep 1 SOL for fees");
+    expect(byLabel(/need a decision/)?.value).toBe(2);
+    expect(b.facts.map((f) => f.id)).toEqual(b.facts.map((_, n) => `b${n + 1}`));
+    expect(b.quiet).toBe(false);
+  });
+
+  it("is quiet when you looked under an hour ago, or nothing much changed", () => {
+    expect(briefFacts(input({ since: "2026-12-03T13:30:00.000Z" })).quiet).toBe(true);
+    const i = input({ since: YESTERDAY });
+    const flat = thenSnap(i.now, {}, 899);
+    const b = briefFacts({ ...i, then: flat });
+    expect(b.quiet).toBe(true);
+    expect(templateLines({ ...i, then: flat }, b)[0]).toMatch(/^Little has changed: your wallet is \$900\.00, up 0\.1%\.$/);
+  });
+
+  it("never talks about cleanup as something done, and only mentions it when due", () => {
+    const lines = templateLines(input({ cleanup: { lamports: 8_200_000, usd: 0.82 } })).join(" ");
+    expect(lines).toMatch(/Housekeeping: 0\.0082 SOL is sitting in empty token accounts/);
+    expect(lines).not.toMatch(/tidied|cleaned|returned|recovered/i);
+    expect(templateLines(input()).join(" ")).not.toMatch(/Housekeeping/);
+  });
+});
+
+function fakeClaude(answers: string[]): AnthropicLike & { calls: number } {
+  const f = {
+    calls: 0,
+    messages: {
+      create: async () => {
+        const text = answers[Math.min(f.calls, answers.length - 1)];
+        f.calls++;
+        return { content: [{ type: "text", text }], usage: { input_tokens: 500, output_tokens: 80, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } as never;
+      },
+    },
+  };
+  return f;
+}
+const budget = { reserve: async () => "t", settle: async () => {} };
+
+describe("Claude writes the brief, code fills the numbers", () => {
+  it("fills placeholders with code's figures", async () => {
+    const claude = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the day.", "{b3} led the moves at {b4}."] })]);
+    const r = await writeBrief(input(), { anthropic: claude, budget, log: new CallLog(1) });
+    expect(r.brief.wording).toBe("claude");
+    expect(r.brief.lines[0]).toBe("Your wallet is $900.00, +2.0% over the day.");
+    expect(r.brief.lines[1]).toBe("WIF led the moves at +25%.");
+    expect(r.call?.label).toBe("Claude writes your brief");
+  });
+
+  it("sends back an answer with digits outside placeholders, then falls back to the template", async () => {
+    const claude = fakeClaude([JSON.stringify({ lines: ["Your wallet is worth $900 today.", "Up 2%."] })]);
+    const r = await writeBrief(input(), { anthropic: claude, budget, log: new CallLog(1) });
+    expect(claude.calls).toBe(2);
+    expect(r.brief.wording).toBe("template");
+    expect(r.brief.lines[0]).toMatch(/^Your wallet is \$900\.00/);
+  });
+
+  it("doesn't ask Claude at all when little changed", async () => {
+    const claude = fakeClaude(["{}"]);
+    const r = await writeBrief(input({ since: "2026-12-03T13:30:00.000Z" }), { anthropic: claude, budget, log: new CallLog(1) });
+    expect(claude.calls).toBe(0);
+    expect(r.brief.quiet).toBe(true);
+  });
+});
+
+describe("the hourly check-in line", () => {
+  const p = buildPortfolio(wallet());
+  it("leads with the holdings and never claims to have cleaned or returned anything", () => {
+    const line = checkInLine({ portfolio: p, previousValueUsd: 904, needsYou: 0 });
+    expect(line).toBe("Watched 3 holdings · $900.00, −0.4% since the last check · nothing needs you");
+    expect(line).not.toMatch(/tidy|clean|return|recover/i);
+  });
+  it("names a move that woke it, a tripped order, and what needs you", () => {
+    const line = checkInLine({ portfolio: p, previousValueUsd: null, needsYou: 1, event: { mint: WIF.mint, symbol: "WIF", changePct: -18, windowMinutes: 15 }, ordersTripped: ["keep 1 SOL"] });
+    expect(line).toBe("WIF −18.0% in 15 min, so I looked into why · Watched 3 holdings · $900.00 · your order “keep 1 SOL” tripped · 1 thing needs you");
+  });
+  it("never counts housekeeping or stock notes as needing you", () => {
+    expect(needsYouCount([{ kind: "reclaim", status: "open" }, { kind: "rwa", status: "open" }, { kind: "exit", status: "open" }, { kind: "revoke", status: "signed" }])).toBe(1);
+  });
+});
+
+describe("what makes a card the same", () => {
+  it("ignores dollar figures and small percentage drift, so SOL's price never asks Claude again", () => {
+    const a = materialKey("reclaim:x", [{ unit: "sol", value: 0.00818 }, { unit: "usd", value: 0.51 }, { unit: "count", value: 4 }]);
+    const b = materialKey("reclaim:x", [{ unit: "sol", value: 0.00818 }, { unit: "usd", value: 0.47 }, { unit: "count", value: 4 }]);
+    expect(a).toBe(b);
+    expect(materialKey("exit:y", [{ unit: "pct", value: 41 }])).toBe(materialKey("exit:y", [{ unit: "pct", value: 39 }]));
+    expect(materialKey("exit:y", [{ unit: "pct", value: 41 }])).not.toBe(materialKey("exit:y", [{ unit: "pct", value: 55 }]));
+    expect(materialKey("reclaim:x", [{ unit: "count", value: 4 }])).not.toBe(materialKey("reclaim:x", [{ unit: "count", value: 5 }]));
+  });
+});

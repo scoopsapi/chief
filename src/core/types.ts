@@ -2,7 +2,7 @@
 // propose, the cards the inbox shows, and the live state the page subscribes to. Everything here must stay
 // JSON-serialisable (Durable Object state and WebSocket messages), so token amounts are strings, never bigint.
 import type { CallRecord } from "./calls";
-import type { PnlEntry, PoolStats, TokenInfo, TokenMarket } from "./cg";
+import type { PnlEntry, PoolStats, TokenInfo, TokenMarket, TokenPrice } from "./cg";
 import type { TokenAccount } from "./helius";
 
 // reclaim, revoke, exit, trim: cards that carry a transaction. insight: a "why did it move" case file (information, and
@@ -162,6 +162,41 @@ export type MemoryRule = {
 /** A call that has started and not answered yet, so a slow call visibly waits in the run console. */
 export type InFlightCall = { id: string; source: CallRecord["source"]; label: string; path: string; startedAt: string; note?: string };
 
+/** One holding as the page shows it and a snapshot stores it. Native SOL is listed under the wrapped SOL mint. */
+export type HoldingRow = {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  amount: number;
+  priceUsd: number | null;
+  valueUsd: number | null;
+  change24hPct: number | null; // CoinGecko's 24-hour price change
+  avgBuyUsd: number | null; // CoinGecko PnL: your average buy price, when it knows one
+  vsBuyPct: number | null; // today's price against that average buy price
+  native?: boolean;
+};
+
+/** The wallet at the end of a run: what it holds and what that is worth. */
+export type Portfolio = {
+  asOf: string;
+  valueUsd: number | null; // everything CoinGecko could price, SOL included
+  change24hPct: number | null; // the priced holdings' value against 24 hours ago, from each one's 24-hour change
+  holdings: HoldingRow[]; // priced holdings, largest first (at most PORTFOLIO_ROWS)
+  more: { count: number; valueUsd: number }; // priced holdings past the list
+  unpriced: number; // tokens held that CoinGecko has no price for
+  callIds: string[];
+};
+
+/** "Since you last looked": a few lines about what changed, numbers filled in by code. */
+export type Brief = {
+  at: string;
+  since: string | null; // the owner's previous visit; null on the first
+  lines: string[];
+  facts: Fact[];
+  wording: "claude" | "template";
+  quiet: boolean; // little changed: one plain line
+};
+
 /** The live state one wallet's agent pushes to the page. */
 export type ChiefState = {
   wallet: string | null;
@@ -176,6 +211,9 @@ export type ChiefState = {
   inFlight?: InFlightCall[];
   orders?: StandingOrder[];
   watch?: { tokens: number; mode: "stream" | "poll" | "off"; lastEventAt?: string; lastEvent?: string };
+  portfolio?: Portfolio | null;
+  brief?: Brief | null;
+  lastSeenAt?: string | null; // the owner's last visit (only the signed-in owner moves it)
 };
 
 /** Everything the detectors read, gathered in the look stage. Each part names the calls behind it. */
@@ -201,6 +239,8 @@ export type WalletSnapshot = {
   unpriced: string[]; // mints CoinGecko had no market for
   rwa?: Record<string, RwaInfo>; // by mint, holdings CoinGecko knows as real-world assets
   categories?: Record<string, string[]>; // by mint, CoinGecko's category ids for the token (from token info)
+  prices?: Record<string, TokenPrice>; // by mint (wrapped SOL for SOL): price and 24-hour change from the batched call
+  priceCallIds?: string[];
 };
 
 /** Our own rules, labelled as ours in the page. Memory raises or lowers them per wallet. */

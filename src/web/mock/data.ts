@@ -262,18 +262,53 @@ function demoMemory(now: number): MemoryRule[] {
 }
 
 const NIGHT: [string, number][] = [
-  ["Quiet hour: nothing changed, no Claude call", 0],
-  ["Quiet hour: nothing changed, no Claude call", 0],
-  ["2 more empty accounts after an airdrop sweep", 1],
-  ["Quiet hour: nothing changed, no Claude call", 0],
-  ["KELPY's pool down 31%; watching, below our 40% rule", 1],
-  ["Quiet hour: nothing changed, no Claude call", 0],
-  ["BONK approval still open", 2],
-  ["Quiet hour: nothing changed, no Claude call", 0],
-  ["KELPY's pool down 46%: exit card added", 3],
-  ["Quiet hour: nothing changed, no Claude call", 0],
-  ["Quiet hour: nothing changed, no Claude call", 0],
+  ["Watched 9 holdings · $2,431.18, unchanged since the last check · nothing needs you", 0],
+  ["Watched 9 holdings · $2,428.90, −0.1% since the last check · nothing needs you", 0],
+  ["Watched 9 holdings · $2,447.05, +0.7% since the last check · nothing needs you", 0],
+  ["Watched 9 holdings · $2,439.62, −0.3% since the last check · nothing needs you", 0],
+  ["Watched 9 holdings · $2,402.11, −1.5% since the last check · 1 thing needs you", 1],
+  ["Watched 9 holdings · $2,398.40, −0.2% since the last check · 1 thing needs you", 1],
+  ["Watched 9 holdings · $2,410.77, +0.5% since the last check · 2 things need you", 2],
+  ["Watched 9 holdings · $2,405.30, −0.2% since the last check · 2 things need you", 2],
+  ["Watched 9 holdings · $2,388.64, −0.7% since the last check · 3 things need you", 3],
+  ["Watched 9 holdings · $2,391.02, +0.1% since the last check · 3 things need you", 3],
+  ["Watched 9 holdings · $2,394.86, +0.2% since the last check · 3 things need you", 3],
 ];
+
+/** Sample holdings and a sample brief, so mock mode shows the same first screen as a live wallet. */
+const W = "So11111111111111111111111111111111111111112";
+function mockPortfolio(now: number): NonNullable<LiveState["portfolio"]> {
+  const rows: [string, string, string, number, number, number | null, number | null][] = [
+    [W, "SOL", "Solana", 9.84, 152.3, -2.1, null],
+    ["JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", "Jupiter", 1210, 0.52, 1.4, -12.6],
+    ["DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "BONK", "Bonk", 12_400_000, 0.0000185, 3.2, 41.0],
+    ["MoSSYmock1111111111111111111111111111111111", "MOSSY", "Mossy", 31_000, 0.0118, 23.4, 88.0],
+    ["EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", "WIF", "dogwifhat", 96, 1.31, -4.8, -35.2],
+    ["KeLPymock1111111111111111111111111111111111", "KELPY", "Kelpy", 52_000, 0.0021, -31.0, -72.4],
+    ["7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", "POPCAT", "Popcat", 9.1, 0.35, -1.2, null],
+  ];
+  const holdings = rows
+    .map(([mint, symbol, name, amount, priceUsd, change24hPct, vsBuyPct]) => ({ mint, symbol, name, amount, priceUsd, valueUsd: Math.round(amount * priceUsd * 100) / 100, change24hPct, avgBuyUsd: vsBuyPct === null ? null : priceUsd / (1 + vsBuyPct / 100), vsBuyPct, ...(mint === W ? { native: true } : {}) }))
+    .sort((a, b) => b.valueUsd - a.valueUsd);
+  const valueUsd = Math.round(holdings.reduce((n, h) => n + h.valueUsd, 0) * 100) / 100;
+  return { asOf: iso(now - 6 * 60_000), valueUsd, change24hPct: -0.4, holdings, more: { count: 2, valueUsd: 0.41 }, unpriced: 3, callIds: ["hel-1", "cg-2"] };
+}
+
+function mockBrief(now: number): NonNullable<LiveState["brief"]> {
+  return {
+    at: iso(now - 5 * 60_000),
+    since: iso(now - 15 * 3600_000),
+    lines: [
+      "Your wallet is $2,394.86, down $36.32 (−1.5%) since you last looked, mostly from KELPY.",
+      "KELPY fell 31% overnight and its pool is draining; there's a card about selling it waiting for you.",
+      "MOSSY jumped 23% in fifteen minutes; I looked into why, and the case file is below.",
+      "Your order “never let memes go over 30% of my wallet” is still within its line.",
+    ],
+    facts: [],
+    wording: "template",
+    quiet: false,
+  };
+}
 
 function timeline(now: number, recent: RunSummary[], scheduled: boolean): LiveState["timeline"] {
   const runs: LiveState["timeline"] = [];
@@ -316,6 +351,9 @@ export function initialState(wallet: string, now = Date.now()): LiveState {
     memory: s === "demo" ? demoMemory(now) : [],
     timeline: timeline(now, event ? [first, event] : [first], s === "demo"),
     reclaimedLamports: 0,
+    portfolio: mockPortfolio(now),
+    brief: s === "demo" ? mockBrief(now) : { ...mockBrief(now), since: null, lines: ["This wallet is $2,394.86, down 0.4% over 24 hours.", "Biggest moves today: MOSSY +23%, KELPY −31%."] },
+    lastSeenAt: s === "demo" ? iso(now - 15 * 3600_000) : null,
     nextRunAt: s === "demo" ? iso(Date.parse(first.startedAt) + 3600_000) : null,
     orders: s === "demo" ? demoOrders(now, Date.parse(first.finishedAt!)) : [],
     watch:

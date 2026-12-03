@@ -18,7 +18,10 @@ import { parseOrder, type OrderHolding, type ParsedOrder } from "../core/orders"
 import { rwaFor } from "../core/rwa";
 import { investigate } from "../core/investigate";
 import { templateCard } from "../core/templates";
-import type { Candidate, Card, ChiefState, GuardrailBlock, InFlightCall, MemoryRule, OrderRule, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
+import { writeBrief, type BriefInput } from "../core/brief";
+import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
+import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../core/portfolio";
+import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
@@ -34,6 +37,10 @@ const MIN_GAP_OWNER_S = 30;
 const MIN_GAP_OTHERS_S = 120;
 const SLEEP_AFTER_IDLE_DAYS = 7;
 const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs" longer died partway
+const KEEP_DAYS = 30; // stored snapshots and runs
+const SAME_VISIT_MS = 30 * 60_000; // page opens within this long of the last count as one visit (a reload keeps the brief)
+const FRESH_RUN_MS = 10 * 60_000; // a visit after a run this old looks again before writing the brief
+const CLEANUP_MENTION_DAYS = 7; // the brief mentions housekeeping at most this often
 
 /** Workers' shared cache, so popular tokens' info and pools cost one credit for everyone. */
 /** Detectors that need more than the snapshot (outside reads, the person's orders, the move that woke the run). Wired as each lands. */
@@ -156,6 +163,13 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   async onStart() {
     this.sql`CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, at TEXT NOT NULL, body TEXT NOT NULL)`;
     this.sql`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`;
+    this.sql`CREATE TABLE IF NOT EXISTS snapshots (at TEXT PRIMARY KEY, body TEXT NOT NULL)`;
+  }
+
+  /** The stored snapshot at or before `at` (the newest when `at` is omitted). */
+  private snapshotAt(at?: string): StoredSnapshot | null {
+    const rows = at ? this.sql<{ body: string }>`SELECT body FROM snapshots WHERE at <= ${at} ORDER BY at DESC LIMIT 1` : this.sql<{ body: string }>`SELECT body FROM snapshots ORDER BY at DESC LIMIT 1`;
+    return rows.length ? (JSON.parse(rows[0].body) as StoredSnapshot) : null;
   }
 
   private kvGet(k: string): string | null {
@@ -243,15 +257,11 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   }
 
   /** After a run of an enrolled wallet: tell the watcher the largest holdings worth watching between runs. */
-  private async reportHoldings(snapshot: WalletSnapshot) {
+  private async reportHoldings(rows: HoldingRow[]) {
     if (this.name.startsWith("peek-") || !this.state.nextRunAt) return;
-    const tokens = snapshot.accounts
-      .filter((a) => a.amountRaw > 0n && !a.isNative)
-      .map((a) => {
-        const m = snapshot.markets[a.mint];
-        const usd = m?.priceUsd != null ? Math.max(a.uiAmount, Number(a.amountRaw) / 10 ** a.decimals) * m.priceUsd : 0;
-        return { mint: a.mint, symbol: m?.symbol, usd };
-      })
+    // SOL itself is watched too (by the wrapped SOL mint's price), usually the largest holding.
+    const tokens = rows
+      .map((r) => ({ mint: r.mint, symbol: r.native ? "SOL" : (r.symbol ?? undefined), usd: r.valueUsd ?? 0 }))
       .filter((t) => t.usd >= WATCH_MIN_USD && !STABLE_SYMBOLS.has((t.symbol ?? "").toUpperCase()))
       .sort((x, y) => y.usd - x.usd)
       .slice(0, WATCH_MAX)
@@ -321,6 +331,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const card = this.state.cards.find((c) => c.id === cardId);
     if (!card || card.status !== "open") return { ok: false };
     const now = new Date().toISOString();
+    // Remembered against what the card said, so the same card stays away until something material changes.
+    this.kvSet(`ack:${card.candidateId}`, materialKey(card.candidateId, card.facts));
     this.setState({ ...this.state, cards: this.state.cards.map((c) => (c.id === cardId ? { ...c, status: "rejected", updatedAt: now } : c)) });
     return { ok: true };
   }
@@ -412,6 +424,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       });
       const snapshot = looked.snapshot;
       for (const p of looked.problems) run.skipped.push({ reason: p, count: 1 });
+      const rows = holdingRows(snapshot);
+      const portfolio = buildPortfolio(snapshot);
+      const previous = this.snapshotAt();
 
       // detect
       push({ stage: "detect" });
@@ -461,28 +476,31 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
       // decide (skipped when nothing changed since the last decision: quiet hours cost no Claude tokens)
       push({ stage: "decide" });
-      const fingerprint = await sha256(JSON.stringify({ c: detected.candidates.map((c) => [c.id, c.facts.map((f) => f.display)]), m: this.state.memory.map((r) => [r.key, r.value ?? null]) }));
+      // "Got it" on a card holds until something material on it changes.
+      const acked = detected.candidates.filter((c) => this.kvGet(`ack:${c.id}`) === materialKey(c.id, c.facts));
+      if (acked.length) {
+        detected.candidates = detected.candidates.filter((c) => !acked.includes(c));
+        run.skipped.push({ reason: "you said Got it and nothing material changed", count: acked.length });
+      }
+      // Dollar figures drift with prices every hour; only a material change asks Claude again.
+      const fingerprint = await sha256(JSON.stringify({ c: detected.candidates.map((c) => materialKey(c.id, c.facts)), m: this.state.memory.map((r) => [r.key, r.value ?? null]) }));
       const openCards = this.state.cards.filter((c) => c.status === "open");
       let cards: Card[];
-      let headline: string;
       if (fingerprint === this.kvGet("decideFingerprint") && this.state.lastRun?.stage === "done") {
         cards = openCards;
-        headline = this.state.lastRun?.headline ?? summarise(snapshot, cards.length);
         run.skipped.push({ reason: "nothing changed since the last decision, so Claude was not asked", count: 1 });
       } else if (!detected.candidates.length) {
         cards = [];
-        headline = summarise(snapshot, 0);
         this.kvSet("decideFingerprint", fingerprint);
       } else {
         const d = await decide({
           candidates: detected.candidates,
           memory: this.state.memory,
-          portfolio: portfolioOf(snapshot, detected.blocks.length),
+          portfolio: { valueUsd: portfolio.valueUsd, tokens: portfolio.holdings.length + portfolio.more.count + portfolio.unpriced, skipped: 0, callIds: portfolio.callIds.slice(0, 4), asOf: portfolio.asOf },
           markets: snapshot.markets,
           deps: { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), cg, budget: this.claudeBudget(), log },
         });
         cards = d.cards;
-        headline = d.headline;
         run.costUsd += d.costUsd;
         for (const lo of d.leftOut) run.skipped.push({ reason: `left out: ${lo.why}`, count: 1 });
         if (d.fallbackReason) run.skipped.push({ reason: `plain wording (${d.fallbackReason.replace(/_/g, " ")})`, count: 1 });
@@ -506,14 +524,22 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       push({ stage: "remember" });
       run.cardIds = cards.map((c) => c.id);
       run.credits = { coingecko: log.credits("coingecko"), helius: log.credits("helius") };
-      run.headline = headline;
+      run.headline = checkInLine({
+        portfolio,
+        previousValueUsd: previous?.valueUsd ?? null,
+        needsYou: needsYouCount(cards),
+        event: event ? { mint: event.mint, symbol: event.symbol, changePct: event.changePct, windowMinutes: event.windowMinutes } : undefined,
+        ordersTripped: this.pendingOrderUpdates.map((u) => (this.state.orders ?? []).find((o) => o.id === u.id)?.text ?? "").filter(Boolean),
+      });
       run.finishedAt = new Date().toISOString();
       run.stage = "done";
       run.logHash = await logHash(run);
       await Promise.all([budget.record("coingecko_credits", run.credits.coingecko), budget.record("helius_credits", run.credits.helius)]);
-      this.remember(run, cards);
+      this.keepSnapshot(portfolio, rows);
+      this.remember(run, cards, portfolio);
       this.saveOrderUpdates();
-      await this.reportHoldings(snapshot).catch(() => {});
+      await this.reportHoldings(rows).catch(() => {});
+      await this.briefAfterRun(trigger).catch(() => {});
     } catch (e) {
       run.stage = "failed";
       run.error = (e as Error).message;
@@ -524,51 +550,110 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     }
   }
 
-  private remember(run: RunSummary, cards: Card[] | null) {
+  private remember(run: RunSummary, cards: Card[] | null, portfolio?: Portfolio) {
     this.sql`INSERT OR REPLACE INTO runs (id, at, body) VALUES (${run.id}, ${run.startedAt}, ${JSON.stringify(run)})`;
     const merged = cards === null ? this.state.cards : mergeCards(this.state.cards, cards);
     const timeline = [
       { runId: run.id, at: run.startedAt, headline: run.headline ?? run.error ?? "", cards: run.cardIds.length, trigger: run.trigger },
       ...this.state.timeline,
     ].slice(0, TIMELINE_KEEP);
-    this.setState({ ...this.state, status: "idle", currentRun: null, lastRun: run, cards: merged, timeline, inFlight: [] });
+    this.setState({ ...this.state, status: "idle", currentRun: null, lastRun: run, cards: merged, timeline, inFlight: [], ...(portfolio ? { portfolio } : {}) });
   }
-}
 
-/** New open cards replace old open ones; signed, rejected and failed cards stay as history. */
-function mergeCards(old: Card[], fresh: Card[]): Card[] {
-  const freshIds = new Set(fresh.map((c) => c.id));
-  const history = old.filter((c) => c.status !== "open" && !freshIds.has(c.id)).slice(0, 50);
-  return [...fresh, ...history];
-}
+  // ------------------------------------------------------------------------------------------------ holdings and the brief
 
-function portfolioOf(s: WalletSnapshot, skipped: number) {
-  let valueUsd = 0;
-  let priced = false;
-  for (const a of s.accounts) {
-    const m = s.markets[a.mint];
-    if (a.amountRaw > 0n && m?.priceUsd != null) {
-      valueUsd += a.uiAmount * m.priceUsd;
-      priced = true;
+  /** Store this run's holdings for later comparisons, and let go of anything older than KEEP_DAYS. */
+  private keepSnapshot(portfolio: Portfolio, rows: HoldingRow[]) {
+    this.sql`INSERT OR REPLACE INTO snapshots (at, body) VALUES (${portfolio.asOf}, ${JSON.stringify(toStored(portfolio, rows))})`;
+    this.kvSet("rowsNow", JSON.stringify(rows.slice(0, 300)));
+    const cutoff = new Date(Date.now() - KEEP_DAYS * 86400_000).toISOString();
+    this.sql`DELETE FROM snapshots WHERE at < ${cutoff}`;
+    this.sql`DELETE FROM runs WHERE at < ${cutoff}`;
+  }
+
+  /**
+   * The signed-in owner opened the page. Opens within SAME_VISIT_MS of the last count as one visit, so a reload keeps
+   * the brief. A new visit writes "since you last looked", after a fresh look when the last run is old.
+   */
+  async markSeen() {
+    if (!this.state.wallet) return { ok: false };
+    const now = Date.now();
+    const last = this.kvGet("lastSeen");
+    const newVisit = !last || now - Date.parse(last) > SAME_VISIT_MS;
+    if (newVisit) this.kvSet("visitSince", last ?? "");
+    this.kvSet("lastSeen", new Date(now).toISOString());
+    this.kvSet("lastVisit", new Date(now).toISOString()); // keeps the agent awake
+    if (this.state.status === "sleeping") {
+      await this.scheduleEvery(HOUR, "tick");
+      this.setState({ ...this.state, status: "idle", nextRunAt: new Date(now + HOUR * 1000).toISOString() });
+    }
+    const since = this.kvGet("visitSince") || null;
+    this.setState({ ...this.state, lastSeenAt: since });
+    const briefIsCurrent = this.state.brief && !newVisit && now - Date.parse(this.state.brief.at) < SAME_VISIT_MS;
+    if (briefIsCurrent) return { ok: true, since };
+    const lastRunAt = this.state.lastRun?.finishedAt ?? this.state.lastRun?.startedAt;
+    if (this.state.status === "running" || !lastRunAt || now - Date.parse(lastRunAt) > FRESH_RUN_MS) {
+      // The next run writes the brief: the one under way, the first one sign-in scheduled, or one started now.
+      this.kvSet("briefPending", "1");
+      if (this.state.status !== "running" && lastRunAt) await this.schedule(1, "tick");
+    } else {
+      await this.writeBriefNow();
+    }
+    return { ok: true, since };
+  }
+
+  /** After a run: write the brief the owner's visit asked for, or a first one, or one for a read-only look. */
+  private async briefAfterRun(trigger: RunSummary["trigger"]) {
+    if (this.kvGet("briefPending") === "1" || trigger === "peek" || !this.state.brief) {
+      this.kvSet("briefPending", "0");
+      await this.writeBriefNow();
     }
   }
-  if (s.solUsd != null) {
-    valueUsd += (s.solLamports / 1e9) * s.solUsd;
-    priced = true;
+
+  private async writeBriefNow() {
+    const portfolio = this.state.portfolio;
+    if (!portfolio) return;
+    const rows = JSON.parse(this.kvGet("rowsNow") ?? "[]") as HoldingRow[];
+    const since = this.name.startsWith("peek-") ? null : this.kvGet("visitSince") || null;
+    const then = since ? this.snapshotAt(since) : null;
+    const open = this.state.cards.filter((c) => c.status === "open");
+    // Housekeeping gets a line at most once a week, and only when it is worth a dollar or something new turned up.
+    const cleanupCard = open.find((c) => c.kind === "reclaim");
+    let cleanup: BriefInput["cleanup"] = null;
+    if (cleanupCard && cleanupCard.action.type === "close_accounts") {
+      const lamports = cleanupCard.action.accounts.reduce((n, a) => n + a.lamports, 0);
+      const solPrice = portfolio.holdings.find((h) => h.native)?.priceUsd ?? null;
+      const usd = solPrice !== null ? (lamports / 1e9) * solPrice : null;
+      const lastMention = this.kvGet("cleanupMentioned");
+      const [mentionedAt, mentionedId] = lastMention ? (JSON.parse(lastMention) as [string, string]) : ["", ""];
+      const due = !mentionedAt || Date.now() - Date.parse(mentionedAt) > CLEANUP_MENTION_DAYS * 86400_000 || mentionedId !== cleanupCard.candidateId;
+      if (due && ((usd ?? 0) >= 1 || mentionedId !== cleanupCard.candidateId)) {
+        cleanup = { lamports, usd };
+        this.kvSet("cleanupMentioned", JSON.stringify([new Date().toISOString(), cleanupCard.candidateId]));
+      }
+    }
+    const ordersTripped = (this.state.orders ?? []).filter((o) => o.lastTrippedAt && (!since || o.lastTrippedAt > since)).map((o) => o.text);
+    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString() };
+    const log = new CallLog(1);
+    const r = await writeBrief(input, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log });
+    this.setState({ ...this.state, brief: r.brief, lastSeenAt: since });
   }
-  return {
-    valueUsd: priced ? Math.round(valueUsd * 100) / 100 : null,
-    tokens: s.accounts.filter((a) => a.amountRaw > 0n).length,
-    skipped,
-    callIds: [...s.callIds.accounts, ...Object.values(s.callIds.markets).slice(0, 3)],
-    asOf: s.asOf,
-  };
 }
 
-function summarise(s: WalletSnapshot, cards: number): string {
-  const empty = s.accounts.filter((a) => a.amountRaw === 0n).length;
-  const held = s.accounts.length - empty;
-  return cards ? `${cards} thing${cards > 1 ? "s" : ""} worth your time` : `Nothing needs you right now: ${held} tokens held, ${empty} empty accounts checked`;
+/**
+ * New open cards replace old open ones; signed, rejected and failed cards stay as history. A fresh card for the same
+ * candidate as an open one keeps that card's id, so a run finishing while the person is signing never pulls the card
+ * out from under them (their signature lands on the card they tapped).
+ */
+export function mergeCards(old: Card[], fresh: Card[]): Card[] {
+  const openByCandidate = new Map(old.filter((c) => c.status === "open").map((c) => [c.candidateId, c]));
+  const kept = fresh.map((c) => {
+    const was = openByCandidate.get(c.candidateId);
+    return was ? { ...c, id: was.id, createdAt: was.createdAt } : c;
+  });
+  const freshIds = new Set(kept.map((c) => c.id));
+  const history = old.filter((c) => c.status !== "open" && !freshIds.has(c.id)).slice(0, 50);
+  return [...kept, ...history];
 }
 
 async function sha256(text: string): Promise<string> {

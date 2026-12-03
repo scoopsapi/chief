@@ -80,6 +80,15 @@ export async function runNow(wallet: string): Promise<RunNowResult> {
   return { started: r.started !== false, reason: r.reason };
 }
 
+/** The signed-in owner opened their page: the agent writes "since you last looked" (a reload within 30 min keeps it). */
+export async function markSeen(): Promise<void> {
+  try {
+    await post("/api/agent/seen");
+  } catch {
+    /* the page still shows the last brief */
+  }
+}
+
 /** One run as stored by the agent, for the receipt page. */
 export async function fetchRun(agentName: string, runId: string): Promise<RunSummary> {
   const res = await fetch(`/api/runs/${encodeURIComponent(agentName)}/${encodeURIComponent(runId)}`);

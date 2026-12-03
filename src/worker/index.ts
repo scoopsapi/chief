@@ -114,6 +114,13 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json(await (await agentFor(env, owner)).enroll(owner));
     }
 
+    // The signed-in owner opened their page: "since you last looked" is measured from their own visits only.
+    if (path === "/api/agent/seen" && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      return json(await (await agentFor(env, agentNameFor(owner, owner))).markSeen());
+    }
+
     // Run now: the owner's own agent, a public demo or sample wallet's agent, or a read-only peek of any wallet.
     if (path === "/api/agent/run-now" && request.method === "POST") {
       const body = await readJson<{ wallet?: string }>(request);

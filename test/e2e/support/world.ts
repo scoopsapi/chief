@@ -45,11 +45,12 @@ export type MarketSpec = {
   topPool?: string | null;
   coinId?: string | null;
   marketCapUsd?: number | null;
+  change24hPct?: number | null;
 };
 export type PoolSpec = { pool: string; name?: string; reserveUsd: number | null; change24hPct?: number | null };
 export type InfoSpec = { mint: string; gtScore?: number | null; mintAuthority?: "yes" | "no"; freezeAuthority?: "yes" | "no"; top10Pct?: number | null; holders?: number };
 
-export type Recorded = { service: "helius" | "coingecko" | "jupiter" | "claude" | "unexpected"; method: string; url: string; body?: unknown; at: number };
+export type Recorded = { service: "helius" | "coingecko" | "jupiter" | "claude" | "claude_brief" | "unexpected"; method: string; url: string; body?: unknown; at: number };
 export type SentTx = { signature: string; wire: string; at: number };
 
 /** A Claude answer (`turn` counts Claude's earlier answers in the same conversation): the content blocks (tool calls, text) and why it stopped, or an HTTP failure. */
@@ -58,6 +59,8 @@ export type ClaudeScript = (request: ClaudeRequest, turn: number) => ClaudeReply
 export type ClaudeRequest = { model: string; system?: unknown; tools?: { name: string }[]; messages: { role: string; content: unknown }[] };
 
 type Override = (r: { service: Recorded["service"]; method: string; url: URL; body: unknown }) => Response | Promise<Response> | undefined;
+
+const isBriefRequest = (body: unknown) => typeof (body as { system?: unknown })?.system === "string" && ((body as { system: string }).system).startsWith("You write a short brief");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const clone = <T>(v: T): T => structuredClone(v);
@@ -83,6 +86,9 @@ export class World {
   claudeRequests: ClaudeRequest[] = [];
   sent: SentTx[] = [];
   private claudeTurn = 0;
+  /** Brief requests ("since you last looked"), kept apart from the inbox decisions the tests count. */
+  briefRequests: ClaudeRequest[] = [];
+  briefLines = ["Your wallet is {b1}.", "Nothing else stands out."];
 
   setWallet(owner: string, accounts: AccountSpec[], lamports = 1_500_000_000) {
     this.wallets.set(owner, { lamports, accounts: accounts.map((a) => ({ ...a, owner: a.owner ?? owner })) });
@@ -124,7 +130,9 @@ export class World {
           : url.host === "api.jup.ag"
             ? "jupiter"
             : url.host === "api.anthropic.com"
-              ? "claude"
+              ? isBriefRequest(body)
+                ? "claude_brief"
+                : "claude"
               : "unexpected";
     const method = service === "helius" ? String((body as { method?: string })?.method) : `${request.method} ${url.pathname}`;
     this.requests.push({ service, method, url: request.url, body, at: Date.now() });
@@ -153,6 +161,11 @@ export class World {
         this.claudeTurn++;
         if ("status" in reply) return json({ type: "error", error: { type: "api_error", message: reply.error } }, reply.status);
         return json({ ...clone(CLAUDE_MESSAGE), id: `msg_e2e_${this.claudeTurn}`, content: reply.content, stop_reason: reply.stop_reason ?? "tool_use" });
+      }
+      case "claude_brief": {
+        // "Since you last looked": a fixed answer citing the first fact, so the brief is written by "Claude".
+        this.briefRequests.push(body as ClaudeRequest);
+        return json({ ...clone(CLAUDE_MESSAGE), id: `msg_e2e_brief_${this.briefRequests.length}`, content: [{ type: "text", text: JSON.stringify({ lines: this.briefLines }) }], stop_reason: "end_turn" });
       }
       default:
         return new Response("the e2e world has no such service", { status: 599 });
@@ -269,11 +282,14 @@ export class World {
     if (path === "/news") return json([]);
     if ((m = path.match(/^\/onchain\/simple\/networks\/solana\/token_price\/(.+)$/))) {
       const prices: Record<string, string> = {};
+      const change: Record<string, string> = {};
       for (const mint of decodeURIComponent(m[1]).split(",")) {
-        const p = this.markets.get(mint)?.priceUsd;
+        const p = mint === "So11111111111111111111111111111111111111112" ? this.solUsd : this.markets.get(mint)?.priceUsd;
         if (p != null) prices[mint] = String(p);
+        const c = this.markets.get(mint)?.change24hPct;
+        if (c != null) change[mint] = String(c);
       }
-      return json({ data: { id: "e2e", type: "simple_token_price", attributes: { token_prices: prices } } });
+      return json({ data: { id: "e2e", type: "simple_token_price", attributes: { token_prices: prices, h24_price_change_percentage: change, market_cap_usd: {}, h24_volume_usd: {} } } });
     }
     // Tokenized stocks: none in this world, so the directory is empty.
     if (path === "/rwas/issuers/list" || path === "/rwas/list") return json([]);

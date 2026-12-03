@@ -1,4 +1,4 @@
-// The counter of SOL recovered, the memory panel and the overnight timeline.
+// The housekeeping counter of SOL recovered, the memory panel and the check-in timeline.
 import { useEffect, useRef, useState } from "react";
 import type { MemoryRule } from "../../core/types";
 import { DEFAULT_THRESHOLDS } from "../../core/types";
@@ -199,15 +199,16 @@ export function Timeline() {
     return (
       <section className="panel timeline" aria-labelledby="tl-h">
         <h2 id="tl-h" className="panel-h">
-          Overnight
+          Check-ins
         </h2>
-        <p className="muted">The first run will appear here.</p>
+        <p className="muted">The first check-in will appear here.</p>
       </section>
     );
   const t0 = Math.min(...runs.map((r) => Date.parse(r.at)), now - 3 * 3600_000);
   const span = Math.max(1, now - t0);
   const maxCards = Math.max(1, ...runs.map((r) => r.cards));
-  const list = [...runs].reverse();
+  // Newest first, whatever order the runs were stored in.
+  const list = [...runs].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const shown = all ? list : list.slice(0, 5);
   const scheduled = runs.filter((r) => r.trigger === "schedule").length;
   const woke = runs.filter((r) => r.trigger === "event").length;
@@ -216,11 +217,11 @@ export function Timeline() {
   return (
     <section className="panel timeline" aria-labelledby="tl-h">
       <h2 id="tl-h" className="panel-h">
-        Overnight
+        Check-ins
       </h2>
       <p className="panel-sub">
-        {scheduled > 0 ? `${scheduled} hourly runs` : `${runs.length} run${runs.length > 1 ? "s" : ""}`}
-        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a move` : ""} since {clock(new Date(t0).toISOString())}. Quiet hours cost nothing.
+        {scheduled > 0 ? `${scheduled} hourly check-ins` : `${runs.length} check-in${runs.length > 1 ? "s" : ""}`}
+        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a move` : ""} since {clock(new Date(t0).toISOString())}. Each one looks at your holdings; Claude is only asked when something changed.
       </p>
       <div className="strip" role="img" aria-label={`${runs.length} runs, ${runs.filter((r) => r.cards > 0).length} found something`}>
         {runs.map((r) => {

@@ -3,6 +3,9 @@ import type { ViewKind } from "../live/types";
 import { CardView } from "./CardView";
 import { Console } from "./Console";
 import { Counter, Memory, Timeline, WatchStatus } from "./Panels";
+import { Holdings } from "./Holdings";
+import { BriefPanel } from "./BriefPanel";
+import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { Orders } from "./Orders";
 import { useNow } from "./shared";
 import { ago, movePct, shortAddr, until } from "./format";
@@ -43,7 +46,11 @@ export function WalletView({ me }: { me: string | null }) {
   const now = useNow(15_000);
   const canAct = source === "mock" || (me !== null && me === wallet);
   const open = state?.cards.filter((c) => c.status === "open") ?? [];
-  const nightRuns = state?.timeline.filter((r) => r.trigger === "schedule" && now - Date.parse(r.at) < 14 * 3600_000).length ?? 0;
+  const needs = open.filter((c) => NEEDS_YOU.has(c.kind));
+  const recentDone = (state?.cards ?? []).filter((c) => c.status !== "open" && NEEDS_YOU.has(c.kind) && now - Date.parse(c.updatedAt) < 48 * 3600_000).slice(0, 4);
+  const notes = open.filter((c) => HOLDING_NOTES.has(c.kind));
+  const chores = (state?.cards ?? []).filter((c) => c.kind === "reclaim").slice(0, 6);
+  const openChores = chores.filter((c) => c.status === "open").length;
   const date = new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const fresh = state && !state.lastRun && !state.currentRun;
   // A run woken by a move leads the hero: what moved, and that the agent looked into it.
@@ -83,35 +90,32 @@ export function WalletView({ me }: { me: string | null }) {
             <>
               I noticed {evName(lastEvent)} move <em>{movePct(lastEvent.changePct)}</em> and looked into it.
             </>
-          ) : nightRuns > 1 ? (
-            <>
-              {greeting(new Date(now).getHours())}. While you slept, I ran <em>{nightRuns} times</em>.
-            </>
-          ) : state.currentRun ? (
+          ) : state.currentRun && !state.portfolio ? (
             <>Looking over this wallet now.</>
           ) : fresh ? (
             <>No run yet for this wallet.</>
+          ) : kind === "own" ? (
+            <>{greeting(new Date(now).getHours())}. Here's your wallet.</>
           ) : (
-            <>Here's what I found.</>
+            <>Here's this wallet.</>
           )}
         </h1>
         {state && (
           <p className="brief-sub">
-            {(liveEvent || lastEvent) && nightRuns > 1 && <>While you slept, I ran {nightRuns} times. </>}
-            {open.length > 0 ? (
+            {needs.length > 0 ? (
               <>
                 <strong>
-                  {open.length} thing{open.length > 1 ? "s" : ""} worth your time.
+                  {needs.length} thing{needs.length > 1 ? "s" : ""} need{needs.length > 1 ? "" : "s"} you.
                 </strong>{" "}
               </>
             ) : state.currentRun || fresh ? null : (
               <>Nothing needs you right now. </>
             )}
-            {fresh && !state.currentRun && <>Press Run now in the console to start the first look. </>}
-            {state.lastRun && <>Last run {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</>}
+            {fresh && !state.currentRun && <>Press Run now under How I work to start the first look. </>}
+            {state.lastRun && <>Last checked {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</>}
             {state.nextRunAt && <>, next in {until(state.nextRunAt, now)}</>}
             {state.lastRun || state.nextRunAt ? "." : ""}
-            {state.status === "sleeping" && <> The agent is asleep after a week without a visit; opening this page as the owner wakes it.</>}
+            {state.status === "sleeping" && <> The agent is asleep after a week without a visit; it wakes when you sign in and open this page.</>}
           </p>
         )}
         {state && <WatchStatus />}
@@ -123,33 +127,67 @@ export function WalletView({ me }: { me: string | null }) {
         <>
           <div className="layout">
             <div className="col-main">
-              <Counter />
+              <Holdings />
+              <BriefPanel />
               <section className="inbox" aria-labelledby="inbox-h">
                 <h2 id="inbox-h" className="section-h">
-                  Inbox
+                  Needs you
                 </h2>
                 {!state && <div className="skeleton" aria-hidden="true" />}
-                {state && state.cards.length === 0 && (
+                {state && needs.length === 0 && (
                   <p className="empty">
-                    {state.currentRun ? "The first cards will land here when this run finishes." : fresh ? "No cards yet: nothing has been looked at." : "All clear. I'll keep looking every hour."}
+                    {state.currentRun && !state.lastRun
+                      ? "Anything that needs a decision will land here when this look finishes."
+                      : `Nothing needs you. I'm watching ${state.portfolio ? `your ${state.portfolio.holdings.length + state.portfolio.more.count} holdings` : "this wallet"} and check in every hour.`}
                   </p>
                 )}
-                {state?.cards.map((c, i) => (
+                {needs.map((c, i) => (
                   <CardView key={c.id} card={c} canAct={canAct} index={i} />
                 ))}
+                {recentDone.map((c, i) => (
+                  <CardView key={c.id} card={c} canAct={canAct} index={needs.length + i} />
+                ))}
               </section>
+              {notes.length > 0 && (
+                <section className="inbox notes" aria-labelledby="notes-h">
+                  <h2 id="notes-h" className="section-h">
+                    Notes on your holdings
+                  </h2>
+                  {notes.map((c, i) => (
+                    <CardView key={c.id} card={c} canAct={canAct} index={i} />
+                  ))}
+                </section>
+              )}
             </div>
-            <aside className="col-side" aria-label="How the agent got here">
-              <Console />
+            <aside className="col-side col-stack" aria-label="Your standing orders and what I've learned">
+              <Orders canAct={canAct} />
+              <Memory />
             </aside>
           </div>
 
-          <div className="layout-2">
-            <div className="col-stack">
-              <Orders canAct={canAct} />
-              <Memory />
-            </div>
-            <Timeline />
+          <div className="layout-2 folds">
+            <details className="panel fold">
+              <summary>
+                <span className="panel-h">Housekeeping</span>
+                <span className="fold-sub">{openChores ? "SOL sitting in empty token accounts, whenever you want it back" : "Nothing to tidy right now"}</span>
+              </summary>
+              <div className="fold-body">
+                <Counter />
+                {chores.map((c, i) => (
+                  <CardView key={c.id} card={c} canAct={canAct} index={i} />
+                ))}
+              </div>
+            </details>
+            <details className="panel fold">
+              <summary>
+                <span className="panel-h">How I work</span>
+                <span className="fold-sub">The last look, call by call, and every hourly check-in</span>
+              </summary>
+              <div className="fold-body">
+                <Console />
+                <Timeline />
+              </div>
+            </details>
           </div>
         </>
       )}
