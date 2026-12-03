@@ -93,7 +93,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     await this.scheduleEvery(HOUR, "tick");
     const nextRunAt = new Date(Date.now() + HOUR * 1000).toISOString();
     this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt });
-    if (!this.state.lastRun) await this.schedule(2, "tick"); // first look right away, without holding up sign-in
+    // A fresh look right away (without holding up sign-in) when there is none yet or the last is over 2 minutes old,
+    // so signing back in after a change in the wallet shows the wallet as it is now.
+    const last = this.state.lastRun?.startedAt;
+    if (!last || Date.now() - Date.parse(last) > 2 * 60_000) await this.schedule(2, "tick");
     return { wallet, nextRunAt };
   }
 
