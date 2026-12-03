@@ -1,0 +1,219 @@
+// The counter of SOL recovered, the memory panel and the overnight timeline.
+import { useEffect, useRef, useState } from "react";
+import type { MemoryRule } from "../../core/types";
+import { DEFAULT_THRESHOLDS } from "../../core/types";
+import { useChief } from "../live/ChiefProvider";
+import { useNow, useView } from "./shared";
+import { ago, clock, LAMPORTS, until } from "./format";
+import { solscanTx } from "../config";
+import { errorText } from "../wallet";
+
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Counts from the old value to the new one, so a signed reclaim visibly ticks up. */
+function useTicker(target: number, duration = 1400) {
+  const [shown, setShown] = useState(target);
+  const from = useRef(target);
+  useEffect(() => {
+    if (from.current === target || reduced()) {
+      from.current = target;
+      setShown(target);
+      return;
+    }
+    const start = performance.now();
+    const a = from.current;
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - start) / duration);
+      const e = 1 - Math.pow(1 - k, 3);
+      setShown(a + (target - a) * e);
+      if (k < 1) raf = requestAnimationFrame(step);
+      else from.current = target;
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, duration]);
+  return shown;
+}
+
+export function Counter() {
+  const { state } = useChief();
+  const { sources } = useView();
+  const lamports = state?.reclaimedLamports ?? 0;
+  const shown = useTicker(lamports);
+  const prev = useRef(lamports);
+  const [delta, setDelta] = useState<number | null>(null);
+  useEffect(() => {
+    if (lamports > prev.current) {
+      setDelta(lamports - prev.current);
+      const t = setTimeout(() => setDelta(null), 4000);
+      prev.current = lamports;
+      return () => clearTimeout(t);
+    }
+    prev.current = lamports;
+  }, [lamports]);
+  const lastSigned = [...(state?.cards ?? [])].reverse().find((c) => c.kind === "reclaim" && c.status === "signed" && c.signature);
+  return (
+    <section className={`counter ${delta !== null ? "counter-glow" : ""}`} aria-label="SOL recovered">
+      <p className="counter-k">SOL recovered</p>
+      <p className="counter-v" aria-live="polite">
+        <span className="counter-n">{(shown / LAMPORTS).toFixed(4)}</span>
+        <span className="counter-u">SOL</span>
+        {delta !== null && <span className="counter-delta">+{(delta / LAMPORTS).toFixed(4)}</span>}
+      </p>
+      {sources && <span className="fact-src">our sum of your signed clean-ups (simulateTransaction + confirmed signature)</span>}
+      <p className="counter-sub">
+        {lastSigned?.signature ? (
+          <a href={solscanTx(lastSigned.signature)} target="_blank" rel="noreferrer">
+            Last clean-up on Solscan ↗
+          </a>
+        ) : (
+          "Rent from closed accounts comes straight back to you."
+        )}
+      </p>
+    </section>
+  );
+}
+
+const BAR_DEFAULT: Record<string, { def: number; fmt: (v: number) => string }> = {
+  "bar:reclaim": { def: DEFAULT_THRESHOLDS.reclaimMinSol, fmt: (v) => `${v.toFixed(4)} SOL` },
+  "bar:exit": { def: DEFAULT_THRESHOLDS.exitMinPositionUsd, fmt: (v) => `$${v.toFixed(2)}` },
+  "bar:trim": { def: DEFAULT_THRESHOLDS.trimMinMultiple, fmt: (v) => `${v.toFixed(1)}×` },
+};
+
+function Rule({ r, now }: { r: MemoryRule; now: number }) {
+  const { actions } = useChief();
+  const { sources } = useView();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const fresh = now - Date.parse(r.createdAt) < 120_000;
+  const bar = BAR_DEFAULT[r.key];
+  const ratio = bar && r.value ? r.value / bar.def : null;
+  return (
+    <li className={`rule ${fresh ? "rule-new" : ""}`}>
+      <div className="rule-main">
+        <p className="rule-text">
+          {fresh && <span className="pill pill-new">New</span>}
+          {r.text}
+        </p>
+        <p className="rule-why">
+          {r.why}
+          {r.until ? ` · for ${until(r.until, now)} more` : ""}
+        </p>
+        {bar && r.value !== undefined && ratio && (
+          <div className="bar" aria-label={`Bar raised from ${bar.fmt(bar.def)} to ${bar.fmt(r.value)}`}>
+            {/* Scale: four times the default, so each 1.5× raise visibly pushes the fill further right. */}
+            <div className="bar-track">
+              <span className="bar-now" style={{ width: `${Math.min(100, (ratio / 4) * 100)}%` }} />
+              <span className="bar-def" style={{ left: "25%" }} title="our default" />
+            </div>
+            <span className="bar-legend mono">
+              {bar.fmt(bar.def)} → <strong>{bar.fmt(r.value)}</strong> ({ratio.toFixed(2).replace(/\.?0+$/, "")}×)
+            </span>
+          </div>
+        )}
+        {sources && <span className="fact-src">our rule, kept in this wallet's agent · {r.key}</span>}
+        {err && <p className="err">{err}</p>}
+      </div>
+      <button
+        className="btn btn-small btn-ghost"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setErr(null);
+          try {
+            await actions.forgetRule(r.key);
+          } catch (e) {
+            setErr(errorText(e));
+            setBusy(false);
+          }
+        }}
+        aria-label={`Forget: ${r.text}`}
+      >
+        Forget
+      </button>
+    </li>
+  );
+}
+
+export function Memory() {
+  const { state } = useChief();
+  const now = useNow(10_000);
+  const rules = state?.memory ?? [];
+  return (
+    <section className="panel memory" aria-labelledby="memory-h">
+      <h2 id="memory-h" className="panel-h">
+        What I've learned
+      </h2>
+      <p className="panel-sub">Rules in code, learned from your answers. Claude only cites them.</p>
+      {rules.length === 0 ? (
+        <p className="muted">Nothing yet. When you set a card aside, I'll remember why here.</p>
+      ) : (
+        <ul className="rules">
+          {rules.map((r) => (
+            <Rule key={r.key} r={r} now={now} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export function Timeline() {
+  const { state } = useChief();
+  const now = useNow(30_000);
+  const [all, setAll] = useState(false);
+  const runs = state?.timeline ?? [];
+  if (!runs.length)
+    return (
+      <section className="panel timeline" aria-labelledby="tl-h">
+        <h2 id="tl-h" className="panel-h">
+          Overnight
+        </h2>
+        <p className="muted">The first run will appear here.</p>
+      </section>
+    );
+  const t0 = Math.min(...runs.map((r) => Date.parse(r.at)), now - 3 * 3600_000);
+  const span = Math.max(1, now - t0);
+  const maxCards = Math.max(1, ...runs.map((r) => r.cards));
+  const list = [...runs].reverse();
+  const shown = all ? list : list.slice(0, 5);
+  const scheduled = runs.filter((r) => r.trigger === "schedule").length;
+  return (
+    <section className="panel timeline" aria-labelledby="tl-h">
+      <h2 id="tl-h" className="panel-h">
+        Overnight
+      </h2>
+      <p className="panel-sub">
+        {scheduled > 0 ? `${scheduled} hourly runs` : `${runs.length} run${runs.length > 1 ? "s" : ""}`} since {clock(new Date(t0).toISOString())}. Quiet hours cost nothing.
+      </p>
+      <div className="strip" role="img" aria-label={`${runs.length} runs, ${runs.filter((r) => r.cards > 0).length} found something`}>
+        {runs.map((r) => {
+          const x = ((Date.parse(r.at) - t0) / span) * 100;
+          const h = r.cards ? 28 + (r.cards / maxCards) * 72 : 12;
+          return <span key={r.runId} className={`stem ${r.cards ? "stem-on" : ""}`} style={{ left: `${x}%`, height: `${h}%` }} title={`${clock(r.at)}: ${r.headline}`} />;
+        })}
+        <span className="strip-now" style={{ left: "100%" }} aria-hidden="true" />
+      </div>
+      <div className="strip-axis mono" aria-hidden="true">
+        <span>{clock(new Date(t0).toISOString())}</span>
+        <span>now</span>
+      </div>
+      <ol className="runs">
+        {shown.map((r) => (
+          <li key={r.runId} className={`run ${r.cards ? "" : "run-quiet"}`}>
+            <span className="run-time mono">{clock(r.at)}</span>
+            <span className="run-head">{r.headline}</span>
+            <span className="run-meta">{r.trigger === "schedule" ? (r.cards ? `${r.cards} card${r.cards > 1 ? "s" : ""}` : "quiet") : r.trigger === "run_now" ? "run now" : "look"}</span>
+          </li>
+        ))}
+      </ol>
+      {list.length > 5 && (
+        <button className="btn btn-link" onClick={() => setAll((a) => !a)} aria-expanded={all}>
+          {all ? "Show fewer" : `Show all ${list.length}`}
+        </button>
+      )}
+      <p className="sr-only">Latest run {ago(list[0]!.at, now)}.</p>
+    </section>
+  );
+}
