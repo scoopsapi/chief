@@ -575,7 +575,7 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
     return { ok: false, reasons: ["We could not read the transaction."] };
   }
 
-  const refs = new Map<string, AccountRef>(action.type === "swap_to_usdc" || action.type === "none" ? [] : action.accounts.map((r: AccountRef) => [r.account, r]));
+  const refs = new Map<string, AccountRef>(action.type === "swap_to_usdc" ? [] : action.accounts.map((r: AccountRef) => [r.account, r]));
   let jupiterCount = 0;
   let ataCreates = 0;
   /** The one Jupiter instruction of an exit card: what it sells, where the USDC goes, and how far it may slip. */
