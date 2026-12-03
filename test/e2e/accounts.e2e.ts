@@ -1,0 +1,87 @@
+// Account switching at the Worker: sign in as A, sign out, sign in as B. Each session reaches only its own agent and
+// its own cards; a cookie for A can never build, sign, reject or forget anything of B's, and asking about another
+// wallet only ever opens a read-only peek, never that wallet's own agent.
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { ChiefState } from "../../src/core/types";
+import { startChief, type Chief } from "./support/harness";
+import { newKey, signWire, type TestKey } from "./support/keys";
+import { standardWallet } from "./support/wallets";
+import { World } from "./support/world";
+
+let chief: Chief;
+const world = new World();
+let A: TestKey, B: TestKey;
+let cookieA: string, cookieB: string;
+let stateA: ChiefState, stateB: ChiefState;
+
+beforeAll(async () => {
+  chief = await startChief(world);
+  A = await newKey();
+  B = await newKey();
+  await standardWallet(world, A.address);
+  await standardWallet(world, B.address);
+  ({ cookie: cookieA, state: stateA } = await chief.signInAndFirstRun(A));
+  expect((await chief.post("/api/auth/logout", {}, cookieA)).status).toBe(200);
+  ({ cookie: cookieB, state: stateB } = await chief.signInAndFirstRun(B, "message"));
+});
+afterAll(() => chief?.close());
+
+const openIds = (s: ChiefState) => s.cards.filter((c) => c.status === "open").map((c) => c.id);
+const accountsIn = (s: ChiefState) => s.cards.flatMap((c) => (c.action.type === "swap_to_usdc" ? [] : c.action.accounts.map((a) => a.account)));
+
+describe("sign in as A, sign out, sign in as B", () => {
+  it("each session names its own wallet, and each agent holds only its own wallet's inbox", async () => {
+    expect((await chief.call("/api/me", { cookie: cookieB })).body).toEqual({ address: B.address });
+    expect(stateA.wallet).toBe(A.address);
+    expect(stateB.wallet).toBe(B.address);
+    const ownA = new Set(world.wallets.get(A.address)!.accounts.map((a) => a.address));
+    const ownB = new Set(world.wallets.get(B.address)!.accounts.map((a) => a.address));
+    expect(accountsIn(stateA).every((a) => ownA.has(a))).toBe(true);
+    expect(accountsIn(stateB).every((a) => ownB.has(a))).toBe(true);
+    expect(openIds(stateA).filter((id) => openIds(stateB).includes(id))).toEqual([]);
+  });
+
+  it("B's session cannot build, submit, reject or forget on A's cards, and A's (still valid) cookie cannot touch B's", async () => {
+    const aCard = stateA.cards.find((c) => c.kind === "reclaim" && c.status === "open")!;
+    const bCard = stateB.cards.find((c) => c.kind === "reclaim" && c.status === "open")!;
+    expect((await chief.post(`/api/cards/${aCard.id}/build`, {}, cookieB)).status).toBe(404);
+    expect((await chief.post(`/api/cards/${bCard.id}/build`, {}, cookieA)).status).toBe(404);
+    // Even with a transaction B's session built and signed for its own card, A's card id is unknown to B's agent.
+    const built = await chief.post<{ transaction: string }>(`/api/cards/${bCard.id}/build`, {}, cookieB);
+    expect((await chief.post(`/api/cards/${aCard.id}/submit`, { signedTransaction: await signWire(built.body.transaction, B) }, cookieB)).status).toBe(404);
+    expect((await chief.post(`/api/cards/${aCard.id}/reject`, { reason: "wrong" }, cookieB)).body).toEqual({ ok: false });
+    expect((await chief.post(`/api/cards/${bCard.id}/reject`, { reason: "wrong" }, cookieA)).body).toEqual({ ok: false });
+    const a = await chief.state(A.address);
+    expect(a.cards.find((c) => c.id === aCard.id)?.status).toBe("open");
+    expect(a.memory).toEqual([]);
+    expect((await chief.state(B.address)).cards.find((c) => c.id === bCard.id)?.status).toBe("open");
+  });
+
+  it("naming the other wallet in a request body only ever starts a read-only peek, never its own agent", async () => {
+    const before = (await chief.state(B.address)).timeline.length;
+    const viaRunNow = await chief.post<{ agentName: string }>("/api/agent/run-now", { wallet: B.address }, cookieA);
+    expect(viaRunNow.body.agentName).toBe(`peek-${B.address}`);
+    const viaPeek = await chief.post<{ agentName: string }>("/api/peek", { address: B.address });
+    expect(viaPeek.body.agentName).toBe(`peek-${B.address}`);
+    expect((await chief.state(B.address)).timeline.length).toBe(before);
+    // The owner's own Run now goes to the owner's own agent.
+    expect((await chief.post<{ agentName: string }>("/api/agent/run-now", {}, cookieB)).body.agentName).toBe(B.address);
+    expect((await chief.post<{ wallet: string }>("/api/agent/enroll", {}, cookieA)).body.wallet).toBe(A.address);
+  });
+
+  it("a cookie edited to name B, or with no signature, is no session at all", async () => {
+    const [, value] = cookieA.split("=");
+    const [, expires, mac] = value.split(".");
+    for (const forged of [`chief_session=${B.address}.${expires}.${mac}`, `chief_session=${B.address}.${expires}.`, `chief_session=${B.address}`]) {
+      expect((await chief.call("/api/me", { cookie: forged })).body).toEqual({ address: null });
+      expect((await chief.post(`/api/cards/${stateB.cards[0].id}/build`, {}, forged)).status).toBe(401);
+    }
+  });
+
+  it("forget with B's session changes only B's memory", async () => {
+    const aRule = stateA.cards.find((c) => c.kind === "revoke" && c.status === "open")!;
+    expect((await chief.post(`/api/cards/${aRule.id}/reject`, { reason: "not_now" }, cookieA)).body).toMatchObject({ ok: true });
+    expect((await chief.post("/api/memory/forget", { key: "snooze:revoke" }, cookieB)).body).toEqual({ ok: true });
+    expect((await chief.state(A.address)).memory.map((m) => m.key)).toEqual(["snooze:revoke"]);
+  });
+});

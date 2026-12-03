@@ -7,6 +7,8 @@
     "build": "vite build",
     "deploy": "node scripts/check-target.mjs && vite build && node scripts/check-target.mjs && wrangler deploy --name chief",
     "test": "vitest run --config vitest.config.ts",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "smoke:live": "node scripts/smoke-live.mjs",
     "typecheck": "tsc --noEmit"
   },
   "engines": {
@@ -30,6 +32,7 @@
     "@types/react": "*",
     "@types/react-dom": "*",
     "@vitejs/plugin-react": "6.3.1",
+    "playwright-core": "1.65.2",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2",
