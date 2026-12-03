@@ -1,7 +1,7 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep } from "./live/types";
+import type { ChiefActions, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
 import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
@@ -138,8 +138,26 @@ export async function fetchMe(): Promise<string | null> {
   }
 }
 
+export async function quoteTrade(t: TradeRequest): Promise<TradeQuoteView> {
+  return post<TradeQuoteView>("/api/trade/quote", t);
+}
+
+export async function signTrade(q: TradeQuoteView, signer: Signer, onStep: (s: SignStep) => void): Promise<SignResult> {
+  onStep("wallet");
+  const signedTransaction = await signTransaction(signer, q.transaction);
+  onStep("confirm");
+  const sent = await post<{ signature: string; solscan?: string; confirmed?: boolean; ok?: boolean }>("/api/trade/submit", { tradeId: q.tradeId, signedTransaction });
+  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok };
+}
+
 export function liveActions(wallet: string, getSigner: () => Promise<Signer>): ChiefActions {
   return {
+    quoteTrade,
+    async signTrade(q, onStep) {
+      onStep("connect");
+      const signer = await getSigner();
+      return signTrade(q, signer, onStep);
+    },
     async signCard(cardId, onStep, accounts) {
       onStep("connect");
       const signer = await getSigner();

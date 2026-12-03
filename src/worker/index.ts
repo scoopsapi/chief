@@ -1,6 +1,7 @@
 import { getAgentByName, routeAgentRequest } from "agents";
 import { watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
 import { buildCard, submitCard } from "./cards";
+import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { heliusRpcUrl, type AppEnv } from "./env";
 import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
@@ -199,6 +200,16 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const reason = body?.reason;
       if (reason !== "not_now" && reason !== "too_small" && reason !== "holding" && reason !== "wrong") return json({ error: "unknown reason" }, 400);
       return json(await agent.rejectCard(cardId, reason));
+    }
+
+    // The Trade tab: quote (build and check, keep it server-side) and submit (check the signed bytes, send). Owner only.
+    if ((path === "/api/trade/quote" || path === "/api/trade/submit") && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      const body = (await readJson<Record<string, unknown>>(request)) ?? {};
+      const agent = await agentFor(env, owner);
+      const r = path.endsWith("/quote") ? await quoteTrade(env, agent, owner, body) : await submitTrade(env, agent, owner, body);
+      return json(r.body, r.status);
     }
 
     // Standing orders: preview (understand the words, save nothing), save, delete. Owner only.

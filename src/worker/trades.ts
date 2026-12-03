@@ -1,0 +1,112 @@
+// The Trade tab's two server steps. Quote: read the wallet fresh, check the trade, ask Jupiter, build and check the
+// transaction, and keep it server-side under an id. Submit: check the signed bytes against what was built and the trade
+// rules, then send, confirm and record. Only the wallet's signed-in owner reaches either.
+import { createSolanaRpc, type Signature } from "@solana/kit";
+import { CallLog } from "../core/calls";
+import { CoinGecko } from "../core/cg";
+import { matchesBuilt } from "../core/compare";
+import { Helius } from "../core/helius";
+import { Jupiter } from "../core/jupiter";
+import { inspectSigned } from "../core/solana";
+import { checkTradeTransaction, type TradeAction, type TradeContext, type TradeQuote, type TradeSide } from "../core/trade";
+import { buildTradeForUser } from "../core/tx/trade";
+import { SwapRefused } from "../core/tx/swap";
+import { SWAP_SLIPPAGE_THIN_BPS } from "../core/policy";
+import type { TradeRecord, WalletSnapshot } from "../core/types";
+import { workersCache, type ChiefAgent } from "./agent";
+import { heliusRpcUrl, type AppEnv } from "./env";
+
+type AgentStub = DurableObjectStub<ChiefAgent>;
+type Stored = { action: TradeAction; wire: string; context: TradeContext; symbol: string | null; inUi: number; outUi: number; minOutUi: number };
+
+/** A small, fresh snapshot for one trade: your token accounts and SOL, the token's market, SOL's price, its top pool. */
+async function tradeSnapshot(env: AppEnv, owner: string, mint: string): Promise<WalletSnapshot> {
+  const log = new CallLog(4);
+  const cache = workersCache(env);
+  const helius = new Helius(env.HELIUS_API_KEY, log, cache);
+  const cg = new CoinGecko(env.COINGECKO_API_KEY, log, cache);
+  const [accounts, sol, markets, solUsd] = await Promise.all([helius.tokenAccounts(owner), helius.solBalance(owner), cg.tokensMulti([mint], 1), cg.solPriceUsd().catch(() => null)]);
+  const m = markets.tokens.find((t) => t.mint === mint);
+  const pools = m?.topPool ? await cg.poolsMulti([m.topPool]).catch(() => null) : null;
+  return {
+    wallet: owner,
+    asOf: new Date().toISOString(),
+    solLamports: sol.lamports,
+    solUsd: solUsd?.priceUsd ?? null,
+    accounts: accounts.accounts,
+    markets: m ? { [mint]: m } : {},
+    pnl: {},
+    info: {},
+    pools: Object.fromEntries((pools?.pools ?? []).map((p) => [p.pool, p])),
+    callIds: { accounts: [], sol: null, solUsd: null, markets: {}, pnl: null, info: {}, pools: Object.fromEntries((pools?.pools ?? []).map((p) => [p.pool, pools!.call.id])) },
+    unpriced: [],
+  };
+}
+
+export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, body: { mint?: unknown; side?: unknown; quote?: unknown; amountRaw?: unknown }) {
+  const side = body.side as TradeSide;
+  const quote = body.quote as TradeQuote;
+  if ((side !== "sell" && side !== "buy") || (quote !== "SOL" && quote !== "USDC") || typeof body.mint !== "string" || typeof body.amountRaw !== "string" || !/^\d{1,20}$/.test(body.amountRaw)) {
+    return { status: 400, body: { error: "a trade needs a token, a side (sell or buy), SOL or USDC, and a whole-number amount" } };
+  }
+  const action: TradeAction = { type: "trade", side, mint: body.mint, quote, amountRaw: body.amountRaw, maxSlippageBps: SWAP_SLIPPAGE_THIN_BPS };
+  const snapshot = await tradeSnapshot(env, owner, action.mint);
+  const rpcUrl = heliusRpcUrl(env);
+  try {
+    const built = await buildTradeForUser({ jupiter: new Jupiter(new CallLog(2), env.JUPITER_API_KEY), rpc: createSolanaRpc(rpcUrl), rpcUrl }, action, owner, snapshot);
+    const id = crypto.randomUUID();
+    const q = built.quote;
+    const stored: Stored = {
+      action,
+      wire: built.wire,
+      context: built.context,
+      symbol: snapshot.markets[action.mint]?.symbol ?? null,
+      inUi: Number(q.inAmount) / 10 ** q.inputDecimals,
+      outUi: Number(q.outAmount) / 10 ** q.outputDecimals,
+      minOutUi: Number(q.minOut) / 10 ** q.outputDecimals,
+    };
+    await agent.rememberTrade(id, JSON.stringify(stored));
+    return { status: 200, body: { tradeId: id, transaction: built.wire, quote: { ...q, inUi: stored.inUi, outUi: stored.outUi, minOutUi: stored.minOutUi, symbol: stored.symbol } } };
+  } catch (e) {
+    if (e instanceof SwapRefused) return { status: 422, body: { error: e.reasons.join(" ") } };
+    throw e;
+  }
+}
+
+export async function submitTrade(env: AppEnv, agent: AgentStub, owner: string, body: { tradeId?: unknown; signedTransaction?: unknown }) {
+  if (typeof body.tradeId !== "string" || typeof body.signedTransaction !== "string") return { status: 400, body: { error: "bad request" } };
+  const raw = await agent.tradeFor(body.tradeId);
+  if (!raw || raw === "{}") return { status: 409, body: { error: "this quote has expired or was already used: get a new quote", notSent: true } };
+  const t = JSON.parse(raw) as Stored;
+  let tx;
+  try {
+    tx = inspectSigned(body.signedTransaction);
+  } catch {
+    return { status: 400, body: { error: "not a transaction", notSent: true } };
+  }
+  if (!tx.signed) return { status: 400, body: { error: "the transaction is not signed", notSent: true } };
+  const refused = (why: string) => {
+    console.warn(JSON.stringify({ event: "trade_refused", trade: body.tradeId, side: t.action.side, why }));
+    return { status: 403, body: { error: why, notSent: true } };
+  };
+  const check = checkTradeTransaction(body.signedTransaction, owner, t.action, t.context);
+  if (!check.ok) return refused(`our final safety check stopped it: ${check.reasons.join(" ")}`);
+  const mismatch = matchesBuilt(t.wire, body.signedTransaction, t.context.lookupTables);
+  if (mismatch) return refused(`your wallet changed the transaction (${mismatch}), so we didn't send it`);
+
+  const rpc = createSolanaRpc(heliusRpcUrl(env));
+  const signature = await rpc.sendTransaction(tx.wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
+  const record = (status: TradeRecord["status"]): TradeRecord => ({ id: body.tradeId as string, at: new Date().toISOString(), side: t.action.side, mint: t.action.mint, symbol: t.symbol, quote: t.action.quote, inUi: t.inUi, outUi: t.outUi, minOutUi: t.minOutUi, signature, status });
+  for (let i = 0; i < 15; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const { value } = await rpc.getSignatureStatuses([signature as Signature]).send();
+    const s = value[0];
+    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
+      const ok = !s.err;
+      await agent.tradeDone(record(ok ? "confirmed" : "failed"));
+      return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok } };
+    }
+  }
+  await agent.tradeDone(record("sent"));
+  return { status: 202, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: false } };
+}

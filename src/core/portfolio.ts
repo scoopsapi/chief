@@ -49,6 +49,7 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
     const prior = rows.get(a.mint);
     if (prior) {
       prior.amount += amount;
+      if (BigInt(a.amountRaw) > BigInt(prior.maxSellRaw ?? "0")) prior.maxSellRaw = String(a.amountRaw);
       continue;
     }
     const priceUsd = m?.priceUsd ?? price24(a.mint)?.priceUsd ?? null;
@@ -63,6 +64,8 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
       change24hPct: price24(a.mint)?.change24hPct ?? null,
       avgBuyUsd: finite(avgBuy) && avgBuy > 0 ? avgBuy : null,
       vsBuyPct: finite(priceUsd) && finite(avgBuy) && avgBuy > 0 ? round2((priceUsd / avgBuy - 1) * 100) : null,
+      decimals: a.decimals,
+      maxSellRaw: String(a.amountRaw),
     });
   }
   for (const r of rows.values()) if (!r.native && finite(r.priceUsd)) r.valueUsd = round2(r.amount * r.priceUsd);

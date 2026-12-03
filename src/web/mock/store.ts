@@ -161,6 +161,19 @@ function ruleFor(card: Card, reason: RejectReason, text: string | undefined, mem
 
 export function mockActions(wallet: string): ChiefActions {
   return {
+    async quoteTrade(t) {
+      await sleep(900);
+      const inUi = Number(t.amountRaw) / 10 ** (t.side === "sell" ? 6 : t.quote === "SOL" ? 9 : 6);
+      const outUi = t.side === "sell" ? (t.quote === "SOL" ? inUi * 0.0078 : inUi * 1.19) : t.quote === "SOL" ? inUi * 128 : inUi * 0.84;
+      return { tradeId: `mock-${Date.now()}`, transaction: "", quote: { inUi, outUi, minOutUi: outUi * 0.99, priceImpactPct: 0.004, gapPct: 0.6, route: ["Whirlpool", "Raydium"], symbol: null } };
+    },
+    async signTrade(_q, onStep) {
+      onStep("wallet");
+      await sleep(1400);
+      onStep("confirm");
+      await sleep(1100);
+      return { signature: `5mock${Math.random().toString(36).slice(2, 10)}Trade`, solscan: "#", confirmed: true, ok: true };
+    },
     async signCard(cardId: string, onStep: (s: SignStep) => void, _accounts?: string[]) {
       onStep("build");
       await sleep(700);

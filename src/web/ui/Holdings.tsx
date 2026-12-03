@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
 import { whyIsFresh } from "../../core/whyFresh";
+import { TradePanel } from "./TradePanel";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, movePct, shortAddr } from "./format";
@@ -67,12 +68,13 @@ function WhyText({ why }: { why: HoldingWhy }) {
   );
 }
 
-export function Holdings() {
+export function Holdings({ canAct = false }: { canAct?: boolean }) {
   const { state, wallet, source } = useChief();
   const now = useNow(30_000);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [asking, setAsking] = useState<Record<string, string>>({});
+  const [trading, setTrading] = useState<string | null>(null);
   async function why(mint: string) {
     setOpen((o) => ({ ...o, [mint]: !o[mint] }));
     if (whyIsFresh(state?.whys?.[mint]) || source === "mock") return;
@@ -155,11 +157,24 @@ export function Holdings() {
               <button className="linklike h-why-btn" onClick={() => void why(h.mint)} aria-expanded={!!open[h.mint]}>
                 {state.whys?.[h.mint] && !open[h.mint] ? "Why it moved" : open[h.mint] ? "Hide" : "Why?"}
               </button>
+              {canAct && !h.native && h.symbol !== "USDC" && h.priceUsd != null && (
+                <>
+                  {" · "}
+                  <button className="linklike h-trade-btn" onClick={() => setTrading((t) => (t === h.mint ? null : h.mint))} aria-expanded={trading === h.mint}>
+                    {trading === h.mint ? "Close trade" : "Trade"}
+                  </button>
+                </>
+              )}
             </span>
             {state.whys?.[h.mint] && !open[h.mint] && Date.now() - Date.parse(state.whys[h.mint]!.at) < 12 * 3600_000 && (
               <p className="h-why-peek">{state.whys[h.mint]!.verdict}</p>
             )}
             {open[h.mint] && (state.whys?.[h.mint] ? <WhyText why={state.whys[h.mint]!} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
+            {trading === h.mint && (
+              <div className="h-trade">
+                <TradePanel h={h} onClose={() => setTrading(null)} />
+              </div>
+            )}
           </li>
         ))}
       </ul>

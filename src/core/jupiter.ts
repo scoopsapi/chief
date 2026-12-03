@@ -170,7 +170,7 @@ export function decodeRouteArgs(data: Uint8Array | ArrayLike<number>): RouteArgs
   };
 }
 
-export type BuildParams = { inputMint: string; amount: string; taker: string; slippageBps: number; maxAccounts?: number; maxBytes?: number };
+export type BuildParams = { inputMint: string; outputMint?: string; amount: string; taker: string; slippageBps: number; maxAccounts?: number; maxBytes?: number; sharedAccounts?: boolean; excludeDexes?: string[] };
 
 /**
  * The Jupiter client. Keyless it waits 2 s between calls in this isolate (the documented 0.5 requests per second);
@@ -191,20 +191,23 @@ export class Jupiter {
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     const qs = new URLSearchParams({
       inputMint: p.inputMint,
-      outputMint: USDC_MINT,
+      outputMint: p.outputMint ?? USDC_MINT, // exit cards: USDC; the trade tab: SOL (wrapped SOL), USDC or the held token
       amount: p.amount,
       taker: p.taker,
       slippageBps: String(p.slippageBps),
-      wrapAndUnwrapSol: "false", // exit cards never touch native SOL
+      wrapAndUnwrapSol: "false", // never Jupiter's own SOL wrapping: trades with SOL wrap and unwrap with instructions we build
       ...(p.maxAccounts ? { maxAccounts: String(p.maxAccounts) } : {}),
       ...(p.maxBytes ? { maxBytes: String(p.maxBytes) } : {}),
+      // Trades ask for Jupiter's shared-accounts route: hops stay in Jupiter's own accounts, never your wrapped SOL account.
+      ...(p.sharedAccounts ? { useSharedAccounts: "true" } : {}),
+      ...(p.excludeDexes?.length ? { excludeDexes: p.excludeDexes.join(",") } : {}),
     });
     const r = await fetchJson<unknown>(
       this.log,
       noCache,
       {
         source: "jupiter",
-        label: "a swap route to USDC",
+        label: p.outputMint && p.outputMint !== USDC_MINT ? "a swap route" : "a swap route to USDC",
         path: "/swap/v2/build",
         url: `${JUPITER_BASE}/build?${qs}`,
         init: { headers: { accept: "application/json", ...(this.apiKey ? { "x-api-key": this.apiKey } : {}) } },

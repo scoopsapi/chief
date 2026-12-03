@@ -3306,3 +3306,79 @@ input {
   font-size: 0.9rem;
   line-height: 1.45;
 }
+.holding {
+  grid-template-areas: "name value chg" "name buy buy" "why why why" "trade trade trade";
+}
+.h-trade {
+  grid-area: trade;
+  margin-top: 8px;
+}
+.h-trade-btn {
+  font-size: 0.76rem;
+}
+.trade {
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--well);
+  border: 1px solid var(--line-2);
+  display: grid;
+  gap: 10px;
+}
+.trade-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.trade-for {
+  color: var(--muted);
+  font-size: 0.82rem;
+  margin: 0 2px 0 6px;
+}
+.trade-presets {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.trade-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--glass-strong);
+}
+.trade-input input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 600 1.05rem var(--sans);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+.trade-input span:last-child {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.trade-avail,
+.trade-meta {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.trade-line {
+  margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+.trade-h {
+  margin: 0;
+  font: 650 1rem/1.2 var(--display);
+  color: var(--ok);
+}
+.trade.done {
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+}

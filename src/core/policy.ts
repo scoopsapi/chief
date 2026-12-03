@@ -548,41 +548,24 @@ const TOKEN_REFUSALS: Record<string, string> = {
   Batch: "bundles hidden token instructions",
 };
 
-type DecodedIx = Instruction & { accounts: AccountMeta[]; data: ReadonlyUint8Array };
+export type DecodedIx = Instruction & { accounts: AccountMeta[]; data: ReadonlyUint8Array };
 
 /**
- * What a swap check needs that the bytes alone don't say. `swapContext` reads it fresh: lookup table contents from
- * Solana (never from Jupiter's answer), the owner's USDC account, the owner's token accounts and today's price.
+ * Decodes a v0 transaction for checking: refuses another fee payer or signer, resolves every account (lookup table
+ * entries only from `lookupTables`, read from Solana) with its role. Shared by the card and trade checks.
  */
-export type SwapContext = {
-  lookupTables: Record<string, readonly string[]>;
-  usdcAccount: string; // the owner's USDC associated token account
-  ownerTokenAccounts: string[]; // every token account the owner holds
-  priceUsd: number; // CoinGecko's price of the token being sold
-  uiScale: number; // raw to shown amount (above 1 only for scaled Token-2022 mints)
-  slippageCapBps: number;
-};
-
-/**
- * Decodes a built or signed v0 transaction and refuses anything outside the rules for this card's action:
- * programs from the allowed list only; the owner as the only signer and the fee payer; compute settings set
- * explicitly with a capped priority fee; at most 3 assertion-only wallet guard instructions and 1 memo.
- * - Reclaim: only `burnChecked` of the listed accounts and exact amounts and `closeAccount` of listed accounts
- *   refunding to the owner. Revoke: only `revoke` of listed accounts. Neither may use lookup tables.
- * - Exit (swap to USDC, needs `swap`): exactly one Jupiter exact-in shared-accounts swap of the listed amount of the
- *   listed token from one of the owner's accounts into the owner's own USDC account, slippage within the cap, no
- *   platform fee, a quoted output within 10% of CoinGecko's price; optionally one idempotent creation of the owner's
- *   USDC account. Lookup tables are allowed only here, resolved from `swap.lookupTables`, and every rule applies to the
- *   resolved addresses.
- */
-export function checkTransaction(wireBase64: string, owner: string, action: CandidateAction, swap?: SwapContext): TransactionCheck {
-  if (action.type === "none") return { ok: false, reasons: ["This card is information only, so no transaction is allowed for it."] };
+export function decodeForCheck(
+  wireBase64: string,
+  owner: string,
+  lookupTables: Record<string, readonly string[]> | undefined,
+  allowLookups: boolean,
+): { ok: true; ixs: DecodedIx[]; reasons: string[] } | { ok: false; reasons: string[] } {
   const reasons: string[] = [];
   const refuse = (r: string) => {
     if (!reasons.includes(r)) reasons.push(r);
   };
-  const isSwap = action.type === "swap_to_usdc";
-
+  const isSwap = allowLookups;
+  const swap = lookupTables ? { lookupTables } : undefined;
   let ixs: DecodedIx[];
   try {
     const tx = getTransactionDecoder().decode(getBase64Encoder().encode(wireBase64));
@@ -592,7 +575,6 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
     if (lookups.length > 0 && !isSwap) {
       return { ok: false, reasons: ["It loads accounts from lookup tables, which hides addresses; we never build that."] };
     }
-    if (isSwap && !swap) return { ok: false, reasons: ["We can't check a swap without first reading its lookup tables, your USDC account and today's price."] };
     const keys = [...msg.staticAccounts] as string[];
     const nStatic = keys.length;
     const { numSignerAccounts, numReadonlySignerAccounts, numReadonlyNonSignerAccounts } = msg.header;
@@ -638,6 +620,48 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
   } catch {
     return { ok: false, reasons: ["We could not read the transaction."] };
   }
+  return { ok: true, ixs, reasons };
+}
+
+
+/**
+ * What a swap check needs that the bytes alone don't say. `swapContext` reads it fresh: lookup table contents from
+ * Solana (never from Jupiter's answer), the owner's USDC account, the owner's token accounts and today's price.
+ */
+export type SwapContext = {
+  lookupTables: Record<string, readonly string[]>;
+  usdcAccount: string; // the owner's USDC associated token account
+  ownerTokenAccounts: string[]; // every token account the owner holds
+  priceUsd: number; // CoinGecko's price of the token being sold
+  uiScale: number; // raw to shown amount (above 1 only for scaled Token-2022 mints)
+  slippageCapBps: number;
+};
+
+/**
+ * Decodes a built or signed v0 transaction and refuses anything outside the rules for this card's action:
+ * programs from the allowed list only; the owner as the only signer and the fee payer; compute settings set
+ * explicitly with a capped priority fee; at most 3 assertion-only wallet guard instructions and 1 memo.
+ * - Reclaim: only `burnChecked` of the listed accounts and exact amounts and `closeAccount` of listed accounts
+ *   refunding to the owner. Revoke: only `revoke` of listed accounts. Neither may use lookup tables.
+ * - Exit (swap to USDC, needs `swap`): exactly one Jupiter exact-in shared-accounts swap of the listed amount of the
+ *   listed token from one of the owner's accounts into the owner's own USDC account, slippage within the cap, no
+ *   platform fee, a quoted output within 10% of CoinGecko's price; optionally one idempotent creation of the owner's
+ *   USDC account. Lookup tables are allowed only here, resolved from `swap.lookupTables`, and every rule applies to the
+ *   resolved addresses.
+ */
+export function checkTransaction(wireBase64: string, owner: string, action: CandidateAction, swap?: SwapContext): TransactionCheck {
+  if (action.type === "none") return { ok: false, reasons: ["This card is information only, so no transaction is allowed for it."] };
+  const reasons: string[] = [];
+  const refuse = (r: string) => {
+    if (!reasons.includes(r)) reasons.push(r);
+  };
+  const isSwap = action.type === "swap_to_usdc";
+
+  if (isSwap && !swap) return { ok: false, reasons: ["We can't check a swap without first reading its lookup tables, your USDC account and today's price."] };
+  const decoded = decodeForCheck(wireBase64, owner, swap?.lookupTables, isSwap);
+  if (!decoded.ok) return decoded;
+  for (const r of decoded.reasons) refuse(r);
+  const ixs = decoded.ixs;
 
   const refs = new Map<string, AccountRef>(action.type === "swap_to_usdc" ? [] : action.accounts.map((r: AccountRef) => [r.account, r]));
   let jupiterCount = 0;

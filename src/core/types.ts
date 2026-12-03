@@ -174,6 +174,8 @@ export type HoldingRow = {
   avgBuyUsd: number | null; // CoinGecko PnL: your average buy price, when it knows one
   vsBuyPct: number | null; // today's price against that average buy price
   native?: boolean;
+  decimals?: number; // for the Trade tab: raw amounts
+  maxSellRaw?: string; // the largest single account's raw balance (a sale comes from one account)
 };
 
 /** The wallet at the end of a run: what it holds and what that is worth. */
@@ -223,7 +225,7 @@ export type ChiefState = {
   lastRun: RunSummary | null;
   cards: Card[];
   memory: MemoryRule[];
-  timeline: { runId: string; at: string; headline: string; cards: number; trigger: RunSummary["trigger"] }[];
+  timeline: { runId: string; at: string; headline: string; cards: number; trigger: RunSummary["trigger"] | "trade" }[];
   reclaimedLamports: number; // SOL returned to the wallet by signed cards, for the counter
   nextRunAt: string | null;
   inFlight?: InFlightCall[];
@@ -234,6 +236,22 @@ export type ChiefState = {
   lastSeenAt?: string | null; // the owner's last visit (only the signed-in owner moves it)
   whys?: Record<string, HoldingWhy>; // by mint: the latest look into why each holding moved
   market?: MarketMood | null; // Bumpwise Traders' market read, when fresh
+  trades?: TradeRecord[]; // your trades from the Trade tab, newest first
+};
+
+/** One trade from the Trade tab, as the page lists it. */
+export type TradeRecord = {
+  id: string;
+  at: string;
+  side: "sell" | "buy";
+  mint: string;
+  symbol: string | null;
+  quote: "SOL" | "USDC";
+  inUi: number; // what you gave
+  outUi: number; // what the quote said you'd get (at least minOutUi)
+  minOutUi: number;
+  signature: string | null;
+  status: "confirmed" | "failed" | "sent";
 };
 
 /** Everything the detectors read, gathered in the look stage. Each part names the calls behind it. */

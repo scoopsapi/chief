@@ -31,6 +31,10 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   - one of your own standing orders tripping, written in plain words ("tell me if MEANCOIN drops below $0.001").
 
   The transaction is built and checked before you see it, and you sign it in your own wallet.
+- **Trade what you hold.** Each holding has a Trade tab: sell 25%, 50%, 100% or an exact amount, or buy more, against
+  SOL or USDC, through one Jupiter swap that you sign. The quote is checked before you see it (slippage cap, price
+  impact at most 5%, within 10% of CoinGecko's price, no fees), and you confirm before your wallet opens. The agent
+  never trades on its own.
 - **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
 - **Housekeeping, out of the way.** Getting rent back from empty token accounts waits under Housekeeping until you
   want it.
@@ -83,6 +87,9 @@ A typical hourly check costs about 6 to 20 credits, and a "why" look about 8.
 - **Transactions you sign:** built on the server with `@solana/kit` and simulated first. They can:
   - revoke a token approval;
   - exit a position to USDC through Jupiter's route (with its address lookup tables);
+  - trade part of a holding against SOL or USDC from the Trade tab. For SOL, the server wraps and unwraps the SOL with
+    its own instructions around Jupiter's swap: one transfer of exactly the amount into your own wrapped-SOL account,
+    then closed back to you;
   - close empty accounts, or burn dust worth under $1 and then close.
 
   Each carries a memo receipt (`chief:v1 run=<id> h=<hash>`) tying it to the run that proposed it.

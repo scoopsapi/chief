@@ -127,7 +127,7 @@ export function WalletView({ me }: { me: string | null }) {
         <>
           <div className="layout">
             <div className="col-main">
-              <Holdings />
+              <Holdings canAct={canAct} />
               <BriefPanel />
               <section className="inbox" aria-labelledby="inbox-h">
                 <h2 id="inbox-h" className="section-h">

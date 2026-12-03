@@ -14,6 +14,8 @@ export type SignStep = "connect" | "build" | "wallet" | "send" | "confirm";
 /** confirmed: false means sent but not confirmed yet (HTTP 202); ok: false means it landed with an error. */
 export type SignResult = { signature: string; solscan: string; confirmed?: boolean; ok?: boolean; runId?: string; lamports?: number };
 export type RunNowResult = { started: boolean; reason?: string };
+export type TradeRequest = { mint: string; side: "sell" | "buy"; quote: "SOL" | "USDC"; amountRaw: string };
+export type TradeQuoteView = { tradeId: string; transaction: string; quote: { inUi: number; outUi: number; minOutUi: number; priceImpactPct: number; gapPct: number | null; route: string[]; symbol: string | null } };
 export type RejectReason = "not_now" | "too_small" | "holding" | "wrong";
 
 export const REJECT_REASONS: { id: RejectReason; label: string }[] = [
@@ -38,6 +40,9 @@ export interface ChiefActions {
   previewOrder(text: string): Promise<OrderPreview>;
   createOrder(text: string, rule: OrderRule): Promise<StandingOrder>;
   deleteOrder(id: string): Promise<void>;
+  /** The Trade tab: a checked quote (the transaction stays server-side under its id), then sign and send it. */
+  quoteTrade(t: TradeRequest): Promise<TradeQuoteView>;
+  signTrade(q: TradeQuoteView, onStep: (s: SignStep) => void): Promise<SignResult>;
 }
 
 /** How the wallet on screen was reached; decides the agent instance name and whether actions are allowed. */

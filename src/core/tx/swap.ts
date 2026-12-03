@@ -133,8 +133,9 @@ export function compileSwap(
   units: number,
   microLamports: number,
   extra: Instruction[] = [],
+  pre: Instruction[] = [],
 ) {
-  const body = [...build.setupInstructions.map(toKitInstruction), toKitInstruction(build.swapInstruction), ...extra];
+  const body = [...pre, ...build.setupInstructions.map(toKitInstruction), toKitInstruction(build.swapInstruction), ...extra];
   const msg = pipe(
     createTransactionMessage({ version: 0 }),
     (m) => setTransactionMessageFeePayer(address(owner) as Address, m),

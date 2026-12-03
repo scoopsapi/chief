@@ -1,0 +1,233 @@
+// The Trade tab on one holding: sell part of it, or buy more, against SOL or USDC, through one Jupiter swap you sign.
+// The server quotes and checks the trade (caps on slippage, price impact and the gap to CoinGecko's price) and keeps
+// the transaction; the page shows the quote, asks "Are you sure?", and your wallet signs.
+import { useEffect, useMemo, useState } from "react";
+import type { HoldingRow } from "../../core/types";
+import { useChief } from "../live/ChiefProvider";
+import type { SignResult, SignStep, TradeQuoteView } from "../live/types";
+import { errorText } from "../wallet";
+
+const QUOTE_LIFE_S = 60;
+const KEEP_SOL = 0.012; // a buy leaves this much SOL for fees and the wrapped account's rent
+const STEP_TEXT: Partial<Record<SignStep, string>> = { connect: "Connecting your wallet…", wallet: "Check your wallet to sign…", confirm: "Sending and waiting for Solana to confirm…" };
+
+const fmt = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString("en-US") : n >= 1 ? n.toLocaleString("en-US", { maximumFractionDigits: 4 }) : n.toPrecision(4));
+
+/** A typed amount in raw units, never more precise than the token allows. */
+function toRaw(text: string, decimals: number): string | null {
+  const t = text.trim();
+  if (!/^\d*(\.\d*)?$/.test(t) || t === "" || t === ".") return null;
+  const [whole, frac = ""] = t.split(".");
+  const raw = BigInt(whole || "0") * 10n ** BigInt(decimals) + BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0");
+  return raw > 0n ? raw.toString() : null;
+}
+
+export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void }) {
+  const { state, actions } = useChief();
+  const [side, setSide] = useState<"sell" | "buy">("sell");
+  const [quote, setQuote] = useState<"SOL" | "USDC">("USDC");
+  const [amount, setAmount] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [q, setQ] = useState<TradeQuoteView | null>(null);
+  const [gotAt, setGotAt] = useState(0);
+  const [confirming, setConfirming] = useState(false);
+  const [step, setStep] = useState<SignStep | null>(null);
+  const [result, setResult] = useState<SignResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!q) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [q]);
+
+  const decimals = h.decimals ?? 6;
+  const sym = h.symbol ?? "tokens";
+  const holdings = state?.portfolio?.holdings ?? [];
+  const solHeld = holdings.find((x) => x.native)?.amount ?? 0;
+  const usdcHeld = holdings.find((x) => x.symbol === "USDC")?.amount ?? 0;
+  const spendable = quote === "SOL" ? Math.max(0, solHeld - KEEP_SOL) : usdcHeld;
+  const maxSell = h.maxSellRaw ? Number(h.maxSellRaw) / 10 ** decimals : h.amount;
+  const inDecimals = side === "sell" ? decimals : quote === "SOL" ? 9 : 6;
+  const raw = useMemo(() => toRaw(amount, inDecimals), [amount, inDecimals]);
+  const typed = raw ? Number(raw) / 10 ** inDecimals : 0;
+  const tooMuch = side === "sell" ? typed > maxSell + 1e-12 : typed > spendable + 1e-12;
+  const left = q ? Math.max(0, QUOTE_LIFE_S - Math.floor((now - gotAt) / 1000)) : 0;
+
+  const reset = () => {
+    setQ(null);
+    setConfirming(false);
+    setError(null);
+    setResult(null);
+  };
+  const preset = (pct: number) => {
+    reset();
+    if (pct === 100 && h.maxSellRaw) {
+      const r = BigInt(h.maxSellRaw);
+      const whole = r / 10n ** BigInt(decimals);
+      const frac = (r % 10n ** BigInt(decimals)).toString().padStart(decimals, "0").replace(/0+$/, "");
+      setAmount(frac ? `${whole}.${frac}` : `${whole}`);
+    } else {
+      const places = Math.min(decimals, 6);
+      const v = Math.floor(((maxSell * pct) / 100) * 10 ** places) / 10 ** places;
+      setAmount(v > 0 ? String(v) : "");
+    }
+  };
+
+  async function getQuote() {
+    if (!raw) return;
+    reset();
+    setBusy(true);
+    try {
+      const v = await actions.quoteTrade({ mint: h.mint, side, quote, amountRaw: raw });
+      setQ(v);
+      setGotAt(Date.now());
+      setNow(Date.now());
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sign() {
+    if (!q) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await actions.signTrade(q, setStep);
+      setResult(r);
+      if (r.ok === false) setError("It reached Solana but failed onchain; nothing changed hands. See Solscan for the reason.");
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setStep(null);
+      setBusy(false);
+      setConfirming(false);
+    }
+  }
+
+  const give = q ? `${fmt(q.quote.inUi)} ${side === "sell" ? sym : quote}` : "";
+  const get = q ? `${fmt(q.quote.outUi)} ${side === "sell" ? quote : sym}` : "";
+  const atLeast = q ? `${fmt(q.quote.minOutUi)} ${side === "sell" ? quote : sym}` : "";
+
+  if (result && result.ok !== false) {
+    return (
+      <div className="trade done" role="status">
+        <p className="trade-h">{result.confirmed === false ? "Sent: waiting for Solana to confirm" : "Done: confirmed on Solana"}</p>
+        <p className="trade-line">
+          You {side === "sell" ? "sold" : "spent"} {give} for about {get}.{" "}
+          <a href={result.solscan} target="_blank" rel="noreferrer">
+            View on Solscan ↗
+          </a>
+        </p>
+        <div className="card-actions">
+          <button className="btn btn-ghost" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="trade" aria-label={`Trade ${sym}`}>
+      <div className="trade-tabs" role="tablist">
+        {(["sell", "buy"] as const).map((s) => (
+          <button key={s} role="tab" aria-selected={side === s} className={`chip ${side === s ? "chip-on" : ""}`} onClick={() => (setSide(s), setAmount(""), reset())}>
+            {s === "sell" ? `Sell ${sym}` : `Buy more ${sym}`}
+          </button>
+        ))}
+        <span className="trade-for">{side === "sell" ? "for" : "with"}</span>
+        {(["USDC", "SOL"] as const).map((c) => (
+          <button key={c} className={`chip ${quote === c ? "chip-on" : ""}`} aria-pressed={quote === c} onClick={() => (setQuote(c), side === "buy" && setAmount(""), reset())}>
+            {c}
+          </button>
+        ))}
+      </div>
+
+      {!confirming && (
+        <>
+          <div className="trade-amount">
+            {side === "sell" && (
+              <div className="trade-presets">
+                {[25, 50, 100].map((p) => (
+                  <button key={p} className="chip" onClick={() => preset(p)}>
+                    {p}%
+                  </button>
+                ))}
+              </div>
+            )}
+            <label className="trade-input">
+              <span className="sr-only">Amount</span>
+              <input inputMode="decimal" placeholder={side === "sell" ? `Amount of ${sym}` : `Amount of ${quote} to spend`} value={amount} onChange={(e) => (setAmount(e.target.value.replace(",", ".")), reset())} />
+              <span>{side === "sell" ? sym : quote}</span>
+            </label>
+            <p className="trade-avail">{side === "sell" ? `You can sell up to ${fmt(maxSell)} ${sym} in one go.` : `You can spend up to ${fmt(spendable)} ${quote}${quote === "SOL" ? " (keeping a little for fees)" : ""}.`}</p>
+            {tooMuch && <p className="err">That's more than you have.</p>}
+          </div>
+          {!q && (
+            <div className="card-actions">
+              <button className="btn btn-primary" disabled={!raw || tooMuch || busy} onClick={getQuote}>
+                {busy ? "Asking Jupiter…" : "Get quote"}
+              </button>
+              <button className="btn btn-ghost" onClick={onClose}>
+                Cancel
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {q && !confirming && (
+        <div className="trade-quote">
+          <p className="trade-line">
+            You give <strong>{give}</strong> and get about <strong>{get}</strong> (at least {atLeast}).
+          </p>
+          <p className="trade-meta">
+            Price impact {(q.quote.priceImpactPct * 100).toFixed(2)}%{q.quote.gapPct !== null ? ` · ${q.quote.gapPct.toFixed(1)}% from CoinGecko's price` : ""} · via {q.quote.route.join(" → ")} · checked against our caps
+          </p>
+          <div className="card-actions">
+            {left > 0 ? (
+              <button className="btn btn-primary" onClick={() => setConfirming(true)}>
+                Review ({left}s)
+              </button>
+            ) : (
+              <button className="btn btn-primary" onClick={getQuote} disabled={busy}>
+                Quote expired: get a new one
+              </button>
+            )}
+            <button className="btn btn-ghost" onClick={onClose}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {q && confirming && (
+        <div className="pick confirm" role="alertdialog" aria-label="Are you sure?">
+          <p className="pick-q">Are you sure?</p>
+          <p className="trade-line">
+            You {side === "sell" ? "sell" : "spend"} <strong>{give}</strong> and get at least <strong>{atLeast}</strong>. A trade can't be undone once it lands. Your wallet shows the transaction before anything is sent.
+          </p>
+          {step && <p className="sign-step" role="status">{STEP_TEXT[step] ?? "Working…"}</p>}
+          <div className="card-actions">
+            <button className="btn btn-primary" disabled={busy || left === 0} onClick={sign}>
+              {left === 0 ? "Quote expired" : side === "sell" ? `Yes, sell ${sym}` : `Yes, buy ${sym}`}
+            </button>
+            <button className="btn btn-ghost" disabled={busy} onClick={() => setConfirming(false)}>
+              Go back
+            </button>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <div className="notsent" role="alert">
+          <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : "Not traded: nothing left your wallet"}</p>
+          <p className="notsent-why">{/user rejected|declined|cancel/i.test(error) ? "You cancelled it in your wallet." : error}</p>
+        </div>
+      )}
+    </div>
+  );
+}

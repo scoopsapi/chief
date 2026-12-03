@@ -23,7 +23,7 @@ import { explainHolding, keepWhys, whyIsFresh, WHYS_PER_RUN } from "../core/why"
 import { readDesk, type DeskNote } from "../core/bumpwise";
 import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
 import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../core/portfolio";
-import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, HoldingWhy, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
+import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
@@ -308,6 +308,33 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       cards: this.state.cards.map((c) => (c.id === cardId ? { ...c, status: "signed", signature, updatedAt: now } : c)),
       reclaimedLamports: this.state.reclaimedLamports + Math.max(0, lamports),
       memory: applyApproval(this.state.memory, card.kind),
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------------ trades
+
+  /** A built trade, kept server-side until it is signed (the page only ever sends back its id and the signed bytes). */
+  rememberTrade(id: string, body: string) {
+    this.kvSet(`trade:${id}`, JSON.stringify({ body, at: Date.now() }));
+  }
+
+  tradeFor(id: string): string | null {
+    const raw = this.kvGet(`trade:${id}`);
+    if (!raw) return null;
+    const t = JSON.parse(raw) as { body: string; at: number };
+    return Date.now() - t.at < 10 * 60_000 ? t.body : null;
+  }
+
+  /** A trade went out: keep it in your history (newest first) and in the check-ins. */
+  tradeDone(record: TradeRecord) {
+    this.kvSet(`trade:${record.id}`, JSON.stringify({ body: "{}", at: 0 })); // a built trade is used once
+    const verb = record.side === "sell" ? "Sold" : "Bought";
+    const what = record.side === "sell" ? `${fmtUi(record.inUi)} ${record.symbol ?? "tokens"} for about ${fmtUi(record.outUi)} ${record.quote}` : `about ${fmtUi(record.outUi)} ${record.symbol ?? "tokens"} with ${fmtUi(record.inUi)} ${record.quote}`;
+    const headline = record.status === "failed" ? `Your trade landed on Solana but failed; nothing changed hands` : `${verb} ${what} (you signed it)`;
+    this.setState({
+      ...this.state,
+      trades: [record, ...(this.state.trades ?? [])].slice(0, 20),
+      timeline: [{ runId: `trade-${record.id}`, at: record.at, headline, cards: 0, trigger: "trade" as const }, ...this.state.timeline].slice(0, TIMELINE_KEEP),
     });
   }
 
@@ -757,6 +784,8 @@ export function mergeCards(old: Card[], fresh: Card[]): Card[] {
   const history = old.filter((c) => c.status !== "open" && !freshIds.has(c.id)).slice(0, 50);
   return [...kept, ...history];
 }
+
+const fmtUi = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString("en-US") : n >= 1 ? n.toLocaleString("en-US", { maximumFractionDigits: 2 }) : n.toPrecision(3));
 
 async function sha256(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
