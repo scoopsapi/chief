@@ -4,7 +4,7 @@ import type { CallRecord, InFlightCall } from "../live/types";
 import { isInvestigation } from "../live/types";
 import { useChief } from "../live/ChiefProvider";
 import { CgAttribution, SourceTag, useNow, useView } from "./shared";
-import { age, ago, clock, ms } from "./format";
+import { age, ago, clock, eventText, movePct, ms, windowText } from "./format";
 import { errorText } from "../wallet";
 
 const STAGES: { id: RunStage; label: string }[] = [
@@ -268,14 +268,14 @@ export function Console() {
           <p className="console-sub">
             {running ? (
               <>
-                <span className="live-dot" aria-hidden="true" /> Running now · {TRIGGER[run.trigger]} · {ms(now - Date.parse(run.startedAt))} ·{" "}
+                <span className="live-dot" aria-hidden="true" /> Running now · {run.event ? `woke on ${eventText(run.event)}` : TRIGGER[run.trigger]} · {ms(now - Date.parse(run.startedAt))} ·{" "}
                 <span className="mono">
                   {run.calls.length} answered{inFlight.length ? ` · ${inFlight.length} waiting` : ""}
                 </span>
               </>
             ) : (
               <>
-                Last run {ago(run.finishedAt ?? run.startedAt, now)} · {TRIGGER[run.trigger]} · {clock(run.startedAt)}
+                Last run {ago(run.finishedAt ?? run.startedAt, now)} · {run.trigger === "event" && run.event ? `woke on ${eventText(run.event)}` : TRIGGER[run.trigger]} · {clock(run.startedAt)}
               </>
             )}
           </p>
@@ -288,6 +288,17 @@ export function Console() {
       )}
     </header>
   );
+
+  const wake =
+    run?.trigger === "event" && run.event ? (
+      <p className={`wake ${run.event.changePct < 0 ? "wake-down" : ""}`}>
+        <span className="wake-pulse" aria-hidden="true" />
+        <span>
+          <strong>Woke on a move.</strong> {run.event.symbol ?? "A token"} moved <span className="wake-pct">{movePct(run.event.changePct)}</span> in {windowText(run.event.windowMinutes)}, so I
+          looked now instead of waiting for the hour.
+        </span>
+      </p>
+    ) : null;
 
   if (!run) {
     return (
@@ -313,6 +324,7 @@ export function Console() {
   return (
     <section className={`panel console ${running ? "is-running" : ""}`} aria-labelledby="console-h">
       {head}
+      {wake}
       <StageTrack stage={run.stage} live={running} />
       <p className="sr-only" aria-live="polite">
         {running ? `Stage: ${run.stage}` : `Run finished: ${run.headline ?? ""}`}

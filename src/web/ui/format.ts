@@ -44,3 +44,29 @@ export const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${
 
 export const SOURCE_TAG: Record<string, string> = { coingecko: "CG", helius: "HEL", jupiter: "JUP", claude: "AI" };
 export const SOURCE_NAME: Record<string, string> = { coingecko: "CoinGecko", helius: "Helius", jupiter: "Jupiter", claude: "Claude" };
+
+/** "+23%", "−8.4%": a move, signed, one decimal under 10%. */
+export function movePct(n: number) {
+  const a = Math.abs(n);
+  const v = a < 10 ? a.toFixed(1).replace(/\.0$/, "") : Math.round(a).toString();
+  return `${n < 0 ? "−" : "+"}${v}%`;
+}
+
+/** "15 min", "2 h", "3 days": the window a move happened in. */
+export function windowText(minutes: number) {
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const h = minutes / 60;
+  if (h < 48) return `${Number.isInteger(h) ? h : h.toFixed(1)} h`;
+  return `${Math.round(h / 24)} days`;
+}
+
+/** "$0.0041", "$1.81", "$251.10": a USD price, with enough digits for small tokens. */
+export function usd(n: number) {
+  if (n >= 1) return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (n >= 0.01) return `$${n.toFixed(4)}`;
+  return `$${n.toPrecision(3)}`;
+}
+
+/** What woke an event run, in a few words: "MOSSY +23% in 15 min". */
+export const eventText = (e: { symbol?: string; mint: string; changePct: number; windowMinutes: number }) =>
+  `${e.symbol ?? shortAddr(e.mint)} ${movePct(e.changePct)} in ${windowText(e.windowMinutes)}`;

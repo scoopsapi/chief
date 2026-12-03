@@ -8,7 +8,7 @@ import { canonicalRunLog, memoFromChain, memoNamesRun, runLogHash, type Memo } f
 import { solscanAccount, solscanTx } from "../config";
 import { Blocks, CallGroup, CallRow, fold } from "./Console";
 import { CgAttribution, useNow, useView } from "./shared";
-import { ago, ms, shortAddr } from "./format";
+import { ago, eventText, ms, shortAddr } from "./format";
 import { errorText } from "../wallet";
 
 type Check = { state: "pending" } | { state: "ok"; detail: string } | { state: "bad"; detail: string } | { state: "unknown"; detail: string };
@@ -185,7 +185,15 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
               </h2>
               <dl className="facts-grid">
                 <dt>Trigger</dt>
-                <dd>{run.trigger === "schedule" ? "hourly run" : run.trigger === "run_now" ? "run now" : "read-only look"}</dd>
+                <dd>
+                  {run.trigger === "schedule"
+                    ? "hourly run"
+                    : run.trigger === "run_now"
+                      ? "run now"
+                      : run.trigger === "event"
+                        ? `woke on a move${run.event ? `: ${eventText(run.event)}` : ""}`
+                        : "read-only look"}
+                </dd>
                 <dt>Took</dt>
                 <dd>{run.finishedAt ? ms(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : "unfinished"}</dd>
                 <dt>Cards</dt>

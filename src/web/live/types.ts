@@ -1,9 +1,9 @@
 // Page-side types. ChiefState is the agent's contract (src/core/types.ts); the page reads it as-is, plus one optional
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
-import type { ChiefState, Card } from "../../core/types";
+import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
 
-export type { ChiefState, Card, CallRecord, Source };
+export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
 /** A call that has started but not answered yet. Not in ChiefState today; the lead may add it (see the report). */
 export type InFlightCall = { id: string; source: Source; label: string; path: string; startedAt: string; note?: string };
@@ -23,12 +23,20 @@ export const REJECT_REASONS: { id: RejectReason; label: string }[] = [
   { id: "wrong", label: "Wrong" },
 ];
 
+/** What the agent understood from a standing order typed in the person's own words, before they confirm it. */
+export type OrderPreview = { ok: true; understood: string; rule: OrderRule } | { ok: false; why: string };
+
 /** What the inbox can ask of the agent. One implementation talks to the Worker, the other drives the mock. */
 export interface ChiefActions {
   signCard(cardId: string, onStep: (s: SignStep) => void): Promise<SignResult>;
   rejectCard(cardId: string, reason: RejectReason, text?: string): Promise<void>;
+  /** "Got it" on an information-only card: marks it done without teaching memory anything. */
+  dismissCard(cardId: string): Promise<void>;
   forgetRule(key: string): Promise<void>;
   runNow(): Promise<RunNowResult>;
+  previewOrder(text: string): Promise<OrderPreview>;
+  createOrder(text: string, rule: OrderRule): Promise<StandingOrder>;
+  deleteOrder(id: string): Promise<void>;
 }
 
 /** How the wallet on screen was reached; decides the agent instance name and whether actions are allowed. */

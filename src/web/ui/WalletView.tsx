@@ -2,9 +2,10 @@ import { useChief } from "../live/ChiefProvider";
 import type { ViewKind } from "../live/types";
 import { CardView } from "./CardView";
 import { Console } from "./Console";
-import { Counter, Memory, Timeline } from "./Panels";
+import { Counter, Memory, Timeline, WatchStatus } from "./Panels";
+import { Orders } from "./Orders";
 import { useNow } from "./shared";
-import { ago, shortAddr, until } from "./format";
+import { ago, movePct, shortAddr, until } from "./format";
 import { solscanAccount } from "../config";
 
 const KIND_LABEL: Record<ViewKind, string> = { demo: "Demo wallet · read-only", sample: "Sample wallet", pasted: "Any wallet · read-only look", own: "Your wallet" };
@@ -45,6 +46,10 @@ export function WalletView({ me }: { me: string | null }) {
   const nightRuns = state?.timeline.filter((r) => r.trigger === "schedule" && now - Date.parse(r.at) < 14 * 3600_000).length ?? 0;
   const date = new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
   const fresh = state && !state.lastRun && !state.currentRun;
+  // A run woken by a move leads the hero: what moved, and that the agent looked into it.
+  const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
+  const lastEvent = !state?.currentRun && state?.lastRun?.trigger === "event" ? state.lastRun.event : undefined;
+  const evName = (e: { symbol?: string; mint: string }) => e.symbol ?? shortAddr(e.mint);
 
   return (
     <main id="main" className="wallet-view">
@@ -70,6 +75,14 @@ export function WalletView({ me }: { me: string | null }) {
             "Your chief of staff is out of reach."
           ) : !state ? (
             "Connecting to your chief of staff…"
+          ) : liveEvent ? (
+            <>
+              {evName(liveEvent)} just moved <em>{movePct(liveEvent.changePct)}</em>. I'm looking into it now.
+            </>
+          ) : lastEvent ? (
+            <>
+              I noticed {evName(lastEvent)} move <em>{movePct(lastEvent.changePct)}</em> and looked into it.
+            </>
           ) : nightRuns > 1 ? (
             <>
               {greeting(new Date(now).getHours())}. While you slept, I ran <em>{nightRuns} times</em>.
@@ -84,6 +97,7 @@ export function WalletView({ me }: { me: string | null }) {
         </h1>
         {state && (
           <p className="brief-sub">
+            {(liveEvent || lastEvent) && nightRuns > 1 && <>While you slept, I ran {nightRuns} times. </>}
             {open.length > 0 ? (
               <>
                 <strong>
@@ -100,6 +114,7 @@ export function WalletView({ me }: { me: string | null }) {
             {state.status === "sleeping" && <> The agent is asleep after a week without a visit; opening this page as the owner wakes it.</>}
           </p>
         )}
+        {state && <WatchStatus />}
       </section>
 
       {source === "offline" && !state ? (
@@ -130,7 +145,10 @@ export function WalletView({ me }: { me: string | null }) {
           </div>
 
           <div className="layout-2">
-            <Memory />
+            <div className="col-stack">
+              <Orders canAct={canAct} />
+              <Memory />
+            </div>
             <Timeline />
           </div>
         </>
