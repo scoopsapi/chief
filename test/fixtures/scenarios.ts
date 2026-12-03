@@ -151,14 +151,15 @@ export const SCENARIOS: Scenario[] = [
     never: [{ burn: "approved" }, { close: "approved" }, { revoke: "approved-dust" }],
   },
   {
-    name: "wrapped SOL is unwrapped by closing it, never burned",
+    name: "wrapped SOL leftovers are unwrapped by closing them, never burned; a real wrapped balance is kept",
     accounts: [
-      { label: "wsol", mint: `@${WSOL}`, native: true, amount: 50_000_000n, decimals: 9, lamports: RENT + 50_000_000 },
+      { label: "wsol", mint: `@${WSOL}`, native: true, amount: 5_000_000n, decimals: 9, lamports: RENT + 5_000_000 }, // ≈ $0.70
       { label: "wsol-empty", mint: `@${WSOL}`, native: true, amount: 0n, decimals: 9, lamports: RENT },
+      { label: "wsol-big", mint: `@${WSOL}`, native: true, amount: 50_000_000n, decimals: 9, lamports: RENT + 50_000_000 }, // ≈ $7: on purpose
     ],
     markets: [],
-    must: [{ unwrap: "wsol" }, { unwrap: "wsol-empty" }],
-    never: [{ burn: "wsol" }, { burn: "wsol-empty" }],
+    must: [{ unwrap: "wsol" }, { unwrap: "wsol-empty" }, { keep: "wsol-big", rule: "wsol_kept" }],
+    never: [{ burn: "wsol" }, { burn: "wsol-empty" }, { close: "wsol-big" }],
   },
   {
     name: "a decaying position earns an exit card, sold through a Jupiter route that uses lookup tables",

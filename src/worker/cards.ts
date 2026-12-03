@@ -20,6 +20,7 @@ import { heliusRpcUrl, type AppEnv } from "./env";
 type AgentStub = DurableObjectStub<ChiefAgent>;
 
 const MEMO_CU = 2_000;
+const WSOL_MINT = "So11111111111111111111111111111111111111112";
 
 function mintsOf(card: Card): string[] {
   const a = card.action;
@@ -39,21 +40,24 @@ async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<Wa
   // those pools (and, for an exit, the token's safety details) fresh too.
   const topPools = [...new Set(markets.tokens.map((t) => t.topPool).filter((p): p is string => Boolean(p)))];
   const exitMint = card.action.type === "swap_to_usdc" ? card.action.mint : null;
-  const [poolStats, exitInfo] = await Promise.all([
+  // Wrapped SOL is only unwrapped when it is a leftover under the dust line, which needs SOL's price to show.
+  const touchesWsol = mintsOf(card).includes(WSOL_MINT);
+  const [poolStats, exitInfo, solPrice] = await Promise.all([
     topPools.length ? cg.poolsMulti(topPools).catch(() => null) : Promise.resolve(null),
     exitMint ? cg.tokenInfo(exitMint).catch(() => null) : Promise.resolve(null),
+    touchesWsol ? cg.solPriceUsd().catch(() => null) : Promise.resolve(null),
   ]);
   const snapshot: WalletSnapshot = {
     wallet: owner,
     asOf: new Date().toISOString(),
     solLamports: 0,
-    solUsd: null,
+    solUsd: solPrice?.priceUsd ?? null,
     accounts: accounts.accounts,
     markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, t])),
     pnl: {},
     info: exitMint && exitInfo ? { [exitMint]: exitInfo.info } : {},
     pools: Object.fromEntries((poolStats?.pools ?? []).map((p) => [p.pool, p])),
-    callIds: { accounts: accounts.calls.map((c) => c.id), sol: null, solUsd: null, markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, markets.calls[0]?.id ?? ""])), pnl: null, info: exitMint && exitInfo ? { [exitMint]: exitInfo.call.id } : {}, pools: Object.fromEntries((poolStats?.pools ?? []).map((p) => [p.pool, poolStats!.call.id])) },
+    callIds: { accounts: accounts.calls.map((c) => c.id), sol: null, solUsd: solPrice?.call.id ?? null, markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, markets.calls[0]?.id ?? ""])), pnl: null, info: exitMint && exitInfo ? { [exitMint]: exitInfo.call.id } : {}, pools: Object.fromEntries((poolStats?.pools ?? []).map((p) => [p.pool, poolStats!.call.id])) },
     // Only mints CoinGecko answered for without a market count as unpriced; unlooked ones never do.
     unpriced: mintsOf(card).filter((m) => !markets.tokens.some((t) => t.mint === m) && !markets.leftOut.includes(m)),
   };

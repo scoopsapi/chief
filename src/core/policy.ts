@@ -182,15 +182,17 @@ export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, thres
   if (value !== null && value >= t.dustUsd) {
     return { use: "skip", rule: "burn_value_over_1usd", detail: `Kept: your ${label} is worth ${formatUsd(value)}, at or above our ${formatUsdRule(t.dustUsd)} dust rule, so it is never burned.`, valueUsd: value };
   }
+  // Never burn what we cannot value. A token with no price can still be worth real money to its holder (a shallow
+  // pool says nothing about the size of your balance), so only a priced holding under the dust line is ever burned.
+  // Checked before liquidity so the log gives the real reason.
+  if (value === null) {
+    if (!Object.hasOwn(snapshot.markets, a.mint)) return { use: "skip", rule: "no_market_data", detail: `Kept: CoinGecko has no market data for ${label}, so we can't show it is dust.` };
+    return { use: "skip", rule: "no_price", detail: `Kept: CoinGecko has no price for ${label}, so we can't show your balance is worth under ${formatUsdRule(t.dustUsd)}. We never burn what we can't value.` };
+  }
   const liq = poolLiquidityUsd(a.mint, snapshot);
   if (!liq.known) {
     if (liq.why === "no_market") return { use: "skip", rule: "no_market_data", detail: `Kept: CoinGecko has no market data for ${label}, so we can't show it is dust.` };
     return { use: "skip", rule: "liquidity_unknown", detail: `Kept: CoinGecko gave no liquidity figure for ${label} this run, so we can't show it is dust.` };
-  }
-  // Never burn what we cannot value. A token with no price can still be worth real money to its holder (a shallow
-  // pool says nothing about the size of your balance), so only a priced holding under the dust line is ever burned.
-  if (value === null) {
-    return { use: "skip", rule: "no_price", detail: `Kept: CoinGecko has no price for ${label}, so we can't show your balance is worth under ${formatUsdRule(t.dustUsd)}. We never burn what we can't value.` };
   }
   return { use: "burn", valueUsd: value, liquidityUsd: liq.usd };
 }

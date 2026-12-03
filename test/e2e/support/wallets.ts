@@ -37,7 +37,7 @@ export async function standardWallet(world: World, owner: string, o: { empties?:
   };
   const specs: AccountSpec[] = [
     ...(["empty1", "empty2", "empty3", "empty4"] as const).slice(0, empties).map((k, i) => ({ label: k, address: accounts[k], mint: addr(`mint:empty${i}`) })),
-    ...(o.wsol === false ? [] : [{ label: "wsol", address: accounts.wsol, mint: WSOL, native: true, amount: 10_000_000n, decimals: 9 }]),
+    ...(o.wsol === false ? [] : [{ label: "wsol", address: accounts.wsol, mint: WSOL, native: true, amount: 5_000_000n, decimals: 9 }]), // 0.005 SOL ≈ $0.70: a leftover, so unwrapped
     ...(o.dust === false ? [] : [{ label: "dust", address: accounts.dust, mint: mints.DUST, amount: 5_000_000_000n, decimals: 6 }]), // 5,000 DUST at $0.0001 = $0.50
     { label: "mean", address: accounts.mean, mint: mints.MEAN, amount: 2_000_000_000_000n, decimals: 6 }, // 2,000,000 MEAN, no price
     { label: "dlg", address: accounts.dlg, mint: mints.DLG, amount: 100_000_000n, decimals: 6, delegate: addr("some-old-dex"), delegatedAmount: 100_000_000n }, // 100 DLG at $0.50

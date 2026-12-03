@@ -44,6 +44,7 @@ export type MarketSpec = {
   reserveUsd: number | null;
   topPool?: string | null;
   coinId?: string | null;
+  marketCapUsd?: number | null;
 };
 export type PoolSpec = { pool: string; name?: string; reserveUsd: number | null; change24hPct?: number | null };
 export type InfoSpec = { mint: string; gtScore?: number | null; mintAuthority?: "yes" | "no"; freezeAuthority?: "yes" | "no"; top10Pct?: number | null; holders?: number };
@@ -113,6 +114,8 @@ export class World {
     } catch {
       body = text;
     }
+    // The watcher's live price stream: no WebSocket in this world, so it falls back to the minute poll.
+    if (url.host === "stream.coingecko.com") return new Response("no stream in the e2e world", { status: 403 });
     const service: Recorded["service"] =
       url.host === "mainnet.helius-rpc.com" || url.host === "api.mainnet-beta.solana.com"
         ? "helius"
@@ -264,6 +267,16 @@ export class World {
     }
     if (/^\/onchain\/networks\/solana\/pools\/[^/]+\/ohlcv\/(hour|day)$/.test(path)) return json(clone(OHLCV_RECORDED));
     if (path === "/news") return json([]);
+    if ((m = path.match(/^\/onchain\/simple\/networks\/solana\/token_price\/(.+)$/))) {
+      const prices: Record<string, string> = {};
+      for (const mint of decodeURIComponent(m[1]).split(",")) {
+        const p = this.markets.get(mint)?.priceUsd;
+        if (p != null) prices[mint] = String(p);
+      }
+      return json({ data: { id: "e2e", type: "simple_token_price", attributes: { token_prices: prices } } });
+    }
+    // Tokenized stocks: none in this world, so the directory is empty.
+    if (path === "/rwas/issuers/list" || path === "/rwas/list") return json([]);
     return json({ error: `the e2e world does not fake ${path}` }, 404);
   }
 }
@@ -284,6 +297,9 @@ export function tokenEntry(m: MarketSpec) {
     price_usd: m.priceUsd === null ? null : String(m.priceUsd),
     total_reserve_in_usd: m.reserveUsd === null ? null : String(m.reserveUsd),
     coingecko_coin_id: m.coinId ?? null,
+    // Only what a test gives: the recorded entry's own market cap (real JUP's) would make every token "established".
+    market_cap_usd: m.marketCapUsd == null ? null : String(m.marketCapUsd),
+    fdv_usd: m.marketCapUsd == null ? null : String(m.marketCapUsd),
   };
   e.relationships = { top_pools: { data: m.topPool ? [{ id: `solana_${m.topPool}`, type: "pool" }] : [] } };
   return e;

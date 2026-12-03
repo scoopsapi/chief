@@ -26,6 +26,11 @@ export class SharedCache extends DurableObject {
     if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + PRUNE_MS);
   }
 
+  /** Empties the cache. No route reaches it: for tests, and by hand if a bad answer was ever cached. */
+  async clear(): Promise<void> {
+    await this.ctx.storage.deleteAll();
+  }
+
   async alarm() {
     const now = Date.now();
     const all = await this.ctx.storage.list<Entry>();

@@ -283,7 +283,7 @@ export function App() {
           <div className="skeleton" aria-hidden="true" />
         </main>
       ) : route ? (
-        <ChiefProvider key={route.wallet} wallet={route.wallet} kind={me && route.wallet === me ? "own" : route.kind} forceMock={FORCE_MOCK} getSigner={getSigner}>
+        <ChiefProvider key={`${route.wallet}#${me && route.wallet === me ? "own" : route.kind}`} wallet={route.wallet} kind={me && route.wallet === me ? "own" : route.kind} forceMock={FORCE_MOCK} getSigner={getSigner}>
           <WalletView me={me} />
         </ChiefProvider>
       ) : (

@@ -27,7 +27,7 @@ beforeAll(async () => {
 afterAll(() => chief?.close());
 
 const openIds = (s: ChiefState) => s.cards.filter((c) => c.status === "open").map((c) => c.id);
-const accountsIn = (s: ChiefState) => s.cards.flatMap((c) => (c.action.type === "swap_to_usdc" ? [] : c.action.accounts.map((a) => a.account)));
+const accountsIn = (s: ChiefState) => s.cards.flatMap((c) => (c.action.type === "swap_to_usdc" || c.action.type === "none" ? [] : c.action.accounts.map((a) => a.account)));
 
 describe("sign in as A, sign out, sign in as B", () => {
   it("each session names its own wallet, and each agent holds only its own wallet's inbox", async () => {

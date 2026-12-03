@@ -138,8 +138,8 @@ describe("reclaim: dust and valuable holdings", () => {
       [shallow]: "no_price",
       [deep]: "no_price",
       [deepTop]: "no_price",
-      [lostPool]: "liquidity_unknown",
-      [blank]: "liquidity_unknown",
+      [lostPool]: "no_price", // unpriced comes first: it is the real reason, whatever the pools say
+      [blank]: "no_price",
     });
   });
 

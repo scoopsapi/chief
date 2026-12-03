@@ -59,7 +59,7 @@ describe("cards appear, and each kind signs end to end", () => {
   // judgeForReclaim() (src/core/policy.ts) returns liquidity_unknown before it reaches the no_price rule. Smallest fix:
   // in judgeForReclaim, return the no_price verdict right after the burn_value_over_1usd check, before the liquidity
   // check, so "never burn what we can't value" no longer depends on pool data being fetched.
-  it.fails("explains a kept unpriced holding as unpriced (no_price), not as missing liquidity", async () => {
+  it("explains a kept unpriced holding as unpriced (no_price), not as missing liquidity", async () => {
     const { w, state } = await owner();
     expect(state.lastRun!.blocks).toContainEqual(expect.objectContaining({ mint: w.mints.MEAN, rule: "no_price" }));
   });

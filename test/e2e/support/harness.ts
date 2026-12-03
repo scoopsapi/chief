@@ -185,7 +185,11 @@ export class Chief {
   }
 
   /** Empties the Workers cache so a changed world is read fresh (the app caches prices and pools for minutes). */
-  purgeCache() {
+  /** TEST-ONLY: empties the shared answer cache (the SharedCache object's storage) and Cloudflare's Cache API. */
+  async purgeCache() {
+    const ns = (await this.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
+    const stub = ns.get(ns.idFromName("global")) as unknown as { clear(): Promise<void> };
+    await stub.clear();
     return this.mf.purgeCache();
   }
 

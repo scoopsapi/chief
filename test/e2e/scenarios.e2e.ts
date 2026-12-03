@@ -58,7 +58,7 @@ async function setUp(sc: Scenario, owner: string): Promise<Setup> {
 }
 
 const openCards = (s: ChiefState) => s.cards.filter((c) => c.status === "open");
-const refsOf = (s: ChiefState, kind: "reclaim" | "revoke") => openCards(s).filter((c) => c.kind === kind).flatMap((c) => (c.action.type === "swap_to_usdc" ? [] : c.action.accounts));
+const refsOf = (s: ChiefState, kind: "reclaim" | "revoke") => openCards(s).filter((c) => c.kind === kind).flatMap((c) => (c.action.type === "swap_to_usdc" || c.action.type === "none" ? [] : c.action.accounts));
 
 describe.concurrent("wallet scenarios, through the whole loop", () => {
   for (const sc of SCENARIOS) {

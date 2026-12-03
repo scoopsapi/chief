@@ -153,7 +153,7 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
   // sets `peeked.current = wallet` and skips; when the peek agent's empty state arrives, `peeked.current === wallet`
   // blocks the peek for good. Smallest fix: in App.tsx key the provider by wallet and kind,
   // `key={`${route.wallet}#${me && route.wallet === me ? "own" : route.kind}`}` (or key `peeked` by agent name).
-  it.fails("after a disconnect, the read-only look at the same wallet starts its own run", async () => {
+  it("after a disconnect, the read-only look at the same wallet starts its own run", async () => {
     const [A] = await keys(1);
     const wallet = await installWallet(page, [A]);
     await signInFromLanding(A);
