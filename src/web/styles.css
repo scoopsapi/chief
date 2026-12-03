@@ -1823,3 +1823,43 @@ input {
     animation: none !important;
   }
 }
+
+/* ---------- Powered by Coingecko API (their logo, unaltered, small) ---------- */
+.cg-powered {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  color: inherit;
+  opacity: 0.85;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+.cg-powered:hover,
+.cg-powered:focus-visible {
+  opacity: 1;
+}
+.cg-powered img {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.top-powered {
+  margin-left: 12px;
+}
+.foot-powered {
+  margin-bottom: 6px;
+}
+@media (max-width: 420px) {
+  .top-powered .cg-powered-text {
+    display: none;
+  }
+  .top-powered {
+    padding: 4px;
+  }
+}

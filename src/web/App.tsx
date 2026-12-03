@@ -3,7 +3,7 @@ import { ChiefProvider } from "./live/ChiefProvider";
 import type { ViewKind } from "./live/types";
 import { Landing } from "./ui/Landing";
 import { WalletView } from "./ui/WalletView";
-import { CgAttribution, useView, ViewProvider } from "./ui/shared";
+import { CgAttribution, PoweredByCoinGecko, useView, ViewProvider } from "./ui/shared";
 import { fetchMe } from "./api";
 import { connect, errorText, onWalletsChange, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "./config";
@@ -57,6 +57,7 @@ function Header({ route, onHome, onTheme }: { route: Route; onHome: () => void; 
         </span>
         <span className="mark-word">Chief of Staff</span>
       </button>
+      <PoweredByCoinGecko className="top-powered" />
       <div className="top-tools">
         {route && (
           <label className="switch">
@@ -168,6 +169,9 @@ export function App() {
         </div>
       )}
       <footer className="foot">
+        <p className="foot-powered">
+          <PoweredByCoinGecko />
+        </p>
         <p>
           <CgAttribution /> · Wallet data via Helius · Swaps quoted by Jupiter · Wording by Claude
         </p>
