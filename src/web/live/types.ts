@@ -11,7 +11,9 @@ export type InFlightCall = { id: string; source: Source; label: string; path: st
 export type LiveState = ChiefState & { inFlight?: InFlightCall[] };
 
 export type SignStep = "connect" | "build" | "wallet" | "send" | "confirm";
-export type SignResult = { signature: string; solscan: string };
+/** confirmed: false means sent but not confirmed yet (HTTP 202); ok: false means it landed with an error. */
+export type SignResult = { signature: string; solscan: string; confirmed?: boolean; ok?: boolean; runId?: string };
+export type RunNowResult = { started: boolean; reason?: string };
 export type RejectReason = "not_now" | "too_small" | "holding" | "wrong";
 
 export const REJECT_REASONS: { id: RejectReason; label: string }[] = [
@@ -26,7 +28,7 @@ export interface ChiefActions {
   signCard(cardId: string, onStep: (s: SignStep) => void): Promise<SignResult>;
   rejectCard(cardId: string, reason: RejectReason, text?: string): Promise<void>;
   forgetRule(key: string): Promise<void>;
-  runNow(): Promise<void>;
+  runNow(): Promise<RunNowResult>;
 }
 
 /** How the wallet on screen was reached; decides the agent instance name and whether actions are allowed. */

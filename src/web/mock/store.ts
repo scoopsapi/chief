@@ -198,8 +198,9 @@ export function mockActions(wallet: string): ChiefActions {
       patch(wallet, (st) => ({ memory: st.memory.filter((r) => r.key !== key) }));
     },
     async runNow() {
-      if (get(wallet).status === "running") return;
+      if (get(wallet).status === "running") return { started: false, reason: "a run is already under way" };
       playRun(wallet, "run_now");
+      return { started: true };
     },
   };
 }

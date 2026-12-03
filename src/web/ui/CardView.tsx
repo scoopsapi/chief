@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import type { Card, Fact } from "../../core/types";
 import { REJECT_REASONS, type RejectReason, type SignResult, type SignStep } from "../live/types";
 import { useChief } from "../live/ChiefProvider";
-import { CgAttribution, FactChip, SourceTag, useCalls, useFactText, useNow, useView, usesCoinGecko } from "./shared";
+import { CgAttribution, FactChip, oursLabel, SourceTag, useCalls, useFactText, useNow, useView, usesCoinGecko } from "./shared";
 import { age, ago, ms, sol, SOURCE_NAME } from "./format";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
@@ -29,8 +29,23 @@ function actionSummary(card: Card): string {
   return `Swaps to USDC through Jupiter with at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% slippage. Proceeds land in your own account.`;
 }
 
+/** Facts the body did not mention, split into our own rules and plain notes, each with a short label. */
+function finePrint(facts: Fact[]) {
+  const clean = (l: string) => l.replace(/\s*\([^)]*\)\s*/g, " ").trim();
+  const rules = facts.filter((f) => f.ours && /^our\s/i.test(f.label)).map((f) => ({ f, name: clean(f.label.split(":")[0]!.replace(/^our\s+/i, "")) }));
+  const notes = facts.filter((f) => !(f.ours && /^our\s/i.test(f.label))).map((f) => ({ f, text: clean(f.label), valueFirst: f.unit === "count" }));
+  return { rules, notes };
+}
+
+/** The run whose log hash went into this card's receipt memo: the agent's own record if it keeps one, else our best match. */
+export function receiptRunId(card: Card, lastRun: { id: string; cardIds: string[] } | null | undefined, signedFrom?: string | null): string | null {
+  const own = (card as Card & { receiptRunId?: string }).receiptRunId;
+  return own ?? signedFrom ?? lastRun?.id ?? null;
+}
+
 export function CardView({ card, canAct, index }: { card: Card; canAct: boolean; index: number }) {
-  const { actions } = useChief();
+  const { actions, state, agentName } = useChief();
+  const [signedFrom, setSignedFrom] = useState<string | null>(null);
   const [why, setWhy] = useState(false);
   const [focusFact, setFocusFact] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState(false);
@@ -53,9 +68,12 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   async function sign() {
     setError(null);
     setBusy(true);
+    // The memo is built from the run the agent holds when the card is built: remember it for the receipt link.
+    setSignedFrom(state?.lastRun?.id ?? null);
     try {
       const r = await actions.signCard(card.id, setStep);
       setResult(r);
+      if (r.ok === false) setError("Solana confirmed the transaction, but it failed onchain. Nothing was closed or sent; see Solscan for the reason.");
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -88,20 +106,33 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   }
 
   const signature = card.signature ?? result?.signature;
-  if (card.status === "signed" || signature) {
+  const failedOnchain = result?.ok === false && card.status !== "signed";
+  if ((card.status === "signed" || signature) && !failedOnchain) {
+    const runId = receiptRunId(card, state?.lastRun, signedFrom);
+    const pending = result && result.confirmed === false && card.status !== "signed";
     return (
       <article className={`card card-done sev-${card.severity}`} aria-label={`Signed: ${card.title}`}>
         <div className="stamp" aria-hidden="true">
-          Signed
+          {pending ? "Sent" : "Signed"}
         </div>
-        <p className="kicker">{KIND[card.kind].word} · done</p>
+        <p className="kicker">{KIND[card.kind].word} · {pending ? "sent, confirming" : "done"}</p>
         <h3 className="card-title">{card.title}</h3>
         <p className="done-line">
-          {card.kind === "reclaim" && card.simulation?.solChangeLamports ? <strong>+{sol(card.simulation.solChangeLamports)} SOL back in your wallet. </strong> : null}
+          {pending ? (
+            <>Sent to Solana; it has not confirmed yet. This usually takes a few seconds. </>
+          ) : card.kind === "reclaim" && card.simulation?.solChangeLamports ? (
+            <strong>+{sol(card.simulation.solChangeLamports)} SOL back in your wallet. </strong>
+          ) : null}
           {signature && (
             <a href={result?.solscan ?? solscanTx(signature)} target="_blank" rel="noreferrer">
               View on Solscan ↗
             </a>
+          )}
+          {signature && runId && (
+            <>
+              {" · "}
+              <a href={`/r/${encodeURIComponent(agentName)}/${encodeURIComponent(runId)}?tx=${encodeURIComponent(signature)}`}>Receipt: what the agent saw ↗</a>
+            </>
           )}
         </p>
       </article>
@@ -130,15 +161,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       <p className="card-body">
         {parts.map((p, i) => (typeof p === "string" ? <span key={i}>{p}</span> : <FactChip key={i} fact={p} onOpen={openFact} />))}
       </p>
-      {unplaced.length > 0 && (
-        <p className="facts-extra">
-          {unplaced.map((f) => (
-            <span key={f.id} className="fact-extra">
-              <span className="fact-label">{f.label}</span> <FactChip fact={f} onOpen={openFact} />
-            </span>
-          ))}
-        </p>
-      )}
+      {unplaced.length > 0 && <FinePrint facts={unplaced} onOpen={openFact} />}
       {card.simulation && (
         <p className={`sim ${card.simulation.ok ? "sim-ok" : "sim-bad"}`}>
           <span aria-hidden="true">{card.simulation.ok ? "✓" : "✕"}</span> Simulated {ago(card.simulation.at)}
@@ -212,6 +235,37 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   );
 }
 
+function FinePrint({ facts, onOpen }: { facts: Fact[]; onOpen: (f: Fact) => void }) {
+  const { rules, notes } = finePrint(facts);
+  return (
+    <div className="fine">
+      {notes.map(({ f, text, valueFirst }) => (
+        <p key={f.id} className="fine-row">
+          {valueFirst ? (
+            <>
+              <FactChip fact={f} onOpen={onOpen} /> <span>{text}</span>
+            </>
+          ) : (
+            <>
+              <span>{text}</span> <FactChip fact={f} onOpen={onOpen} />
+            </>
+          )}
+        </p>
+      ))}
+      {rules.length > 0 && (
+        <p className="fine-row fine-rules">
+          <span className="fine-k">Our rules</span>
+          {rules.map(({ f, name }) => (
+            <span key={f.id} className="fine-rule">
+              {name} <FactChip fact={f} onOpen={onOpen} />
+            </span>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function WhyDrawer({ id, card, focusFact }: { id: string; card: Card; focusFact: string | null }) {
   const calls = useCalls();
   const { focusCall } = useView();
@@ -225,7 +279,7 @@ function WhyDrawer({ id, card, focusFact }: { id: string; card: Card; focusFact:
             <div className="why-row">
               <span className="why-val">{f.display}</span>
               <span className="why-label">{f.label}</span>
-              {f.ours ? <span className="pill pill-ours">our rule</span> : <span className="why-age">data {age(f.asOf, now)} old</span>}
+              {f.ours ? <span className="pill pill-ours">{oursLabel(f)}</span> : <span className="why-age">data {age(f.asOf, now)} old</span>}
             </div>
             {f.callIds.length > 0 && (
               <div className="why-calls">
