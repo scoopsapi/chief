@@ -6,6 +6,9 @@ import type { CoinGecko, PnlEntry, PoolStats, TokenInfo, TokenMarket } from "./c
 import type { Helius } from "./helius";
 import type { WalletSnapshot } from "./types";
 
+const SMALL_HOLDING_USD = 5; // fetch pool stats for holdings under this, so dust can be judged on evidence
+const MAX_POOL_CALLS = 4;
+
 export type LookResult = { snapshot: WalletSnapshot; problems: string[] };
 
 const errText = (e: unknown) => (e instanceof CallError ? `${e.record.label}: ${e.record.status}` : (e as Error).message);
@@ -89,18 +92,27 @@ export async function look(
       snapshot.callIds.info[infoMints[idx]] = r.value.call.id;
     } else problems.push(`token info: ${errText(r.reason)}`);
   });
-  const pools = [...new Set(infoMints.map((mint) => snapshot.markets[mint]?.topPool).filter((p): p is string => Boolean(p)))];
-  if (pools.length) {
-    try {
-      const p = await deps.cg.poolsMulti(pools);
-      for (const s of p.pools) {
+  // Pool stats for the tokens a detector may act on: those it asked info for, and every small holding, because a
+  // dust burn needs evidence that the token's top pool is shallow (no evidence, no burn).
+  const small = snapshot.accounts
+    .filter((a) => a.amountRaw > 0n)
+    .filter((a) => {
+      const price = snapshot.markets[a.mint]?.priceUsd;
+      return price != null && Math.max(a.uiAmount, Number(a.amountRaw) / 10 ** a.decimals) * price < SMALL_HOLDING_USD;
+    })
+    .map((a) => a.mint);
+  const pools = [...new Set([...infoMints, ...small].map((mint) => snapshot.markets[mint]?.topPool).filter((p): p is string => Boolean(p)))].slice(0, 30 * MAX_POOL_CALLS);
+  const batches: string[][] = [];
+  for (let i = 0; i < pools.length; i += 30) batches.push(pools.slice(i, i + 30));
+  const poolResults = await Promise.allSettled(batches.map((b) => deps.cg.poolsMulti(b)));
+  poolResults.forEach((r) => {
+    if (r.status === "fulfilled") {
+      for (const s of r.value.pools) {
         snapshot.pools[s.pool] = s as PoolStats;
-        snapshot.callIds.pools[s.pool] = p.call.id;
+        snapshot.callIds.pools[s.pool] = r.value.call.id;
       }
-    } catch (e) {
-      problems.push(`pool stats: ${errText(e)}`);
-    }
-  }
+    } else problems.push(`pool stats: ${errText(r.reason)}`);
+  });
 
   snapshot.asOf = new Date().toISOString();
   return { snapshot, problems };

@@ -10,7 +10,7 @@ import { Helius } from "../core/helius";
 import { thresholdsFor } from "../core/memory";
 import { checkProposal, checkTransaction } from "../core/policy";
 import { buildForUser, inspectSigned, memoInstruction, simulate } from "../core/solana";
-import { buildAction } from "../core/tx";
+import { buildAction, receiptMemoText } from "../core/tx";
 import type { Candidate, Card, WalletSnapshot } from "../core/types";
 import { workersCache, type ChiefAgent } from "./agent";
 import { heliusRpcUrl, type AppEnv } from "./env";
@@ -34,6 +34,9 @@ async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<Wa
   const helius = new Helius(env.HELIUS_API_KEY, log, cache);
   const cg = new CoinGecko(env.COINGECKO_API_KEY, log, cache);
   const [accounts, markets] = await Promise.all([helius.tokenAccounts(owner), cg.tokensMulti(mintsOf(card).filter(Boolean), 2)]);
+  // Burns need evidence that each token's top pool is shallow, so read those pools fresh too.
+  const topPools = [...new Set(markets.tokens.map((t) => t.topPool).filter((p): p is string => Boolean(p)))];
+  const poolStats = topPools.length ? await cg.poolsMulti(topPools).catch(() => null) : null;
   const snapshot: WalletSnapshot = {
     wallet: owner,
     asOf: new Date().toISOString(),
@@ -43,8 +46,8 @@ async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<Wa
     markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, t])),
     pnl: {},
     info: {},
-    pools: {},
-    callIds: { accounts: accounts.calls.map((c) => c.id), sol: null, solUsd: null, markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, markets.calls[0]?.id ?? ""])), pnl: null, info: {}, pools: {} },
+    pools: Object.fromEntries((poolStats?.pools ?? []).map((p) => [p.pool, p])),
+    callIds: { accounts: accounts.calls.map((c) => c.id), sol: null, solUsd: null, markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, markets.calls[0]?.id ?? ""])), pnl: null, info: {}, pools: Object.fromEntries((poolStats?.pools ?? []).map((p) => [p.pool, poolStats!.call.id])) },
     // Only mints CoinGecko answered for without a market count as unpriced; unlooked ones never do.
     unpriced: mintsOf(card).filter((m) => !markets.tokens.some((t) => t.mint === m) && !markets.leftOut.includes(m)),
   };
@@ -63,7 +66,7 @@ export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, ca
   if (!proposal.ok) return { status: 422, body: { error: "the wallet changed since this card was made; the next run will update it", blocks: proposal.blocks } };
 
   const { instructions, computeUnits } = buildAction(got.card.action, owner);
-  const memo = got.receipt ? memoInstruction(`chief:v1 run=${got.receipt.runId} h=${got.receipt.hash16}`) : null;
+  const memo = got.receipt ? memoInstruction(receiptMemoText(got.receipt.runId, got.receipt.hash16)) : null;
   const rpcUrl = heliusRpcUrl(env);
   const rpc = createSolanaRpc(rpcUrl);
   const built = await buildForUser(rpc, rpcUrl, owner as Address, memo ? [...instructions, memo] : instructions, computeUnits + (memo ? MEMO_CU : 0));

@@ -140,56 +140,6 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json(await (await agentFor(env, owner)).forget(body.key));
     }
 
-    // Day-1 spike: a memo-only transaction built here, signed in the user's wallet, sent through Helius.
-    if (path === "/api/spike/memo-tx" && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
-      if (!owner) return json({ error: "sign in first" }, 401);
-      const rpcUrl = heliusRpcUrl(env);
-      const rpc = createSolanaRpc(rpcUrl);
-      const memo = `chief:v0 spike ${new Date().toISOString()}`;
-      const built = await buildForUser(rpc, rpcUrl, owner as Address, [memoInstruction(memo)], 20_000);
-      const sim = await simulate(rpc, built.wire);
-      if (!sim.ok) return json({ error: "simulation failed", sim }, 422);
-      return json({ transaction: built.wire, memo, microLamports: built.microLamports, simulation: sim });
-    }
-
-    if (path === "/api/spike/send" && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
-      if (!owner) return json({ error: "sign in first" }, 401);
-      const body = await readJson<{ signedTransaction: string }>(request);
-      if (!body?.signedTransaction) return json({ error: "bad request" }, 400);
-      let tx;
-      try {
-        tx = inspectSigned(body.signedTransaction);
-      } catch {
-        return json({ error: "not a transaction" }, 400);
-      }
-      // Only what the spike builds may go out: the user pays and signs alone, and only memo and compute budget run,
-      // plus the assertion guard a wallet may add while signing.
-      const allowed = new Set([MEMO_PROGRAM, COMPUTE_BUDGET_PROGRAM, ...WALLET_GUARD_PROGRAMS]);
-      const outside = tx.programs.find((p) => !allowed.has(p));
-      const refusal =
-        tx.feePayer !== owner ? "the fee payer is not your wallet"
-        : tx.signerCount !== 1 ? "the transaction needs more than one signer"
-        : !tx.signed ? "the transaction is not signed"
-        : outside ? `it calls a program outside the allowed list (${outside})`
-        : null;
-      if (refusal) return json({ error: `transaction refused by policy: ${refusal}` }, 403);
-      const rpc = createSolanaRpc(heliusRpcUrl(env));
-      const signature = await rpc
-        .sendTransaction(tx.wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n })
-        .send();
-      return json({ signature, solscan: `https://solscan.io/tx/${signature}` });
-    }
-
-    if (path === "/api/spike/status" && request.method === "GET") {
-      const sig = url.searchParams.get("sig");
-      if (!sig) return json({ error: "bad request" }, 400);
-      const rpc = createSolanaRpc(heliusRpcUrl(env));
-      const { value } = await rpc.getSignatureStatuses([sig as never]).send();
-      return json({ status: value[0] ?? null });
-    }
-
     const agentResponse = await routeAgentRequest(request, env);
     if (agentResponse) return agentResponse;
 
