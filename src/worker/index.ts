@@ -1,4 +1,5 @@
-import { routeAgentRequest } from "agents";
+import { getAgentByName, routeAgentRequest } from "agents";
+import type { ChiefAgent as ChiefAgentClass } from "./agent";
 import { createSolanaRpc, type Address } from "@solana/kit";
 import { heliusRpcUrl, type AppEnv } from "./env";
 import { issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
@@ -33,6 +34,10 @@ export default {
   },
 } satisfies ExportedHandler<AppEnv>;
 
+function agentFor(env: AppEnv, name: string) {
+  return getAgentByName(env.ChiefAgent as unknown as DurableObjectNamespace<ChiefAgentClass>, name);
+}
+
 async function handle(request: Request, env: AppEnv): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
@@ -57,6 +62,39 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     if (path === "/api/me") {
       return json({ address: await sessionAddress(env.SESSION_SECRET, request) });
+    }
+
+    // The signed-in wallet's own agent: enroll starts the hourly loop; run-now runs it at once (rate-limited by the
+    // agent, which refuses while a run is under way).
+    if (path === "/api/agent/enroll" && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      const agent = await agentFor(env, owner);
+      return json(await agent.enroll(owner));
+    }
+
+    if (path === "/api/agent/run-now" && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      const agent = await agentFor(env, owner);
+      return json(await agent.runNow(owner, "run_now"));
+    }
+
+    // Read-only look at any wallet: its own agent instance with no schedule and no actions.
+    if (path === "/api/peek" && request.method === "POST") {
+      const body = await readJson<{ wallet: string }>(request);
+      const wallet = body?.wallet?.trim() ?? "";
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
+      const agent = await agentFor(env, `peek-${wallet}`);
+      const r = await agent.runNow(wallet, "peek");
+      return json({ ...r, agent: `peek-${wallet}` });
+    }
+
+    const runMatch = path.match(/^\/api\/runs\/([A-Za-z0-9-]+)\/([A-Za-z0-9-]+)$/);
+    if (runMatch && request.method === "GET") {
+      const agent = await agentFor(env, runMatch[1]);
+      const run = await agent.getRun(runMatch[2]);
+      return run ? json(run) : json({ error: "not found" }, 404);
     }
 
     // Day-1 spike: a memo-only transaction built here, signed in the user's wallet, sent through Helius.
