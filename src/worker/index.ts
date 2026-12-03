@@ -2,10 +2,8 @@ import { getAgentByName, routeAgentRequest } from "agents";
 import type { ChiefAgent as ChiefAgentClass } from "./agent";
 import { buildCard, submitCard } from "./cards";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
-import { createSolanaRpc, type Address } from "@solana/kit";
-import { heliusRpcUrl, type AppEnv } from "./env";
+import type { AppEnv } from "./env";
 import { issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
-import { buildForUser, COMPUTE_BUDGET_PROGRAM, inspectSigned, MEMO_PROGRAM, memoInstruction, simulate, WALLET_GUARD_PROGRAMS } from "../core/solana";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";

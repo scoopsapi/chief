@@ -250,14 +250,24 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       const cg = new CoinGecko(this.env.COINGECKO_API_KEY, log, cache);
 
       // look
-      const looked = await look(wallet, { helius, cg, log });
+      const thresholdsNow = thresholdsFor(this.state.memory);
+      const looked = await look(wallet, { helius, cg, log }, {
+        // Safety details for the largest holdings that could deserve an exit card (at most 6 lookups, cached for an hour).
+        infoForMints: (accounts, markets) =>
+          accounts
+            .filter((a) => a.amountRaw > 0n && markets[a.mint]?.priceUsd != null)
+            .map((a) => ({ mint: a.mint, usd: Math.max(a.uiAmount, Number(a.amountRaw) / 10 ** a.decimals) * (markets[a.mint]!.priceUsd as number) }))
+            .filter((x) => x.usd >= thresholdsNow.exitMinPositionUsd && x.mint !== "So11111111111111111111111111111111111111112")
+            .sort((x, y) => y.usd - x.usd)
+            .map((x) => x.mint),
+        maxInfo: 6,
+      });
       const snapshot = looked.snapshot;
       for (const p of looked.problems) run.skipped.push({ reason: p, count: 1 });
 
       // detect
       push({ stage: "detect" });
-      const thresholds = thresholdsFor(this.state.memory);
-      const detected = runDetectors(snapshot, thresholds);
+      const detected = runDetectors(snapshot, thresholdsNow);
       push({ blocks: detected.blocks });
 
       // decide (skipped when nothing changed since the last decision: quiet hours cost no Claude tokens)
