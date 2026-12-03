@@ -119,6 +119,8 @@ export type Card = {
   status: CardStatus;
   wording: "claude" | "template"; // the page labels template wording
   simulation?: { ok: boolean; unitsConsumed: number | null; at: string; solChangeLamports?: number };
+  caseFile?: CaseFile; // insight cards
+  orderId?: string; // order cards
   signature?: string;
   createdAt: string;
   updatedAt: string;

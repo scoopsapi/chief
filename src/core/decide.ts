@@ -379,7 +379,7 @@ async function runLookup(tool: string, e: Entry, input: DecideInput<unknown>): P
 // ----------------------------------------------------------------------------------------------- the loop
 
 function makeCard(c: Candidate, title: string, body: string, wording: Card["wording"], at: string): Card {
-  return { id: crypto.randomUUID(), candidateId: c.id, kind: c.kind, title, body, facts: c.facts, action: c.action, severity: c.severity, status: "open", wording, createdAt: at, updatedAt: at };
+  return { id: crypto.randomUUID(), candidateId: c.id, kind: c.kind, title, body, facts: c.facts, action: c.action, severity: c.severity, status: "open", wording, createdAt: at, updatedAt: at, ...(c.caseFile ? { caseFile: c.caseFile } : {}), ...(c.orderId ? { orderId: c.orderId } : {}) };
 }
 
 const SEVERITY = { high: 0, medium: 1, low: 2 } as const;
