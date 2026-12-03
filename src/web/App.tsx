@@ -304,6 +304,10 @@ export function App() {
       <footer className="foot">
         <p className="foot-powered">
           <PoweredByCoinGecko />
+          <a className="built-by" href="https://bumpwise.dev" target="_blank" rel="noreferrer">
+            <img src="/bumpwise-logo.png" alt="" width={16} height={16} />
+            <span>Built by Bumpwise Traders</span>
+          </a>
         </p>
         <p>
           <CgAttribution /> · Wallet data via Helius · Swaps quoted by Jupiter · Wording by Claude

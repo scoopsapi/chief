@@ -2281,3 +2281,36 @@ input {
     gap: 8px;
   }
 }
+
+/* "Built by Bumpwise Traders": small, beside the Coingecko credit in the footer. */
+.foot-powered {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.built-by {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+  color: inherit;
+  opacity: 0.85;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+.built-by:hover,
+.built-by:focus-visible {
+  opacity: 1;
+}
+.built-by img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex: none;
+}
