@@ -1,0 +1,129 @@
+// Wallet Standard plumbing, moved from the day-1 spike unchanged in behaviour: Sign In With Solana where the wallet
+// offers it, and Solflare's in-app browser fallback (connect, then sign the same sign-in text as a plain message, which
+// the server checks exactly like a signIn answer). Signing uses solana:signTransaction; we send through our connection.
+import { getWallets } from "@wallet-standard/app";
+import type { Wallet, WalletAccount } from "@wallet-standard/base";
+import type { SolanaSignInFeature, SolanaSignMessageFeature, SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
+import type { StandardConnectFeature } from "@wallet-standard/features";
+
+export type { Wallet, WalletAccount };
+export const SOLANA_MAINNET = "solana:mainnet";
+
+/** A connected wallet and the account it shared: everything signing needs. */
+export type Signer = { wallet: Wallet; account: WalletAccount };
+
+/** Wallets reject with Error objects, plain objects or strings; show whatever they gave. */
+export function errorText(e: unknown): string {
+  if (e instanceof Error && e.message) return e.message;
+  if (typeof e === "string") return e;
+  try {
+    return JSON.stringify(e) || "the wallet gave no reason";
+  } catch {
+    return "the wallet gave no reason";
+  }
+}
+
+export const toB64 = (bytes: Uint8Array) => {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]!);
+  return btoa(s);
+};
+export const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+export async function post<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  let data: (T & { error?: string }) | null = null;
+  try {
+    data = (await res.json()) as T & { error?: string };
+  } catch {
+    /* not JSON */
+  }
+  if (!res.ok || !data) throw new Error(data?.error ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export function solanaWallets(): Wallet[] {
+  return getWallets()
+    .get()
+    .filter((w) => w.chains.some((c) => c.startsWith("solana:")) && "solana:signTransaction" in w.features);
+}
+
+/** Calls back whenever a wallet registers (some in-app browsers inject theirs late). Returns the unsubscribe. */
+export function onWalletsChange(cb: (wallets: Wallet[]) => void): () => void {
+  return getWallets().on("register", () => cb(solanaWallets()));
+}
+
+/** Connects without signing in: enough to sign a card when the session cookie already names this wallet. */
+export async function connect(w: Wallet): Promise<Signer> {
+  const feature = (w.features as Partial<StandardConnectFeature>)["standard:connect"];
+  if (!feature) throw new Error(`${w.name} cannot connect`);
+  const { accounts } = await feature.connect();
+  const account = accounts[0];
+  if (!account) throw new Error(`${w.name} shared no account`);
+  return { wallet: w, account };
+}
+
+type Nonce = { domain: string; uri: string; nonce: string; nonceToken: string; issuedAt: string; expirationTime: string };
+const STATEMENT = "Sign in to Chief of Staff. This costs nothing and moves no funds.";
+
+/** Signs in (Sign In With Solana, or the signMessage fallback) and returns the verified address plus the signer. */
+export async function signIn(w: Wallet): Promise<Signer & { address: string; via: "siws" | "message" }> {
+  const n = await post<Nonce>("/api/auth/nonce");
+  const feature = (w.features as Partial<SolanaSignInFeature>)["solana:signIn"];
+  if (!feature) {
+    const signMessage = (w.features as Partial<SolanaSignMessageFeature>)["solana:signMessage"];
+    if (!signMessage) throw new Error(`${w.name} cannot sign a message`);
+    const { account } = await connect(w);
+    const text =
+      `${n.domain} wants you to sign in with your Solana account:\n${account.address}\n\n` +
+      `${STATEMENT}\n\n` +
+      `URI: ${n.uri}\nVersion: 1\nChain ID: mainnet\nNonce: ${n.nonce}\nIssued At: ${n.issuedAt}\nExpiration Time: ${n.expirationTime}`;
+    const message = new TextEncoder().encode(text);
+    const [signed] = await signMessage.signMessage({ account, message });
+    if (!signed) throw new Error(`${w.name} returned no signature`);
+    const v = await post<{ address: string }>("/api/auth/verify", {
+      address: account.address,
+      signedMessage: toB64(signed.signedMessage ?? message),
+      signature: toB64(signed.signature),
+      nonceToken: n.nonceToken,
+    });
+    return { wallet: w, account, address: v.address, via: "message" };
+  }
+  const [out] = await feature.signIn({
+    domain: n.domain,
+    uri: n.uri,
+    statement: STATEMENT,
+    version: "1",
+    chainId: "mainnet",
+    nonce: n.nonce,
+    issuedAt: n.issuedAt,
+    expirationTime: n.expirationTime,
+  });
+  if (!out) throw new Error(`${w.name} returned no sign-in`);
+  const v = await post<{ address: string }>("/api/auth/verify", {
+    address: out.account.address,
+    signedMessage: toB64(out.signedMessage),
+    signature: toB64(out.signature),
+    nonceToken: n.nonceToken,
+  });
+  return { wallet: w, account: out.account, address: v.address, via: "siws" };
+}
+
+/** Asks the wallet to sign a base64 transaction the server built; returns the signed transaction as base64. */
+export async function signTransaction(signer: Signer, transactionB64: string): Promise<string> {
+  const feature = (signer.wallet.features as Partial<SolanaSignTransactionFeature>)["solana:signTransaction"];
+  if (!feature) throw new Error(`${signer.wallet.name} cannot sign transactions`);
+  const [signed] = await feature.signTransaction({ account: signer.account, transaction: fromB64(transactionB64), chain: SOLANA_MAINNET });
+  if (!signed) throw new Error(`${signer.wallet.name} returned no signed transaction`);
+  return toB64(signed.signedTransaction);
+}
+
+/** Links that open this page inside a phone wallet's own browser (the phone moment). */
+export function inWalletLinks(url: string) {
+  const u = encodeURIComponent(url);
+  const ref = encodeURIComponent(new URL(url).origin);
+  return {
+    phantom: `https://phantom.app/ul/browse/${u}?ref=${ref}`,
+    solflare: `https://solflare.com/ul/v1/browse/${u}?ref=${ref}`,
+  };
+}
