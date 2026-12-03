@@ -9,7 +9,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "dependencies": {
     "@anthropic-ai/sdk": "1.16.0",
     "@solana-program/compute-budget": "0.20.0",
@@ -17,6 +19,8 @@
     "@solana-program/token": "0.18.0",
     "@solana-program/token-2022": "0.20.2",
     "@solana/kit": "8.6.0",
+    "@solana/wallet-standard-features": "^1.5.0",
+    "@wallet-standard/app": "^1.1.1",
     "agents": "0.34.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -30,5 +34,10 @@
     "vite": "8.4.1",
     "vitest": "5.1.2",
     "wrangler": "4.170.0"
+  },
+  "allowScripts": {
+    "workerd@1.20261123.1": true,
+    "workerd@1.20261129.1": true,
+    "esbuild@0.28.2": true
   }
 }
