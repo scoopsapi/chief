@@ -1,0 +1,432 @@
+{
+ "_note": "Recorded CoinGecko /rwas answers, Dec 3 2026, trimmed to a few issuers, tokens and assets.",
+ "issuersList": [
+  {
+   "id": "backpack-securities-ecosystem",
+   "name": "Backpack Securities"
+  },
+  {
+   "id": "coinbase-ecosystem",
+   "name": "Coinbase"
+  },
+  {
+   "id": "ondo-tokenized-assets",
+   "name": "Ondo Finance"
+  },
+  {
+   "id": "paxos-ecosystem",
+   "name": "Paxos Global"
+  },
+  {
+   "id": "xstocks-ecosystem",
+   "name": "xStocks"
+  }
+ ],
+ "issuers": {
+  "xstocks-ecosystem": {
+   "id": "xstocks-ecosystem",
+   "name": "xStocks",
+   "market_cap": 1088751766.978474,
+   "market_cap_change_24h": 3448293.2995598316,
+   "volume_24h": 108647933.96638244,
+   "tokens": [
+    {
+     "id": "3m-xstock",
+     "symbol": "mmmx",
+     "name": "3M xStock",
+     "platforms": {
+      "arbitrum-one": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71",
+      "binance-smart-chain": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71",
+      "ethereum": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71",
+      "hyperevm": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71",
+      "ink": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71",
+      "optimistic-ethereum": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71",
+      "solana": "XsTEo8W2L8JprN57bmJgatDT84z57ReJYizr5f32BfP",
+      "the-open-network": "EQA_ha51UcfVdlF9iHcW1vK0f2oXMRoy0hviYBY2sYJa4kdB",
+      "x-layer": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71",
+      "mantle": "0x707c6bc22b6cf83b930b0a68c3bb20a94836de71"
+     }
+    },
+    {
+     "id": "alphabet-xstock",
+     "symbol": "googlx",
+     "name": "Alphabet xStock",
+     "platforms": {
+      "arbitrum-one": "0xe92f673ca36c5e2efd2de7628f815f84807e803f",
+      "mantle": "0xe92f673ca36c5e2efd2de7628f815f84807e803f",
+      "ethereum": "0xe92f673ca36c5e2efd2de7628f815f84807e803f",
+      "binance-smart-chain": "0xe92f673ca36c5e2efd2de7628f815f84807e803f",
+      "solana": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+      "the-open-network": "EQALwJzXnxFjckNsurCi9O2kVg_0b1KdtjOSfvOedlY37iZc"
+     }
+    },
+    {
+     "id": "amd-xstock",
+     "symbol": "amdx",
+     "name": "AMD xStock",
+     "platforms": {
+      "ethereum": "0x3522513e5f146a2006e2901b05f16b2821485e19",
+      "solana": "XsXcJ6GZ9kVnjqGsjBnktRcuwMBmvKWh8S93RefZ1rF"
+     }
+    },
+    {
+     "id": "tesla-xstock",
+     "symbol": "tslax",
+     "name": "Tesla xStock",
+     "platforms": {
+      "arbitrum-one": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+      "mantle": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+      "ethereum": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+      "binance-smart-chain": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+      "solana": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+      "the-open-network": "EQB4IwqWZPUczntdry8vSN2tsJKt-9F7iIb7gEFREYYOB563"
+     }
+    }
+   ],
+   "updated_at": "2026-12-03T07:00:00Z"
+  },
+  "ondo-tokenized-assets": {
+   "id": "ondo-tokenized-assets",
+   "name": "Ondo Finance",
+   "market_cap": 843292742.6623117,
+   "market_cap_change_24h": -16654955.863310218,
+   "volume_24h": 133448375.06780422,
+   "tokens": [
+    {
+     "id": "tesla-ondo-tokenized-stock",
+     "symbol": "tslaon",
+     "name": "Tesla (Ondo Tokenized Stock)",
+     "platforms": {
+      "ethereum": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+      "binance-smart-chain": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+      "hyperevm": "0x417883b1709545f1211a25b00ad13455fc7f1bc5",
+      "solana": "KeGv7bsfR4MheC1CkmnAVceoApjrkvBhHYjWb67ondo",
+      "robinhood": "0xb197f36c25ba9b66960688882a4dc595c6b04309"
+     }
+    }
+   ],
+   "updated_at": "2026-12-03T07:00:00Z"
+  },
+  "backpack-securities-ecosystem": {
+   "id": "backpack-securities-ecosystem",
+   "name": "Backpack Securities",
+   "market_cap": 43960017.93949125,
+   "market_cap_change_24h": 792167.2275373265,
+   "volume_24h": 29447593.864755284,
+   "tokens": [
+    {
+     "id": "tesla-backpack-securities",
+     "symbol": "tsla",
+     "name": "Tesla (Backpack Securities)",
+     "platforms": {
+      "solana": "TSLAqBbv4CNCnzWFeB7LmydAyEiNMJtve7DYKLpdK4S"
+     }
+    }
+   ],
+   "updated_at": "2026-12-03T07:00:00Z"
+  },
+  "paxos-ecosystem": {
+   "id": "paxos-ecosystem",
+   "name": "Paxos Global",
+   "market_cap": 1641766176.0720108,
+   "market_cap_change_24h": 30701231.406850815,
+   "volume_24h": 105990206.97635764,
+   "tokens": [
+    {
+     "id": "pax-gold",
+     "symbol": "paxg",
+     "name": "PAX Gold",
+     "platforms": {
+      "ethereum": "0x45804880de22913dafe09f4980848ece6ecbaf78",
+      "base": "0xe904aea5e1b110c9174728fa2effc8aed19e98ef",
+      "solana": "5GgRAEmv8ZxF2PR5hY72Qs5x1bnQ6UK2RbTPoqJ3wSwW"
+     }
+    }
+   ],
+   "updated_at": "2026-12-03T07:00:00Z"
+  },
+  "coinbase-ecosystem": {
+   "id": "coinbase-ecosystem",
+   "name": "Coinbase",
+   "market_cap": 38829092.4470065,
+   "market_cap_change_24h": -41908.810067631304,
+   "volume_24h": 113760076.46214086,
+   "tokens": [
+    {
+     "id": "tesla-coinbase-tokenized-stocks",
+     "symbol": "tslac",
+     "name": "Tesla (Coinbase Tokenized Stocks)",
+     "platforms": {
+      "base": "0xb2000000000000000000001e800a7f5189430cd0"
+     }
+    }
+   ],
+   "updated_at": "2026-12-03T07:00:00Z"
+  }
+ },
+ "list": [
+  {
+   "id": "3m",
+   "symbol": "mmm",
+   "name": "3M",
+   "asset_type": "stock"
+  },
+  {
+   "id": "advanced-micro-fabrication-equipment",
+   "symbol": "688012.ss",
+   "name": "Advanced Micro-Fabrication Equipment",
+   "asset_type": "stock"
+  },
+  {
+   "id": "alphabet-class-a",
+   "symbol": "googl",
+   "name": "Alphabet Class A",
+   "asset_type": "stock"
+  },
+  {
+   "id": "alphabet-class-c",
+   "symbol": "goog",
+   "name": "Alphabet Class C",
+   "asset_type": "stock"
+  },
+  {
+   "id": "amd",
+   "symbol": "amd",
+   "name": "Advanced Micro Devices",
+   "asset_type": "stock"
+  },
+  {
+   "id": "camden-property-trust",
+   "symbol": "cpt",
+   "name": "Camden Property Trust",
+   "asset_type": "stock"
+  },
+  {
+   "id": "gold",
+   "symbol": "xau",
+   "name": "Gold",
+   "asset_type": "commodity"
+  },
+  {
+   "id": "natural-gas-futures",
+   "symbol": "natgas",
+   "name": "Natural Gas",
+   "asset_type": "commodity"
+  },
+  {
+   "id": "palladium",
+   "symbol": "xpd",
+   "name": "Palladium",
+   "asset_type": "commodity"
+  },
+  {
+   "id": "tesla",
+   "symbol": "tsla",
+   "name": "Tesla",
+   "asset_type": "stock"
+  }
+ ],
+ "tesla": {
+  "id": "tesla",
+  "symbol": "tsla",
+  "name": "Tesla",
+  "asset_type": "stock",
+  "image": {
+   "thumb": "https://coin-images.coingecko.com/coins/images/55638/thumb/Ticker_TSLA__Company_Name_Tesla_Inc.__size_200x200_2x.png?1746863299",
+   "small": "https://coin-images.coingecko.com/coins/images/55638/small/Ticker_TSLA__Company_Name_Tesla_Inc.__size_200x200_2x.png?1746863299",
+   "large": "https://coin-images.coingecko.com/coins/images/55638/large/Ticker_TSLA__Company_Name_Tesla_Inc.__size_200x200_2x.png?1746863299"
+  },
+  "web_slug": "tesla",
+  "tokens": [
+   {
+    "id": "tesla-xstock",
+    "symbol": "tslax",
+    "name": "Tesla xStock",
+    "platforms": {
+     "arbitrum-one": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+     "mantle": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+     "ethereum": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+     "binance-smart-chain": "0x8ad3c73f833d3f9a523ab01476625f269aeb7cf0",
+     "solana": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+     "the-open-network": "EQB4IwqWZPUczntdry8vSN2tsJKt-9F7iIb7gEFREYYOB563"
+    },
+    "issuer_details": {
+     "id": "xstocks-ecosystem",
+     "name": "xStocks"
+    }
+   },
+   {
+    "id": "tesla-ondo-tokenized-stock",
+    "symbol": "tslaon",
+    "name": "Tesla (Ondo Tokenized Stock)",
+    "platforms": {
+     "ethereum": "0xf6b1117ec07684d3958cad8beb1b302bfd21103f",
+     "binance-smart-chain": "0x2494b603319d4d9f9715c9f4496d9e0364b59d93",
+     "hyperevm": "0x417883b1709545f1211a25b00ad13455fc7f1bc5",
+     "solana": "KeGv7bsfR4MheC1CkmnAVceoApjrkvBhHYjWb67ondo",
+     "robinhood": "0xb197f36c25ba9b66960688882a4dc595c6b04309"
+    },
+    "issuer_details": {
+     "id": "ondo-tokenized-assets",
+     "name": "Ondo Finance"
+    }
+   },
+   {
+    "id": "tesla-bstocks-tokenized-stock",
+    "symbol": "tslab",
+    "name": "Tesla (bStocks Tokenized Stock)",
+    "platforms": {
+     "binance-smart-chain": "0x5b1910eaad6450e50f816082aa078c41f10c292f"
+    },
+    "issuer_details": {
+     "id": "bstocks-ecosystem",
+     "name": "BTech Holdings Limited"
+    }
+   },
+   {
+    "id": "tesla-eqx-tokenized-stock",
+    "symbol": "eqtsla",
+    "name": "Tesla (EQX Tokenized Stock)",
+    "platforms": {
+     "hyperliquid": "0xdad4f6d7caa2e78c431a61f96feab683",
+     "hyperevm": "0x883dad2aa97175c0d1569e1de61204ac47b2b8fb"
+    },
+    "issuer_details": {
+     "id": "eqx-ecosystem",
+     "name": "EQX SPC Ltd."
+    }
+   },
+   {
+    "id": "tesla-robinhood-tokenized-stock",
+    "symbol": "tsla",
+    "name": "Tesla \u2022 Robinhood Token",
+    "platforms": {
+     "robinhood": "0x322f0929c4625ed5bad873c95208d54e1c003b2d"
+    },
+    "issuer_details": {
+     "id": "robinhood-chain-stocks-ecosystem",
+     "name": "Robinhood Assets (Jersey) Limited"
+    }
+   },
+   {
+    "id": "tesla-rstock-2",
+    "symbol": "rtsla",
+    "name": "Tesla Tokenized Stock (Reality)",
+    "platforms": {
+     "arbitrum-one": "0xf912911c9c8d5131929c758e66e6dc54e65cf3ba",
+     "morph-l2": "0xa09c9598a7ef2be720cb8e6f0920561931323735"
+    },
+    "issuer_details": {
+     "id": "reality-ecosystem",
+     "name": "Reality"
+    }
+   },
+   {
+    "id": "tesla-coinbase-tokenized-stocks",
+    "symbol": "tslac",
+    "name": "Tesla (Coinbase Tokenized Stocks)",
+    "platforms": {
+     "base": "0xb2000000000000000000001e800a7f5189430cd0"
+    },
+    "issuer_details": {
+     "id": "coinbase-ecosystem",
+     "name": "Coinbase"
+    }
+   },
+   {
+    "id": "wrapped-tesla-xstock",
+    "symbol": "wtslax",
+    "name": "Wrapped Tesla xStock",
+    "platforms": {
+     "arbitrum-one": "0x43680abf18cf54898be84c6ef78237cfbd441883",
+     "x-layer": "0xc3fdbe3a68ee5de461d30415a8165cf9aefe1171",
+     "mantle": "0x43680abf18cf54898be84c6ef78237cfbd441883",
+     "monad": "0xc3fdbe3a68ee5de461d30415a8165cf9aefe1171"
+    },
+    "issuer_details": {
+     "id": "xstocks-ecosystem",
+     "name": "xStocks"
+    }
+   },
+   {
+    "id": "tesla-backpack-securities",
+    "symbol": "tsla",
+    "name": "Tesla (Backpack Securities)",
+    "platforms": {
+     "solana": "TSLAqBbv4CNCnzWFeB7LmydAyEiNMJtve7DYKLpdK4S"
+    },
+    "issuer_details": {
+     "id": "backpack-securities-ecosystem",
+     "name": "Backpack Securities"
+    }
+   },
+   {
+    "id": "tesla-dinari-tokenized-stock",
+    "symbol": "tsla",
+    "name": "Tesla (Dinari Tokenized Stock)",
+    "platforms": {
+     "ethereum": "0xea142f62ed971651691c6e22c6b78ec488c61f9d",
+     "base": "0x74ed07d83999bc5db0ffd850da0a6bd782abd39c",
+     "arbitrum-one": "0x36d37b6cbca364cf1d843eff8c2f6824491bcf81",
+     "avalanche": "0x4193c2b9b176763f48b1ef5266aed71f6348ba81",
+     "hyperevm": "0x4193c2b9b176763f48b1ef5266aed71f6348ba81"
+    },
+    "issuer_details": {
+     "id": "dinari-ecosystem",
+     "name": "Dinari"
+    }
+   },
+   {
+    "id": "tesla-astock",
+    "symbol": "atsla",
+    "name": "Tesla aStock",
+    "platforms": {
+     "arbitrum-one": "0x10fad4a60adb421f8f5ca6f9f2eaf2dbc110e146",
+     "monad": "0x10fad4a60adb421f8f5ca6f9f2eaf2dbc110e146",
+     "ethereum": "0x10fad4a60adb421f8f5ca6f9f2eaf2dbc110e146",
+     "base": "0x10fad4a60adb421f8f5ca6f9f2eaf2dbc110e146",
+     "robinhood": "0x10fad4a60adb421f8f5ca6f9f2eaf2dbc110e146",
+     "binance-smart-chain": "0x10fad4a60adb421f8f5ca6f9f2eaf2dbc110e146"
+    },
+    "issuer_details": {
+     "id": "anchored-ecosystem",
+     "name": "Anchored Capital Ltd (BVI)"
+    }
+   },
+   {
+    "id": "tesla-stove-tokenized-stock",
+    "symbol": "tslas",
+    "name": "Tesla (Stove Tokenized Stock)",
+    "platforms": {
+     "arbitrum-one": "0xcf435620a39daab43a12437d2ebe41dd751e9ce9",
+     "binance-smart-chain": "0x6a7cfbf34438307cdb36947f83bca8a394ef12ed",
+     "pharos": "0xd380440f4934bfc5c43795aa58680d657d81192a"
+    },
+    "issuer_details": {
+     "id": "stove-ecosystem",
+     "name": "Stove Finance"
+    }
+   }
+  ],
+  "tokenized_market_data": {
+   "current_price": 424.5641870710754,
+   "market_cap": 133028710.59918588,
+   "total_volume": 21996294.320812132,
+   "high_24h": 427.11602566283136,
+   "low_24h": 416.0895434828456,
+   "price_change_24h": 4.991567541850202,
+   "price_change_percentage_24h": 1.18968,
+   "market_cap_change_24h": 719819.0183981061,
+   "market_cap_change_percentage_24h": 0.54404,
+   "last_updated": "2026-12-03T08:18:30Z",
+   "price_change_percentage_1h_in_currency": 0.13177,
+   "price_change_percentage_24h_in_currency": 1.18968,
+   "price_change_percentage_7d_in_currency": 11.03444,
+   "price_change_percentage_14d_in_currency": 9.44722,
+   "price_change_percentage_30d_in_currency": 5.60594,
+   "price_change_percentage_200d_in_currency": 1.46738,
+   "price_change_percentage_1y_in_currency": -0.80078
+  },
+  "last_updated": "2026-12-03T08:18:30Z"
+ }
+}
