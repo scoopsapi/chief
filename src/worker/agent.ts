@@ -660,7 +660,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   /** After a run: write the brief the owner's visit asked for, or a first one, or one for a read-only look. */
   private async briefAfterRun(trigger: RunSummary["trigger"]) {
-    const publicStale = this.kvGet("public") === "1" && (!this.state.brief || Date.now() - Date.parse(this.state.brief.at) > HOUR * 1000);
+    const isPublic = this.kvGet("public") === "1";
+    const publicStale = isPublic && (trigger !== "schedule" || !this.state.brief || Date.now() - Date.parse(this.state.brief.at) > HOUR * 1000);
     if (this.kvGet("briefPending") === "1" || trigger === "peek" || !this.state.brief || publicStale) {
       this.kvSet("briefPending", "0");
       await this.writeBriefNow();
