@@ -1,0 +1,10 @@
+{
+  "_about": "Answer shapes for the Solana JSON-RPC methods Chief calls through Helius, written from the Solana RPC and Helius docs (not recorded). The e2e fake world fills in the values: accounts, blockhash, signatures.",
+  "getLatestBlockhash": { "context": { "apiVersion": "2.3.6", "slot": 381000000 }, "value": { "blockhash": "", "lastValidBlockHeight": 359000150 } },
+  "getBalance": { "context": { "apiVersion": "2.3.6", "slot": 381000000 }, "value": 0 },
+  "getTokenAccountsByOwner": { "context": { "apiVersion": "2.3.6", "slot": 381000000 }, "value": [] },
+  "simulateTransaction": { "context": { "apiVersion": "2.3.6", "slot": 381000000 }, "value": { "accounts": null, "err": null, "innerInstructions": null, "loadedAccountsDataSize": 413346, "logs": ["Program ComputeBudget111111111111111111111111111111 invoke [1]", "Program ComputeBudget111111111111111111111111111111 success"], "replacementBlockhash": null, "returnData": null, "unitsConsumed": 41250 } },
+  "getPriorityFeeEstimate": { "priorityFeeEstimate": 20000 },
+  "getSignatureStatuses": { "context": { "apiVersion": "2.3.6", "slot": 381000003 }, "value": [{ "confirmationStatus": "confirmed", "confirmations": 0, "err": null, "slot": 381000002, "status": { "Ok": null } }] },
+  "getMultipleAccounts.lookupTable": { "data": { "parsed": { "info": { "addresses": [], "authority": null, "deactivationSlot": "18446744073709551615", "lastExtendedSlot": "300000000", "lastExtendedSlotStartIndex": 0 }, "type": "lookupTable" }, "program": "address-lookup-table", "space": 0 }, "executable": false, "lamports": 1000000, "owner": "AddressLookupTab1e1111111111111111111111111", "rentEpoch": 18446744073709551615, "space": 0 }
+}
