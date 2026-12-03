@@ -24,6 +24,7 @@ const WALLET_CLAUDE_CAP_USD = 0.6; // per wallet per UTC day
 const MIN_GAP_OWNER_S = 30;
 const MIN_GAP_OTHERS_S = 120;
 const SLEEP_AFTER_IDLE_DAYS = 7;
+const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs" longer died partway
 
 /** Workers' shared cache, so popular tokens' info and pools cost one credit for everyone. */
 export function workersCache(): JsonCache {
@@ -104,12 +105,23 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       this.setState({ ...this.state, status: "sleeping", nextRunAt: null });
       return;
     }
+    this.clearStuckRun();
+    if (this.state.status === "running") return;
     await this.run("schedule");
     this.setState({ ...this.state, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString() });
   }
 
+  /** A run that died partway (an evicted object, a lost request) must not block every later run. */
+  private clearStuckRun() {
+    const started = this.state.currentRun?.startedAt;
+    if (this.state.status === "running" && (!started || Date.now() - Date.parse(started) > STUCK_RUN_MS)) {
+      this.setState({ ...this.state, status: "idle", currentRun: null, inFlight: [] });
+    }
+  }
+
   async runNow(wallet: string, trigger: "run_now" | "peek", byOwner: boolean) {
     if (this.state.wallet && this.state.wallet !== wallet) return { started: false, reason: "wrong wallet" };
+    this.clearStuckRun();
     if (this.state.status === "running") return { started: false, reason: "a run is already under way" };
     const last = this.state.lastRun?.startedAt;
     const gap = byOwner ? MIN_GAP_OWNER_S : MIN_GAP_OTHERS_S;

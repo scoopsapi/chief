@@ -95,8 +95,8 @@ describe("reclaim: dust and valuable holdings", () => {
     expect(r.blocks[0].detail).toContain(`WIF (${shortAddress(WIF.mint)})`); // a look-alike ticker shows a different address
   });
 
-  it("burns an unpriced token only on evidence that its liquidity is known and under $10k", () => {
-    const onlyUnpriced = addr("unpriced-no-market"); // CoinGecko returned nothing for it: no evidence
+  it("never burns a token without a price, whatever its pool (regression: a $20 MEANCOIN balance in a shallow pool was offered for burning)", () => {
+    const onlyUnpriced = addr("unpriced-no-market"); // CoinGecko returned nothing for it
     const thin = addr("unpriced-thin"); // market and its top pool known, $253
     const shallow = addr("unpriced-shallow"); // market reserve known ($500), no top pool named
     const deep = addr("unpriced-deep");
@@ -107,9 +107,9 @@ describe("reclaim: dust and valuable holdings", () => {
     const deepPool = POOLS_RECORDED.find((p) => (p.reserveUsd ?? 0) > 100_000)!;
     const s = snapshot(
       [
-        ...empties(2),
+        ...empties(4),
         { label: "a", mint: onlyUnpriced, amount: 123_456_789n },
-        { label: "b", mint: thin, amount: 5n },
+        { label: "b", mint: thin, amount: 6_639_872_880_800n },
         { label: "c", mint: deep, amount: 5n },
         { label: "d", mint: deepTop, amount: 5n },
         { label: "e", mint: shallow, amount: 5n },
@@ -130,22 +130,17 @@ describe("reclaim: dust and valuable holdings", () => {
       },
     );
     const r = reclaim(s, T);
-    const c = only(r);
-    if (c.action.type !== "close_accounts") throw new Error();
-    const burned = c.action.accounts.filter((a) => a.amountRaw !== "0").map((a) => a.mint);
-    expect(burned.sort()).toEqual([thin, shallow].sort());
+    const burned = r.candidates.flatMap((c) => (c.action.type === "close_accounts" ? c.action.accounts.filter((a) => a.amountRaw !== "0").map((a) => a.mint) : []));
+    expect(burned).toEqual([]);
     expect(Object.fromEntries(r.blocks.map((b) => [b.mint, b.rule]))).toEqual({
       [onlyUnpriced]: "no_market_data",
-      [deep]: "unpriced_pool_over_10k",
-      [deepTop]: "unpriced_pool_over_10k",
+      [thin]: "no_price",
+      [shallow]: "no_price",
+      [deep]: "no_price",
+      [deepTop]: "no_price",
       [lostPool]: "liquidity_unknown",
       [blank]: "liquidity_unknown",
     });
-    expect(c.reasonCodes).toContain("dust_unpriced_no_pool");
-    const unpricedFact = fact(c, /no CoinGecko price burned/)!;
-    expect(unpricedFact.value).toBe(2);
-    expect(unpricedFact.callIds).toEqual(expect.arrayContaining(["cg-2", "cg-3"]));
-    expect(fact(c, /our pool rule/)).toMatchObject({ ours: true, display: "$10,000" });
   });
 
   it("keeps priced dust when its liquidity is unknown (a junk pool's price could make a big holding look small)", () => {
@@ -300,7 +295,7 @@ describe("reclaim: more accounts than one transaction holds", () => {
 
   it("caps burn-and-close pairs too, empty closes first", () => {
     const dust: AccountSpec[] = Array.from({ length: 15 }, (_, i) => ({ label: `dust-${i}`, mint: addr(`dust-mint-${i}`), amount: 1000n + BigInt(i) }));
-    const markets = dust.map((d, i) => market(d.mint, `D${i}`, null, 100)); // unpriced, shallow
+    const markets = dust.map((d, i) => market(d.mint, `D${i}`, 0.0001, 100)); // priced dust, shallow pool
     const onlyDust = only(reclaim(snapshot(dust, { markets }), T));
     if (onlyDust.action.type !== "close_accounts") throw new Error();
     expect(onlyDust.action.accounts).toHaveLength(MAX_PER_TX.burnClosePairs);
