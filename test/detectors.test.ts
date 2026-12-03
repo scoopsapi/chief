@@ -269,17 +269,22 @@ describe("reclaim: accounts left alone", () => {
 });
 
 describe("reclaim: wrapped SOL", () => {
-  it("unwraps wrapped SOL by closing it, first in the batch, with its balance counted in the SOL returned", () => {
-    const s = snapshot([{ label: "wsol", mint: WSOL, native: true, amount: 250_000_000n, decimals: 9 }, ...empties(1)]);
+  it("unwraps a small wrapped SOL leftover by closing it, first in the batch, with its balance counted in the SOL returned", () => {
+    const s = snapshot([{ label: "wsol", mint: WSOL, native: true, amount: 5_000_000n, decimals: 9 }, ...empties(3)], { solUsd: 70 }); // 0.005 SOL ≈ $0.35
     const c = only(reclaim(s, T));
     if (c.action.type !== "close_accounts") throw new Error();
     expect(c.action.accounts[0].mint).toBe(WSOL);
     expect(c.action.accounts[0].amountRaw).toBe("0"); // closed, never burned
-    expect(c.action.accounts[0].lamports).toBe(RENT + 250_000_000);
-    expect(c.facts[0].display).toBe(formatSol(2 * RENT + 250_000_000));
-    expect(fact(c, /wrapped SOL/)!.display).toBe("0.25 SOL");
+    expect(c.action.accounts[0].lamports).toBe(RENT + 5_000_000);
     expect(c.reasonCodes).toContain("wrapped_sol");
-    expect(c.severity).toBe("medium");
+  });
+
+  it("keeps a wrapped SOL balance worth $1 or more, or one it cannot value (regression: a wallet was offered to unwrap 576,545 SOL)", () => {
+    const big = reclaim(snapshot([{ label: "wsol", mint: WSOL, native: true, amount: 576_545_000_000_000n, decimals: 9 }, ...empties(3)], { solUsd: 67 }), T);
+    expect(big.candidates.flatMap((c) => (c.action.type === "close_accounts" ? c.action.accounts.map((a) => a.mint) : []))).not.toContain(WSOL);
+    expect(big.blocks.find((b) => b.rule === "wsol_kept")?.detail).toMatch(/wrapped SOL/);
+    const unknown = reclaim(snapshot([{ label: "wsol", mint: WSOL, native: true, amount: 5_000_000n, decimals: 9 }, ...empties(3)], { solUsd: null }), T);
+    expect(unknown.blocks.some((b) => b.rule === "wsol_kept")).toBe(true);
   });
 });
 

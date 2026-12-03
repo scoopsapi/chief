@@ -89,6 +89,7 @@ export async function look(
   infoResults.forEach((r, idx) => {
     if (r.status === "fulfilled") {
       snapshot.info[infoMints[idx]] = r.value.info as TokenInfo;
+      (snapshot.categories ??= {})[infoMints[idx]] = r.value.info.categories ?? [];
       snapshot.callIds.info[infoMints[idx]] = r.value.call.id;
     } else problems.push(`token info: ${errText(r.reason)}`);
   });

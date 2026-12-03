@@ -164,7 +164,16 @@ export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, thres
   if (hasConfidentialExtension(a)) return { use: "skip", rule: "confidential_balance", detail: `Left alone: your ${label} account uses confidential balances, which we never touch.` };
   if (hasWithheldFees(a)) return { use: "skip", rule: "withheld_fees", detail: `Left alone: your ${label} account holds withheld transfer fees that must be harvested before it can close (skipped in version 1).` };
   if (a.closeAuthority && a.closeAuthority !== snapshot.wallet) return { use: "skip", rule: "close_authority_other", detail: `Left alone: someone other than you holds the right to close your ${label} account.` };
-  if (a.isNative) return amount > 0n ? { use: "unwrap" } : { use: "empty" };
+  if (a.isNative) {
+    if (amount === 0n) return { use: "empty" };
+    // Unwrapping is not a loss, but a large wrapped SOL balance is usually on purpose: only tidy up small leftovers.
+    const sol = Number(amount) / 1e9;
+    const usd = snapshot.solUsd != null ? sol * snapshot.solUsd : null;
+    if (usd === null || usd >= t.dustUsd) {
+      return { use: "skip", rule: "wsol_kept", detail: `Kept: you hold ${sol.toLocaleString("en-US", { maximumFractionDigits: 4 })} wrapped SOL${usd !== null ? ` (worth ${formatUsd(usd)})` : ""}. We only unwrap small leftovers; unwrap it yourself if you want it as plain SOL.` };
+    }
+    return { use: "unwrap" };
+  }
   if (amount === 0n) return { use: "empty" }; // also empty non-transferable and whole-unit accounts: closing them is allowed
   if (isNft(a)) return { use: "skip", rule: "nft", detail: `Left alone: ${label} comes in whole units only (no decimals), like an NFT, and we never burn those.` };
   if (isNonTransferable(a)) return { use: "skip", rule: "non_transferable", detail: `Left alone: ${label} is a non-transferable token (often a badge or receipt), and we never burn those.` };
@@ -237,9 +246,19 @@ export type ExitSignal = {
  * reads the top pool's 24-hour price change (`price_change_percentage.h24`): for a pool, a price that fell that far
  * means its reserve value fell with it.
  */
+/** Listed on CoinGecko with a market cap of $50M or more: mint authority and concentrated holders are structural there
+ * (stake pools mint, vaults hold), so they don't count as warning signs. */
+export const ESTABLISHED_CAP_USD = 50_000_000;
+export function isEstablished(mint: string, snapshot: WalletSnapshot): boolean {
+  const m = snapshot.markets[mint];
+  const cap = m?.marketCapUsd ?? m?.fdvUsd ?? null;
+  return !!m?.coinId && cap !== null && Number.isFinite(cap) && cap >= ESTABLISHED_CAP_USD;
+}
+
 export function exitSignals(mint: string, snapshot: WalletSnapshot, thresholds: Thresholds): ExitSignal[] {
   const t = clampExitThresholds(thresholds);
   const out: ExitSignal[] = [];
+  const established = isEstablished(mint, snapshot);
   const info = Object.hasOwn(snapshot.info, mint) ? snapshot.info[mint] : undefined;
   const infoCall = snapshot.callIds.info[mint];
   const topPool = snapshot.markets[mint]?.topPool;
@@ -257,7 +276,7 @@ export function exitSignals(mint: string, snapshot: WalletSnapshot, thresholds: 
   }
   if (info) {
     const live = [info.mintAuthority === "yes" ? "mint" : null, info.freezeAuthority === "yes" ? "freeze" : null].filter((x): x is string => x !== null);
-    if (live.length) {
+    if (live.length && !established) {
       out.push({
         code: "authority_live",
         label: "who can still change this token",
@@ -278,7 +297,7 @@ export function exitSignals(mint: string, snapshot: WalletSnapshot, thresholds: 
         rule: { label: "our rule: a trust score below this", value: t.exitLowGtScore, display: String(t.exitLowGtScore) },
       });
     }
-    if (info.top10Pct !== null && Number.isFinite(info.top10Pct) && info.top10Pct > t.exitTop10Pct) {
+    if (!established && info.top10Pct !== null && Number.isFinite(info.top10Pct) && info.top10Pct > t.exitTop10Pct) {
       out.push({
         code: "top10_concentrated",
         label: "share held by the top 10 holders",

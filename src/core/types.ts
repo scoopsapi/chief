@@ -81,6 +81,7 @@ export type StandingOrder = {
   active: boolean;
   createdAt: string;
   lastTrippedAt?: string;
+  lastTrip?: { level: number; mints: string[] }; // how far past its line it was, so it only trips again if worse
 };
 
 /** A tokenized stock, ETF or commodity held in the wallet, as CoinGecko's real-world-asset data describes it. */

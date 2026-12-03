@@ -61,6 +61,7 @@ export type TokenInfo = {
   top10Pct: Num;
   developerAddress: string | null;
   coinId: string | null;
+  categories?: string[]; // CoinGecko category ids for the token (gt_category_ids)
 };
 
 export type PoolStats = {
@@ -162,6 +163,7 @@ export function parseTokenInfo(body: JsonApi): TokenInfo {
     top10Pct: num(holders.distribution_percentage?.top_10),
     developerAddress: (a.developer_address as string | null) ?? null,
     coinId: (a.coingecko_coin_id as string | null) ?? null,
+    categories: Array.isArray(a.gt_category_ids) ? (a.gt_category_ids as unknown[]).map(String) : [],
   };
 }
 

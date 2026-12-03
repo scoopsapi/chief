@@ -60,7 +60,7 @@ async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<Wa
   return snapshot;
 }
 
-const asCandidate = (card: Card): Candidate => ({ id: card.candidateId, kind: card.kind, subject: {}, severity: card.severity, facts: card.facts, action: card.action, reasonCodes: [] });
+const asCandidate = (card: Card): Candidate => ({ id: card.candidateId, kind: card.kind, subject: {}, severity: card.severity, facts: card.facts, action: card.action, reasonCodes: [], ...(card.orderId ? { orderId: card.orderId } : {}) });
 
 export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string) {
   const got = await agent.getCard(cardId);
@@ -69,7 +69,7 @@ export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, ca
   if (got.card.action.type === "none") return { status: 400, body: { error: "this card is information only: there is nothing to sign" } };
 
   const snapshot = await freshSnapshot(env, owner, got.card);
-  const proposal = checkProposal(asCandidate(got.card), snapshot, thresholdsFor(got.memory));
+  const proposal = checkProposal(asCandidate(got.card), snapshot, thresholdsFor(got.memory), got.card.orderId ? await agent.getOrders() : undefined);
   if (!proposal.ok) return { status: 422, body: { error: "the wallet changed since this card was made; the next run will update it", blocks: proposal.blocks } };
 
   const memo = got.receipt ? memoInstruction(receiptMemoText(got.receipt.runId, got.receipt.hash16)) : null;

@@ -172,7 +172,8 @@ export function validateParsed(raw: Raw, rows: readonly HoldingRow[], categories
     case "max_share":
     case "drawdown_from_cost":
     case "gain_from_cost": {
-      if (!percentOk(n)) return { reason: percentWhy };
+      // A gain may go well past 100% ("tell me when it doubles" is 100%); shares and drops stay within 1 to 99.
+      if (type === "gain_from_cost" ? !(n >= 1 && n <= 10_000) : !percentOk(n)) return { reason: type === "gain_from_cost" ? "A gain in an order must be between 1% and 10,000%." : percentWhy };
       const scope = resolveScope();
       if ("reason" in scope) return scope;
       rule = type === "max_share" ? { type, scope, maxPct: n } : { type: type as "drawdown_from_cost" | "gain_from_cost", scope, pct: n };

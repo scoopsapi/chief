@@ -22,8 +22,13 @@ export const WSOL = "So11111111111111111111111111111111111111112";
 // Recorded CoinGecko answers.
 export const MARKETS_RECORDED: TokenMarket[] = parseTokensMulti(fixture("tokens-multi.json"));
 export const POOLS_RECORDED: PoolStats[] = parsePoolsMulti(fixture("pools-multi.json"));
-export const WIF = MARKETS_RECORDED.find((m) => m.symbol.includes("WIF"))!; // about $0.13
-export const JUP = MARKETS_RECORDED.find((m) => m.symbol === "JUP")!; // about $0.22
+// The recorded WIF and JUP prices and pools, but as if not listed on CoinGecko: the warning-sign tests need tokens whose
+// mint authority and holder concentration count (for established listed tokens they don't; see ESTABLISHED_* below).
+const unlisted = (m: TokenMarket): TokenMarket => ({ ...m, coinId: null, marketCapUsd: null, fdvUsd: null });
+export const WIF_LISTED = MARKETS_RECORDED.find((m) => m.symbol.includes("WIF"))!;
+export const JUP_LISTED = MARKETS_RECORDED.find((m) => m.symbol === "JUP")!;
+export const WIF = unlisted(WIF_LISTED); // about $0.13
+export const JUP = unlisted(JUP_LISTED); // about $0.22
 /** The recorded top-pool stats for a recorded market (a burn needs known liquidity). */
 export const poolOf = (m: TokenMarket) => POOLS_RECORDED.find((p) => p.pool === m.topPool)!;
 

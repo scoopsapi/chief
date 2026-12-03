@@ -12,7 +12,11 @@ import { runDetectors } from "../core/detectors";
 import { Helius } from "../core/helius";
 import { look } from "../core/look";
 import { applyApproval, applyRejection, forgetRule, thresholdsFor, type RejectReason } from "../core/memory";
-import type { Candidate, Card, ChiefState, GuardrailBlock, InFlightCall, MemoryRule, RunSummary, Thresholds, WalletSnapshot } from "../core/types";
+import { evaluateOrders, type OrderUpdate } from "../core/detectors/orders";
+import { rwa as rwaDetector } from "../core/detectors/rwa";
+import { parseOrder, type OrderHolding, type ParsedOrder } from "../core/orders";
+import { rwaFor } from "../core/rwa";
+import type { Candidate, Card, ChiefState, GuardrailBlock, InFlightCall, MemoryRule, OrderRule, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { MoveEvent, Watcher } from "./watcher";
 import type { Connection, ConnectionContext } from "agents";
@@ -80,6 +84,57 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     nextRunAt: null,
     inFlight: [],
   };
+
+  private pendingOrderUpdates: OrderUpdate[] = [];
+
+  private saveOrderUpdates() {
+    const ups = this.pendingOrderUpdates;
+    this.pendingOrderUpdates = [];
+    if (!ups.length) return;
+    const byId = new Map(ups.map((u) => [u.id, u]));
+    this.setState({ ...this.state, orders: (this.state.orders ?? []).map((o) => (byId.has(o.id) ? { ...o, lastTrippedAt: byId.get(o.id)!.lastTrippedAt, lastTrip: byId.get(o.id)!.lastTrip } : o)) });
+  }
+
+  // ------------------------------------------------------------------------------------------------ standing orders
+
+  /** Understand an order in the person's words, against what the wallet held at its last look. Saves nothing. */
+  async previewOrder(text: string): Promise<ParsedOrder & { previewId?: string }> {
+    const holdings = JSON.parse(this.kvGet("holdings") ?? "[]") as OrderHolding[];
+    const parsed = await parseOrder(text, holdings, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log: new CallLog(1) });
+    if (!parsed.ok) return parsed;
+    const previewId = crypto.randomUUID();
+    this.kvSet(`orderPreview:${previewId}`, JSON.stringify({ text, rule: parsed.rule, understood: parsed.understood, at: Date.now() }));
+    return { ...parsed, previewId };
+  }
+
+  /** Save an order. The rule is never taken from the page: it comes from our own preview, or the text is read again. */
+  async addOrder(text: string, previewId?: string): Promise<{ ok: true; order: StandingOrder } | { ok: false; reason: string }> {
+    let rule: OrderRule | null = null;
+    let understood = "";
+    const raw = previewId ? this.kvGet(`orderPreview:${previewId}`) : null;
+    if (raw) {
+      const p = JSON.parse(raw) as { text: string; rule: OrderRule; understood: string; at: number };
+      if (p.text === text && Date.now() - p.at < 15 * 60_000) ({ rule, understood } = p);
+    }
+    if (!rule) {
+      const parsed = await this.previewOrder(text);
+      if (!parsed.ok) return { ok: false, reason: parsed.reason };
+      ({ rule, understood } = parsed);
+    }
+    if ((this.state.orders ?? []).length >= 10) return { ok: false, reason: "You can keep up to 10 standing orders." };
+    const order: StandingOrder = { id: crypto.randomUUID().slice(0, 8), text: text.slice(0, 300), understood, rule, active: true, createdAt: new Date().toISOString() };
+    this.setState({ ...this.state, orders: [...(this.state.orders ?? []), order] });
+    return { ok: true, order };
+  }
+
+  deleteOrder(id: string) {
+    this.setState({ ...this.state, orders: (this.state.orders ?? []).filter((o) => o.id !== id) });
+    return { ok: true };
+  }
+
+  getOrders(): StandingOrder[] {
+    return this.state.orders ?? [];
+  }
 
   /** Only the server changes state; a page's attempt to write it is refused. */
   validateStateChange(_next: ChiefState, source: unknown): void {
@@ -349,6 +404,29 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       // detect
       push({ stage: "detect" });
       const detected = runDetectors(snapshot, thresholdsNow);
+      // The person's standing orders, checked against this snapshot.
+      let orderUpdates: OrderUpdate[] = [];
+      const activeOrders = (this.state.orders ?? []).filter((o) => o.active);
+      if (activeOrders.length) {
+        const ev = evaluateOrders(snapshot, activeOrders);
+        detected.candidates.push(...ev.candidates);
+        orderUpdates = ev.updates;
+      }
+      // Tokenized stocks and other real-world assets among the holdings.
+      try {
+        const held = [...new Set(snapshot.accounts.filter((a) => a.amountRaw > 0n).map((a) => a.mint))];
+        if (held.length) {
+          const r = await rwaFor(held, snapshot, cg);
+          snapshot.rwa = r.rwa;
+          const found = rwaDetector(snapshot, thresholdsNow);
+          detected.candidates.push(...found.candidates);
+          detected.blocks.push(...found.blocks);
+        }
+      } catch (e) {
+        run.skipped.push({ reason: `real-world assets: ${(e as Error).message}`, count: 1 });
+      }
+      this.kvSet("holdings", JSON.stringify(holdingsOf(snapshot)));
+      this.pendingOrderUpdates = orderUpdates;
       for (const extra of pipeline.extraDetectors) {
         const r = await extra({ snapshot, thresholds: thresholdsNow, state: this.state, cg, event });
         detected.candidates.push(...r.candidates);
@@ -399,6 +477,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       run.logHash = await logHash(run);
       await Promise.all([budget.record("coingecko_credits", run.credits.coingecko), budget.record("helius_credits", run.credits.helius)]);
       this.remember(run, cards);
+      this.saveOrderUpdates();
       await this.reportHoldings(snapshot).catch(() => {});
     } catch (e) {
       run.stage = "failed";
@@ -464,4 +543,10 @@ async function sha256(text: string): Promise<string> {
 
 async function logHash(run: RunSummary): Promise<string> {
   return sha256(JSON.stringify({ id: run.id, wallet: run.wallet, startedAt: run.startedAt, calls: run.calls.map((c) => [c.id, c.path, c.status, c.at]), blocks: run.blocks, cardIds: run.cardIds, headline: run.headline }));
+}
+
+/** What the wallet holds, in the shape the order reader needs (symbols, names, CoinGecko categories). */
+function holdingsOf(s: WalletSnapshot): OrderHolding[] {
+  const mints = [...new Set(s.accounts.filter((a) => a.amountRaw > 0n).map((a) => a.mint))];
+  return mints.slice(0, 200).map((mint) => ({ mint, symbol: s.markets[mint]?.symbol ?? null, name: s.markets[mint]?.name ?? null, categories: s.categories?.[mint] ?? [] }));
 }

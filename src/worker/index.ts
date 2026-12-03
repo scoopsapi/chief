@@ -164,6 +164,32 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json(await agent.rejectCard(cardId, reason));
     }
 
+    // Standing orders: preview (understand the words, save nothing), save, delete. Owner only.
+    if (path === "/api/orders/preview" && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      const body = await readJson<{ text?: string }>(request);
+      const text = (body?.text ?? "").trim();
+      if (!text) return json({ ok: false, why: "Write what you want your chief to watch for." }, 400);
+      const r = await (await agentFor(env, owner)).previewOrder(text.slice(0, 300));
+      return json(r.ok ? { ok: true, understood: r.understood, rule: r.rule, previewId: r.previewId } : { ok: false, why: r.reason });
+    }
+    if (path === "/api/orders" && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      const body = await readJson<{ text?: string; previewId?: string }>(request);
+      const text = (body?.text ?? "").trim();
+      if (!text) return json({ error: "bad request" }, 400);
+      const r = await (await agentFor(env, owner)).addOrder(text.slice(0, 300), body?.previewId);
+      return r.ok ? json({ order: r.order }) : json({ error: r.reason }, 422);
+    }
+    const orderDel = path.match(/^\/api\/orders\/([A-Za-z0-9-]{1,40})\/delete$/);
+    if (orderDel && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      return json(await (await agentFor(env, owner)).deleteOrder(orderDel[1]));
+    }
+
     if (path === "/api/memory/forget" && request.method === "POST") {
       const owner = await sessionAddress(env.SESSION_SECRET, request);
       if (!owner) return json({ error: "sign in first" }, 401);
