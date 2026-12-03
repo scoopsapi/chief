@@ -254,8 +254,19 @@ export function checkText(text: unknown, allowed: Set<string>, where: string, ma
   return out;
 }
 
-function fill(text: string, values: Record<string, string>): string {
-  return text.replace(PLACEHOLDER, (_m, k: string) => values[k] ?? "").replace(/\s+/g, " ").trim();
+/** A placeholder and the word right after it, so "{f3} cheaper" with f3 = "87.6% cheaper" doesn't read "cheaper cheaper". */
+const PLACEHOLDER_AND_NEXT = /\{([^{}]*)\}(\s+(\p{L}+))?/gu;
+
+export function fill(text: string, values: Record<string, string>): string {
+  return text
+    .replace(PLACEHOLDER_AND_NEXT, (_m, k: string, tail: string | undefined, next: string | undefined) => {
+      const v = values[k] ?? "";
+      const last = v.match(/(\p{L}+)$/u)?.[1];
+      if (next && last && last.toLowerCase() === next.toLowerCase()) return v;
+      return v + (tail ?? "");
+    })
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 type Validated = { cards: { entry: Entry; title: string; body: string }[]; headline: string; leftOut: LeftOut[] };

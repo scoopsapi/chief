@@ -439,3 +439,13 @@ describe("CoinGecko news", () => {
     expect(log.records.map((x) => x.path)).toEqual(["/news", "/news"]);
   });
 });
+
+describe("filling placeholders", () => {
+  it("drops a word the figure already ends with", async () => {
+    const { fill } = await import("../src/core/decide");
+    expect(fill("The other version is {f1} cheaper, so check.", { f1: "87.6% cheaper" })).toBe("The other version is 87.6% cheaper, so check.");
+    expect(fill("It is {f1} above the line.", { f1: "3.0% above" })).toBe("It is 3.0% above the line.");
+    expect(fill("You hold {f1} today.", { f1: "0 SOL" })).toBe("You hold 0 SOL today.");
+    expect(fill("{f1} and {f2}", { f1: "$1", f2: "$2" })).toBe("$1 and $2");
+  });
+});

@@ -321,6 +321,16 @@ describe("rwa detector", () => {
     expect(checkProposal(c, snap(103), T).ok).toBe(true);
   });
 
+  it("never calls another version cheaper when this token trades in a different unit (SanDisk, Dec 3)", () => {
+    // Live: SNDKx at $735 while CoinGecko's SanDisk price and the other versions sat near $91.
+    const c = one(snap(735, { info: { referenceUsd: 91, otherIssuers: [{ issuer: "Reality", network: "arbitrum-one", priceUsd: 91.11, volume24hUsd: 50_000 }] } }));
+    expect(fact(c, /cheapest version/)).toBeUndefined();
+    expect(fact(c, /that version's price/)).toBeUndefined();
+    expect(fact(c, /against CoinGecko's price/)).toMatchObject({ value: "not comparable", unit: "text", ours: true });
+    expect(c.reasonCodes).toContain("rwa_unit_differs");
+    expect(c.severity).toBe("low");
+  });
+
   it("is low for a small gap while the market is open, and says discount below", () => {
     const c = one(snap(99.5));
     expect(fact(c, /against CoinGecko's price/)?.display).toBe("0.5% below");
@@ -345,7 +355,7 @@ describe("rwa detector", () => {
     expect(fact(noRef, /^CoinGecko's price for/)).toBeUndefined();
     expect(noRef.severity).toBe("low");
     const otherUnit = one(snap(10, { info: { referenceUsd: 100, otherIssuers: [] } })); // 90% "below": a unit mismatch
-    expect(fact(otherUnit, /against CoinGecko's price/)).toBeUndefined();
+    expect(fact(otherUnit, /against CoinGecko's price/)).toMatchObject({ value: "not comparable", unit: "text" }); // said, never a premium
     expect(fact(otherUnit, /cheapest version/)).toBeUndefined();
     expect(otherUnit.severity).toBe("low");
     const noOthers = one(snap(100, { info: { otherIssuers: [{ issuer: "X", priceUsd: null }] } }));

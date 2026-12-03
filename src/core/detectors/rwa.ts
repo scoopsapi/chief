@@ -123,12 +123,17 @@ function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot): Candi
     const word = gap >= 0 ? "above" : "below";
     f.add({ label: `this token's price against CoinGecko's price for ${name}`, value: Number(gap.toFixed(4)), unit: "pct", display: Math.abs(gap) < 0.05 ? "the same, within 0.1%" : `${pct(gap)} ${word}`, callIds: ids(c.market, c.asset), ours: true });
     if (Math.abs(gap) > RWA_GAP_PCT) reasons.push(gap > 0 ? "rwa_premium_over_2pct" : "rwa_discount_over_2pct");
+  } else if (ref !== null && Number.isFinite(ref) && ref > 0) {
+    // More than our comparable ratio apart: almost always a different unit or share ratio, never a premium.
+    f.add({ label: `this token's price against CoinGecko's price for ${name}`, value: "not comparable", unit: "text", display: "not comparable: too far apart to be the same unit (likely a different share ratio)", callIds: ids(c.market, c.asset), ours: true });
+    reasons.push("rwa_unit_differs");
   }
 
   // The cheapest other issuer's version that is priced, comparable (same unit) with this one, and actually trades: at
   // least our volume bar in 24 hours when its volume is known (a plain RwaInfo without volumes is taken as given).
   const trades = (o: RwaVersion) => o.volume24hUsd === undefined || (o.volume24hUsd !== null && o.volume24hUsd >= RWA_MIN_VERSION_VOLUME_USD);
-  const comparable = (info.otherIssuers as RwaVersion[]).filter((o) => premiumPct(o.priceUsd, ref ?? price) !== null && trades(o)) as (RwaVersion & { priceUsd: number })[];
+  // Compared with this token's own price: a version in another unit (a different share ratio) is not "cheaper".
+  const comparable = (info.otherIssuers as RwaVersion[]).filter((o) => premiumPct(o.priceUsd, price) !== null && trades(o)) as (RwaVersion & { priceUsd: number })[];
   if (info.otherIssuers.length) {
     f.add({ label: `versions of ${name} from other issuers that CoinGecko lists`, value: info.otherIssuers.length, unit: "count", display: String(info.otherIssuers.length), callIds: c.asset });
   }
