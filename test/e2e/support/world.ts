@@ -395,6 +395,50 @@ export async function jupiterAnswerFor(owner: string, inRaw: bigint, priceUsd: n
   return { answer, tables: answer.addressesByLookupTableAddress as Record<string, string[]> };
 }
 
+/**
+ * The same recorded route, turned into a swap of `inRaw` of `inMint` for `outRaw` of `outMint` for `owner`: the recorded
+ * JUP side becomes `inMint` and the USDC side `outMint`, with the owner's associated accounts for each (a wrapped SOL
+ * side uses the owner's wrapped SOL account). The minimum out is 1% under `outRaw`.
+ */
+export async function jupiterRoute(owner: string, inMint: string, outMint: string, inRaw: bigint, outRaw: bigint) {
+  const rec = clone(JUP_BUILD_RECORDED);
+  const taker = rec.swapInstruction.accounts[ROUTE_ACCOUNTS.authority].pubkey as string;
+  // Placeholders first, so a swap of JUP for something and something for JUP never collide.
+  const swaps: [string, string][] = [
+    [await ata(taker, JUP_MINT), "@IN_ACCOUNT@"],
+    [await ata(taker, USDC_MINT), "@OUT_ACCOUNT@"],
+    [taker, "@OWNER@"],
+    [JUP_MINT, "@IN_MINT@"],
+    [USDC_MINT, "@OUT_MINT@"],
+  ];
+  const fill: [string, string][] = [
+    ["@IN_ACCOUNT@", await ata(owner, inMint)],
+    ["@OUT_ACCOUNT@", await ata(owner, outMint)],
+    ["@OWNER@", owner],
+    ["@IN_MINT@", inMint],
+    ["@OUT_MINT@", outMint],
+  ];
+  let text = JSON.stringify(rec);
+  for (const [from, to] of [...swaps, ...fill]) text = text.split(from).join(to);
+  const answer = JSON.parse(text);
+  const minOut = (outRaw * 99n + 99n) / 100n;
+  const data = Uint8Array.from(getBase64Encoder().encode(answer.swapInstruction.data));
+  const args = decodeRouteArgs(data)!;
+  const at = args.kind === "shared_accounts_route_v2" ? 9 : 8;
+  const v = new DataView(data.buffer);
+  v.setBigUint64(at, inRaw, true);
+  v.setBigUint64(at + 8, outRaw, true);
+  answer.swapInstruction.data = Buffer.from(data).toString("base64");
+  answer.inAmount = inRaw.toString();
+  answer.outAmount = outRaw.toString();
+  answer.otherAmountThreshold = minOut.toString();
+  if (answer.routePlan?.[0]?.swapInfo) {
+    answer.routePlan[0].swapInfo.inAmount = inRaw.toString();
+    answer.routePlan[0].swapInfo.outAmount = outRaw.toString();
+  }
+  return { answer, tables: answer.addressesByLookupTableAddress as Record<string, string[]> };
+}
+
 // ------------------------------------------------------------------------------------------------ Claude
 
 type DataBlock = { candidates: { id: string; kind: string; facts: { id: string }[] }[]; muted: { id: string }[]; memory: { id: string }[] };

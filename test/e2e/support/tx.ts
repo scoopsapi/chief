@@ -134,6 +134,11 @@ export function withExtraInstruction(wire: string, key: TestKey, to: string, tab
   return rebuild(wire, tables, (m) => appendTransactionMessageInstruction(extra, m as never) as never, [key]);
 }
 
+/** The same transaction with its instructions changed by `change` (each instruction as @solana/kit decompiles it). */
+export function withInstructions(wire: string, key: TestKey, tables: Tables, change: (ixs: Instruction[]) => Instruction[]) {
+  return rebuild(wire, tables, (m) => ({ ...m, instructions: change([...(m.instructions as unknown as Instruction[])]) }) as never, [key]);
+}
+
 /** The same instructions with another recent blockhash. */
 export function withBlockhash(wire: string, key: TestKey, blockhash: string, tables: Tables = {}) {
   return rebuild(wire, tables, (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash as Blockhash, lastValidBlockHeight: 999n }, m as never) as never, [key]);
