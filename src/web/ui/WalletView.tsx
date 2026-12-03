@@ -13,28 +13,59 @@ function greeting(h: number) {
   return h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 }
 
+/** Shown instead of any data when the agent cannot be reached: nothing is invented to fill the page. */
+function Offline({ reason, onRetry, kind }: { reason: string; onRetry: () => void; kind: ViewKind }) {
+  return (
+    <section className="panel offline" role="alert" aria-labelledby="offline-h">
+      <p className="kicker">Agent unreachable</p>
+      <h2 id="offline-h" className="offline-h">
+        I can't reach {kind === "own" ? "your" : "this wallet's"} agent right now.
+      </h2>
+      <p className="offline-p">
+        The page could not get the agent's state ({reason}). Rather than show anything that might not be true, it shows nothing.
+        {kind === "own" ? " Your hourly runs are kept by the agent itself, not by this page." : ""}
+      </p>
+      <div className="card-actions">
+        <button className="btn btn-primary" onClick={onRetry}>
+          Try again
+        </button>
+        <a className="btn btn-ghost" href="/">
+          Back to the start
+        </a>
+      </div>
+    </section>
+  );
+}
+
 export function WalletView({ me }: { me: string | null }) {
-  const { state, source, fallbackReason, wallet, kind } = useChief();
+  const { state, source, offlineReason, retry, wallet, kind } = useChief();
   const now = useNow(15_000);
-  const canAct = source === "mock" || kind === "own" || (me !== null && me === wallet);
+  const canAct = source === "mock" || (me !== null && me === wallet);
   const open = state?.cards.filter((c) => c.status === "open") ?? [];
   const nightRuns = state?.timeline.filter((r) => r.trigger === "schedule" && now - Date.parse(r.at) < 14 * 3600_000).length ?? 0;
   const date = new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  const fresh = state && !state.lastRun && !state.currentRun;
 
   return (
     <main id="main" className="wallet-view">
       {source === "mock" && (
         <p className="banner" role="note">
-          <strong>Sample data.</strong> {fallbackReason ? `Showing a mock agent because ${fallbackReason}.` : "Mock mode is on (?mock=1)."} Signing here is simulated; nothing is sent.
+          <strong>Sample data.</strong> Mock mode is on (?mock=1). Signing here is simulated; nothing is sent.
         </p>
       )}
 
       <section className="brief" aria-labelledby="brief-h">
         <p className="kicker brief-kicker">
-          {date} · <a href={solscanAccount(wallet)} target="_blank" rel="noreferrer" className="mono">{shortAddr(wallet)}</a> · {KIND_LABEL[kind]}
+          {date} ·{" "}
+          <a href={solscanAccount(wallet)} target="_blank" rel="noreferrer" className="mono">
+            {shortAddr(wallet)}
+          </a>{" "}
+          · {KIND_LABEL[kind]}
         </p>
         <h1 id="brief-h" className="brief-h">
-          {!state ? (
+          {source === "offline" ? (
+            "Your chief of staff is out of reach."
+          ) : !state ? (
             "Connecting to your chief of staff…"
           ) : nightRuns > 1 ? (
             <>
@@ -42,6 +73,8 @@ export function WalletView({ me }: { me: string | null }) {
             </>
           ) : state.currentRun ? (
             <>Looking over this wallet now.</>
+          ) : fresh ? (
+            <>No run yet for this wallet.</>
           ) : (
             <>Here's what I found.</>
           )}
@@ -54,41 +87,51 @@ export function WalletView({ me }: { me: string | null }) {
                   {open.length} thing{open.length > 1 ? "s" : ""} worth your time.
                 </strong>{" "}
               </>
-            ) : state.currentRun ? null : (
+            ) : state.currentRun || fresh ? null : (
               <>Nothing needs you right now. </>
             )}
+            {fresh && !state.currentRun && <>Press Run now in the console to start the first look. </>}
             {state.lastRun && <>Last run {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</>}
             {state.nextRunAt && <>, next in {until(state.nextRunAt, now)}</>}
             {state.lastRun || state.nextRunAt ? "." : ""}
+            {state.status === "sleeping" && <> The agent is asleep after a week without a visit; opening this page as the owner wakes it.</>}
           </p>
         )}
       </section>
 
-      <div className="layout">
-        <div className="col-main">
-          <Counter />
-          <section className="inbox" aria-labelledby="inbox-h">
-            <h2 id="inbox-h" className="section-h">
-              Inbox
-            </h2>
-            {!state && <div className="skeleton" aria-hidden="true" />}
-            {state && state.cards.length === 0 && (
-              <p className="empty">{state.currentRun ? "The first cards will land here when this run finishes." : "All clear. I'll keep looking every hour."}</p>
-            )}
-            {state?.cards.map((c, i) => (
-              <CardView key={c.id} card={c} canAct={canAct} index={i} />
-            ))}
-          </section>
-        </div>
-        <aside className="col-side" aria-label="How the agent got here">
-          <Console />
-        </aside>
-      </div>
+      {source === "offline" && !state ? (
+        <Offline reason={offlineReason ?? "no answer"} onRetry={retry} kind={kind} />
+      ) : (
+        <>
+          <div className="layout">
+            <div className="col-main">
+              <Counter />
+              <section className="inbox" aria-labelledby="inbox-h">
+                <h2 id="inbox-h" className="section-h">
+                  Inbox
+                </h2>
+                {!state && <div className="skeleton" aria-hidden="true" />}
+                {state && state.cards.length === 0 && (
+                  <p className="empty">
+                    {state.currentRun ? "The first cards will land here when this run finishes." : fresh ? "No cards yet: nothing has been looked at." : "All clear. I'll keep looking every hour."}
+                  </p>
+                )}
+                {state?.cards.map((c, i) => (
+                  <CardView key={c.id} card={c} canAct={canAct} index={i} />
+                ))}
+              </section>
+            </div>
+            <aside className="col-side" aria-label="How the agent got here">
+              <Console />
+            </aside>
+          </div>
 
-      <div className="layout-2">
-        <Memory />
-        <Timeline />
-      </div>
+          <div className="layout-2">
+            <Memory />
+            <Timeline />
+          </div>
+        </>
+      )}
     </main>
   );
 }

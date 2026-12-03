@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ChiefProvider } from "./live/ChiefProvider";
 import type { ViewKind } from "./live/types";
 import { Landing } from "./ui/Landing";
 import { WalletView } from "./ui/WalletView";
+// The receipt page loads only when a /r/ link is opened.
+const Receipt = lazy(() => import("./ui/Receipt").then((m) => ({ default: m.Receipt })));
+import { PhoneQR } from "./ui/PhoneQR";
 import { CgAttribution, PoweredByCoinGecko, useView, ViewProvider } from "./ui/shared";
 import { fetchMe } from "./api";
 import { connect, errorText, onWalletsChange, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
@@ -20,6 +23,13 @@ function kindOf(wallet: string, given: string | null, me: string | null): ViewKi
   if (SAMPLE_WALLETS.some((s) => s.address === wallet)) return "sample";
   if (given === "own" || wallet === me) return "own";
   return "pasted";
+}
+
+/** /r/<agentName>/<runId>?tx=<signature>: the public receipt for one run. */
+type ReceiptRoute = { agentName: string; runId: string; tx: string | null } | null;
+function readReceipt(): ReceiptRoute {
+  const m = location.pathname.match(/^\/r\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]+)\/?$/);
+  return m ? { agentName: m[1]!, runId: m[2]!, tx: params().get("tx") } : null;
 }
 
 function readRoute(me: string | null): Route {
@@ -59,11 +69,15 @@ function Header({ route, onHome, onTheme }: { route: Route; onHome: () => void; 
       </button>
       <PoweredByCoinGecko className="top-powered" />
       <div className="top-tools">
+        <PhoneQR />
         {route && (
           <label className="switch">
             <input type="checkbox" checked={sources} onChange={(e) => setSources(e.target.checked)} />
             <span className="switch-ui" aria-hidden="true" />
-            <span className="switch-label">Show the sources</span>
+            <span className="switch-label">
+              <span className="sl-long">Show the sources</span>
+              <span className="sl-short">Sources</span>
+            </span>
           </label>
         )}
         <button className="icon-btn" onClick={onTheme} aria-label="Switch light or dark theme" title="Light / dark">
@@ -79,6 +93,7 @@ function Header({ route, onHome, onTheme }: { route: Route; onHome: () => void; 
 export function App() {
   const [me, setMe] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(() => readRoute(null));
+  const [receipt, setReceipt] = useState<ReceiptRoute>(() => readReceipt());
   const [wallets, setWallets] = useState<Wallet[]>(() => solanaWallets());
   const [, cycleTheme] = useTheme();
   const signer = useRef<Signer | null>(null);
@@ -89,13 +104,21 @@ export function App() {
   useEffect(() => {
     const off = onWalletsChange(setWallets);
     if (!FORCE_MOCK) fetchMe().then(setMe);
-    const onPop = () => setRoute(readRoute(me));
+    const onPop = () => {
+      setRoute(readRoute(me));
+      setReceipt(readReceipt());
+    };
     addEventListener("popstate", onPop);
     return () => {
       off();
       removeEventListener("popstate", onPop);
     };
   }, [me]);
+
+  // Signed in as the wallet on screen: it is yours, so watch your own agent rather than a read-only peek.
+  useEffect(() => {
+    if (me && route && route.wallet === me && route.kind !== "own") setRoute({ wallet: me, kind: "own" });
+  }, [me, route]);
 
   const go = useCallback((r: Route) => {
     const p = new URLSearchParams();
@@ -105,8 +128,9 @@ export function App() {
       if (r.kind === "own") p.set("k", "own");
     }
     const qs = p.toString();
-    history.pushState(null, "", qs ? `?${qs}` : location.pathname);
+    history.pushState(null, "", `/${qs ? `?${qs}` : ""}`);
     setRoute(r);
+    setReceipt(null);
     scrollTo(0, 0);
   }, []);
 
@@ -142,7 +166,11 @@ export function App() {
   return (
     <ViewProvider>
       <Header route={route} onHome={() => go(null)} onTheme={cycleTheme} />
-      {route ? (
+      {receipt ? (
+        <Suspense fallback={<main id="main" className="receipt" aria-busy="true" />}>
+          <Receipt agentName={receipt.agentName} runId={receipt.runId} tx={receipt.tx} />
+        </Suspense>
+      ) : route ? (
         <ChiefProvider key={route.wallet} wallet={route.wallet} kind={route.kind} forceMock={FORCE_MOCK} getSigner={getSigner}>
           <WalletView me={me} />
         </ChiefProvider>

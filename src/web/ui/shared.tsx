@@ -21,12 +21,18 @@ export function ViewProvider({ children }: { children: ReactNode }) {
       focused,
       focusCall: (id) => {
         setFocused(id);
-        requestAnimationFrame(() => {
+        // A call folded into a group appears only once the group opens, so look for it over a few frames.
+        let tries = 0;
+        const find = () => {
           const el = document.getElementById(`call-${id}`);
-          if (!el) return;
+          if (!el) {
+            if (++tries < 8) requestAnimationFrame(find);
+            return;
+          }
           el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
           el.focus({ preventScroll: true });
-        });
+        };
+        requestAnimationFrame(find);
         window.setTimeout(() => setFocused((f) => (f === id ? null : f)), 2600);
       },
     }),
@@ -85,13 +91,16 @@ export function SourceTag({ source, small }: { source: string; small?: boolean }
   );
 }
 
+/** "our rule" for our thresholds ("our dust rule: …"), "our math" for values we computed ourselves. */
+export const oursLabel = (f: Fact) => (/^our\s/i.test(f.label) ? "our rule" : "our math");
+
 /** A number on a card. Tapping it shows the call behind it; with sources on, it carries its endpoint. */
 export function FactChip({ fact, onOpen }: { fact: Fact; onOpen?: (f: Fact) => void }) {
   const { sources, focusCall } = useView();
   const calls = useCalls();
   const first = fact.callIds[0];
   const call = first ? calls.get(first) : undefined;
-  const label = fact.ours ? `${fact.label} (our rule)` : `${fact.label}, from ${fact.callIds.join(", ") || "our own math"}`;
+  const label = fact.ours ? `${fact.label} (${oursLabel(fact)})` : `${fact.label}, from ${fact.callIds.join(", ") || "our own math"}`;
   return (
     <span className="fact-wrap">
       <button
@@ -108,7 +117,7 @@ export function FactChip({ fact, onOpen }: { fact: Fact; onOpen?: (f: Fact) => v
       </button>
       {sources && (
         <span className="fact-src" aria-hidden="true">
-          {fact.ours ? "our rule" : call ? `${call.id} · ${call.path}` : fact.callIds.join(" ") || "ours"}
+          {fact.ours ? oursLabel(fact) : call ? `${call.id} · ${call.path}` : fact.callIds.join(" ") || "ours"}
         </span>
       )}
     </span>

@@ -1,7 +1,8 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, RejectReason, SignResult, SignStep } from "./live/types";
+import type { ChiefActions, RejectReason, RunNowResult, SignResult, SignStep } from "./live/types";
+import type { RunSummary } from "../core/types";
 import { post, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
 
@@ -17,31 +18,48 @@ export async function signCard(cardId: string, signer: Signer, onStep: (s: SignS
   onStep("wallet");
   const signedTransaction = await signTransaction(signer, built.transaction);
   onStep("send");
-  // INTEGRATION: submit should answer once the transaction is confirmed (or say it is still pending); the agent then
-  // marks the card signed and adds the reclaimed lamports in its state, which the page shows.
+  // Submit answers once Solana confirms (200, ok true or false) or says it is sent but not confirmed yet (202).
+  // The agent then marks the card signed and adds the reclaimed lamports in its state, which the page shows.
   onStep("confirm");
-  const sent = await post<{ signature: string; solscan?: string }>(card(cardId, "submit"), { signedTransaction });
-  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature) };
+  const sent = await post<{ signature: string; solscan?: string; confirmed?: boolean; ok?: boolean }>(card(cardId, "submit"), { signedTransaction });
+  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok };
 }
 
 export async function rejectCard(cardId: string, reason: RejectReason, text?: string): Promise<void> {
   await post(card(cardId, "reject"), { reason, text: text?.trim() || undefined });
 }
 
-/** INTEGRATION: route not in the plan yet; POST /api/memory/forget { key } (or an agent callable). */
+/** Forgets one learned rule (owner only). */
 export async function forgetRule(key: string): Promise<void> {
   await post("/api/memory/forget", { key });
 }
 
-export async function runNow(wallet: string): Promise<void> {
-  await post("/api/agent/run-now", { wallet });
+/** Starts a run; the answer comes when it ends (state streams meanwhile), or at once with the reason it did not start. */
+export async function runNow(wallet: string): Promise<RunNowResult> {
+  const r = await post<{ started?: boolean; reason?: string }>("/api/agent/run-now", { wallet });
+  return { started: r.started !== false, reason: r.reason };
 }
 
-/** Starts a read-only run for any address (about 25 s). INTEGRATION: returns the agent instance name to watch. */
-export async function peekWallet(address: string): Promise<{ agentName: string }> {
-  const r = await post<{ agentName?: string }>("/api/peek", { address });
-  return { agentName: r.agentName ?? `peek:${address}` };
+/** One run as stored by the agent, for the receipt page. */
+export async function fetchRun(agentName: string, runId: string): Promise<RunSummary> {
+  const res = await fetch(`/api/runs/${encodeURIComponent(agentName)}/${encodeURIComponent(runId)}`);
+  if (res.status === 404) throw new Error("No run with that id is stored for this wallet.");
+  if (!res.ok) throw new Error(`The run could not be loaded (HTTP ${res.status}).`);
+  return (await res.json()) as RunSummary;
 }
+
+/**
+ * Starts a read-only run for any address (about 25 s) and names the agent to watch: "peek-<address>", or the address
+ * itself for the signed-in owner and the public wallets. The answer may come only when the run ends, so the caller
+ * should not wait on it before connecting: see peekAgentName.
+ */
+export async function peekWallet(address: string): Promise<{ agentName: string; started?: boolean; reason?: string }> {
+  const r = await post<{ agentName?: string; started?: boolean; reason?: string }>("/api/peek", { address });
+  return { agentName: r.agentName ?? peekAgentName(address), started: r.started, reason: r.reason };
+}
+
+/** The agent the server uses for a read-only look at a wallet that is not yours (mirrors the Worker's agentNameFor). */
+export const peekAgentName = (address: string) => `peek-${address}`;
 
 export async function fetchMe(): Promise<string | null> {
   try {
