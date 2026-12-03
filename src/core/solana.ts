@@ -36,6 +36,15 @@ export const WALLET_GUARD_PROGRAMS: readonly string[] = ["L2TExMFKdjpN9kozasaurP
 
 export type Rpc = ReturnType<typeof createSolanaRpc>;
 
+/** A ceiling on the priority fee (compute unit price × limit) any transaction of ours may carry: 0.001 SOL. */
+export const MAX_PRIORITY_FEE_LAMPORTS = 1_000_000n;
+
+/** The highest compute unit price (micro-lamports) that keeps the priority fee within the ceiling for this limit. */
+export function maxMicroLamports(computeUnits: number): number {
+  if (!(computeUnits > 0)) return 0;
+  return Math.floor((Number(MAX_PRIORITY_FEE_LAMPORTS) * 1_000_000) / computeUnits);
+}
+
 /** Helius's priority fee estimate in micro-lamports per compute unit, with a fallback when it does not answer. */
 export async function priorityFee(rpcUrl: string, wireTx: string, fallback = 10_000): Promise<number> {
   try {
@@ -83,7 +92,8 @@ export async function buildForUser(
         ),
     );
   const draft = getBase64EncodedWireTransaction(compileTransaction(compose(0)));
-  const microLamports = await priorityFee(rpcUrl, draft);
+  // Clamped so our own transaction never carries more than the policy's fee ceiling, whatever the estimate says.
+  const microLamports = Math.min(await priorityFee(rpcUrl, draft), maxMicroLamports(computeUnits));
   const wire = getBase64EncodedWireTransaction(compileTransaction(compose(microLamports)));
   return { wire, lastValidBlockHeight: blockhash.lastValidBlockHeight, microLamports };
 }

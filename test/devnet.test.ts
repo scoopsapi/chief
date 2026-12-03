@@ -151,7 +151,9 @@ describe.runIf(process.env.DEVNET === "1")("devnet end to end", () => {
     ]);
 
     // Look: what the chain says now, through the same parser the agent uses.
-    const look = async (): Promise<WalletSnapshot> => {
+    // Devnet has no CoinGecko data. With `dustMarket`, B gets a market entry with no price and a known $0 reserve: the
+    // positive evidence a burn needs. Without it B is unknown, so reclaim keeps it and the revoke card may list it.
+    const look = async (dustMarket = false): Promise<WalletSnapshot> => {
       const read = async (programId: Address, kind: "token" | "token-2022") => {
         const { value } = await rpc.getTokenAccountsByOwner(me.address, { programId }, { encoding: "jsonParsed", commitment: "confirmed" }).send();
         return parseTokenAccounts(value as never, kind);
@@ -160,9 +162,12 @@ describe.runIf(process.env.DEVNET === "1")("devnet end to end", () => {
       const { value: sol } = await rpc.getBalance(me.address, { commitment: "confirmed" }).send();
       return {
         wallet: me.address, asOf: new Date().toISOString(), solLamports: Number(sol), solUsd: null, accounts,
-        markets: {}, pnl: {}, info: {}, pools: {},
-        callIds: { accounts: ["devnet-1", "devnet-2"], sol: null, solUsd: null, markets: {}, pnl: null, info: {}, pools: {} },
-        unpriced: [mintA.address, mintB.address, mintC.address], // no market on devnet: B is unpriced dust with no pool
+        markets: dustMarket
+          ? { [mintB.address]: { mint: mintB.address, symbol: "DUST", name: "devnet dust", priceUsd: null, reserveUsd: 0, volume24hUsd: null, marketCapUsd: null, fdvUsd: null, coinId: null, topPool: null } }
+          : {},
+        pnl: {}, info: {}, pools: {},
+        callIds: { accounts: ["devnet-1", "devnet-2"], sol: null, solUsd: null, markets: dustMarket ? { [mintB.address]: "devnet-cg" } : {}, pnl: null, info: {}, pools: {} },
+        unpriced: dustMarket ? [] : [mintB.address],
       };
     };
     const before = await look();
@@ -185,7 +190,7 @@ describe.runIf(process.env.DEVNET === "1")("devnet end to end", () => {
     const rv = revoke(before, DEFAULT_THRESHOLDS).candidates[0];
     expect(rv.action.type === "revoke" && rv.action.accounts.map((a) => a.account)).toEqual([ataB]);
     const rvRun = await act(rv, before);
-    const mid = await look();
+    const mid = await look(true);
     expect(mid.accounts.find((a) => a.account === ataB)!.delegate).toBeNull();
 
     // Card A: unwrap wSOL, close A and C, burn B's dust and close it.
@@ -193,7 +198,7 @@ describe.runIf(process.env.DEVNET === "1")("devnet end to end", () => {
     expect(rc.action.type === "close_accounts" && rc.action.accounts.length).toBe(4);
     const expected = mid.accounts.reduce((s, a) => s + a.lamports, 0);
     const rcRun = await act(rc, mid);
-    const after = await look();
+    const after = await look(true);
     expect(after.accounts).toEqual([]);
     const gained = after.solLamports - mid.solLamports;
     expect(gained).toBeGreaterThan(expected - 100_000); // all rent and the wrapped SOL back, less the fee

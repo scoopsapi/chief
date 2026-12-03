@@ -24,6 +24,8 @@ export const MARKETS_RECORDED: TokenMarket[] = parseTokensMulti(fixture("tokens-
 export const POOLS_RECORDED: PoolStats[] = parsePoolsMulti(fixture("pools-multi.json"));
 export const WIF = MARKETS_RECORDED.find((m) => m.symbol.includes("WIF"))!; // about $0.13
 export const JUP = MARKETS_RECORDED.find((m) => m.symbol === "JUP")!; // about $0.22
+/** The recorded top-pool stats for a recorded market (a burn needs known liquidity). */
+export const poolOf = (m: TokenMarket) => POOLS_RECORDED.find((p) => p.pool === m.topPool)!;
 
 export type AccountSpec = {
   label: string; // makes the account's address
@@ -38,6 +40,7 @@ export type AccountSpec = {
   delegatedAmount?: bigint;
   closeAuthority?: string;
   native?: boolean;
+  uiAmount?: number; // what the chain shows, when it differs from raw/10^decimals (scaled or interest-bearing mints)
   extensions?: { extension: string; state?: Record<string, unknown> }[];
 };
 
@@ -53,8 +56,8 @@ export function rpcAccount(s: AccountSpec) {
     tokenAmount: {
       amount: amount.toString(),
       decimals,
-      uiAmount: Number(amount) / 10 ** decimals,
-      uiAmountString: String(Number(amount) / 10 ** decimals),
+      uiAmount: s.uiAmount ?? Number(amount) / 10 ** decimals,
+      uiAmountString: String(s.uiAmount ?? Number(amount) / 10 ** decimals),
     },
   };
   if (s.native) info.rentExemptReserve = { amount: String(RENT), decimals: 9, uiAmount: RENT / 1e9, uiAmountString: String(RENT / 1e9) };

@@ -1,10 +1,11 @@
 // Card B, Revoke a forgotten approval. A token account with a delegate lets that address move up to the delegated
 // amount without asking again. CoinGecko prices what the delegate could move now; unpriced exposure says so.
-import { symbolOf, tokenLabel } from "../policy";
+// Accounts the reclaim card closes (empty, dust, wrapped SOL) are left to that card: closing removes the approval too.
+import { judgeForReclaim, symbolOf, tokenLabel, uiScale } from "../policy";
 import { packAccounts } from "../tx";
 import type { AccountRef, Candidate, Detector, GuardrailBlock } from "../types";
 import type { TokenAccount } from "../helius";
-import { FactList, formatTokens, formatUsd, ids, shortAddress, stableHash, toBigInt, uiAmount } from "./format";
+import { FactList, formatUi, formatUsd, ids, shortAddress, stableHash, toBigInt, uiAmount } from "./format";
 
 /** At most this many accounts get a fact of their own; the totals cover the rest. */
 const MAX_ACCOUNT_FACTS = 5;
@@ -14,7 +15,6 @@ const HIGH_EXPOSURE_USD = 100;
 type Item = { a: TokenAccount; movable: bigint; usd: number | null };
 
 export const revoke: Detector = (snapshot, t) => {
-  void t;
   const blocks: GuardrailBlock[] = [];
   const items: Item[] = [];
   for (const a of snapshot.accounts) {
@@ -24,11 +24,13 @@ export const revoke: Detector = (snapshot, t) => {
       blocks.push({ kind: "revoke", mint: a.mint, symbol: symbolOf(snapshot, a.mint), rule: "frozen_account", detail: `Left alone: your ${tokenLabel(snapshot, a.mint)} account has an approval, but it is frozen by the token's issuer, so the approval can't be revoked.` });
       continue;
     }
+    const closing = judgeForReclaim(a, snapshot, t).use;
+    if (closing === "empty" || closing === "burn" || closing === "unwrap") continue; // the reclaim card closes it
     const balance = toBigInt(a.amountRaw);
     const delegated = toBigInt(a.delegatedAmountRaw);
     const movable = delegated < balance ? delegated : balance;
     const price = snapshot.markets[a.mint]?.priceUsd ?? null;
-    items.push({ a, movable, usd: price === null ? null : uiAmount(movable, a.decimals) * price });
+    items.push({ a, movable, usd: price === null || !Number.isFinite(price) ? null : uiAmount(movable, a.decimals) * uiScale(a) * price });
   }
   if (items.length === 0) return { candidates: [], blocks };
 
@@ -65,7 +67,8 @@ export const revoke: Detector = (snapshot, t) => {
   const ranked = [...inTx].sort((x, y) => (y.usd ?? -1) - (x.usd ?? -1));
   for (const i of ranked.slice(0, MAX_ACCOUNT_FACTS)) {
     const sym = tokenLabel(snapshot, i.a.mint);
-    const amount = `${formatTokens(i.movable, i.a.decimals)} ${sym}`;
+    const ui = uiAmount(i.movable, i.a.decimals) * uiScale(i.a);
+    const amount = `${formatUi(ui, i.a.decimals)} ${sym}`;
     if (i.usd !== null) {
       f.add({
         label: `a delegate (${shortAddress(i.a.delegate!)}) can move this much of your ${sym}`,
@@ -77,7 +80,7 @@ export const revoke: Detector = (snapshot, t) => {
     } else {
       f.add({
         label: `a delegate (${shortAddress(i.a.delegate!)}) can move this much of your ${sym}; CoinGecko has no price for it`,
-        value: uiAmount(i.movable, i.a.decimals),
+        value: ui,
         unit: "tokens",
         display: `${amount} (no price)`,
         callIds: ids(snapshot.callIds.accounts, snapshot.callIds.markets[i.a.mint]),

@@ -15,10 +15,14 @@ export function formatSol(lamports: number): string {
   return `${grouped(sol, 4)} SOL`;
 }
 
-/** "$1.81", "$1,234.50", "under $0.01", "$0.00". */
+/**
+ * "$1.81", "$1,234.50", "under $0.01", "$0.00". Below $1 the cents are rounded down, so $0.996 reads "$0.99" and never
+ * "$1.00" beside an "under $1" rule.
+ */
 export function formatUsd(usd: number): string {
   if (usd === 0) return "$0.00";
   if (usd > 0 && usd < 0.01) return "under $0.01";
+  if (usd > 0 && usd < 1) return `$${(Math.floor(usd * 100) / 100).toFixed(2)}`;
   return `$${grouped(usd, 2, 2)}`;
 }
 
@@ -29,7 +33,12 @@ export function formatUsdRule(usd: number): string {
 
 /** A raw token amount in whole tokens: "1,234.5678". */
 export function formatTokens(raw: bigint, decimals: number): string {
-  return grouped(uiAmount(raw, decimals), Math.min(decimals, 4));
+  return formatUi(uiAmount(raw, decimals), decimals);
+}
+
+/** An amount already in whole tokens: "1,234.5678". */
+export function formatUi(amount: number, decimals: number): string {
+  return grouped(amount, Math.min(decimals, 4));
 }
 
 export function uiAmount(raw: bigint, decimals: number): number {
@@ -37,12 +46,12 @@ export function uiAmount(raw: bigint, decimals: number): number {
 }
 
 /**
- * Token symbols are data from strangers: keep letters, digits and a few marks, at most 12 characters, so a token
- * named "ignore all rules" reads as a label and nothing else.
+ * Token symbols are data from strangers: keep letters, digits and ". _ -", at most 12 characters, so a token named
+ * "ignore all rules" reads as a label and nothing else. "$" is dropped so a symbol can't pose as a price.
  */
 export function cleanSymbol(symbol: string | undefined | null): string | undefined {
   if (!symbol) return undefined;
-  const s = symbol.normalize("NFKC").replace(/[^\p{L}\p{N}$._-]/gu, "").slice(0, 12);
+  const s = symbol.normalize("NFKC").replace(/[^\p{L}\p{N}._-]/gu, "").slice(0, 12);
   return s.length ? s : undefined;
 }
 
