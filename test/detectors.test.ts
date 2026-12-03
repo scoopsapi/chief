@@ -486,3 +486,16 @@ describe("checkProposal (defence in depth)", () => {
     expect(r.ok).toBe(false);
   });
 });
+
+describe("guardrail log stays readable", () => {
+  it("does not log large holdings as 'kept from burning'", async () => {
+    const { reclaim: rc, KEPT_LOG_MAX_USD } = await import("../src/core/detectors/reclaim");
+    expect(KEPT_LOG_MAX_USD).toBe(25);
+    const s = snapshot([...empties(3), { label: "wif-big", mint: WIF.mint, amount: 10_000_000_000n, decimals: 6 }], { markets: [WIF] }); // 10,000 WIF ≈ $1,347
+    const r = rc(s, T);
+    expect(r.blocks.filter((b) => b.mint === WIF.mint)).toEqual([]);
+    const c = only(r);
+    if (c.action.type !== "close_accounts") throw new Error();
+    expect(c.action.accounts.some((a) => a.mint === WIF.mint)).toBe(false); // still never burned
+  });
+});

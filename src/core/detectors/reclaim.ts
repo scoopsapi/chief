@@ -10,6 +10,9 @@ import { FactList, formatSol, formatUi, formatUsd, formatUsdRule, ids, LAMPORTS_
 
 type Item = { a: TokenAccount; use: "unwrap" | "empty" | "burn"; valueUsd: number | null };
 const ORDER = { unwrap: 0, empty: 1, burn: 2 } as const;
+/** Our rule for the guardrail log: a holding kept for being worth too much to burn is only logged when it sits near the
+ * dust line. A $400k position was never going to be burned, and listing every one would bury the useful lines. */
+export const KEPT_LOG_MAX_USD = 25;
 
 export const reclaim: Detector = (snapshot, thresholds) => {
   const t = clampThresholds(thresholds); // memory may only make the burn rules stricter
@@ -19,6 +22,7 @@ export const reclaim: Detector = (snapshot, thresholds) => {
     const v = judgeForReclaim(a, snapshot, t);
     if (v.use === "none") continue;
     if (v.use === "skip") {
+      if (v.rule === "burn_value_over_1usd" && (v.valueUsd ?? 0) >= Math.max(KEPT_LOG_MAX_USD, t.dustUsd)) continue;
       blocks.push({ kind: "reclaim", mint: a.mint, symbol: symbolOf(snapshot, a.mint), rule: v.rule, detail: v.detail });
       continue;
     }

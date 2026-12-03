@@ -146,7 +146,7 @@ export type ReclaimVerdict =
   | { use: "empty" }
   | { use: "unwrap" } // wrapped SOL with a balance: closing it returns the SOL
   | { use: "burn"; valueUsd: number | null; liquidityUsd: number }
-  | { use: "skip"; rule: string; detail: string }
+  | { use: "skip"; rule: string; detail: string; valueUsd?: number }
   | { use: "none" }; // nothing to do and nothing worth logging (an uninitialized account)
 
 /**
@@ -180,7 +180,7 @@ export function judgeForReclaim(a: TokenAccount, snapshot: WalletSnapshot, thres
 
   const value = holdingValueUsd(a, snapshot);
   if (value !== null && value >= t.dustUsd) {
-    return { use: "skip", rule: "burn_value_over_1usd", detail: `Kept: your ${label} is worth ${formatUsd(value)}, at or above our ${formatUsdRule(t.dustUsd)} dust rule, so it is never burned.` };
+    return { use: "skip", rule: "burn_value_over_1usd", detail: `Kept: your ${label} is worth ${formatUsd(value)}, at or above our ${formatUsdRule(t.dustUsd)} dust rule, so it is never burned.`, valueUsd: value };
   }
   const liq = poolLiquidityUsd(a.mint, snapshot);
   if (!liq.known) {
