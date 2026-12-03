@@ -120,8 +120,12 @@ export async function signTransaction(signer: Signer, transactionB64: string): P
 
 /** Links that open this page inside a phone wallet's own browser (the phone moment). */
 export function inWalletLinks(url: string) {
-  const u = encodeURIComponent(url);
-  const ref = encodeURIComponent(new URL(url).origin);
+  // A phone link never carries the sample-data switch or a stale ownership flag: the phone gets the real page.
+  const clean = new URL(url);
+  clean.searchParams.delete("mock");
+  clean.searchParams.delete("k");
+  const u = encodeURIComponent(clean.toString());
+  const ref = encodeURIComponent(clean.origin);
   return {
     phantom: `https://phantom.app/ul/browse/${u}?ref=${ref}`,
     solflare: `https://solflare.com/ul/v1/browse/${u}?ref=${ref}`,

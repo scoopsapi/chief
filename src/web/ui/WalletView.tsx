@@ -50,7 +50,10 @@ export function WalletView({ me }: { me: string | null }) {
     <main id="main" className="wallet-view">
       {source === "mock" && (
         <p className="banner" role="note">
-          <strong>Sample data.</strong> Mock mode is on (?mock=1). Signing here is simulated; nothing is sent.
+          <strong>Sample data.</strong> Mock mode is on (?mock=1). Signing here is simulated; nothing is sent.{" "}
+          <a href="/" className="banner-leave">
+            Leave sample data
+          </a>
         </p>
       )}
 

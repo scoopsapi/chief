@@ -2314,3 +2314,7 @@ input {
   border-radius: 4px;
   flex: none;
 }
+.banner-leave {
+  font-weight: 650;
+  white-space: nowrap;
+}
