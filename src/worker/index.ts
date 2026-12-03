@@ -1,5 +1,7 @@
 import { getAgentByName, routeAgentRequest } from "agents";
 import type { ChiefAgent as ChiefAgentClass } from "./agent";
+import { buildCard, submitCard } from "./cards";
+import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { createSolanaRpc, type Address } from "@solana/kit";
 import { heliusRpcUrl, type AppEnv } from "./env";
 import { issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
@@ -34,6 +36,14 @@ export default {
   },
 } satisfies ExportedHandler<AppEnv>;
 
+const isAddress = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
+const PUBLIC_WALLETS = new Set([DEMO_WALLET, ...SAMPLE_WALLETS.map((w) => w.address)]);
+
+/** The owner's own wallet and the public demo and sample wallets have their own agent; anything else is a peek. */
+function agentNameFor(wallet: string, owner: string | null): string {
+  return wallet === owner || PUBLIC_WALLETS.has(wallet) ? wallet : `peek-${wallet}`;
+}
+
 function agentFor(env: AppEnv, name: string) {
   return getAgentByName(env.ChiefAgent as unknown as DurableObjectNamespace<ChiefAgentClass>, name);
 }
@@ -57,44 +67,77 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const result = await verifySignIn(env.SESSION_SECRET, url.host, body);
       if (!result.ok) return json({ error: result.reason }, 401);
       const cookie = await sessionCookie(env.SESSION_SECRET, result.address, url.protocol === "https:");
-      return json({ address: result.address }, 200, { "set-cookie": cookie });
+      const enrolled = await (await agentFor(env, result.address)).enroll(result.address);
+      return json({ address: result.address, nextRunAt: enrolled.nextRunAt }, 200, { "set-cookie": cookie });
     }
 
     if (path === "/api/me") {
       return json({ address: await sessionAddress(env.SESSION_SECRET, request) });
     }
 
-    // The signed-in wallet's own agent: enroll starts the hourly loop; run-now runs it at once (rate-limited by the
-    // agent, which refuses while a run is under way).
+    // The signed-in wallet's own agent: enroll starts the hourly loop (sign-in does it too).
     if (path === "/api/agent/enroll" && request.method === "POST") {
       const owner = await sessionAddress(env.SESSION_SECRET, request);
       if (!owner) return json({ error: "sign in first" }, 401);
-      const agent = await agentFor(env, owner);
-      return json(await agent.enroll(owner));
+      return json(await (await agentFor(env, owner)).enroll(owner));
     }
 
+    // Run now: the owner's own agent, a public demo or sample wallet's agent, or a read-only peek of any wallet.
     if (path === "/api/agent/run-now" && request.method === "POST") {
+      const body = await readJson<{ wallet?: string }>(request);
       const owner = await sessionAddress(env.SESSION_SECRET, request);
-      if (!owner) return json({ error: "sign in first" }, 401);
-      const agent = await agentFor(env, owner);
-      return json(await agent.runNow(owner, "run_now"));
+      const wallet = (body?.wallet ?? owner ?? "").trim();
+      if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
+      const name = agentNameFor(wallet, owner);
+      const r = await (await agentFor(env, name)).runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
+      return json({ ...r, agentName: name });
     }
 
-    // Read-only look at any wallet: its own agent instance with no schedule and no actions.
     if (path === "/api/peek" && request.method === "POST") {
-      const body = await readJson<{ wallet: string }>(request);
-      const wallet = body?.wallet?.trim() ?? "";
-      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
-      const agent = await agentFor(env, `peek-${wallet}`);
-      const r = await agent.runNow(wallet, "peek");
-      return json({ ...r, agent: `peek-${wallet}` });
+      const body = await readJson<{ wallet?: string; address?: string }>(request);
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const wallet = (body?.address ?? body?.wallet ?? "").trim();
+      if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
+      const name = agentNameFor(wallet, owner);
+      const r = await (await agentFor(env, name)).runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
+      return json({ ...r, agentName: name });
     }
 
     const runMatch = path.match(/^\/api\/runs\/([A-Za-z0-9-]+)\/([A-Za-z0-9-]+)$/);
     if (runMatch && request.method === "GET") {
-      const agent = await agentFor(env, runMatch[1]);
-      const run = await agent.getRun(runMatch[2]);
+      const run = await (await agentFor(env, runMatch[1])).getRun(runMatch[2]);
       return run ? json(run) : json({ error: "not found" }, 404);
+    }
+
+    // Cards: only the wallet's signed-in owner may build, submit or reject them.
+    const cardMatch = path.match(/^\/api\/cards\/([^/]+)\/(build|submit|reject)$/);
+    if (cardMatch && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in with this wallet first" }, 401);
+      const cardId = decodeURIComponent(cardMatch[1]);
+      const agent = await agentFor(env, owner);
+      if (cardMatch[2] === "build") {
+        const r = await buildCard(env, agent, owner, cardId);
+        return json(r.body, r.status);
+      }
+      if (cardMatch[2] === "submit") {
+        const body = await readJson<{ signedTransaction?: string }>(request);
+        if (!body?.signedTransaction) return json({ error: "bad request" }, 400);
+        const r = await submitCard(env, agent, owner, cardId, body.signedTransaction);
+        return json(r.body, r.status);
+      }
+      const body = await readJson<{ reason?: string }>(request);
+      const reason = body?.reason;
+      if (reason !== "not_now" && reason !== "too_small" && reason !== "holding" && reason !== "wrong") return json({ error: "unknown reason" }, 400);
+      return json(await agent.rejectCard(cardId, reason));
+    }
+
+    if (path === "/api/memory/forget" && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      const body = await readJson<{ key?: string }>(request);
+      if (!body?.key) return json({ error: "bad request" }, 400);
+      return json(await (await agentFor(env, owner)).forget(body.key));
     }
 
     // Day-1 spike: a memo-only transaction built here, signed in the user's wallet, sent through Helius.

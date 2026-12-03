@@ -32,5 +32,5 @@ export interface ChiefActions {
 /** How the wallet on screen was reached; decides the agent instance name and whether actions are allowed. */
 export type ViewKind = "demo" | "sample" | "pasted" | "own";
 
-/** Claude's own investigation calls (e.g. "Claude asked CoinGecko…") carry a note starting with "claude:". */
-export const isInvestigation = (c: { source: Source; note?: string }) => c.source !== "claude" && /^claude:/i.test(c.note ?? "");
+/** Claude's own investigation calls (e.g. "Claude asked CoinGecko…"): the decide step notes them "asked by Claude". */
+export const isInvestigation = (c: { source: Source; note?: string }) => c.source !== "claude" && /^claude:|asked by claude/i.test(c.note ?? "");

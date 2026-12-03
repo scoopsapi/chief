@@ -1,0 +1,116 @@
+// Tap to sign. The page only ever sends a card id. The server re-reads the accounts the card touches, re-checks the
+// proposal against today's prices and our rules, builds the transaction with a fresh blockhash and the run's receipt
+// memo, simulates it, and checks the transaction itself against the safety policy. After the wallet signs, the signed
+// bytes are checked again before anything is sent.
+import { createSolanaRpc, type Address } from "@solana/kit";
+import { matchesBuilt } from "../core/compare";
+import { CallLog } from "../core/calls";
+import { CoinGecko } from "../core/cg";
+import { Helius } from "../core/helius";
+import { thresholdsFor } from "../core/memory";
+import { checkProposal, checkTransaction } from "../core/policy";
+import { buildForUser, inspectSigned, memoInstruction, simulate } from "../core/solana";
+import { buildAction } from "../core/tx";
+import type { Candidate, Card, WalletSnapshot } from "../core/types";
+import { workersCache, type ChiefAgent } from "./agent";
+import { heliusRpcUrl, type AppEnv } from "./env";
+
+type AgentStub = DurableObjectStub<ChiefAgent>;
+
+const MEMO_CU = 2_000;
+
+
+
+function mintsOf(card: Card): string[] {
+  const a = card.action;
+  if (a.type === "swap_to_usdc") return [a.mint];
+  return [...new Set(a.accounts.map((r) => r.mint))];
+}
+
+/** A small, fresh snapshot covering only what this card touches: the wallet's token accounts and these tokens' prices. */
+async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<WalletSnapshot> {
+  const log = new CallLog(4);
+  const cache = workersCache();
+  const helius = new Helius(env.HELIUS_API_KEY, log, cache);
+  const cg = new CoinGecko(env.COINGECKO_API_KEY, log, cache);
+  const [accounts, markets] = await Promise.all([helius.tokenAccounts(owner), cg.tokensMulti(mintsOf(card).filter(Boolean), 2)]);
+  const snapshot: WalletSnapshot = {
+    wallet: owner,
+    asOf: new Date().toISOString(),
+    solLamports: 0,
+    solUsd: null,
+    accounts: accounts.accounts,
+    markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, t])),
+    pnl: {},
+    info: {},
+    pools: {},
+    callIds: { accounts: accounts.calls.map((c) => c.id), sol: null, solUsd: null, markets: Object.fromEntries(markets.tokens.map((t) => [t.mint, markets.calls[0]?.id ?? ""])), pnl: null, info: {}, pools: {} },
+    // Only mints CoinGecko answered for without a market count as unpriced; unlooked ones never do.
+    unpriced: mintsOf(card).filter((m) => !markets.tokens.some((t) => t.mint === m) && !markets.leftOut.includes(m)),
+  };
+  return snapshot;
+}
+
+const asCandidate = (card: Card): Candidate => ({ id: card.candidateId, kind: card.kind, subject: {}, severity: card.severity, facts: card.facts, action: card.action, reasonCodes: [] });
+
+export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string) {
+  const got = await agent.getCard(cardId);
+  if (!got || got.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet" } };
+  if (got.card.status !== "open") return { status: 409, body: { error: `this card is already ${got.card.status}` } };
+
+  const snapshot = await freshSnapshot(env, owner, got.card);
+  const proposal = checkProposal(asCandidate(got.card), snapshot, thresholdsFor(got.memory));
+  if (!proposal.ok) return { status: 422, body: { error: "the wallet changed since this card was made; the next run will update it", blocks: proposal.blocks } };
+
+  const { instructions, computeUnits } = buildAction(got.card.action, owner);
+  const memo = got.receipt ? memoInstruction(`chief:v1 run=${got.receipt.runId} h=${got.receipt.hash16}`) : null;
+  const rpcUrl = heliusRpcUrl(env);
+  const rpc = createSolanaRpc(rpcUrl);
+  const built = await buildForUser(rpc, rpcUrl, owner as Address, memo ? [...instructions, memo] : instructions, computeUnits + (memo ? MEMO_CU : 0));
+  const check = checkTransaction(built.wire, owner, got.card.action);
+  if (!check.ok) return { status: 403, body: { error: `refused by our safety rules: ${check.reasons.join("; ")}` } };
+  const sim = await simulate(rpc, built.wire);
+  if (!sim.ok) return { status: 422, body: { error: "this transaction would fail right now; the next run will update the card", simulation: sim } };
+  await agent.rememberBuild(cardId, built.wire);
+  return { status: 200, body: { transaction: built.wire, simulation: { ok: true, unitsConsumed: sim.unitsConsumed }, microLamports: built.microLamports } };
+}
+
+export async function submitCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string, signedTransaction: string) {
+  const got = await agent.getCard(cardId);
+  if (!got || got.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet" } };
+  if (got.card.status !== "open") return { status: 409, body: { error: `this card is already ${got.card.status}` } };
+
+  let tx;
+  try {
+    tx = inspectSigned(signedTransaction);
+  } catch {
+    return { status: 400, body: { error: "not a transaction" } };
+  }
+  if (!tx.signed) return { status: 400, body: { error: "the transaction is not signed" } };
+  const check = checkTransaction(signedTransaction, owner, got.card.action);
+  if (!check.ok) return { status: 403, body: { error: `refused by our safety rules: ${check.reasons.join("; ")}` } };
+  const built = await agent.builtFor(cardId);
+  if (!built) return { status: 409, body: { error: "build this card again before signing" } };
+  const mismatch = matchesBuilt(built, signedTransaction);
+  if (mismatch) return { status: 403, body: { error: `refused: ${mismatch}` } };
+
+  const rpc = createSolanaRpc(heliusRpcUrl(env));
+  const signature = await rpc.sendTransaction(tx.wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
+
+  // Wait for confirmation (up to about 30 s), then record the outcome in the agent so the page updates.
+  for (let i = 0; i < 15; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const { value } = await rpc.getSignatureStatuses([signature]).send();
+    const s = value[0];
+    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
+      if (s.err) {
+        await agent.cardFailed(cardId, "the transaction failed on Solana");
+        return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: false } };
+      }
+      const lamports = got.card.action.type === "close_accounts" ? got.card.action.accounts.reduce((sum, a) => sum + a.lamports, 0) : 0;
+      await agent.cardSigned(cardId, signature, lamports);
+      return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: true } };
+    }
+  }
+  return { status: 202, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: false } };
+}

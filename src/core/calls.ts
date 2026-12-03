@@ -33,7 +33,16 @@ export class CallLog {
   constructor(
     private readonly maxConcurrent = 5,
     private readonly onRecord?: (r: CallRecord) => void,
+    private readonly onFlight?: (event: { started?: { id: string; source: Source; label: string; path: string; startedAt: string }; finished?: string }) => void,
   ) {}
+
+  started(id: string, source: Source, label: string, path: string) {
+    this.onFlight?.({ started: { id, source, label, path, startedAt: new Date().toISOString() } });
+  }
+
+  finished(id: string) {
+    this.onFlight?.({ finished: id });
+  }
 
   nextId(source: Source): string {
     const prefix = { coingecko: "cg", helius: "hel", jupiter: "jup", claude: "ai" }[source];
@@ -103,6 +112,14 @@ export async function fetchJson<T>(log: CallLog, cache: JsonCache, spec: FetchSp
   }
   const retries = spec.retries ?? 2;
   const started = Date.now();
+  log.started(id, spec.source, spec.label, spec.path);
+  try {
+    return await attempts();
+  } finally {
+    log.finished(id);
+  }
+
+  async function attempts(): Promise<{ data: T; call: CallRecord }> {
   let credits = 0;
   let lastStatus: CallRecord["status"] = "error";
   let lastNote = "";
@@ -130,4 +147,5 @@ export async function fetchJson<T>(log: CallLog, cache: JsonCache, spec: FetchSp
   const call: CallRecord = { id, source: spec.source, label: spec.label, path: spec.path, status: lastStatus, ms: Date.now() - started, at: new Date().toISOString(), cached: false, credits, note: lastNote };
   log.add(call);
   throw new CallError(`${spec.label}: ${lastStatus}`, call);
+  }
 }

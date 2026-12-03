@@ -73,7 +73,10 @@ export async function look(
       snapshot.markets[t.mint] = t;
       snapshot.callIds.markets[t.mint] = byMintCall.get(t.mint) ?? m.calls[0]?.id ?? "";
     }
-    snapshot.unpriced = held.filter((mint) => !snapshot.markets[mint]);
+    // "Unpriced" means CoinGecko answered for that batch and had no market for the mint. Mints left out by the call
+    // cap or by a failed batch are NOT unpriced: nobody looked, so no rule may treat them as worthless.
+    const notLooked = new Set(m.leftOut);
+    snapshot.unpriced = held.filter((mint) => !snapshot.markets[mint] && !notLooked.has(mint));
     if (m.leftOut.length) problems.push(`${m.leftOut.length} tokens not looked up (call limit or errors)`);
   }
 

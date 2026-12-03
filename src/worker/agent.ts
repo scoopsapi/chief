@@ -1,23 +1,32 @@
-// One ChiefAgent per wallet, named by the wallet address (read-only peeks use "peek:<wallet>"). It runs the loop
+// One ChiefAgent per wallet, named by the wallet address (read-only peeks use "peek-<wallet>"). It runs the loop
 // look → detect → decide → build → remember every hour once its owner signs in, and streams each run live to the
 // page through its state. Clients may watch the state but never change it: every action goes through Worker routes
-// that check the signed-in wallet.
+// that check the signed-in wallet before calling the methods below.
+import Anthropic from "@anthropic-ai/sdk";
 import { Agent } from "agents";
 import { CallLog, type CallRecord, type JsonCache } from "../core/calls";
 import { CoinGecko } from "../core/cg";
+import type { ClaudeBudget } from "../core/costs";
+import { decide } from "../core/decide";
+import { runDetectors } from "../core/detectors";
 import { Helius } from "../core/helius";
 import { look } from "../core/look";
-import type { Card, Candidate, ChiefState, Detector, GuardrailBlock, MemoryRule, RunSummary, Thresholds, WalletSnapshot } from "../core/types";
-import { DEFAULT_THRESHOLDS } from "../core/types";
+import { applyApproval, applyRejection, forgetRule, thresholdsFor, type RejectReason } from "../core/memory";
+import type { Card, ChiefState, InFlightCall, MemoryRule, RunSummary, WalletSnapshot } from "../core/types";
+import type { BudgetKind } from "./budget";
 import type { AppEnv } from "./env";
 
 export type { ChiefState } from "../core/types";
 
 const HOUR = 3600;
 const TIMELINE_KEEP = 72;
+const WALLET_CLAUDE_CAP_USD = 0.6; // per wallet per UTC day
+const MIN_GAP_OWNER_S = 30;
+const MIN_GAP_OTHERS_S = 120;
+const SLEEP_AFTER_IDLE_DAYS = 7;
 
 /** Workers' shared cache, so popular tokens' info and pools cost one credit for everyone. */
-function workersCache(): JsonCache {
+export function workersCache(): JsonCache {
   const cache = (globalThis as unknown as { caches?: { default: Cache } }).caches?.default;
   const keyUrl = (k: string) => `https://cache.chief.internal/${encodeURIComponent(k)}`;
   return {
@@ -34,12 +43,12 @@ function workersCache(): JsonCache {
   };
 }
 
-/** Pieces built in parallel and wired in by the lead. Until they land, the loop runs with none. */
-export const pipeline: {
-  detectors: Detector[];
-  decide?: (args: { candidates: Candidate[]; memory: MemoryRule[]; snapshot: WalletSnapshot; log: CallLog; env: AppEnv }) => Promise<{ cards: Card[]; headline: string; costUsd: number }>;
-  thresholdsFor?: (memory: MemoryRule[]) => Thresholds;
-} = { detectors: [] };
+export function budgetStub(env: AppEnv) {
+  const ns = env.Budget as unknown as DurableObjectNamespace<import("./budget").Budget>;
+  return ns.get(ns.idFromName("global"));
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
 
 export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   initialState: ChiefState = {
@@ -52,6 +61,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     timeline: [],
     reclaimedLamports: 0,
     nextRunAt: null,
+    inFlight: [],
   };
 
   /** Only the server changes state; a page's attempt to write it is refused. */
@@ -61,27 +71,52 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   async onStart() {
     this.sql`CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, at TEXT NOT NULL, body TEXT NOT NULL)`;
+    this.sql`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`;
   }
+
+  private kvGet(k: string): string | null {
+    const rows = this.sql<{ v: string }>`SELECT v FROM kv WHERE k = ${k}`;
+    return rows.length ? rows[0].v : null;
+  }
+
+  private kvSet(k: string, v: string) {
+    this.sql`INSERT OR REPLACE INTO kv (k, v) VALUES (${k}, ${v})`;
+  }
+
+  // ------------------------------------------------------------------------------------------------ lifecycle
 
   /** Called when the owner signs in: remember the wallet and start the hourly loop (idempotent). */
   async enroll(wallet: string) {
     if (this.state.wallet && this.state.wallet !== wallet) throw new Error("this agent belongs to another wallet");
-    if (!this.state.wallet) this.setState({ ...this.state, wallet });
+    this.kvSet("lastVisit", new Date().toISOString());
     await this.scheduleEvery(HOUR, "tick");
-    const next = new Date(Date.now() + HOUR * 1000).toISOString();
-    this.setState({ ...this.state, nextRunAt: next });
-    return { wallet, nextRunAt: next };
+    const nextRunAt = new Date(Date.now() + HOUR * 1000).toISOString();
+    this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt });
+    if (!this.state.lastRun) await this.schedule(2, "tick"); // first look right away, without holding up sign-in
+    return { wallet, nextRunAt };
   }
 
-  /** The hourly run. */
+  /** The hourly run. A wallet nobody has visited for a week sleeps until its owner comes back. */
   async tick() {
     if (!this.state.wallet) return;
+    const lastVisit = this.kvGet("lastVisit");
+    if (lastVisit && Date.now() - Date.parse(lastVisit) > SLEEP_AFTER_IDLE_DAYS * 86400_000) {
+      this.setState({ ...this.state, status: "sleeping", nextRunAt: null });
+      return;
+    }
     await this.run("schedule");
     this.setState({ ...this.state, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString() });
   }
 
-  async runNow(wallet: string, trigger: "run_now" | "peek" = "run_now") {
+  async runNow(wallet: string, trigger: "run_now" | "peek", byOwner: boolean) {
+    if (this.state.wallet && this.state.wallet !== wallet) return { started: false, reason: "wrong wallet" };
     if (this.state.status === "running") return { started: false, reason: "a run is already under way" };
+    const last = this.state.lastRun?.startedAt;
+    const gap = byOwner ? MIN_GAP_OWNER_S : MIN_GAP_OTHERS_S;
+    if (last && Date.now() - Date.parse(last) < gap * 1000) {
+      return { started: false, reason: `ran ${Math.round((Date.now() - Date.parse(last)) / 1000)} s ago; try again shortly`, runId: this.state.lastRun?.id ?? null };
+    }
+    if (byOwner) this.kvSet("lastVisit", new Date().toISOString());
     if (!this.state.wallet) this.setState({ ...this.state, wallet });
     await this.run(trigger);
     return { started: true, runId: this.state.lastRun?.id ?? null };
@@ -90,6 +125,83 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   getRun(runId: string): RunSummary | null {
     const rows = this.sql<{ body: string }>`SELECT body FROM runs WHERE id = ${runId}`;
     return rows.length ? (JSON.parse(rows[0].body) as RunSummary) : null;
+  }
+
+  // ------------------------------------------------------------------------------------------------ cards
+
+  getCard(cardId: string): { card: Card; wallet: string | null; memory: MemoryRule[]; receipt: { runId: string; hash16: string } | null } | null {
+    const card = this.state.cards.find((c) => c.id === cardId);
+    if (!card) return null;
+    const run = this.state.lastRun;
+    return { card, wallet: this.state.wallet, memory: this.state.memory, receipt: run?.logHash ? { runId: run.id, hash16: run.logHash.slice(0, 16) } : null };
+  }
+
+  /** The exact transaction last built for a card, so the signed one can be compared with it. */
+  rememberBuild(cardId: string, wire: string) {
+    this.kvSet(`built:${cardId}`, JSON.stringify({ wire, at: Date.now() }));
+  }
+
+  builtFor(cardId: string): string | null {
+    const raw = this.kvGet(`built:${cardId}`);
+    if (!raw) return null;
+    const b = JSON.parse(raw) as { wire: string; at: number };
+    return Date.now() - b.at < 10 * 60_000 ? b.wire : null; // a blockhash is dead after about 2 minutes anyway
+  }
+
+  cardSigned(cardId: string, signature: string, lamports: number) {
+    const now = new Date().toISOString();
+    const card = this.state.cards.find((c) => c.id === cardId);
+    if (!card || card.status !== "open") return;
+    this.setState({
+      ...this.state,
+      cards: this.state.cards.map((c) => (c.id === cardId ? { ...c, status: "signed", signature, updatedAt: now } : c)),
+      reclaimedLamports: this.state.reclaimedLamports + Math.max(0, lamports),
+      memory: applyApproval(this.state.memory, card.kind),
+    });
+  }
+
+  cardFailed(cardId: string, reason: string) {
+    const now = new Date().toISOString();
+    this.setState({ ...this.state, cards: this.state.cards.map((c) => (c.id === cardId ? { ...c, status: "failed", body: `${c.body} (${reason})`, updatedAt: now } : c)) });
+  }
+
+  rejectCard(cardId: string, reason: RejectReason) {
+    const card = this.state.cards.find((c) => c.id === cardId);
+    if (!card || card.status !== "open") return { ok: false };
+    const now = new Date();
+    const { memory, changed } = applyRejection(this.state.memory, { kind: card.kind, subjectMint: card.action.type === "swap_to_usdc" ? card.action.mint : undefined, symbol: undefined }, reason, now);
+    this.setState({
+      ...this.state,
+      memory,
+      cards: this.state.cards.map((c) => (c.id === cardId ? { ...c, status: "rejected", updatedAt: now.toISOString() } : c)),
+    });
+    return { ok: true, rule: changed };
+  }
+
+  forget(key: string) {
+    this.setState({ ...this.state, memory: forgetRule(this.state.memory, key) });
+    return { ok: true };
+  }
+
+  // ------------------------------------------------------------------------------------------------ the loop
+
+  private walletClaudeSpent(): number {
+    return Number(this.kvGet(`claude:${today()}`) ?? "0");
+  }
+
+  private claudeBudget(): ClaudeBudget<string> {
+    const stub = budgetStub(this.env);
+    return {
+      reserve: async (usd) => {
+        if (this.walletClaudeSpent() + usd > WALLET_CLAUDE_CAP_USD) return null;
+        const r = await stub.reserve("claude_usd", usd);
+        return r.ok ? r.ticket : null;
+      },
+      settle: async (ticket, usd) => {
+        await stub.settle(ticket, usd);
+        this.kvSet(`claude:${today()}`, String(this.walletClaudeSpent() + usd));
+      },
+    };
   }
 
   private async run(trigger: RunSummary["trigger"]) {
@@ -107,49 +219,78 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       costUsd: 0,
       credits: { coingecko: 0, helius: 0 },
     };
-    const push = (patch: Partial<RunSummary>) => {
+    let inFlight: InFlightCall[] = [];
+    const push = (patch: Partial<RunSummary> = {}) => {
       Object.assign(run, patch);
-      this.setState({ ...this.state, status: "running", currentRun: { ...run, calls: [...run.calls] } });
+      this.setState({ ...this.state, status: "running", currentRun: { ...run, calls: [...run.calls] }, inFlight: [...inFlight] });
     };
-    const log = new CallLog(5, (r: CallRecord) => {
-      run.calls.push(r);
-      push({});
-    });
-    push({});
+    const log = new CallLog(
+      5,
+      (r: CallRecord) => {
+        run.calls.push(r);
+        push();
+      },
+      (e) => {
+        if (e.started) inFlight = [...inFlight, e.started];
+        if (e.finished) inFlight = inFlight.filter((c) => c.id !== e.finished);
+        push();
+      },
+    );
+    push();
 
+    const budget = budgetStub(this.env);
     try {
-      const helius = new Helius(this.env.HELIUS_API_KEY, log, workersCache());
-      const cg = new CoinGecko(this.env.COINGECKO_API_KEY, log, workersCache());
+      // Stop before spending if the shared daily data limits are used up.
+      const usage = await budget.usage();
+      const full = (["coingecko_credits", "helius_credits"] as BudgetKind[]).find((k) => usage[k].spent >= usage[k].cap);
+      if (full) throw new Error(`paused until midnight UTC: the daily ${full === "helius_credits" ? "Helius" : "CoinGecko"} limit is used up`);
+
+      const cache = workersCache();
+      const helius = new Helius(this.env.HELIUS_API_KEY, log, cache);
+      const cg = new CoinGecko(this.env.COINGECKO_API_KEY, log, cache);
 
       // look
       const looked = await look(wallet, { helius, cg, log });
       const snapshot = looked.snapshot;
-      if (looked.problems.length) run.skipped.push(...looked.problems.map((p) => ({ reason: p, count: 1 })));
+      for (const p of looked.problems) run.skipped.push({ reason: p, count: 1 });
 
       // detect
       push({ stage: "detect" });
-      const thresholds = pipeline.thresholdsFor?.(this.state.memory) ?? DEFAULT_THRESHOLDS;
-      const candidates: Candidate[] = [];
-      const blocks: GuardrailBlock[] = [];
-      for (const d of pipeline.detectors) {
-        const r = d(snapshot, thresholds);
-        candidates.push(...r.candidates);
-        blocks.push(...r.blocks);
-      }
-      push({ blocks });
+      const thresholds = thresholdsFor(this.state.memory);
+      const detected = runDetectors(snapshot, thresholds);
+      push({ blocks: detected.blocks });
 
-      // decide
+      // decide (skipped when nothing changed since the last decision: quiet hours cost no Claude tokens)
       push({ stage: "decide" });
-      let cards: Card[] = [];
-      let headline = summarise(snapshot, candidates.length);
-      if (pipeline.decide && candidates.length) {
-        const d = await pipeline.decide({ candidates, memory: this.state.memory, snapshot, log, env: this.env });
+      const fingerprint = await sha256(JSON.stringify({ c: detected.candidates.map((c) => [c.id, c.facts.map((f) => f.display)]), m: this.state.memory.map((r) => [r.key, r.value ?? null]) }));
+      const openCards = this.state.cards.filter((c) => c.status === "open");
+      let cards: Card[];
+      let headline: string;
+      if (fingerprint === this.kvGet("decideFingerprint") && this.state.lastRun?.stage === "done") {
+        cards = openCards;
+        headline = this.state.lastRun?.headline ?? summarise(snapshot, cards.length);
+        run.skipped.push({ reason: "nothing changed since the last decision, so Claude was not asked", count: 1 });
+      } else if (!detected.candidates.length) {
+        cards = [];
+        headline = summarise(snapshot, 0);
+        this.kvSet("decideFingerprint", fingerprint);
+      } else {
+        const d = await decide({
+          candidates: detected.candidates,
+          memory: this.state.memory,
+          portfolio: portfolioOf(snapshot, detected.blocks.length),
+          markets: snapshot.markets,
+          deps: { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), cg, budget: this.claudeBudget(), log },
+        });
         cards = d.cards;
-        headline = d.headline || headline;
+        headline = d.headline;
         run.costUsd += d.costUsd;
+        for (const lo of d.leftOut) run.skipped.push({ reason: `left out: ${lo.why}`, count: 1 });
+        if (d.fallbackReason) run.skipped.push({ reason: `plain wording (${d.fallbackReason.replace(/_/g, " ")})`, count: 1 });
+        this.kvSet("decideFingerprint", fingerprint);
       }
 
-      // build (transactions are built and simulated when the user taps; here only the cards are kept)
+      // build: each card's transaction is built and simulated when the person taps it, with a fresh blockhash
       push({ stage: "build" });
 
       // remember
@@ -160,41 +301,70 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       run.finishedAt = new Date().toISOString();
       run.stage = "done";
       run.logHash = await logHash(run);
+      await Promise.all([budget.record("coingecko_credits", run.credits.coingecko), budget.record("helius_credits", run.credits.helius)]);
       this.remember(run, cards);
     } catch (e) {
       run.stage = "failed";
       run.error = (e as Error).message;
       run.finishedAt = new Date().toISOString();
+      run.credits = { coingecko: log.credits("coingecko"), helius: log.credits("helius") };
+      await Promise.allSettled([budget.record("coingecko_credits", run.credits.coingecko), budget.record("helius_credits", run.credits.helius)]);
       this.remember(run, null); // a failed run never wipes the inbox
     }
   }
 
   private remember(run: RunSummary, cards: Card[] | null) {
     this.sql`INSERT OR REPLACE INTO runs (id, at, body) VALUES (${run.id}, ${run.startedAt}, ${JSON.stringify(run)})`;
-    const keepOpen = cards === null;
-    const merged = keepOpen ? this.state.cards : mergeCards(this.state.cards, cards);
+    const merged = cards === null ? this.state.cards : mergeCards(this.state.cards, cards);
     const timeline = [
       { runId: run.id, at: run.startedAt, headline: run.headline ?? run.error ?? "", cards: run.cardIds.length, trigger: run.trigger },
       ...this.state.timeline,
     ].slice(0, TIMELINE_KEEP);
-    this.setState({ ...this.state, status: "idle", currentRun: null, lastRun: run, cards: merged, timeline });
+    this.setState({ ...this.state, status: "idle", currentRun: null, lastRun: run, cards: merged, timeline, inFlight: [] });
   }
 }
 
 /** New open cards replace old open ones; signed, rejected and failed cards stay as history. */
 function mergeCards(old: Card[], fresh: Card[]): Card[] {
-  const history = old.filter((c) => c.status !== "open").slice(0, 50);
+  const freshIds = new Set(fresh.map((c) => c.id));
+  const history = old.filter((c) => c.status !== "open" && !freshIds.has(c.id)).slice(0, 50);
   return [...fresh, ...history];
 }
 
-function summarise(s: WalletSnapshot, candidates: number): string {
+function portfolioOf(s: WalletSnapshot, skipped: number) {
+  let valueUsd = 0;
+  let priced = false;
+  for (const a of s.accounts) {
+    const m = s.markets[a.mint];
+    if (a.amountRaw > 0n && m?.priceUsd != null) {
+      valueUsd += a.uiAmount * m.priceUsd;
+      priced = true;
+    }
+  }
+  if (s.solUsd != null) {
+    valueUsd += (s.solLamports / 1e9) * s.solUsd;
+    priced = true;
+  }
+  return {
+    valueUsd: priced ? Math.round(valueUsd * 100) / 100 : null,
+    tokens: s.accounts.filter((a) => a.amountRaw > 0n).length,
+    skipped,
+    callIds: [...s.callIds.accounts, ...Object.values(s.callIds.markets).slice(0, 3)],
+    asOf: s.asOf,
+  };
+}
+
+function summarise(s: WalletSnapshot, cards: number): string {
   const empty = s.accounts.filter((a) => a.amountRaw === 0n).length;
   const held = s.accounts.length - empty;
-  return `${held} tokens held, ${empty} empty accounts; ${candidates} things worth a look`;
+  return cards ? `${cards} thing${cards > 1 ? "s" : ""} worth your time` : `Nothing needs you right now: ${held} tokens held, ${empty} empty accounts checked`;
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function logHash(run: RunSummary): Promise<string> {
-  const canonical = JSON.stringify({ id: run.id, wallet: run.wallet, startedAt: run.startedAt, calls: run.calls.map((c) => [c.id, c.path, c.status, c.at]), blocks: run.blocks, cardIds: run.cardIds, headline: run.headline });
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return sha256(JSON.stringify({ id: run.id, wallet: run.wallet, startedAt: run.startedAt, calls: run.calls.map((c) => [c.id, c.path, c.status, c.at]), blocks: run.blocks, cardIds: run.cardIds, headline: run.headline }));
 }

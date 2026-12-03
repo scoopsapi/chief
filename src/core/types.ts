@@ -104,6 +104,9 @@ export type MemoryRule = {
   createdAt: string;
 };
 
+/** A call that has started and not answered yet, so a slow call visibly waits in the run console. */
+export type InFlightCall = { id: string; source: CallRecord["source"]; label: string; path: string; startedAt: string; note?: string };
+
 /** The live state one wallet's agent pushes to the page. */
 export type ChiefState = {
   wallet: string | null;
@@ -115,6 +118,7 @@ export type ChiefState = {
   timeline: { runId: string; at: string; headline: string; cards: number; trigger: RunSummary["trigger"] }[];
   reclaimedLamports: number; // SOL returned to the wallet by signed cards, for the counter
   nextRunAt: string | null;
+  inFlight?: InFlightCall[];
 };
 
 /** Everything the detectors read, gathered in the look stage. Each part names the calls behind it. */
