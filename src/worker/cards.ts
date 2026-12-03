@@ -24,6 +24,7 @@ const MEMO_CU = 2_000;
 function mintsOf(card: Card): string[] {
   const a = card.action;
   if (a.type === "swap_to_usdc") return [a.mint];
+  if (a.type === "none") return [];
   return [...new Set(a.accounts.map((r) => r.mint))];
 }
 
@@ -65,6 +66,7 @@ export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, ca
   const got = await agent.getCard(cardId);
   if (!got || got.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet" } };
   if (got.card.status !== "open") return { status: 409, body: { error: `this card is already ${got.card.status}` } };
+  if (got.card.action.type === "none") return { status: 400, body: { error: "this card is information only: there is nothing to sign" } };
 
   const snapshot = await freshSnapshot(env, owner, got.card);
   const proposal = checkProposal(asCandidate(got.card), snapshot, thresholdsFor(got.memory));

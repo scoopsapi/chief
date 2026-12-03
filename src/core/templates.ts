@@ -17,6 +17,9 @@ const TITLES: Record<CardKind, (c: Candidate, token: string) => string> = {
   revoke: (_c, t) => (t ? `Revoke a forgotten approval on ${t}` : "Revoke a forgotten approval"),
   exit: (_c, t) => `Exit ${t || "a decaying position"} to USDC`,
   trim: (_c, t) => `Take some profit on ${t || "a winner"}`,
+  insight: (_c, t) => `Why ${t || "one of your tokens"} moved`,
+  order: (_c, t) => (t ? `Your standing order on ${t} tripped` : "One of your standing orders tripped"),
+  rwa: (_c, t) => `${t || "Your tokenized asset"}: a closer look`,
 };
 
 const LEADS: Record<CardKind, string> = {
@@ -24,6 +27,9 @@ const LEADS: Record<CardKind, string> = {
   revoke: "Someone else can still move these tokens.",
   exit: "Several warning signs line up on this position.",
   trim: "This position has grown well past where you bought it.",
+  insight: "Something moved in your wallet, so I looked into it.",
+  order: "You asked me to watch for this.",
+  rwa: "This token stands for a real-world asset.",
 };
 
 export function templateCard(c: Candidate): { title: string; body: string } {

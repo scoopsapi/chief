@@ -397,6 +397,7 @@ export function checkProposal(candidate: Candidate, snapshot: WalletSnapshot, t:
     if (signals.length < 2) block("signals_gone", `Kept: ${label} no longer shows two warning signs (${signals.length} now), so we won't suggest selling it.`, ref);
     return { ok: blocks.length === 0, blocks };
   }
+  if (action.type === "none") return { ok: true, blocks }; // information only: nothing is signed
   const expectedKind = action.type === "close_accounts" ? "reclaim" : "revoke";
   if (candidate.kind !== expectedKind) block("kind_mismatch", `Refused: a ${candidate.kind} card can't carry a ${action.type} action.`);
   if (action.accounts.length === 0) block("no_accounts", "Refused: the card names no accounts.");
@@ -511,6 +512,7 @@ export type SwapContext = {
  *   resolved addresses.
  */
 export function checkTransaction(wireBase64: string, owner: string, action: CandidateAction, swap?: SwapContext): TransactionCheck {
+  if (action.type === "none") return { ok: false, reasons: ["This card is information only, so no transaction is allowed for it."] };
   const reasons: string[] = [];
   const refuse = (r: string) => {
     if (!reasons.includes(r)) reasons.push(r);
@@ -573,7 +575,7 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
     return { ok: false, reasons: ["We could not read the transaction."] };
   }
 
-  const refs = new Map<string, AccountRef>(action.type === "swap_to_usdc" ? [] : action.accounts.map((r) => [r.account, r]));
+  const refs = new Map<string, AccountRef>(action.type === "swap_to_usdc" || action.type === "none" ? [] : action.accounts.map((r: AccountRef) => [r.account, r]));
   let jupiterCount = 0;
   let ataCreates = 0;
   /** The one Jupiter instruction of an exit card: what it sells, where the USDC goes, and how far it may slip. */

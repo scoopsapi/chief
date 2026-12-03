@@ -12,6 +12,9 @@ const KIND: Record<Card["kind"], { word: string; verb: string }> = {
   revoke: { word: "Revoke", verb: "Sign to revoke" },
   exit: { word: "Exit", verb: "Sign to exit" },
   trim: { word: "Trim", verb: "Sign to trim" },
+  insight: { word: "Why it moved", verb: "Sign to exit" },
+  order: { word: "Your order", verb: "Sign" },
+  rwa: { word: "Real-world asset", verb: "Sign" },
 };
 const SEVERITY: Record<Card["severity"], string> = { high: "Worth doing today", medium: "Worth doing", low: "When you have a minute" };
 const STEP_TEXT: Record<SignStep, string> = {
@@ -26,6 +29,7 @@ function actionSummary(card: Card): string {
   const a = card.action;
   if (a.type === "close_accounts") return "Burns only the dust listed, then closes each account. Every lamport of rent comes back to you.";
   if (a.type === "revoke") return "Removes the delegate from your token account. Your tokens do not move.";
+  if (a.type === "none") return "Information only: nothing to sign.";
   return `Swaps to USDC through Jupiter with at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% slippage. Proceeds land in your own account.`;
 }
 

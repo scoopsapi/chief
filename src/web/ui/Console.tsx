@@ -14,7 +14,7 @@ const STAGES: { id: RunStage; label: string }[] = [
   { id: "build", label: "Build" },
   { id: "remember", label: "Remember" },
 ];
-const TRIGGER: Record<RunSummary["trigger"], string> = { schedule: "hourly run", run_now: "run now", peek: "read-only look" };
+const TRIGGER: Record<RunSummary["trigger"], string> = { schedule: "hourly run", run_now: "run now", peek: "read-only look", event: "woke on a move" };
 
 function StageTrack({ stage, live }: { stage: RunStage; live: boolean }) {
   const at = stage === "done" ? STAGES.length : STAGES.findIndex((s) => s.id === stage);

@@ -383,7 +383,7 @@ function makeCard(c: Candidate, title: string, body: string, wording: Card["word
 }
 
 const SEVERITY = { high: 0, medium: 1, low: 2 } as const;
-const KIND_ORDER: Record<CardKind, number> = { revoke: 0, exit: 1, reclaim: 2, trim: 3 };
+const KIND_ORDER: Record<CardKind, number> = { revoke: 0, order: 1, insight: 2, exit: 3, rwa: 4, reclaim: 5, trim: 6 };
 
 export function templateInbox(ctx: Ctx, skipped: number, at: string) {
   const active = [...ctx.entries.values()].filter((e) => !e.mutedBy).map((e) => e.c);

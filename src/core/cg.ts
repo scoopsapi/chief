@@ -214,6 +214,11 @@ export class CoinGecko {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
+  /** Any GET, for readers in other modules (investigations, real-world assets). Same logging, caching and limits. */
+  request<T>(label: string, path: string, shownPath: string, params: Record<string, string | number> = {}, opts: { timeoutMs?: number; cacheTtl?: number; retries?: number } = {}) {
+    return this.get<T>(label, path, shownPath, params, opts);
+  }
+
   private get<T>(label: string, path: string, shownPath: string, params: Record<string, string | number> = {}, opts: { timeoutMs?: number; cacheTtl?: number; retries?: number } = {}) {
     const qs = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
     const url = `${CG_BASE}${path}${qs ? `?${qs}` : ""}`;

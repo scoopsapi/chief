@@ -5,7 +5,9 @@ import type { CallRecord } from "./calls";
 import type { PnlEntry, PoolStats, TokenInfo, TokenMarket } from "./cg";
 import type { TokenAccount } from "./helius";
 
-export type CardKind = "reclaim" | "revoke" | "exit" | "trim";
+// reclaim, revoke, exit, trim: cards that carry a transaction. insight: a "why did it move" case file (information, and
+// sometimes an exit). order: one of the person's standing orders tripped. rwa: a tokenized stock or other real-world asset.
+export type CardKind = "reclaim" | "revoke" | "exit" | "trim" | "insight" | "order" | "rwa";
 
 /** One number or fact on a card, always tied to the calls that produced it. Code makes facts; Claude only cites them. */
 export type Fact = {
@@ -30,6 +32,7 @@ export type AccountRef = {
 };
 
 export type CandidateAction =
+  | { type: "none" } // information only: the card has no transaction (the page shows "Got it" instead of Sign)
   | { type: "close_accounts"; accounts: AccountRef[] } // burn any dust listed, then close; refunds go to the owner
   | { type: "revoke"; accounts: AccountRef[] }
   | { type: "swap_to_usdc"; mint: string; amountRaw: string; decimals: number; maxSlippageBps: number };
@@ -43,6 +46,54 @@ export type Candidate = {
   action: CandidateAction;
   reasonCodes: string[]; // machine reasons: "empty_accounts", "dust_under_1usd", "delegate_set", "reserve_down_40pct"
   remainder?: number; // e.g. accounts left for the next run when one transaction cannot hold them all
+  caseFile?: CaseFile; // insight cards: the investigation behind it
+  orderId?: string; // order cards: the standing order that tripped
+};
+
+/**
+ * A "why did it move" investigation of one token: what woke the agent, then one section per question it asked
+ * (recent trades, holders, news, the token's sector), each with facts tied to their calls. Code writes the facts and
+ * the plain findings; Claude only adds the one-line summary, citing facts as {fN} like every card.
+ */
+export type CaseFile = {
+  subject: { mint: string; symbol?: string; name?: string; coinId?: string | null };
+  trigger: { kind: "move"; changePct: number; windowMinutes: number; fromUsd: number | null; toUsd: number | null; at: string } | { kind: "scheduled" };
+  sections: { id: "trades" | "holders" | "news" | "sector" | "price" | "liquidity"; title: string; finding: string; facts: Fact[]; status: "ok" | "no_data" | "error" }[];
+  summary?: string; // Claude's one line, numbers filled by code
+};
+
+/** One of the person's standing orders, written in their own words and understood as one rule of a fixed set. */
+export type OrderRule =
+  | { type: "max_share"; scope: OrderScope; maxPct: number } // e.g. memes at most 30% of the wallet
+  | { type: "drawdown_from_cost"; scope: OrderScope; pct: number } // down this much from what I paid
+  | { type: "gain_from_cost"; scope: OrderScope; pct: number } // up this much from what I paid
+  | { type: "min_sol"; sol: number } // keep at least this much SOL for fees
+  | { type: "price_below"; mint: string; usd: number }
+  | { type: "price_above"; mint: string; usd: number };
+
+export type OrderScope = { kind: "any_token" } | { kind: "token"; mint: string; symbol?: string } | { kind: "category"; id: string; label: string };
+
+export type StandingOrder = {
+  id: string;
+  text: string; // the person's words
+  understood: string; // our plain restatement, shown for confirmation
+  rule: OrderRule;
+  active: boolean;
+  createdAt: string;
+  lastTrippedAt?: string;
+};
+
+/** A tokenized stock, ETF or commodity held in the wallet, as CoinGecko's real-world-asset data describes it. */
+export type RwaInfo = {
+  mint: string;
+  rwaId: string; // CoinGecko RWA id, e.g. "tesla"
+  name: string; // "Tesla"
+  kind?: string; // "stock", "etf", "commodity"
+  issuer: string; // the issuer of this token, e.g. "xStocks"
+  otherIssuers: { issuer: string; mint?: string; network?: string; priceUsd: number | null }[];
+  priceUsd: number | null; // this token's price
+  referenceUsd: number | null; // CoinGecko's price for the asset itself
+  callIds: string[];
 };
 
 /** Something the safety rules refused to propose, shown in the run console in red. */
@@ -78,7 +129,8 @@ export type RunStage = "look" | "detect" | "decide" | "build" | "remember" | "do
 export type RunSummary = {
   id: string;
   wallet: string;
-  trigger: "schedule" | "run_now" | "peek";
+  trigger: "schedule" | "run_now" | "peek" | "event";
+  event?: { mint: string; symbol?: string; changePct: number; windowMinutes: number }; // what woke an "event" run
   startedAt: string;
   finishedAt?: string;
   stage: RunStage;
@@ -119,6 +171,8 @@ export type ChiefState = {
   reclaimedLamports: number; // SOL returned to the wallet by signed cards, for the counter
   nextRunAt: string | null;
   inFlight?: InFlightCall[];
+  orders?: StandingOrder[];
+  watch?: { tokens: number; mode: "stream" | "poll" | "off"; lastEventAt?: string; lastEvent?: string };
 };
 
 /** Everything the detectors read, gathered in the look stage. Each part names the calls behind it. */
@@ -142,6 +196,8 @@ export type WalletSnapshot = {
     pools: Record<string, string>; // pool -> call id
   };
   unpriced: string[]; // mints CoinGecko had no market for
+  rwa?: Record<string, RwaInfo>; // by mint, holdings CoinGecko knows as real-world assets
+  categories?: Record<string, string[]>; // by mint, CoinGecko's category ids for the token (from token info)
 };
 
 /** Our own rules, labelled as ours in the page. Memory raises or lowers them per wallet. */
