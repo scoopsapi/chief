@@ -38,7 +38,7 @@ describe.concurrent("a run stuck as running", () => {
     expect((await chief.state(key.address)).status).toBe("running");
 
     await chief.patchState(key.address, (s) => stuck(s, 3 * 60_000 + 5_000));
-    const ws = await chief.socket(key.address);
+    const ws = await chief.socket(key.address, cookie);
     const r = await chief.post<{ started: boolean; runId: string }>("/api/agent/run-now", {}, cookie);
     expect(r.body.started).toBe(true);
     const after = await chief.state(key.address);

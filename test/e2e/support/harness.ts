@@ -106,8 +106,10 @@ export class Chief {
   // ------------------------------------------------------------------------------------------------ the agent
 
   /** Opens the page's live connection to an agent (the same WebSocket useAgent opens). */
-  async socket(name: string): Promise<AgentSocket> {
-    const ws = new WebSocket(new URL(`/agents/chief-agent/${encodeURIComponent(name)}`, this.url.href.replace(/^http/, "ws")));
+  async socket(name: string, cookie?: string): Promise<AgentSocket> {
+    // A wallet's own agent is private: the page's connection carries the owner's session cookie, as a browser's would.
+    const url = new URL(`/agents/chief-agent/${encodeURIComponent(name)}`, this.url.href.replace(/^http/, "ws"));
+    const ws = cookie ? new WebSocket(url, { headers: { cookie } } as unknown as string[]) : new WebSocket(url);
     const s = new AgentSocket(ws);
     await new Promise<void>((resolve, reject) => {
       ws.addEventListener("open", () => resolve(), { once: true });

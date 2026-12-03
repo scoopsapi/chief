@@ -78,6 +78,28 @@ describe("sign in as A, sign out, sign in as B", () => {
     }
   });
 
+  it("a wallet's own agent is private: no session, or another wallet's, can read its live state, its runs or its watch", async () => {
+    // Opening the live connection: refused without A's session, and with B's; A's own session gets A's state.
+    await expect(chief.socket(A.address)).rejects.toThrow(/failed to open/);
+    await expect(chief.socket(A.address, cookieB)).rejects.toThrow(/failed to open/);
+    const mine = await chief.socket(A.address, cookieA);
+    expect((await mine.waitState(() => true)).wallet).toBe(A.address);
+    mine.close();
+    // The same rule over HTTP: the agent route, a stored run, and what the watcher is doing for the wallet.
+    expect((await chief.call(`/agents/chief-agent/${A.address}`)).status).toBe(403);
+    const runId = stateA.lastRun!.id;
+    expect((await chief.call(`/api/runs/${A.address}/${runId}`)).status).toBe(403);
+    expect((await chief.call(`/api/runs/${A.address}/${runId}`, { cookie: cookieB })).status).toBe(403);
+    expect((await chief.call(`/api/runs/${A.address}/${runId}`, { cookie: cookieA })).status).toBe(200);
+    expect((await chief.call(`/api/watch/status?wallet=${A.address}`)).status).toBe(403);
+    expect((await chief.call(`/api/watch/status?wallet=${A.address}`, { cookie: cookieA })).status).toBe(200);
+    // A read-only look at A's address is still open to anyone: it holds only public data.
+    await chief.post("/api/peek", { address: A.address });
+    const look = await chief.socket(`peek-${A.address}`);
+    expect((await look.waitState(() => true)).memory).toEqual([]);
+    look.close();
+  });
+
   it("forget with B's session changes only B's memory", async () => {
     const aRule = stateA.cards.find((c) => c.kind === "revoke" && c.status === "open")!;
     expect((await chief.post(`/api/cards/${aRule.id}/reject`, { reason: "not_now" }, cookieA)).body).toMatchObject({ ok: true });

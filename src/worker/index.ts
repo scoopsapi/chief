@@ -46,6 +46,18 @@ function agentNameFor(wallet: string, owner: string | null): string {
   return wallet === owner || PUBLIC_WALLETS.has(wallet) ? wallet : `peek-${wallet}`;
 }
 
+/**
+ * Who may read an agent. A wallet's own agent (named by its address) holds what its owner told it and what it wrote for
+ * them: memory, standing orders, the brief, cards and check-ins. Only that wallet's signed-in owner may read it. Read-only
+ * looks ("peek-<address>", made from public chain data by anyone who pastes the address) and the public demo and sample
+ * wallets stay open to everyone.
+ */
+async function canRead(env: AppEnv, request: Request, name: string): Promise<boolean> {
+  if (name.startsWith("peek-") || PUBLIC_WALLETS.has(name)) return true;
+  const owner = await sessionAddress(env.SESSION_SECRET, request);
+  return owner !== null && owner === name;
+}
+
 function agentFor(env: AppEnv, name: string) {
   return getAgentByName(env.ChiefAgent as unknown as DurableObjectNamespace<ChiefAgentClass>, name);
 }
@@ -89,6 +101,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     if (path === "/api/watch/status" && request.method === "GET") {
       const wallet = url.searchParams.get("wallet") ?? "";
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
+      if (!(await canRead(env, request, wallet))) return json({ error: "sign in as this wallet to see what is being watched" }, 403);
       return json(await watcherStub(env).status(wallet));
     }
 
@@ -156,6 +169,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     const runMatch = path.match(/^\/api\/runs\/([A-Za-z0-9-]+)\/([A-Za-z0-9-]+)$/);
     if (runMatch && request.method === "GET") {
+      if (!(await canRead(env, request, runMatch[1]))) return json({ error: "this run belongs to a private wallet: sign in as that wallet to see it" }, 403);
       const run = await (await agentFor(env, runMatch[1])).getRun(runMatch[2]);
       return run ? json(run) : json({ error: "not found" }, 404);
     }
@@ -221,6 +235,11 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json(await (await agentFor(env, owner)).forget(body.key));
     }
 
+    // The live connection to an agent (WebSocket and HTTP alike): a wallet's own agent only for its signed-in owner.
+    const agentPath = path.match(/^\/agents\/[^/]+\/([^/]+)/);
+    if (agentPath && !(await canRead(env, request, decodeURIComponent(agentPath[1])))) {
+      return new Response("This wallet's agent is private: sign in as this wallet to see it.", { status: 403 });
+    }
     const agentResponse = await routeAgentRequest(request, env);
     if (agentResponse) return agentResponse;
 

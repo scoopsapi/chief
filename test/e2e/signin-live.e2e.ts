@@ -120,9 +120,9 @@ describe("the live agent connection", () => {
   it("refuses a client's attempt to write state, and its attempts to call the agent's methods", async () => {
     const key = await newKey();
     await standardWallet(world, key.address);
-    await chief.signInAndFirstRun(key);
+    const { cookie } = await chief.signInAndFirstRun(key);
     const before = await chief.state(key.address);
-    const ws = await chief.socket(key.address);
+    const ws = await chief.socket(key.address, cookie);
     await ws.waitState(() => true);
     ws.send({ type: "cf_agent_state", state: { ...before, reclaimedLamports: 9e12, cards: [], memory: [{ key: "bar:reclaim", text: "x", why: "y", value: 0, createdAt: "" }] } });
     const err = await ws.waitFrame((f) => f.type === "cf_agent_state_error");
@@ -146,8 +146,8 @@ describe("the live agent connection", () => {
   it("sends a newly connected page the current state at once", async () => {
     const key = await newKey();
     await standardWallet(world, key.address);
-    const { state } = await chief.signInAndFirstRun(key);
-    const ws = await chief.socket(key.address);
+    const { state, cookie } = await chief.signInAndFirstRun(key);
+    const ws = await chief.socket(key.address, cookie);
     const first = await ws.waitState(() => true);
     expect(first.lastRun?.id).toBe(state.lastRun?.id);
     expect(first.cards.map((c) => c.id)).toEqual(state.cards.map((c) => c.id));

@@ -122,7 +122,7 @@ describe("cards appear, and each kind signs end to end", () => {
     expect(world.sent.length).toBe(sent + 1);
 
     // The public receipt: the run, the memo read back from the chain, and the receipt page itself.
-    const run = await chief.call<{ id: string; logHash: string }>(`/api/runs/${key.address}/${state.lastRun!.id}`);
+    const run = await chief.call<{ id: string; logHash: string }>(`/api/runs/${key.address}/${state.lastRun!.id}`, { cookie }); // a private wallet's run: its owner only
     expect(run.status).toBe(200);
     expect(run.body.logHash.startsWith(state.lastRun!.logHash!.slice(0, 16))).toBe(true);
     const memo = await chief.call<{ memo: string }>(`/api/tx/${res.body.signature}/memo`);
