@@ -326,7 +326,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   }
 
   /** A trade went out: keep it in your history (newest first) and in the check-ins. */
-  tradeDone(record: TradeRecord) {
+  async tradeDone(record: TradeRecord) {
     this.kvSet(`trade:${record.id}`, JSON.stringify({ body: "{}", at: 0 })); // a built trade is used once
     const verb = record.side === "sell" ? "Sold" : "Bought";
     const what = record.side === "sell" ? `${fmtUi(record.inUi)} ${record.symbol ?? "tokens"} for about ${fmtUi(record.outUi)} ${record.quote}` : `about ${fmtUi(record.outUi)} ${record.symbol ?? "tokens"} with ${fmtUi(record.inUi)} ${record.quote}`;
@@ -336,6 +336,14 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       trades: [record, ...(this.state.trades ?? [])].slice(0, 20),
       timeline: [{ runId: `trade-${record.id}`, at: record.at, headline, cards: 0, trigger: "trade" as const }, ...this.state.timeline].slice(0, TIMELINE_KEEP),
     });
+    // Your holdings changed: look again in a few seconds so the page shows the wallet as it is now.
+    if (record.status !== "failed") await this.schedule(4, "refreshAfterTrade");
+  }
+
+  async refreshAfterTrade() {
+    this.clearStuckRun();
+    if (this.state.status === "running" || !this.state.wallet) return;
+    await this.run("run_now");
   }
 
   cardFailed(cardId: string, reason: string) {

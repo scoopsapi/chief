@@ -3382,3 +3382,7 @@ input {
 .trade.done {
   border-color: color-mix(in srgb, var(--ok) 45%, transparent);
 }
+.h-mint {
+  font-size: 0.7rem;
+  color: var(--muted);
+}

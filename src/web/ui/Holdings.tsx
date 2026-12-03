@@ -117,6 +117,10 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
       }),
   );
   const rows = all ? p.holdings : p.holdings.slice(0, SHOW_FIRST);
+  // Two different tokens can share a symbol: show their addresses so they can be told apart.
+  const seen = new Map<string, number>();
+  for (const x of p.holdings) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
+  const dupes = new Set([...seen].filter(([, n]) => n > 1).map(([sym]) => sym));
   const hidden = p.holdings.length - rows.length;
 
   return (
@@ -141,6 +145,7 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
           <li key={h.mint} className="holding">
             <span className="h-name">
               <strong>{h.symbol ?? shortAddr(h.mint)}</strong>
+              {h.symbol && dupes.has(h.symbol) && <span className="h-mint mono">{shortAddr(h.mint)}</span>}
               {marks.get(h.mint) === "needs" && <span className="h-mark needs" title="I have a card about this">needs you</span>}
               {marks.get(h.mint) === "note" && <span className="h-mark note" title="A note about this holding">note</span>}
               {ordered.has(h.mint) && <span className="h-mark order" title="A standing order watches this">order</span>}
