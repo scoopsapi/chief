@@ -20,6 +20,7 @@ import { investigate } from "../core/investigate";
 import { templateCard } from "../core/templates";
 import type { Candidate, Card, ChiefState, GuardrailBlock, InFlightCall, MemoryRule, OrderRule, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
+import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
 import type { Connection, ConnectionContext } from "agents";
 import type { AppEnv } from "./env";
@@ -39,19 +40,28 @@ const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs"
 export type ExtraDetector = (args: { snapshot: WalletSnapshot; thresholds: Thresholds; state: ChiefState; cg: CoinGecko; event?: MoveEvent }) => Promise<{ candidates: Candidate[]; blocks: GuardrailBlock[] }>;
 export const pipeline: { extraDetectors: ExtraDetector[] } = { extraDetectors: [] };
 
-export function workersCache(): JsonCache {
-  const cache = (globalThis as unknown as { caches?: { default: Cache } }).caches?.default;
-  const keyUrl = (k: string) => `https://cache.chief.internal/${encodeURIComponent(k)}`;
+/**
+ * The cache every wallet's runs share. Inside a Durable Object Cloudflare's Cache API stores nothing in production, so
+ * answers live in the global SharedCache object. A cache failure never fails a call: it reads as a miss.
+ */
+export function workersCache(env: AppEnv): JsonCache {
+  const ns = env.SharedCache as unknown as DurableObjectNamespace<SharedCache>;
+  const stub = ns.get(ns.idFromName("global"));
   return {
     async get(k) {
-      if (!cache) return null;
-      const r = await cache.match(keyUrl(k));
-      if (!r) return null;
-      return { value: await r.json(), at: r.headers.get("x-at") ?? new Date().toISOString() };
+      try {
+        const hit = await stub.get(k);
+        return hit ? { value: JSON.parse(hit.value), at: hit.at } : null;
+      } catch {
+        return null;
+      }
     },
     async put(k, v, ttl) {
-      if (!cache) return;
-      await cache.put(keyUrl(k), new Response(JSON.stringify(v), { headers: { "content-type": "application/json", "cache-control": `max-age=${ttl}`, "x-at": new Date().toISOString() } }));
+      try {
+        await stub.put(k, JSON.stringify(v), ttl);
+      } catch {
+        /* not cached this time */
+      }
     },
   };
 }
@@ -383,7 +393,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       const full = (["coingecko_credits", "helius_credits"] as BudgetKind[]).find((k) => usage[k].spent >= usage[k].cap);
       if (full) throw new Error(`paused until midnight UTC: the daily ${full === "helius_credits" ? "Helius" : "CoinGecko"} limit is used up`);
 
-      const cache = workersCache();
+      const cache = workersCache(this.env);
       const helius = new Helius(this.env.HELIUS_API_KEY, log, cache);
       const cg = new CoinGecko(this.env.COINGECKO_API_KEY, log, cache);
 

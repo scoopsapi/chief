@@ -31,7 +31,7 @@ function mintsOf(card: Card): string[] {
 /** A small, fresh snapshot covering only what this card touches: the wallet's token accounts and these tokens' prices. */
 async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<WalletSnapshot> {
   const log = new CallLog(4);
-  const cache = workersCache();
+  const cache = workersCache(env);
   const helius = new Helius(env.HELIUS_API_KEY, log, cache);
   const cg = new CoinGecko(env.COINGECKO_API_KEY, log, cache);
   const [accounts, markets] = await Promise.all([helius.tokenAccounts(owner), cg.tokensMulti(mintsOf(card).filter(Boolean), 2)]);

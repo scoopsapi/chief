@@ -10,6 +10,7 @@ import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySi
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
 export { Watcher } from "./watcher";
+export { SharedCache } from "./sharedCache";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)), {
