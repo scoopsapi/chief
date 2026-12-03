@@ -212,6 +212,13 @@ export function App() {
   );
   const connected = useAccountWatch({ me, meKnown, wallets, enabled: !FORCE_MOCK, onMismatch: switchTo });
 
+  async function doSignOut() {
+    signer.current = null;
+    setPrompt(null);
+    setMe(null);
+    await logout();
+  }
+
   async function doSignIn(w: Wallet) {
     setSignInError(null);
     setSigningIn(w.name);
@@ -280,7 +287,7 @@ export function App() {
           <WalletView me={me} />
         </ChiefProvider>
       ) : (
-        <Landing wallets={wallets} me={me} onOpen={(wallet, kind) => go({ wallet, kind })} onSignIn={doSignIn} signInError={signInError} signingIn={signingIn} />
+        <Landing wallets={wallets} me={me} onOpen={(wallet, kind) => go({ wallet, kind })} onSignIn={doSignIn} onSignOut={doSignOut} signInError={signInError} signingIn={signingIn} />
       )}
       {picker && (
         <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="pick-h">

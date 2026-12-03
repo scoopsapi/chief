@@ -27,7 +27,7 @@ export function useAccountWatch(opts: { me: string | null; meKnown: boolean; wal
   mismatchRef.current = onMismatch;
 
   const evaluate = useCallback(
-    (changed?: { wallet: Wallet; addresses: string[] }) => {
+    (changed?: { wallet: Wallet; addresses: string[] }, afterSilentCheck = false) => {
       if (!enabled) return;
       const w = changed?.wallet ?? watched(wallets);
       const addresses = changed?.addresses ?? (w ? sharedAddresses(w) : []);
@@ -35,8 +35,9 @@ export function useAccountWatch(opts: { me: string | null; meKnown: boolean; wal
       if (!me || !w) return;
       // Fine if any wallet still shares the signed-in account (two wallets installed, each on its own account).
       if (wallets.some((x) => sharedAddresses(x).includes(me)) || addresses.includes(me)) return;
-      // An explicit change event that leaves no shared account means a switch to an account this page has not seen.
-      if (addresses.length === 0 && !changed) return;
+      // No shared account: fine before we have asked the wallet; after a change event, or after asking the wallet
+      // silently and hearing no account back (disconnected, or switched), the session no longer matches: sign out.
+      if (addresses.length === 0 && !changed && !afterSilentCheck) return;
       mismatchRef.current({ wallet: w, address: addresses[0] ?? null });
     },
     [enabled, me, wallets],
@@ -61,7 +62,7 @@ export function useAccountWatch(opts: { me: string | null; meKnown: boolean; wal
     const w = watched(wallets) ?? (wallets.length === 1 ? wallets[0]! : null);
     if (me && w && w.accounts.length === 0 && !silentDone.current) {
       silentDone.current = true;
-      silentAccounts(w).then((addresses) => (addresses.length ? evaluate({ wallet: w, addresses }) : evaluate()));
+      silentAccounts(w).then((addresses) => (addresses.length ? evaluate({ wallet: w, addresses }) : evaluate(undefined, true)));
       return;
     }
     evaluate();

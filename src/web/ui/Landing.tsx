@@ -8,12 +8,13 @@ type Props = {
   wallets: Wallet[];
   me: string | null;
   onOpen: (address: string, kind: "demo" | "sample" | "pasted" | "own") => void;
+  onSignOut: () => void;
   onSignIn: (w: Wallet) => Promise<void>;
   signInError: string | null;
   signingIn: string | null;
 };
 
-export function Landing({ wallets, me, onOpen, onSignIn, signInError, signingIn }: Props) {
+export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError, signingIn }: Props) {
   const [paste, setPaste] = useState("");
   const [pasteErr, setPasteErr] = useState<string | null>(null);
   const links = inWalletLinks(location.href);
@@ -102,10 +103,17 @@ export function Landing({ wallets, me, onOpen, onSignIn, signInError, signingIn 
           <h2 className="door-h">Connect your wallet</h2>
           {me ? (
             <>
-              <p className="door-p">Signed in. Your agent runs every hour from now on.</p>
-              <button className="btn btn-primary" onClick={() => onOpen(me, "own")}>
-                Open my inbox
-              </button>
+              <p className="door-p">
+                Signed in as <span className="mono">{me.slice(0, 4)}…{me.slice(-4)}</span>. Your agent runs every hour from now on.
+              </p>
+              <div className="wallet-btns">
+                <button className="btn btn-primary" onClick={() => onOpen(me, "own")}>
+                  Open my inbox
+                </button>
+                <button className="btn" onClick={onSignOut}>
+                  Not you? Sign out
+                </button>
+              </div>
             </>
           ) : wallets.length > 0 ? (
             <>
