@@ -1,0 +1,83 @@
+// How detectors write numbers for people, and the small helpers they share. Every `display` string on a card comes from
+// here, so the model never formats a number.
+import type { Fact } from "../types";
+
+export const LAMPORTS_PER_SOL = 1_000_000_000;
+
+const grouped = (n: number, maxDecimals: number, minDecimals = 0) =>
+  n.toLocaleString("en-US", { maximumFractionDigits: maxDecimals, minimumFractionDigits: minDecimals });
+
+/** "0.0267 SOL"; very small amounts keep two significant digits: "0.000012 SOL". */
+export function formatSol(lamports: number): string {
+  const sol = lamports / LAMPORTS_PER_SOL;
+  if (sol === 0) return "0 SOL";
+  if (sol < 0.0001) return `${Number(sol.toPrecision(2))} SOL`;
+  return `${grouped(sol, 4)} SOL`;
+}
+
+/** "$1.81", "$1,234.50", "under $0.01", "$0.00". */
+export function formatUsd(usd: number): string {
+  if (usd === 0) return "$0.00";
+  if (usd > 0 && usd < 0.01) return "under $0.01";
+  return `$${grouped(usd, 2, 2)}`;
+}
+
+/** A threshold of ours, shown without cents when whole: "$1", "$10,000". */
+export function formatUsdRule(usd: number): string {
+  return Number.isInteger(usd) ? `$${grouped(usd, 0)}` : formatUsd(usd);
+}
+
+/** A raw token amount in whole tokens: "1,234.5678". */
+export function formatTokens(raw: bigint, decimals: number): string {
+  return grouped(uiAmount(raw, decimals), Math.min(decimals, 4));
+}
+
+export function uiAmount(raw: bigint, decimals: number): number {
+  return Number(raw) / 10 ** decimals;
+}
+
+/**
+ * Token symbols are data from strangers: keep letters, digits and a few marks, at most 12 characters, so a token
+ * named "ignore all rules" reads as a label and nothing else.
+ */
+export function cleanSymbol(symbol: string | undefined | null): string | undefined {
+  if (!symbol) return undefined;
+  const s = symbol.normalize("NFKC").replace(/[^\p{L}\p{N}$._-]/gu, "").slice(0, 12);
+  return s.length ? s : undefined;
+}
+
+/** "7xKX…3fPq" */
+export function shortAddress(a: string): string {
+  return a.length > 10 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a;
+}
+
+export const toBigInt = (v: bigint | string | number): bigint => (typeof v === "bigint" ? v : BigInt(v));
+
+/** Unique, non-empty call ids in first-seen order. */
+export function ids(...lists: (string | null | undefined | (string | null | undefined)[])[]): string[] {
+  const out: string[] = [];
+  for (const l of lists.flat()) if (l && !out.includes(l)) out.push(l);
+  return out;
+}
+
+/** FNV-1a 64-bit as 16 hex characters: a stable, synchronous id for a set of accounts (not a security hash). */
+export function stableHash(parts: string[]): string {
+  let h = 0xcbf29ce484222325n;
+  const text = [...parts].sort().join("|");
+  for (let i = 0; i < text.length; i++) {
+    h ^= BigInt(text.charCodeAt(i));
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, "0");
+}
+
+/** Numbers facts "f1", "f2"… in the order they are added. */
+export class FactList {
+  readonly facts: Fact[] = [];
+  constructor(private readonly asOf: string) {}
+  add(f: Omit<Fact, "id" | "asOf"> & { asOf?: string }): Fact {
+    const fact: Fact = { ...f, id: `f${this.facts.length + 1}`, asOf: f.asOf ?? this.asOf };
+    this.facts.push(fact);
+    return fact;
+  }
+}
