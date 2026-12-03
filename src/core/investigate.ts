@@ -651,12 +651,13 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
         const url = safeUrl(a.url);
         const t = cleanText(a.title, 120);
         if (!t || !url || !newsR?.ok) continue;
-        facts.push(...fact({ label: `news, ${cleanText(a.source, 40) || "CoinGecko"}, ${timeWords(Date.parse(a.postedAt!))}`, value: url, unit: "text", display: t, callIds: [newsR.call.id], asOf: a.postedAt! }));
+        // The page draws a news fact as a link: label = the headline, value = the article URL, display = the source.
+        facts.push(...fact({ label: t, value: url, unit: "text", display: cleanText(a.source, 40) || "CoinGecko", callIds: [newsR.call.id], asOf: a.postedAt! }));
       }
       for (const i of insights.slice(0, 2)) {
         const t = cleanText(i.title, 120);
         if (!t || !insightsR?.ok) continue;
-        facts.push(...fact({ label: `CoinGecko insight, ${timeWords(Date.parse(i.postedAt!))}`, value: `https://www.coingecko.com/en/coins/${coinId}`, unit: "text", display: t, callIds: [insightsR.call.id], asOf: i.postedAt! }));
+        facts.push(...fact({ label: t, value: `https://www.coingecko.com/en/coins/${coinId}`, unit: "text", display: "CoinGecko insight", callIds: [insightsR.call.id], asOf: i.postedAt! }));
       }
       ev.news48h = n;
       ev.newsCallIds = callIdsNews;

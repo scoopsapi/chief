@@ -16,6 +16,8 @@ import { evaluateOrders, type OrderUpdate } from "../core/detectors/orders";
 import { rwa as rwaDetector } from "../core/detectors/rwa";
 import { parseOrder, type OrderHolding, type ParsedOrder } from "../core/orders";
 import { rwaFor } from "../core/rwa";
+import { investigate } from "../core/investigate";
+import { templateCard } from "../core/templates";
 import type { Candidate, Card, ChiefState, GuardrailBlock, InFlightCall, MemoryRule, OrderRule, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { MoveEvent, Watcher } from "./watcher";
@@ -404,6 +406,19 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       // detect
       push({ stage: "detect" });
       const detected = runDetectors(snapshot, thresholdsNow);
+      // Woken by a move: open a case file on that token (at most 8 CoinGecko calls).
+      if (event) {
+        try {
+          const c = await investigate(
+            { mint: event.mint, snapshot, trigger: { kind: "move", changePct: event.changePct, windowMinutes: event.windowMinutes, fromUsd: event.fromUsd, toUsd: event.toUsd, at: event.at } },
+            { cg },
+          );
+          detected.candidates.push(c);
+        } catch (e) {
+          run.skipped.push({ reason: `case file: ${(e as Error).message}`, count: 1 });
+        }
+      }
+
       // The person's standing orders, checked against this snapshot.
       let orderUpdates: OrderUpdate[] = [];
       const activeOrders = (this.state.orders ?? []).filter((o) => o.active);
@@ -462,6 +477,16 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         for (const lo of d.leftOut) run.skipped.push({ reason: `left out: ${lo.why}`, count: 1 });
         if (d.fallbackReason) run.skipped.push({ reason: `plain wording (${d.fallbackReason.replace(/_/g, " ")})`, count: 1 });
         this.kvSet("decideFingerprint", fingerprint);
+      }
+
+      // A move the watcher really saw always reaches the person: its case file gets a card even if Claude left it out.
+      if (event) {
+        const insight = detected.candidates.find((c) => c.kind === "insight" && c.caseFile?.subject.mint === event.mint);
+        if (insight && !cards.some((c) => c.candidateId === insight.id)) {
+          const t = templateCard(insight);
+          const at = new Date().toISOString();
+          cards = [{ id: crypto.randomUUID(), candidateId: insight.id, kind: "insight", title: t.title, body: t.body, facts: insight.facts, action: insight.action, severity: insight.severity, status: "open", wording: "template", createdAt: at, updatedAt: at, caseFile: insight.caseFile }, ...cards];
+        }
       }
 
       // build: each card's transaction is built and simulated when the person taps it, with a fresh blockhash

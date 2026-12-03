@@ -34,6 +34,14 @@ const LEADS: Record<CardKind, string> = {
 
 export function templateCard(c: Candidate): { title: string; body: string } {
   const token = tokenLabel(c);
+  // A case file reads best as its own first finding, then where to look.
+  if (c.kind === "insight" && c.caseFile) {
+    const price = c.caseFile.sections.find((x) => x.id === "price" && x.status === "ok");
+    const checked = c.caseFile.sections.filter((x) => x.status === "ok" && x.id !== "price").map((x) => x.id);
+    const lead = price ? cleanText(price.finding, 220) : LEADS.insight;
+    const tail = checked.length ? ` I checked its ${checked.join(", ").replace(/, ([^,]*)$/, " and $1")}; the case file below has what I found.` : "";
+    return { title: TITLES.insight(c, token), body: `${lead}${tail}` };
+  }
   const facts = c.facts
     .slice(0, 2)
     .map((f) => `${cleanText(f.label, 80)}: ${f.display}`)
