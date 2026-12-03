@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "deploy": "vite build && wrangler deploy",
+    "deploy": "node scripts/check-target.mjs && vite build && node scripts/check-target.mjs && wrangler deploy --name chief",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
