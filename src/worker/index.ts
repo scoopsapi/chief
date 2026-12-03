@@ -2,7 +2,7 @@ import { routeAgentRequest } from "agents";
 import { createSolanaRpc, type Address } from "@solana/kit";
 import { heliusRpcUrl, type AppEnv } from "./env";
 import { issueNonce, sessionAddress, sessionCookie, verifySignIn } from "./session";
-import { buildForUser, COMPUTE_BUDGET_PROGRAM, inspectSigned, MEMO_PROGRAM, memoInstruction, simulate } from "../core/solana";
+import { buildForUser, COMPUTE_BUDGET_PROGRAM, inspectSigned, MEMO_PROGRAM, memoInstruction, simulate, WALLET_GUARD_PROGRAMS } from "../core/solana";
 
 export { ChiefAgent, Budget } from "./agent";
 
@@ -82,8 +82,9 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       } catch {
         return json({ error: "not a transaction" }, 400);
       }
-      // Only what the spike builds may go out: the user pays and signs alone, and only memo and compute budget run.
-      const allowed = new Set([MEMO_PROGRAM, COMPUTE_BUDGET_PROGRAM]);
+      // Only what the spike builds may go out: the user pays and signs alone, and only memo and compute budget run,
+      // plus the assertion guard a wallet may add while signing.
+      const allowed = new Set([MEMO_PROGRAM, COMPUTE_BUDGET_PROGRAM, ...WALLET_GUARD_PROGRAMS]);
       const outside = tx.programs.find((p) => !allowed.has(p));
       const refusal =
         tx.feePayer !== owner ? "the fee payer is not your wallet"

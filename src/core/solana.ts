@@ -27,6 +27,12 @@ import { getAddMemoInstruction, MEMO_PROGRAM_ADDRESS } from "@solana-program/mem
 // Program addresses come from the program libraries themselves, never typed by hand.
 export const MEMO_PROGRAM: string = MEMO_PROGRAM_ADDRESS;
 export const COMPUTE_BUDGET_PROGRAM: string = COMPUTE_BUDGET_PROGRAM_ADDRESS;
+/**
+ * Lighthouse: an assertion-only program that Phantom adds to transactions it signs. Its instructions only check that
+ * balances end up as simulated and fail the transaction otherwise; they cannot move funds. Accepted only because a
+ * wallet adds it, never built by us.
+ */
+export const WALLET_GUARD_PROGRAMS: readonly string[] = ["L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95"];
 
 export type Rpc = ReturnType<typeof createSolanaRpc>;
 

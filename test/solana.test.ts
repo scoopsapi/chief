@@ -43,3 +43,13 @@ describe("the memo spike transaction", () => {
     expect(tx.signed).toBe(false); // nobody has signed it yet
   });
 });
+
+describe("the send policy's program list", () => {
+  it("accepts Phantom's Lighthouse guard but nothing else unknown", async () => {
+    const { WALLET_GUARD_PROGRAMS } = await import("../src/core/solana");
+    const allowed = new Set([MEMO_PROGRAM, COMPUTE_BUDGET_PROGRAM, ...WALLET_GUARD_PROGRAMS]);
+    expect(allowed.has("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95")).toBe(true);
+    expect(allowed.has("11111111111111111111111111111111")).toBe(false); // System program: transfers stay refused
+    expect(allowed.has("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA")).toBe(false);
+  });
+});

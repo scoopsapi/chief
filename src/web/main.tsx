@@ -7,6 +7,17 @@ import type { StandardConnectFeature } from "@wallet-standard/features";
 
 const SOLANA_MAINNET = "solana:mainnet";
 
+/** Wallets reject with Error objects, plain objects or strings; show whatever they gave. */
+function errorText(e: unknown): string {
+  if (e instanceof Error && e.message) return e.message;
+  if (typeof e === "string") return e;
+  try {
+    return JSON.stringify(e) || "the wallet gave no reason";
+  } catch {
+    return "the wallet gave no reason";
+  }
+}
+
 const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
@@ -90,7 +101,7 @@ function Spike() {
       setMe(v.address);
       say(`signed in as ${v.address.slice(0, 4)}…${v.address.slice(-4)} with ${w.name}`);
     } catch (e) {
-      say(`sign-in failed: ${(e as Error).message}`);
+      say(`sign-in failed: ${errorText(e)}`);
     }
   }
 
@@ -115,7 +126,7 @@ function Spike() {
       }
       say("not confirmed after 30 s; check Solscan");
     } catch (e) {
-      say(`memo failed: ${(e as Error).message}`);
+      say(`memo failed: ${errorText(e)}`);
     }
   }
 
