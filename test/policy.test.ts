@@ -305,8 +305,15 @@ describe("checkTransaction: wallet guard and memo limits", () => {
     }
   });
 
-  it("refuses a fourth guard instruction and a second memo", () => {
-    expectRefused(checkTransaction(wire([...built(CLOSE), guard([2]), guard([2]), guard([2]), guard([2])]), OWNER, CLOSE), /more than 3 wallet guard/);
+  it("allows a guard check per account the card touches, refuses one more, and refuses a second memo", async () => {
+    const { guardLimit } = await import("../src/core/policy");
+    const n = CLOSE.type === "close_accounts" ? CLOSE.accounts.length : 0;
+    const limit = guardLimit(n);
+    expect(limit).toBe(3 + n);
+    const guards = (k: number) => Array.from({ length: k }, () => guard([2]));
+    expect(checkTransaction(wire([...built(CLOSE), ...guards(limit)]), OWNER, CLOSE)).toEqual({ ok: true, reasons: [] }); // Phantom checking each account
+    expectRefused(checkTransaction(wire([...built(CLOSE), ...guards(limit + 1)]), OWNER, CLOSE), new RegExp(`more than ${limit} wallet guard`));
+    expect(guardLimit(500)).toBe(32);
     expectRefused(checkTransaction(wire([...built(CLOSE), receipt(), getAddMemoInstruction({ memo: "second" })]), OWNER, CLOSE), /more than one memo/);
   });
 });

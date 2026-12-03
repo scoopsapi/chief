@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Card, Fact } from "../../core/types";
 import { REJECT_REASONS, type RejectReason, type SignResult, type SignStep } from "../live/types";
 import { useChief } from "../live/ChiefProvider";
@@ -54,6 +54,15 @@ export function receiptRunId(card: Card, lastRun: { id: string; cardIds: string[
   return own ?? signedFrom ?? lastRun?.id ?? null;
 }
 
+/** A refusal or wallet error in plain words. */
+function plainError(e: string): string {
+  if (/user rejected|rejected the request|declined|cancel/i.test(e)) return "You cancelled it in your wallet.";
+  if (/wallet changed the transaction/i.test(e)) return `Your wallet altered the transaction after we built it, so we refused to send it. ${e}`;
+  if (/final safety check/i.test(e)) return `Our last safety check refused the signed transaction. ${e.replace(/^our final safety check stopped it: /i, "")}`;
+  if (/build this card again/i.test(e)) return "That took too long and the transaction expired. Try again and sign within a minute.";
+  return e;
+}
+
 export function CardView({ card, canAct, index }: { card: Card; canAct: boolean; index: number }) {
   const { actions, state, agentName } = useChief();
   const [signedFrom, setSignedFrom] = useState<string | null>(null);
@@ -68,6 +77,11 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   const [busy, setBusy] = useState(false);
   const [seen, setSeen] = useState(false);
   const [picking, setPicking] = useState(false);
+  const outcomeRef = useRef<HTMLDivElement | null>(null);
+  // Whatever happens after signing, bring it into view: success replaces the card, a refusal shows right here.
+  useEffect(() => {
+    if (error) outcomeRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [error]);
   const pickable = card.action.type === "close_accounts";
   const info = isInfoOnly(card);
   const { parts, unplaced } = useFactText(card.body, card.facts);
@@ -160,9 +174,11 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         <p className="done-line">
           {pending ? (
             <>Sent to Solana; it has not confirmed yet. This usually takes a few seconds. </>
-          ) : card.kind === "reclaim" && card.simulation?.solChangeLamports ? (
-            <strong>+{sol(card.simulation.solChangeLamports)} SOL back in your wallet. </strong>
-          ) : null}
+          ) : card.kind === "reclaim" && (result?.lamports || card.simulation?.solChangeLamports) ? (
+            <strong>Confirmed on Solana: +{sol(result?.lamports ?? card.simulation!.solChangeLamports!)} SOL back in your wallet. </strong>
+          ) : (
+            <strong>Confirmed on Solana. </strong>
+          )}
           {signature && (
             <a href={result?.solscan ?? solscanTx(signature)} target="_blank" rel="noreferrer">
               View on Solscan ↗
@@ -226,9 +242,15 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         </p>
       )}
       {error && (
-        <p className="err" role="alert">
-          {error}
-        </p>
+        <div className="notsent" role="alert" ref={outcomeRef}>
+          <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : "Not sent: nothing left your wallet"}</p>
+          <p className="notsent-why">{plainError(error)}</p>
+          {canAct && (
+            <button className="btn btn-ghost" onClick={() => (pickable ? (setError(null), setPicking(true)) : void sign())} disabled={busy}>
+              Try again
+            </button>
+          )}
+        </div>
       )}
 
       {picking && <ReclaimPicker card={card} onCancel={() => setPicking(false)} onConfirm={(accounts) => void sign(accounts)} />}

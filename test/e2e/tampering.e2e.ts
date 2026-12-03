@@ -118,6 +118,20 @@ describe("a reclaim card's signed transaction must be the one we built", () => {
   });
 });
 
+describe("a wallet guard check per account (regression: Dec 3, a 9-account cleanup signed in a wallet was refused)", () => {
+  it("accepts one assertion-only guard instruction for every account a cleanup card touches", async () => {
+    const { key, cookie, state } = await owner();
+    const card = open(state, "reclaim");
+    const n = card.action.type === "close_accounts" ? card.action.accounts.length : 0;
+    expect(n).toBeGreaterThan(3);
+    let wire = (await chief.post<Built>(`/api/cards/${card.id}/build`, {}, cookie)).body.transaction;
+    for (let i = 0; i < n + 1; i++) wire = await withExtraInstruction(wire, key, key.address, {}, lighthouseAssertion(key.address));
+    const r = await submit(cookie, card, wire);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.ok).toBe(true);
+  });
+});
+
 describe("an exit card's swap must use exactly the lookup tables read from Solana at build time", () => {
   it("refuses another table with the same contents, a moved index, an extra instruction, another blockhash or payer", async () => {
     const { key, cookie, state } = await owner();

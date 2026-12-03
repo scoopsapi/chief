@@ -12,7 +12,7 @@ export type LiveState = ChiefState & { inFlight?: InFlightCall[] };
 
 export type SignStep = "connect" | "build" | "wallet" | "send" | "confirm";
 /** confirmed: false means sent but not confirmed yet (HTTP 202); ok: false means it landed with an error. */
-export type SignResult = { signature: string; solscan: string; confirmed?: boolean; ok?: boolean; runId?: string };
+export type SignResult = { signature: string; solscan: string; confirmed?: boolean; ok?: boolean; runId?: string; lamports?: number };
 export type RunNowResult = { started: boolean; reason?: string };
 export type RejectReason = "not_now" | "too_small" | "holding" | "wrong";
 

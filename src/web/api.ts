@@ -21,8 +21,8 @@ export async function signCard(cardId: string, signer: Signer, onStep: (s: SignS
   // Submit answers once Solana confirms (200, ok true or false) or says it is sent but not confirmed yet (202).
   // The agent then marks the card signed and adds the reclaimed lamports in its state, which the page shows.
   onStep("confirm");
-  const sent = await post<{ signature: string; solscan?: string; confirmed?: boolean; ok?: boolean }>(card(cardId, "submit"), { signedTransaction });
-  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok };
+  const sent = await post<{ signature: string; solscan?: string; confirmed?: boolean; ok?: boolean; lamports?: number }>(card(cardId, "submit"), { signedTransaction });
+  return { signature: sent.signature, solscan: sent.solscan ?? solscanTx(sent.signature), confirmed: sent.confirmed, ok: sent.ok, lamports: sent.lamports };
 }
 
 export async function rejectCard(cardId: string, reason: RejectReason, text?: string): Promise<void> {

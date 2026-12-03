@@ -131,9 +131,14 @@ export async function submitCard(env: AppEnv, agent: AgentStub, owner: string, c
   const action = narrowed.card.action;
   const context = got.card.action.type === "swap_to_usdc" ? stored : undefined;
   const check = checkTransaction(signedTransaction, owner, action, context);
-  if (!check.ok) return { status: 403, body: { error: `refused by our safety rules: ${check.reasons.join("; ")}` } };
+  // Every refusal is logged with its reason (never the transaction or any key), so a refused signing can be explained.
+  const refused = (why: string) => {
+    console.warn(JSON.stringify({ event: "submit_refused", card: cardId, kind: got.card.kind, why }));
+    return { status: 403, body: { error: why, notSent: true } };
+  };
+  if (!check.ok) return refused(`our final safety check stopped it: ${check.reasons.join(" ")}`);
   const mismatch = matchesBuilt(built.wire, signedTransaction, context?.lookupTables ?? {});
-  if (mismatch) return { status: 403, body: { error: `refused: ${mismatch}` } };
+  if (mismatch) return refused(`your wallet changed the transaction (${mismatch}), so we didn't send it`);
 
   const rpc = createSolanaRpc(heliusRpcUrl(env));
   const signature = await rpc.sendTransaction(tx.wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
@@ -150,7 +155,7 @@ export async function submitCard(env: AppEnv, agent: AgentStub, owner: string, c
       }
       const lamports = action.type === "close_accounts" ? action.accounts.reduce((sum, a) => sum + a.lamports, 0) : 0;
       await agent.cardSigned(cardId, signature, lamports);
-      return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: true } };
+      return { status: 200, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: true, ok: true, lamports } };
     }
   }
   return { status: 202, body: { signature, solscan: `https://solscan.io/tx/${signature}`, confirmed: false } };

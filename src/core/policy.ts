@@ -44,8 +44,14 @@ const SYSTEM = "11111111111111111111111111111111";
 /** Every program a card's transaction may call, all from the program libraries, plus the wallets' guard programs. */
 export const ALLOWED_PROGRAMS: readonly string[] = [TOKEN, TOKEN_2022, ASSOCIATED_TOKEN, COMPUTE_BUDGET, MEMO, ...WALLET_GUARD_PROGRAMS];
 
-/** At most this many wallet guard instructions (Phantom adds one) and memos (our receipt) in one transaction. */
+/**
+ * Wallet guard instructions allowed in one transaction: a few, plus one per account the card touches, because Phantom's
+ * guard can check each account a transaction changes (a 9-account cleanup was refused on Dec 3 with a flat limit of 3).
+ * Never more than MAX_GUARD_CAP. Memos: only our receipt.
+ */
 export const MAX_GUARD_INSTRUCTIONS = 3;
+export const MAX_GUARD_CAP = 32;
+export const guardLimit = (accounts: number) => Math.min(MAX_GUARD_CAP, MAX_GUARD_INSTRUCTIONS + Math.max(0, accounts));
 export const MAX_MEMO_INSTRUCTIONS = 1;
 /**
  * Lighthouse instructions that write or close Lighthouse's own memory accounts instead of asserting (discriminators
@@ -685,6 +691,7 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
   let cuPrice: bigint | null = null;
   let actionCount = 0;
   let guards = 0;
+  const maxGuards = guardLimit(action.type === "close_accounts" || action.type === "revoke" ? action.accounts.length : 2);
   let memos = 0;
   const PROGRAM_ACCOUNTS = [SYSTEM, TOKEN, TOKEN_2022, ASSOCIATED_TOKEN];
 
@@ -699,7 +706,7 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
     if (WALLET_GUARD_PROGRAMS.includes(program)) {
       // A wallet's guard may only assert. Writing or closing its memory pays out of your SOL, and an assertion has no
       // reason to name the System or token programs.
-      if (++guards === MAX_GUARD_INSTRUCTIONS + 1) refuse(`It has more than ${MAX_GUARD_INSTRUCTIONS} wallet guard instructions.`);
+      if (++guards === maxGuards + 1) refuse(`It has more than ${maxGuards} wallet guard instructions.`);
       if (ix.data.length === 0 || GUARD_WRITE_DISCRIMINATORS.includes(ix.data[0])) refuse("It has a wallet guard instruction that writes or closes accounts instead of only checking them.");
       if (ix.accounts.some((a) => PROGRAM_ACCOUNTS.includes(a.address))) refuse("It has a wallet guard instruction that names the System or a token program.");
       continue;

@@ -3285,3 +3285,24 @@ input {
 .card-actions[hidden] {
   display: none;
 }
+.notsent {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, transparent);
+  background: var(--bad-soft);
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.notsent-h {
+  margin: 0;
+  font: 650 1rem/1.25 var(--display);
+  color: var(--bad);
+}
+.notsent-why {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
