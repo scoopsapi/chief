@@ -5,10 +5,11 @@
 // Same setup as browser.e2e.ts (Chrome on this machine, skipped without it).
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import type { Address } from "@solana/kit";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decodeRouteArgs, USDC_MINT } from "../../src/core/jupiter";
 import { WSOL } from "../../src/core/trade";
+import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { startChief, type Chief } from "./support/harness";
 import { newKey, type TestKey } from "./support/keys";
@@ -16,20 +17,10 @@ import { describeTx } from "./support/tx";
 import { addScaledHolding, addUsdcAndImpostor, JUP_PRICE, standardWallet } from "./support/wallets";
 import { JUP_MINT, jupiterRoute, World } from "./support/world";
 
-async function launch(): Promise<Browser | null> {
-  const opts = { headless: process.env.E2E_HEADED !== "1" };
-  try {
-    return process.env.E2E_BROWSER === "chromium" ? await chromium.launch(opts) : await chromium.launch({ ...opts, channel: process.env.E2E_BROWSER || "chrome" });
-  } catch (e) {
-    console.warn(`trade page suite skipped: no browser could be launched (${(e as Error).message.split("\n")[0]})`);
-    return null;
-  }
-}
-
-const browser = await launch();
+const chrome = await openChrome("trade-page.e2e.ts");
 const SOL_USD = 140; // the fake world's SOL price
 
-describe.skipIf(!browser)("the Trade tab on the page", () => {
+describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
   let chief: Chief;
   const world = new World();
   let context: BrowserContext;
@@ -42,11 +33,10 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
   });
   afterAll(async () => {
     await chief?.close();
-    await browser?.close();
+    await chrome.close();
   });
   beforeEach(async () => {
-    context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
-    page = await context.newPage();
+    ({ context, page } = await chrome.freshPage({ viewport: { width: 1280, height: 900 } }));
     page.on("pageerror", (e) => errors.push(e.message));
     return async () => {
       await context.close();

@@ -1,14 +1,12 @@
 // The real page in Chrome, against the real Worker (Miniflare, serving the built page and the API) with every outside
 // service faked. A Wallet Standard wallet is injected that signs with test keys and can switch accounts or disconnect.
 //
-// Uses the Chrome already installed on this machine (playwright-core, channel "chrome"); Playwright's own Chromium is
-// not downloaded. Without Chrome the suite is skipped. To use Playwright's Chromium instead:
-//   npx playwright-core install chromium && E2E_BROWSER=chromium npm run test:e2e -- browser
-// E2E_HEADED=1 shows the browser.
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+// Chrome comes from support/chrome.ts (the Chrome on this machine; skipped without it; E2E_HEADED=1 shows it).
+import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SAMPLE_WALLETS } from "../../src/web/config";
 import { startChief, type Chief } from "./support/harness";
+import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { newKey, type TestKey } from "./support/keys";
 import { standardWallet } from "./support/wallets";
@@ -16,19 +14,9 @@ import { World } from "./support/world";
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-async function launch(): Promise<Browser | null> {
-  const opts = { headless: process.env.E2E_HEADED !== "1" };
-  try {
-    return process.env.E2E_BROWSER === "chromium" ? await chromium.launch(opts) : await chromium.launch({ ...opts, channel: process.env.E2E_BROWSER || "chrome" });
-  } catch (e) {
-    console.warn(`browser suite skipped: no browser could be launched (${(e as Error).message.split("\n")[0]})`);
-    return null;
-  }
-}
+const chrome = await openChrome("browser.e2e.ts");
 
-const browser = await launch();
-
-describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
+describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", () => {
   let chief: Chief;
   const world = new World();
   let context: BrowserContext;
@@ -40,11 +28,10 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
   });
   afterAll(async () => {
     await chief?.close();
-    await browser?.close();
+    await chrome.close();
   });
   beforeEach(async () => {
-    context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
-    page = await context.newPage();
+    ({ context, page } = await chrome.freshPage({ viewport: { width: 1280, height: 900 } }));
     page.on("pageerror", (e) => errors.push(e.message));
     return async () => {
       await context.close();
