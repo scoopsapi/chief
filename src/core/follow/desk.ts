@@ -296,16 +296,19 @@ export class Desk {
     });
   }
 
-  /** Events from a verified push: kept for the next pass, which comes at once. */
+  /**
+   * Events from a verified push: kept for the next pass, which comes at once. Before the follow account exists they are
+   * only noted as heard (never kept), so nothing Breakout did before setup is ever acted on.
+   */
   onEvents(events: FollowEvent[]): Promise<{ accepted: number }> {
     return this.serial(async () => {
       const d = this.load();
       const now = iso(this.io.now());
-      d.inbox = [...d.inbox, ...events].slice(-500);
       d.feed.lastPushAt = now;
       d.feed.lastEventAt = now;
+      if (d.account) d.inbox = [...d.inbox, ...events].slice(-500);
       this.save(d);
-      return { accepted: events.length };
+      return { accepted: d.account ? events.length : 0 };
     });
   }
 

@@ -333,6 +333,22 @@ describe("the follow desk", () => {
     expect(swaps(r.w)).toHaveLength(0);
   });
 
+  it("never acts on what Breakout did before the account was set up", async () => {
+    const w = await FakeDeskWorld.create();
+    const owner = await newKey();
+    const store = new MapStore();
+    const desk = new Desk(store, w, w.chain(), owner.address);
+    expect(await desk.onEvents([pushEvent("opened", 130)])).toEqual({ accepted: 0 });
+    w.site = siteBody([siteCard(131)]);
+    await desk.tick(); // no account: the site is read (so its trades count as seen), nothing is queued
+    await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE);
+    const s = await desk.prepareSetup({ depositUsd: 50, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
+    await desk.submitSetup(s.body.setupId, await Promise.all((s.body.transactions as string[]).map((t) => signWire(t, owner))));
+    await desk.tick();
+    expect(desk.state().journal).toEqual([]);
+    expect(swaps(w)).toHaveLength(0);
+  });
+
   it("setup: refuses a signed copy that differs from what was built, a reused setup, and one paid by someone else", async () => {
     const w = await FakeDeskWorld.create();
     const owner = await newKey();
