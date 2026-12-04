@@ -12,6 +12,7 @@ import { newKey } from "./support/keys";
 import { standardWallet } from "./support/wallets";
 import { World } from "./support/world";
 import { dangerPage, NOT_AVAILABLE } from "./support/danger-page";
+import { newChiefKey } from "./support/follow";
 
 const chrome = await openChrome("danger-page.e2e.ts");
 
@@ -60,7 +61,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await page.getByRole("heading", { name: "Watching Breakout" }).waitFor();
   });
 
-  it("live: signed out, or signed in where the Worker answers no follow state, there is no link and /danger is one line", { timeout: 120_000 }, async () => {
+  it("live: signed out, or signed in on a wallet off the allowlist, there is no link and /danger is one line", { timeout: 120_000 }, async () => {
     const d = dz();
     await page.goto(`${chief.url.origin}/danger`);
     await page.getByText(NOT_AVAILABLE).waitFor();
@@ -70,17 +71,42 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     const key = await newKey();
     await standardWallet(world, key.address);
     await installWallet(page, [key]);
-    const asked: number[] = [];
-    page.on("response", (r) => new URL(r.url()).pathname === "/api/follow/state" && asked.push(r.status()));
+    const asked: { status: number; allowed: unknown }[] = [];
+    page.on("response", async (r) => {
+      if (new URL(r.url()).pathname !== "/api/follow/state") return;
+      asked.push({ status: r.status(), allowed: ((await r.json().catch(() => ({}))) as { allowed?: unknown }).allowed });
+    });
     await page.goto(chief.url.href);
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address);
     await expect.poll(() => asked.length, { timeout: 15_000 }).toBeGreaterThan(0); // signed in: the header asked
-    expect(asked.every((s) => s !== 200)).toBe(true); // this branch's Worker has no follow routes yet
+    expect(asked).toContainEqual({ status: 200, allowed: false }); // the desk's answer for a wallet off the allowlist
     expect(await d.link().count()).toBe(0);
     await page.goto(`${chief.url.origin}/danger`);
     await page.getByText(NOT_AVAILABLE).waitFor();
     await d.nothingElse();
+  });
+
+  it("live: a wallet on the allowlist gets the link, and /danger opens on the warning from the real desk", { timeout: 120_000 }, async () => {
+    const key = await newKey();
+    // The desk's own test setup (support/follow.ts): a throwaway Chief key and the fake chain; no follow account yet.
+    const listed = await startChief(world, { secrets: { FOLLOW_WALLETS: key.address, FOLLOW_CHIEF_KEY: (await newChiefKey()).secret, FOLLOW_FAKE_CHAIN: "1" } });
+    try {
+      await standardWallet(world, key.address);
+      await installWallet(page, [key]);
+      await page.goto(listed.url.href);
+      await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+      await page.waitForURL((u) => u.searchParams.get("w") === key.address);
+      const link = dangerPage(page, listed).link();
+      await link.waitFor({ timeout: 15_000 });
+      await link.click();
+      await page.waitForURL((u) => u.pathname === "/danger");
+      await page.locator(".dz-gate").waitFor();
+      expect(await page.getByText("Sample data.").count()).toBe(0);
+      expect(await page.locator(".dz-setup, .dz-controls").count()).toBe(0);
+    } finally {
+      await listed.close();
+    }
   });
 
   it("the warning blocks everything until the box is ticked and the sentence typed exactly", async () => {
@@ -201,11 +227,20 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await page.getByRole("heading", { name: "Stopped" }).waitFor();
     await controls.getByRole("button", { name: "Lower the stop flag" }).waitFor();
 
-    // Withdraw: pick a token, all of it, review, then the step.
+    // Withdraw: only what the vault holds (vaultBalances), Max is exactly that, and more is refused before review.
     await controls.getByRole("button", { name: "Withdraw" }).click();
+    expect(await controls.getByRole("radiogroup", { name: "Token to withdraw" }).getByRole("radio").allTextContents()).toEqual(["USDC", "TUNDR", "MOSSY"]);
+    await controls.getByText("The vault holds 40.31 USDC (about $40.31).").waitFor();
+    await controls.getByPlaceholder("Amount of USDC").fill("40.32");
+    await controls.getByText("That's more than the vault holds.").waitFor();
+    expect(await controls.getByRole("button", { name: "Review" }).isEnabled()).toBe(false);
+    await controls.getByRole("button", { name: "Max" }).click();
+    expect(await controls.getByPlaceholder("Amount of USDC").inputValue()).toBe("40.31");
+    expect(await controls.getByText("That's more than the vault holds.").count()).toBe(0);
     await controls.getByRole("radio", { name: "MOSSY" }).click();
-    await controls.getByRole("button", { name: "All of it" }).click();
-    expect(await controls.getByPlaceholder("Amount of MOSSY").inputValue()).toBe("1201.772004");
+    await controls.getByText("The vault holds 600.886 MOSSY (about $4.20) for an open copy.", { exact: false }).waitFor();
+    await controls.getByRole("button", { name: "Max" }).click();
+    expect(await controls.getByPlaceholder("Amount of MOSSY").inputValue()).toBe("600.886002");
     await controls.getByRole("button", { name: "Review" }).click();
     await sure.getByText("Chief can't sell what you withdraw", { exact: false }).waitFor();
     await sure.getByRole("button", { name: "Go back" }).click();
@@ -240,8 +275,15 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await results.locator("tr.dz-missed").getByText("the $15 daily limit was already used", { exact: false }).waitFor();
     const glint = results.locator("tbody tr", { hasText: "GLINT" });
     expect(await glint.textContent()).toMatch(/\+\$41\.00 \(\+16\.4%\)/);
-    expect(await glint.locator('a[href^="https://solscan.io/tx/"]').count()).toBe(2);
-    expect(await glint.locator('a[href^="https://solscan.io/tx/"]').last().textContent()).toMatch(/\+\$0\.71 \(\+14\.2%\)/);
+    // realizedUsd is proceeds: $5.71 came back on $5.00, so the result is +$0.71, never +$5.71.
+    const result = glint.locator("a", { hasText: "+$0.71 (+14.2%)" });
+    expect(await result.getAttribute("href")).toMatch(/^https:\/\/solscan\.io\/tx\//);
+    expect(await glint.locator(".dz-back").textContent()).toMatch(/^\$5\.71 back: /);
+    expect(await glint.textContent()).not.toContain("+$5.71");
+    expect(new Set(await glint.locator('a[href^="https://solscan.io/tx/"]').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href))).size).toBe(2); // the buy and the sale
+    // An open copy partly sold: no result yet, only what came back so far.
+    const mossy = results.locator("tbody tr", { hasText: "MOSSY" });
+    expect(await mossy.locator("td").nth(4).textContent()).toMatch(/^open\$2\.40 back so far: /);
     // The chart: a line, described for screen readers.
     const chart = results.locator("svg.dz-chart-svg");
     expect(await chart.getAttribute("aria-label")).toMatch(/^The vault's value: \$50\.00 on .*, \$49\.12 on .*; lowest \$48\.79, highest \$50\.71\.$/);
@@ -252,7 +294,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     expect(hrefs.every((h) => /^https:\/\/solscan\.io\/(tx|account)\/[1-9A-HJ-NP-Za-km-z]{32,88}$/.test(h))).toBe(true);
   });
 
-  it("the other states read plainly: paused, stopped, a problem, and the journal newest first", async () => {
+  it("the journal: newest first, a note is plain words (never an outcome), an unknown says to check Solscan", async () => {
     const d = dz();
     await d.open("paused");
     await page.getByRole("heading", { name: "Paused" }).waitFor();
@@ -262,15 +304,46 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.open("problem");
     await page.getByRole("heading", { name: "Problem" }).waitFor();
     await page.getByText("Chief couldn't read the account from Solana", { exact: false }).waitFor();
-    expect(await page.locator(".dz-log-row").count()).toBe(10);
-    const first = await page.locator(".dz-log-row").first().textContent();
-    expect(first).toContain("Buy TUNDR");
-    expect(first).toContain("landed");
+    expect(await page.locator(".dz-log-row").count()).toBe(12); // the 11 below and the lost sale on top
+    const first = page.locator(".dz-log-row").first();
+    expect(await first.textContent()).toContain("Sell part TUNDR");
+    await first.locator(".dz-pill-unknown").getByText("we couldn't confirm it went out, check Solscan").waitFor();
+    expect(await first.locator('a[href^="https://solscan.io/tx/"]').count()).toBe(1);
+    const note = page.locator(".dz-log-row").nth(1);
+    expect(await note.textContent()).toMatch(/Note\s*Today's \$15 of buys is used up/);
+    expect(await note.locator(".dz-pill, a").count()).toBe(0); // no outcome pill, no transaction
+    expect(await note.textContent()).not.toMatch(/no transaction|landed|Buy TUNDR/);
+    expect(await page.locator(".dz-log-row").nth(2).textContent()).toContain("Buy TUNDR");
+    expect(await page.locator(".dz-log-row", { hasText: "Sell part MOSSY" }).textContent()).toContain("$2.40 back");
     await page.locator(".dz-log-row", { hasText: "Buy KELPY" }).locator(".dz-pill-skipped").getByText("skipped", { exact: true }).waitFor();
     // The sample switch in the banner moves between states.
     await page.getByRole("group", { name: "Sample state" }).getByRole("button", { name: "Not allowed" }).click();
     await page.getByText(NOT_AVAILABLE).waitFor();
     expect(await d.link().count()).toBe(0);
+  });
+
+  it("a new wording brings the warning back, but the money controls stay reachable", async () => {
+    const d = dz();
+    await d.open("reaccept");
+    const gate = page.locator(".dz-gate");
+    await gate.getByText("The wording below changed since you last accepted it", { exact: false }).waitFor();
+    await gate.getByText("Your money controls are below this warning and stay open either way", { exact: false }).waitFor();
+    expect(await gate.getByRole("button", { name: "Accept" }).isEnabled()).toBe(false);
+    // Following waits: no settings, no results, no journal; the controls, status and vault are there.
+    for (const sel of [".dz-settings", ".dz-results", ".dz-journal", ".dz-setup"]) expect(await page.locator(sel).count(), sel).toBe(0);
+    await page.getByRole("heading", { name: "Your money controls stay open without accepting" }).waitFor();
+    await page.locator(".dz-vault").waitFor();
+    await page.locator(".dz-status").getByText("No new copies until you accept the new wording above.").waitFor();
+    const controls = page.locator(".dz-controls");
+    for (const b of ["Pause following", "Raise the stop flag", "Withdraw", "Revoke Chief's key"]) await controls.getByRole("button", { name: b }).waitFor();
+    await controls.getByRole("button", { name: "Raise the stop flag" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, raise it and sign" }).click();
+    await controls.getByText("Done: the stop flag is raised").waitFor();
+    await controls.getByRole("button", { name: "Withdraw" }).click();
+    await controls.getByRole("button", { name: "Max" }).click();
+    await controls.getByRole("button", { name: "Review" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, withdraw 40.31 USDC" }).click();
+    await controls.getByText("Done: 40.31 USDC withdrawn to your wallet").waitFor();
   });
 
   it("raised no page errors", () => {

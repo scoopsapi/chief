@@ -87,7 +87,32 @@ export function DangerZone({ me, meKnown, mock, getSigner }: { me: string | null
       </p>
     );
   else if (state === null || !state.allowed || !actions) body = <p className="dz-na">The Danger Zone isn't available for this wallet.</p>;
-  else if (state.accepted?.version !== ACCEPT_VERSION) body = <Gate actions={actions} again={state.accepted !== null} onAccepted={() => void reload()} />;
+  else if (state.accepted?.version !== ACCEPT_VERSION) {
+    // Setup and following wait for acceptance; the controls that protect money never do.
+    const hasAccount = state.status !== "not_set_up" && state.account !== null;
+    body = (
+      <>
+        <Gate actions={actions} again={state.accepted !== null} hasAccount={hasAccount} onAccepted={() => void reload()} />
+        {hasAccount && state.account && (
+          <section className="dz-reaccept-controls" aria-labelledby="dz-keep-h">
+            <h2 id="dz-keep-h" className="section-h">
+              Your money controls stay open without accepting
+            </h2>
+            <p className="dz-text">Pausing, the stop flag, withdrawing and revoking only protect your money, so they never wait for the warning above.</p>
+            <div className="dz-grid">
+              <div className="dz-col">
+                <StatusPanel state={state} waiting />
+                <Controls state={state} actions={actions} onChanged={() => void reload()} />
+              </div>
+              <div className="dz-col dz-side">
+                <VaultPanel account={state.account} />
+              </div>
+            </div>
+          </section>
+        )}
+      </>
+    );
+  }
   else
     body = (
       <>
