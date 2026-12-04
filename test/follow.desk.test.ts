@@ -3,7 +3,7 @@
 // really built, checked and signed by a throwaway Chief key; "sending" moves the fake balances.
 import { describe, expect, it } from "vitest";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, type FollowAccount, type FollowEvent, type FollowState } from "../src/core/follow/contract";
-import { Desk, type DeskStore } from "../src/core/follow/desk";
+import { Desk, DESK_PASS_MS, STOPPED_PASS_MS, type DeskStore } from "../src/core/follow/desk";
 import { fakeEffect } from "../src/core/follow/fakeChain";
 import { USDC_MINT } from "../src/core/jupiter";
 import { BREAKOUT_MINT, FakeDeskWorld, mintData, pushEvent, siteBody, siteCard } from "./e2e/support/follow";
@@ -300,6 +300,8 @@ describe("the follow desk", () => {
     r.w.failSim = (e) => (e?.kind === "swap" && e.side === "sell" && fails-- > 0 ? "slippage exceeded" : null);
     const s = await push(r, pushEvent("closed", 126));
     expect(journalOf(s, "tk:126:closed")[0]).toMatchObject({ state: "landed" });
+    // Noted once, not once per try.
+    expect(journalOf(s, "tk:126:closed").filter((e) => e.state === "note" && /would fail right now/.test(e.why ?? ""))).toHaveLength(1);
   });
 
   it("leaves crumbs alone: under 0.5% of a position is not sold", async () => {
@@ -319,7 +321,73 @@ describe("the follow desk", () => {
     const s = await push(r, pushEvent("opened", 128));
     expect(s.status).toBe("stopped");
     expect(swaps(r.w)).toHaveLength(0);
-    expect(r.desk.wantsPasses()).toBe(false);
+    // The buy is told so at once, not missed later; passes go on every 5 minutes to see the flag come down.
+    expect(journalOf(s, "tk:128")[0]).toMatchObject({ state: "skipped", side: "buy", why: "the stop flag is raised: no buys" });
+    expect(r.desk.wantsPasses()).toBe(true);
+    expect((await r.desk.tick()).next).toBe(r.w.clock + STOPPED_PASS_MS);
+    r.w.flags.delete(r.account.stopFlag);
+    expect((await r.desk.tick()).next).toBe(r.w.clock + DESK_PASS_MS);
+    expect(r.desk.state().status).toBe("watching");
+  });
+
+  it("asks Jupiter for routes of at most 14 accounts and never through Manifest, on all three calls", async () => {
+    const r = await rig();
+    await push(r, pushEvent("opened", 150));
+    let fails = 1;
+    r.w.failSim = (e) => (e?.kind === "swap" && e.side === "sell" && fails-- > 0 ? "a pool failed" : null);
+    await push(r, pushEvent("closed", 150));
+    expect(r.w.asked.map((p) => [p.inputMint === USDC_MINT ? "buy" : "sell", p.maxAccounts, p.sharedAccounts])).toEqual([["buy", 14, true], ["sell", 14, true], ["sell", 14, true], ["sell", 14, true]]);
+    expect(r.w.asked.every((p) => p.excludeDexes?.includes("Manifest"))).toBe(true);
+    // A pool that failed is avoided next try, alongside Manifest.
+    expect(r.w.asked[3].excludeDexes!.length).toBeGreaterThan(1);
+  });
+
+  /** The on-chain part, but "too large" whenever the last route asked for was wider than `fits` accounts. */
+  function tightChain(r: Rig, fits: number, where: "probe" | "sell") {
+    const chain = r.w.chain();
+    const last = () => r.w.asked.at(-1)?.maxAccounts ?? 99;
+    const tooLarge = () => {
+      throw new Error("transaction too large: 1319 bytes (the limit is 1232)");
+    };
+    return new Desk(r.store, r.w, {
+      setup: chain.setup.bind(chain),
+      read: chain.read.bind(chain),
+      ownerAction: chain.ownerAction.bind(chain),
+      policyProbe: async (o) => (where === "probe" && last() > fits ? tooLarge() : chain.policyProbe(o)),
+      policySwap: async (o) => (where === "sell" && o.side === "sell" && last() > fits ? tooLarge() : chain.policySwap(o)),
+    }, r.owner.address);
+  }
+
+  it("too large: asks Jupiter once more with routes of at most 10 accounts before refusing a buy", async () => {
+    const r = await rig();
+    const desk = tightChain(r, 10, "probe");
+    await desk.onEvents([pushEvent("opened", 151)]);
+    await desk.tick();
+    let s = desk.state();
+    expect(journalOf(s, "tk:151")[0]).toMatchObject({ state: "landed" });
+    expect(r.w.asked.map((p) => p.maxAccounts)).toEqual([14, 14, 10, 10]);
+    // Too large even at 10: refused, and not tried a third time.
+    const tighter = tightChain(r, 5, "probe");
+    r.w.asked = [];
+    await tighter.onEvents([pushEvent("opened", 152)]);
+    await tighter.tick();
+    s = tighter.state();
+    expect(journalOf(s, "tk:152")[0].state).toBe("refused");
+    expect(journalOf(s, "tk:152")[0].why).toMatch(/^the swap does not fit one transaction, even with Jupiter's routes of at most 10 accounts/);
+    expect(r.w.asked.map((p) => p.maxAccounts)).toEqual([14, 14, 10, 10]);
+  });
+
+  it("too large: a sale asks Jupiter for routes of at most 10 accounts and goes on", async () => {
+    const r = await rig();
+    await push(r, pushEvent("opened", 153));
+    const desk = tightChain(r, 10, "sell");
+    r.w.asked = [];
+    await desk.onEvents([pushEvent("closed", 153)]);
+    await desk.tick();
+    const s = desk.state();
+    expect(journalOf(s, "tk:153:closed")[0]).toMatchObject({ state: "landed" });
+    expect(r.w.asked.map((p) => p.maxAccounts)).toEqual([14, 10]);
+    expect(journalOf(s, "tk:153:closed").some((e) => e.state === "note" && /did not fit one transaction/.test(e.why ?? ""))).toBe(true);
   });
 
   it("checks what the on-chain part built before the Chief key signs (who pays, the memo)", async () => {

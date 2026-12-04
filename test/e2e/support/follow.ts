@@ -237,8 +237,11 @@ export class FakeDeskWorld implements DeskIo {
   async mintAccount() {
     return this.mint ? mintFacts(TOKEN_PROGRAM, this.mint) : null;
   }
+  /** Every Jupiter request the desk made, as asked. */
+  asked: BuildParams[] = [];
   async jupiter(p: BuildParams): Promise<JupBuild> {
     this.calls.jupiter++;
+    this.asked.push(structuredClone(p));
     const mint = p.inputMint === USDC_MINT ? p.outputMint! : p.inputMint;
     const answer = this.route ? this.route(p) : { price: this.prices_[mint] };
     if (!answer || answer.price === undefined) throw new Error("no route");

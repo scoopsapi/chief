@@ -61,6 +61,7 @@ import {
   type TokenClass,
 } from "./rules";
 import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from "./swap";
+import { JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS } from "../squads/chain";
 import { emptyTicketMemory, memoFor, ticketsFor, type TicketMemory } from "./tickets";
 
 /** Synchronous key-value storage (the Durable Object's SQLite; a Map in tests). Values are JSON text. */
@@ -69,8 +70,19 @@ export interface DeskStore {
   put(key: string, value: string): void;
 }
 
-/** A pass every minute while an account exists and isn't stopped. */
+/** A pass every minute while an account exists; every 5 minutes while its stop flag is raised (a push still wakes it). */
 export const DESK_PASS_MS = 60_000;
+export const STOPPED_PASS_MS = 5 * 60_000;
+/** What the desk says when the Worker has no on-chain part (FOLLOW_GUARD_PROGRAM unset). */
+export const NO_CHAIN = "the on-chain part isn't configured on this server (FOLLOW_GUARD_PROGRAM is not set), so nothing can be set up or traded";
+
+/**
+ * What Jupiter is asked for on every desk call: its shared-accounts route, routes of at most 14 accounts (so the sell
+ * probe's two permission calls fit one transaction), never Manifest; plus the DEXes the desk is avoiding just now.
+ */
+export function jupiterHints(maxAccounts: number = JUPITER_BUILD_HINTS.maxAccounts, avoid: readonly string[] = []) {
+  return { sharedAccounts: true, maxAccounts, excludeDexes: [...new Set([...JUPITER_BUILD_HINTS.excludeDexes, ...avoid])] };
+}
 /** A buy's network fee: the ladder's second step (a missed buy is never chased, but a buy should land). */
 export const BUY_PRIORITY_LAMPORTS = PRIORITY_LADDER[1];
 /** The feed counts as "push" while a push arrived this recently. */
@@ -101,6 +113,10 @@ type SellOrder = {
   ladder: Ladder;
   urgentNoted: boolean;
   avoid: string[];
+  /** Set to 10 once the on-chain part said a sale was too large; Jupiter's routes stay that small for this sale. */
+  maxAccounts?: number;
+  /** Kinds of trouble already noted in the journal for this sale (each once). */
+  noted?: string[];
 };
 /** A journal row, with what the desk needs to settle it later (never shown beyond the contract's fields). */
 type Entry = JournalEntry & {
@@ -291,7 +307,7 @@ export class Desk {
   /** Whether the desk wants a pass soon: an account exists and isn't stopped (or a setup is waiting to be seen). */
   wantsPasses(): boolean {
     const d = this.load();
-    return (d.account !== null && !d.chain.stopped) || d.pendingAccount !== null;
+    return d.account !== null || d.pendingAccount !== null;
   }
 
   // ---------------------------------------------------------------------------------------------- the owner's choices
@@ -340,7 +356,7 @@ export class Desk {
       const d = this.load();
       if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
       if (d.account) return { status: 409, body: { error: "the follow account is already set up" } };
-      if (!this.chain) return { status: 503, body: { error: "the on-chain part is not connected yet" } };
+      if (!this.chain) return { status: 503, body: { error: NO_CHAIN } };
       const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
       const deposit = n(o.depositUsd);
       const daily = n(o.usdcDailyCapUsd);
@@ -400,7 +416,7 @@ export class Desk {
     return this.serial(async () => {
       const d = this.load();
       if (!d.account) return { status: 409, body: { error: "there is no follow account yet" } };
-      if (!this.chain) return { status: 503, body: { error: "the on-chain part is not connected yet" } };
+      if (!this.chain) return { status: 503, body: { error: NO_CHAIN } };
       const kind = o.kind;
       if (kind !== "withdraw" && kind !== "revoke" && kind !== "stop" && kind !== "resume") return { status: 400, body: { error: "unknown action" } };
       let mint: string | undefined;
@@ -468,9 +484,18 @@ export class Desk {
         await this.runSells(d);
         await this.runBuys(d);
         await this.backstops(d);
+      } else if (d.account) {
+        // The stop flag freezes both permissions: no buy is tried, and each is told so at once rather than missed later.
+        // Sales wait for the flag to come down.
+        for (const o of d.buys) {
+          this.write(this.row(this.refOf(o.ticket), "buy", "skipped", "the stop flag is raised: no buys"));
+          this.finish(d, o.ticket.id);
+        }
+        d.buys = [];
       }
       this.save(d);
-      return { next: this.wantsPasses() ? this.io.now() + DESK_PASS_MS : null };
+      if (!this.wantsPasses()) return { next: null };
+      return { next: this.io.now() + (d.chain.stopped ? STOPPED_PASS_MS : DESK_PASS_MS) };
     });
   }
 
@@ -496,7 +521,7 @@ export class Desk {
     }
     if (!d.account) return;
     if (!this.chain) {
-      d.chain = { ...d.chain, ok: false, problems: ["the on-chain part is not connected yet"], checkedAt: iso(this.io.now()) };
+      d.chain = { ...d.chain, ok: false, problems: [NO_CHAIN], checkedAt: iso(this.io.now()) };
       return;
     }
     try {
@@ -755,27 +780,32 @@ export class Desk {
     const vaultUsdc = await vaultAccount(account.vault, USDC_MINT, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
     const vaultToken = await vaultAccount(account.vault, e.mint, tokenProgram);
     const buySlip = buySlippageBps(verdict.cls);
-    let buyR: JupBuild;
-    try {
-      buyR = await this.io.jupiter({ inputMint: USDC_MINT, outputMint: e.mint, amount: size.usdcRaw.toString(), taker: account.vault, slippageBps: buySlip, sharedAccounts: true });
-    } catch (err) {
-      throw new Refused("refused", `Jupiter found no buy route (${String((err as Error).message).slice(0, 80)})`);
-    }
-    const buyCheck = checkFollowSwap(buyR, { side: "buy", vault: account.vault, inputMint: USDC_MINT, outputMint: e.mint, amountRaw: size.usdcRaw, slippageCapBps: buySlip, inputAccount: vaultUsdc, outputAccount: vaultToken, prices: market.priceUsd ? { inputUsd: 1, outputUsd: market.priceUsd, inputDecimals: 6, outputDecimals: decimals } : undefined });
-    if (buyCheck.length) throw new Refused("refused", `the buy route failed our checks: ${buyCheck.join(" ")}`);
     const plan = held?.plan ?? e.plan;
-    const price = priceCheck({ usdcRaw: size.usdcRaw, outRaw: big(buyR.outAmount), decimals, traderPrice: e.priceUsd, stop: plan?.stopUsd ?? null, cls: verdict.cls });
-    if (!price.ok) throw new Refused("refused", `price rule: ${price.fails.join("; ")}`);
     const memo = memoFor(t);
-    await this.probe(account, e.mint, buyR, verdict.cls, size.usdcRaw, vaultToken, vaultUsdc, memo);
-
-    // Build through the buy permission, size the compute, check what the on-chain part built, sign, claim, send.
-    let tx;
-    try {
-      tx = await this.buildSigned(account, "buy", buyR, memo, BUY_PRIORITY_LAMPORTS);
-    } catch (err) {
-      if (err instanceof SimFail) throw new Refused("refused", `the buy would fail right now (Solana's simulation: ${err.message.slice(0, 100)})`);
-      throw err;
+    let buyR!: JupBuild;
+    let tx!: { wire: string; signature: string };
+    // Routes of at most 14 accounts first; if the on-chain part says the swap or the probe is too large, once more at 10.
+    for (const maxAccounts of [JUPITER_BUILD_HINTS.maxAccounts, JUPITER_RETRY_MAX_ACCOUNTS]) {
+      try {
+        try {
+          buyR = await this.io.jupiter({ inputMint: USDC_MINT, outputMint: e.mint, amount: size.usdcRaw.toString(), taker: account.vault, slippageBps: buySlip, ...jupiterHints(maxAccounts) });
+        } catch (err) {
+          throw new Refused("refused", `Jupiter found no buy route (${String((err as Error).message).slice(0, 80)})`);
+        }
+        const buyCheck = checkFollowSwap(buyR, { side: "buy", vault: account.vault, inputMint: USDC_MINT, outputMint: e.mint, amountRaw: size.usdcRaw, slippageCapBps: buySlip, inputAccount: vaultUsdc, outputAccount: vaultToken, prices: market.priceUsd ? { inputUsd: 1, outputUsd: market.priceUsd, inputDecimals: 6, outputDecimals: decimals } : undefined });
+        if (buyCheck.length) throw new Refused("refused", `the buy route failed our checks: ${buyCheck.join(" ")}`);
+        const price = priceCheck({ usdcRaw: size.usdcRaw, outRaw: big(buyR.outAmount), decimals, traderPrice: e.priceUsd, stop: plan?.stopUsd ?? null, cls: verdict.cls });
+        if (!price.ok) throw new Refused("refused", `price rule: ${price.fails.join("; ")}`);
+        await this.probe(account, e.mint, buyR, verdict.cls, size.usdcRaw, vaultToken, vaultUsdc, memo, maxAccounts);
+        // Build through the buy permission, size the compute, check what the on-chain part built, sign.
+        tx = await this.buildSigned(account, "buy", buyR, memo, BUY_PRIORITY_LAMPORTS);
+        break;
+      } catch (err) {
+        if (err instanceof TooLarge && maxAccounts !== JUPITER_RETRY_MAX_ACCOUNTS) continue;
+        if (err instanceof TooLarge) throw new Refused("refused", `the swap does not fit one transaction, even with Jupiter's routes of at most ${JUPITER_RETRY_MAX_ACCOUNTS} accounts (${err.message.slice(0, 80)})`);
+        if (err instanceof SimFail) throw new Refused("refused", `the buy would fail right now (Solana's simulation: ${err.message.slice(0, 100)})`);
+        throw err;
+      }
     }
     const bal = (await this.balances(d)) ?? {};
     const claim: Entry = {
@@ -807,11 +837,11 @@ export class Desk {
   }
 
   /** The sell probe: a simulated buy then sale of the buy's minimum, through both permissions. No working sell, no buy. */
-  private async probe(account: FollowAccount, mint: string, buyR: JupBuild, cls: TokenClass, usdcRaw: bigint, vaultToken: string, vaultUsdc: string, memo: string) {
+  private async probe(account: FollowAccount, mint: string, buyR: JupBuild, cls: TokenClass, usdcRaw: bigint, vaultToken: string, vaultUsdc: string, memo: string, maxAccounts: number) {
     const sellSlip = sellStartBps(cls);
     let sellR: JupBuild;
     try {
-      sellR = await this.io.jupiter({ inputMint: mint, outputMint: USDC_MINT, amount: buyR.otherAmountThreshold, taker: account.vault, slippageBps: sellSlip, sharedAccounts: true });
+      sellR = await this.io.jupiter({ inputMint: mint, outputMint: USDC_MINT, amount: buyR.otherAmountThreshold, taker: account.vault, slippageBps: sellSlip, ...jupiterHints(maxAccounts) });
     } catch (err) {
       throw new Refused("refused", `sell probe failed: Jupiter found no sell route (${String((err as Error).message).slice(0, 80)})`);
     }
@@ -823,6 +853,7 @@ export class Desk {
     try {
       probeTx = (await this.chain!.policyProbe({ account, buy: buyR, sell: sellR, memo, computeUnits: SIM_UNITS })).transaction;
     } catch (err) {
+      if (isTooLarge(err)) throw new TooLarge(`the sell probe: ${(err as Error).message}`);
       throw new Refused("refused", `sell probe failed: it could not be built (${String((err as Error).message).slice(0, 80)})`);
     }
     const sim = await this.io.simulate(probeTx);
@@ -831,13 +862,13 @@ export class Desk {
 
   /** Builds through the permission, simulates for the compute, rebuilds with the fee, checks it, and signs with the Chief key. */
   private async buildSigned(account: FollowAccount, side: "buy" | "sell", swap: JupBuild, memo: string, priorityLamports: number) {
-    const draft = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: SIM_UNITS, microLamports: 0 });
+    const draft = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: SIM_UNITS, microLamports: 0 }).catch(tooLarge);
     const draftCheck = checkChainTx(draft.transaction, this.io.chiefKey, memo);
     if (draftCheck.length) throw new Refused("refused", `the on-chain part's transaction failed our checks: ${draftCheck.join(" ")}`);
     const sim = await this.io.simulate(draft.transaction);
     if (!sim.ok) throw new SimFail(sim.why ?? "simulation refused");
     const units = Math.min(SIM_UNITS, Math.ceil((sim.unitsConsumed ?? 200_000) * 1.2) + 20_000);
-    const built = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: units, microLamports: microLamportsFor(priorityLamports, units) });
+    const built = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: units, microLamports: microLamportsFor(priorityLamports, units) }).catch(tooLarge);
     const check = checkChainTx(built.transaction, this.io.chiefKey, memo);
     if (check.length) throw new Refused("refused", `the on-chain part's transaction failed our checks: ${check.join(" ")}`);
     return this.io.sign(built.transaction);
@@ -853,10 +884,14 @@ export class Desk {
         try {
           r = await this.sellTry(d, o);
         } catch (err) {
-          // An error while building, asking or sending is another try, never the end of a sell.
-          o.tries += 1;
-          const why = err instanceof SimFail ? `the sale would fail right now (${err.message.slice(0, 100)}); a fresh route next try` : `an error while selling (${String((err as Error).message).slice(0, 100)}); trying again`;
-          if (o.tries === 1) this.write({ ...this.row(this.sellRef(o), "sell", "note", why) });
+          // An error while building, asking or sending is another try, never the end of a sell (the try was counted
+          // when it started). Each kind of trouble is noted once per sale.
+          const kind = err instanceof TooLarge ? "too-large" : err instanceof SimFail ? "simulation" : "error";
+          const why = err instanceof TooLarge ? `the sale did not fit one transaction; asking Jupiter for routes of at most ${JUPITER_RETRY_MAX_ACCOUNTS} accounts` : err instanceof SimFail ? `the sale would fail right now (${err.message.slice(0, 100)}); a fresh route next try` : `an error while selling (${String((err as Error).message).slice(0, 100)}); trying again`;
+          if (!(o.noted ?? []).includes(kind)) {
+            o.noted = [...(o.noted ?? []), kind];
+            this.write({ ...this.row(this.sellRef(o), "sell", "note", why) });
+          }
           r = "again";
         }
         this.save(d);
@@ -901,7 +936,7 @@ export class Desk {
     const vaultUsdc = await vaultAccount(account.vault, USDC_MINT, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
     const vaultToken = await vaultAccount(account.vault, pos.mint, pos.tokenProgram);
     const slip = Math.min(o.ladder.slippageBps, SELL_CEILING_BPS);
-    const r = await this.io.jupiter({ inputMint: pos.mint, outputMint: USDC_MINT, amount: amount.toString(), taker: account.vault, slippageBps: slip, sharedAccounts: true, excludeDexes: o.avoid });
+    const r = await this.io.jupiter({ inputMint: pos.mint, outputMint: USDC_MINT, amount: amount.toString(), taker: account.vault, slippageBps: slip, ...jupiterHints(o.maxAccounts, o.avoid) });
     const problems = checkFollowSwap(r, { side: "sell", vault: account.vault, inputMint: pos.mint, outputMint: USDC_MINT, amountRaw: amount, slippageCapBps: slip, inputAccount: vaultToken, outputAccount: vaultUsdc });
     if (problems.length) {
       o.avoid = [...new Set([...o.avoid, ...r.routeLabels])].slice(-6);
@@ -920,6 +955,7 @@ export class Desk {
       tx = await this.buildSigned(account, "sell", r, memoFor({ id: o.id, event: { tradeSeq: o.tradeSeq } as FollowEvent }), o.ladder.priorityLamports);
     } catch (err) {
       if (err instanceof SimFail) o.avoid = [...new Set([...o.avoid, ...r.routeLabels])].slice(-6);
+      if (err instanceof TooLarge) o.maxAccounts = JUPITER_RETRY_MAX_ACCOUNTS;
       throw err;
     }
     const claim: Entry = {
@@ -1030,4 +1066,11 @@ export class Desk {
 
 /** The swap would fail in simulation now (a pool error, usually): another try with a fresh route. */
 class SimFail extends Error {}
+
+/** The on-chain part could not fit the swap (or the probe) in one transaction: worth asking Jupiter for a smaller route. */
+class TooLarge extends Error {}
+const isTooLarge = (err: unknown) => /too large/i.test(String((err as Error)?.message ?? ""));
+const tooLarge = (err: unknown): never => {
+  throw isTooLarge(err) ? new TooLarge((err as Error).message) : err;
+};
 
