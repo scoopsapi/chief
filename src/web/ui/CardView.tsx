@@ -170,12 +170,15 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   if ((card.status === "signed" || signature) && !failedOnchain) {
     const runId = receiptRunId(card, state?.lastRun, signedFrom);
     const pending = result && result.confirmed === false && card.status !== "signed";
+    const unknown = Boolean(pending && result?.unknown); // it may or may not have gone out: a caution, never a success
     return (
-      <article className={`card card-done sev-${card.severity}`} aria-label={`Signed: ${card.title}`}>
-        <div className="stamp" aria-hidden="true">
-          {pending ? "Sent" : "Signed"}
+      <article className={`card card-done${unknown ? " card-unknown" : ""} sev-${card.severity}`} aria-label={`Signed: ${card.title}`}>
+        <div className={`stamp${unknown ? " stamp-check" : ""}`} aria-hidden="true">
+          {unknown ? "Check" : pending ? "Sent" : "Signed"}
         </div>
-        <p className="kicker">{KIND[card.kind].word} · {pending ? "sent, confirming" : "done"}</p>
+        <p className={`kicker${unknown ? " kicker-caution" : ""}`}>
+          {KIND[card.kind].word} · {unknown ? "not confirmed yet" : pending ? "sent, confirming" : "done"}
+        </p>
         <h3 className="card-title">{card.title}</h3>
         <p className="done-line">
           {pending && result?.unknown ? (

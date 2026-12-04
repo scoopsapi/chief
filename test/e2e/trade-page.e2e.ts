@@ -74,6 +74,20 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
   const row = (symbol: string) => page.locator(".holdings .holding").filter({ has: page.locator(".h-trade-btn") }).filter({ hasText: new RegExp(`\\b${symbol}\\b`) });
   const panel = () => page.locator(".trade").first();
 
+  /** An element's text colour next to the theme's success (--ok) and caution (--med) colours, all as the page computes them. */
+  const colours = (selector: string) =>
+    page.evaluate((sel) => {
+      const probe = (v: string) => {
+        const d = document.createElement("span");
+        d.style.color = `var(${v})`;
+        document.body.appendChild(d);
+        const c = getComputedStyle(d).color;
+        d.remove();
+        return c;
+      };
+      return { color: getComputedStyle(document.querySelector(sel)!).color, ok: probe("--ok"), med: probe("--med") };
+    }, selector);
+
   it("a scaled holding: typed and shown amounts are what is sold (50 shown is 25 raw), and 100% sells exactly the raw balance", async () => {
     const key = await newKey();
     await standardWallet(world, key.address);
@@ -123,6 +137,10 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
     const before = world.sent.length;
     await panel().getByRole("button", { name: "Yes, sell XSTK" }).click();
     await page.getByText("Done: confirmed on Solana").waitFor({ timeout: 30_000 });
+    expect(await page.locator(".trade.done").count()).toBe(1);
+    expect(await page.locator(".trade.done.unknown").count()).toBe(0);
+    const done = await colours(".trade.done .trade-h");
+    expect(done.color).toBe(done.ok); // confirmed: the success colour
     await page.getByText("You sold 50 XSTK for about 500 USDC.").waitFor();
     expect(world.sent.slice(before).map((t) => t.wire)).toEqual(wallet.signedTransactions);
     const swap = describeTx(wallet.signedTransactions[0], world.lookupTables).ixs.find((i) => i.name === "Jupiter")!;
@@ -178,6 +196,12 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
     }
     expect(wallet.signedTransactions).toHaveLength(1);
     await page.getByText("It may have gone through. Check it on Solscan or in your wallet's activity before trading again.", { exact: false }).waitFor();
+    // A caution, never the success look: the amber caution class and colour, not the green "done" one.
+    expect(await page.locator(".trade.done.unknown").count()).toBe(1);
+    const c = await colours(".trade.done.unknown .trade-h");
+    expect(c.color).toBe(c.med);
+    expect(c.color).not.toBe(c.ok);
+    expect(await page.getByText("Done: confirmed on Solana").count()).toBe(0);
     expect(await page.getByText(/nothing left your wallet/i).count()).toBe(0);
     expect((await chief.state(key.address)).trades?.[0]).toMatchObject({ side: "sell", mint: JUP_MINT, status: "sent" });
   });

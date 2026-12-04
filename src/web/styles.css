@@ -1195,6 +1195,28 @@ input {
   top: 50%;
   transform: translateY(-50%);
 }
+/* A card whose send can't be confirmed either way: amber, no tick. */
+.card-done.card-unknown {
+  border-color: color-mix(in srgb, var(--med) 45%, transparent);
+  box-shadow: var(--hi), var(--shadow), 0 0 40px -18px var(--med);
+}
+.card-done.card-unknown::before {
+  background: var(--med);
+  box-shadow: 0 0 12px var(--med);
+}
+.stamp.stamp-check {
+  color: var(--med);
+  border-color: color-mix(in srgb, var(--med) 55%, transparent);
+  background: color-mix(in srgb, var(--med) 12%, transparent);
+  box-shadow: 0 0 22px -6px var(--med);
+  padding-left: 10px;
+}
+.stamp.stamp-check::before {
+  content: none;
+}
+.kicker.kicker-caution {
+  color: var(--med);
+}
 .empty {
   margin: 0;
   padding: 24px;
@@ -3381,6 +3403,14 @@ input {
 }
 .trade.done {
   border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+}
+/* A trade that may or may not have gone out: a caution, never the success look. */
+.trade.done.unknown {
+  border-color: color-mix(in srgb, var(--med) 50%, transparent);
+  background: color-mix(in srgb, var(--med) 7%, var(--well));
+}
+.trade.done.unknown .trade-h {
+  color: var(--med);
 }
 .h-mint {
   font-size: 0.7rem;
