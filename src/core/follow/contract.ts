@@ -134,11 +134,29 @@ export type FollowAccount = {
   createdSignatures: string[];
 };
 
+/**
+ * Setup takes SETUP_STEPS transactions, signed, sent and confirmed one at a time in this order (a wallet that simulates
+ * as it signs, as Phantom does, refuses steps 2 and 3 before step 1 is on chain):
+ *   1. the smart account, the vault's USDC account, the deposit, the guard's scratch account and the stop flag;
+ *   2. the buy permission;  3. the sell permission;  4. the account's lookup table.
+ */
+export const SETUP_STEPS = 4;
+export type SetupParams = { owner: string; chiefKey: string; depositUsdcRaw: bigint; usdcDailyCapUsd: number; perSwapMaxUsd: number };
+
 /** What the on-chain part offers the desk and the routes. Implemented in src/core/squads/; faked in tests. */
 export interface FollowChain {
-  /** The unsigned transactions (base64 wire, in order) the owner signs to create the account, its permissions, the
-   * guard's scratch account, the stop flag, and deposit `depositUsdcRaw`. The addresses come back with them. */
-  setup(o: { owner: string; chiefKey: string; depositUsdcRaw: bigint; usdcDailyCapUsd: number; perSwapMaxUsd: number }): Promise<{ account: FollowAccount; transactions: string[] }>;
+  /** All the setup transactions at once (base64 wire, in order), with the addresses. For scripts and tests only: the
+   * page uses setupStep, one step at a time. */
+  setup(o: SetupParams): Promise<{ account: FollowAccount; transactions: string[] }>;
+  /** One setup step (1 to SETUP_STEPS), built now: a fresh blockhash; step 1 reads Squads' next account index now
+   * (so it may come back with new addresses, but only while nothing of `account` is on chain: once step 1 landed, the
+   * account is fixed); step 4 uses a recent slot read now (so `lookupTable` may change). `account` is null for a first
+   * step 1, else the account the earlier steps used. Changes nothing on chain; never changes what is granted. */
+  setupStep(o: SetupParams & { step: number; account: FollowAccount | null }): Promise<{ account: FollowAccount; transaction: string }>;
+  /** Which setup steps are on chain, read from the chain alone (in step order): the account with the owner as its only
+   * signer and its USDC account, stop flag and scratch account (the deposit came in the same transaction); each
+   * permission in place exactly as granted; the lookup table the owner's with exactly the account's addresses. */
+  setupProgress(account: FollowAccount): Promise<{ done: boolean[] }>;
   /** A swap for the Chief key to sign: Jupiter's shared-accounts swap with the vault as taker, called through the buy
    * or sell permission with the guard before and after, plus a memo naming the copied trade. Unsigned base64 wire.
    * `swap` is Jupiter's /swap/v2/build answer as parsed by src/core/jupiter.ts (`JupBuild`), already checked by the
@@ -226,8 +244,21 @@ export type FollowState = {
   results: FollowResultRow[];
   /** The vault's value over time (snapshots), for the chart. */
   vaultValue: { at: string; usd: number }[];
+  /** A setup under way (some steps confirmed, or built and waiting), so a new visit carries on from the first step not
+   * yet on chain. Null when none. */
+  setup: Omit<FollowSetupProgress, "next"> | null;
   /** What the vault holds now, from the chain (USDC first), for withdrawing: raw amounts as decimal strings. */
   vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
+};
+
+/** Where a setup stands: the step numbers on chain, and the next step's transaction for the wallet (null when done). */
+export type FollowSetupProgress = {
+  setupId: string;
+  steps: number;
+  done: number[];
+  account: FollowAccount | null;
+  amounts: { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number };
+  next: { index: number; transaction: string } | null;
 };
 
 /**
@@ -236,8 +267,12 @@ export type FollowState = {
  *   GET  /api/follow/state                      → FollowState
  *   POST /api/follow/accept       { version, typed }                     → { ok }  (typed must equal ACCEPT_PHRASE)
  *   POST /api/follow/settings     { settings: FollowSettings }           → { ok, settings }  (clamped server-side)
- *   POST /api/follow/setup        { depositUsd, usdcDailyCapUsd, perSwapMaxUsd } → { setupId, account, transactions }
- *   POST /api/follow/setup/submit { setupId, signedTransactions }       → { ok, signatures }  (checked against what was built)
+ *   POST /api/follow/setup        { depositUsd, usdcDailyCapUsd, perSwapMaxUsd } → FollowSetupProgress  (starts; {} resumes
+ *                                  a setup under way from the first step not on chain, read from the chain)
+ *   POST /api/follow/setup/step   { setupId, index, signedTransaction } → FollowSetupProgress & { ok, signature }
+ *                                  (checked against what was built for that step, sent and confirmed; `next` is the
+ *                                  following step, built fresh. A failed step answers { error, failedStep, notSent?,
+ *                                  ...FollowSetupProgress } with that step built fresh again in `next`.)
  *   POST /api/follow/owner        { kind, mint?, amountRaw? }            → { actionId, transaction }
  *   POST /api/follow/owner/submit { actionId, signedTransaction }       → { ok, signature }
  *   POST /api/follow/events       SignedPush + x-chief-signature          → { accepted, ignored }
