@@ -11,7 +11,7 @@ export function describeRule(r: RuleDraft): { k: string; v: string }[] {
   const t = r.trigger;
   const a = r.action;
   const name = r.scope.kind === "token" ? (r.scope.symbol ?? shortAddr(r.scope.mint)) : null;
-  const watches = r.scope.kind === "any_token" ? "Every token the account holds, Breakout's copies included" : r.scope.symbol ? `${r.scope.symbol} only (${shortAddr(r.scope.mint)})` : `This token only (${shortAddr(r.scope.mint)})`;
+  const watches = r.scope.kind === "any_token" ? "Every token the plan's account holds" : r.scope.symbol ? `${r.scope.symbol} only (${shortAddr(r.scope.mint)})` : `This token only (${shortAddr(r.scope.mint)})`;
   const when =
     t.kind === "drawdown_from_cost"
       ? `A holding is down ${t.pct}% or more from what the account paid for it`
@@ -45,7 +45,7 @@ export function describeRule(r: RuleDraft): { k: string; v: string }[] {
   ];
   if (t.kind === "price_below" || t.kind === "price_above" || t.kind === "drawdown_from_cost" || t.kind === "gain_from_cost" || t.kind === "max_share")
     rows.push({ k: "Our checks", v: `The price must hold for ${RULE_HOLD_CHECKS} one-minute checks in a row, and the swap's quote must be within 10% of CoinGecko's price` });
-  if (a.kind === "buy") rows.push({ k: "Limits", v: "Within your per-trade and per-day limits, with the same token checks and sell test as a Breakout copy" });
+  if (a.kind === "buy") rows.push({ k: "Limits", v: "Within the plan's per-trade and per-day limits, only a token listed for the plan, with the same token checks and sell test as any buy" });
   return rows;
 }
 

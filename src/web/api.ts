@@ -1,8 +1,8 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, FollowActions, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
-import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState } from "../core/follow/contract";
+import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
+import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState, PlanState } from "../core/follow/contract";
 import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
@@ -282,20 +282,21 @@ async function signAll(signer: Signer, transactions: string[], onStep: (s: Follo
   return out;
 }
 
-export function liveFollowActions(getSigner: () => Promise<Signer>, owner: string): FollowActions {
+/** The actions both Danger Zone features share, at their own routes (Breakout at /api/follow, a plan at /api/plan). */
+function dangerActions<S>(base: "/api/follow" | "/api/plan", state: () => Promise<S | null>, getSigner: () => Promise<Signer>, owner: string): DangerActions<S> {
   return {
-    state: fetchFollowState,
+    state,
     async accept(version, typed) {
-      await post("/api/follow/accept", { version, typed });
+      await post(`${base}/accept`, { version, typed });
     },
     async saveSettings(settings: FollowSettings) {
-      const r = await post<{ ok?: boolean; settings?: FollowSettings }>("/api/follow/settings", { settings });
+      const r = await post<{ ok?: boolean; settings?: FollowSettings }>(`${base}/settings`, { settings });
       return r.settings ?? settings;
     },
     async startSetup(o) {
       let r: Awaited<ReturnType<typeof postKeepingBody<FollowSetupProgress>>>;
       try {
-        r = await postKeepingBody<FollowSetupProgress>("/api/follow/setup", o ?? {}, SETUP_BUILD_WAIT_MS);
+        r = await postKeepingBody<FollowSetupProgress>(`${base}/setup`, o ?? {}, SETUP_BUILD_WAIT_MS);
       } catch {
         throw Object.assign(new Error("The server didn't answer in time. Nothing was signed; try again."), { stage: "build" as const });
       }
@@ -316,7 +317,7 @@ export function liveFollowActions(getSigner: () => Promise<Signer>, owner: strin
       onStep({ kind: "send" });
       let r: Awaited<ReturnType<typeof postKeepingBody<FollowSetupStepDone>>>;
       try {
-        r = await postKeepingBody<FollowSetupStepDone>("/api/follow/setup/step", { setupId: progress.setupId, index: next.index, signedTransaction }, SETUP_SEND_WAIT_MS);
+        r = await postKeepingBody<FollowSetupStepDone>(`${base}/setup/step`, { setupId: progress.setupId, index: next.index, signedTransaction }, SETUP_SEND_WAIT_MS);
       } catch {
         // No answer at all: it may have been sent. The next start reads the chain.
         return { ...progress, next: null, signature: signatureOf(signedTransaction), unknown: true };
@@ -332,28 +333,65 @@ export function liveFollowActions(getSigner: () => Promise<Signer>, owner: strin
       onStep({ kind: "build" });
       let built: { actionId: string; transaction: string };
       try {
-        built = await post<{ actionId: string; transaction: string }>("/api/follow/owner", o);
+        built = await post<{ actionId: string; transaction: string }>(`${base}/owner`, o);
       } catch (e) {
         throw fail(e, "build");
       }
       const signer = await ownerSigner(getSigner, owner);
       const [signedTransaction] = await signAll(signer, [built.transaction], onStep);
       onStep({ kind: "send" });
-      return submitFollow("/api/follow/owner/submit", { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
-    },
-    previewRule,
-    async saveRule(previewId) {
-      return (await post<{ rule: FollowRule }>("/api/follow/rules", { previewId })).rule;
-    },
-    async ruleAction(id, kind) {
-      await post(`/api/follow/rules/${encodeURIComponent(id)}/${kind}`);
+      return submitFollow(`${base}/owner/submit`, { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
     },
   };
 }
 
+export const liveFollowActions = (getSigner: () => Promise<Signer>, owner: string): FollowActions => dangerActions("/api/follow", fetchFollowState, getSigner, owner);
+
+/** A plan's actions: the shared ones at /api/plan, its rules, and the check of the tokens it may buy. */
+export function livePlanActions(getSigner: () => Promise<Signer>, owner: string): PlanActions {
+  return {
+    ...dangerActions("/api/plan", fetchPlanState, getSigner, owner),
+    previewRule,
+    async saveRule(previewId) {
+      return (await post<{ rule: FollowRule }>("/api/plan/rules", { previewId })).rule;
+    },
+    async ruleAction(id, kind) {
+      await post(`/api/plan/rules/${encodeURIComponent(id)}/${kind}`);
+    },
+    checkTokens,
+  };
+}
+
+/** A plan's state, or null when signed out (401). Any other failure (a Worker without plans answers 404) is an error. */
+export async function fetchPlanState(): Promise<PlanState | null> {
+  const r = await fetch("/api/plan/state");
+  if (r.status === 401) return null;
+  if (r.status === 404) throw new Error("plans aren't available here yet");
+  if (!r.ok) throw new Error(`Your plan could not be loaded (HTTP ${r.status}).`);
+  try {
+    return (await r.json()) as PlanState;
+  } catch {
+    throw new Error("Your plan's answer could not be read.");
+  }
+}
+
+/**
+ * Names the tokens a plan may buy and says whether each passes the token checks. NOT IN THE CONTRACT YET: the page asks
+ * POST /api/plan/tokens/preview { mints } -> { tokens: TokenCheck[] }; any other answer means no check is offered, and
+ * the page shows the addresses unconfirmed (the setup itself still refuses a token that fails the checks).
+ */
+async function checkTokens(mints: string[]): Promise<TokenCheck[] | null> {
+  try {
+    const r = await post<{ tokens?: TokenCheck[] }>("/api/plan/tokens/preview", { mints });
+    return Array.isArray(r.tokens) ? r.tokens : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Your rules: a refusal may come as 200 or as a 4xx with { ok: false, why }, so the body is read either way. */
 async function previewRule(input: { text: string } | { rule: RuleDraft }): Promise<RulePreview> {
-  const res = await fetch("/api/follow/rules/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+  const res = await fetch("/api/plan/rules/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
   type Answer = { ok?: boolean; previewId?: string; rule?: FollowRule; understood?: string; why?: string; error?: string };
   let r: Answer | null = null;
   try {

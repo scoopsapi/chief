@@ -3945,3 +3945,102 @@ input {
     gap: 2px;
   }
 }
+/* danger zone home and plans */
+.dz-cards {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+.dz-card {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color 0.2s, transform 0.12s;
+}
+.dz-card:hover {
+  border-color: var(--edge-hi);
+}
+.dz-card:active {
+  transform: translateY(1px);
+}
+.dz-card-title {
+  font: 650 1.25rem/1.2 var(--display);
+}
+.dz-card-line {
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+.dz-card-facts {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.dz-card-value {
+  font: 650 1.1rem/1 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+.dz-card-note {
+  font-size: 0.84rem;
+  color: var(--med);
+}
+.dz-card-open {
+  color: var(--accent);
+  font-weight: 600;
+}
+.dz-backlink {
+  justify-self: start;
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 600;
+}
+.dz-tokens {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.dz-tokenlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.dz-tokenlist li {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  overflow-wrap: anywhere;
+}
+.dz-tokenlist li span {
+  color: var(--ink-2);
+}
+.dz-token-bad {
+  border-color: color-mix(in srgb, var(--bad) 55%, transparent) !important;
+  background: var(--bad-soft) !important;
+}
+.dz-token-why {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.84rem;
+}
+.dz-token-bad .dz-token-why {
+  color: var(--bad);
+}
+.dz-gas {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+}
+.dz-gaspanel.dz-low {
+  border-color: color-mix(in srgb, var(--med) 50%, var(--edge));
+}
+.dz-chips-k {
+  align-self: center;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+  min-width: 64px;
+}

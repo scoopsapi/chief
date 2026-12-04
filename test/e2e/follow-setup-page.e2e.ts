@@ -69,7 +69,7 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     await page.getByRole("heading", { name: "Set up your follow account" }).waitFor();
     return wallet;
   }
-  /** Signs in (the wallet connects on a fresh page, as Phantom's browser does) and opens /danger from the header link. */
+  /** Signs in (the wallet connects on a fresh page, as Phantom's browser does) and opens Breakout from the header link. */
   async function openDanger(key: TestKey) {
     await page.goto(chief.url.href);
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
@@ -78,6 +78,9 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     await link.waitFor({ timeout: 15_000 });
     await link.click();
     await page.waitForURL((u) => u.pathname === "/danger");
+    // /danger is the Danger Zone home now: Breakout is its own feature, opened from its card.
+    await page.locator("a.dz-card", { hasText: "Follow Breakout" }).click();
+    await page.waitForURL((u) => u.pathname === "/danger/breakout");
   }
   const setup = () => page.locator(".dz-setup");
   const stepStatus = (n: number) => setup().locator(`.dz-step[data-step="${n}"] .dz-step-status`);

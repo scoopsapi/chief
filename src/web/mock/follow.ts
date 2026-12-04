@@ -1,12 +1,11 @@
 // The Danger Zone's sample data for ?mock=1: every state the page can be in (see followScenario.ts), with made-up
-// addresses, signatures and tokens (GLINT, ZAPR, KELPY, PIXL, MOSSY, TUNDR and ORBIT are invented). "Your rules" samples
-// and the mock's rule preview are in followRules.ts. Signing is simulated and
+// addresses, signatures and tokens (GLINT, ZAPR, KELPY, PIXL, MOSSY and TUNDR are invented). Breakout only: plans have
+// their own mock (plan.ts), and rules live only on plans. Signing is simulated and
 // nothing is sent. `dzfail=cancel|notsent|unknown` makes the next sign-and-send fail that way, for the outcome wording.
 import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type FollowAccount, type FollowSetupProgress, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowActions, FollowFail, FollowSent, FollowStep } from "../live/types";
 import { followScenario, type FollowScenario } from "./followScenario";
-import { lastWeekday, previewMock, sampleRules, takePreview } from "./followRules";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 /** A made-up base58 string (an address at 44, a signature at 88), the same for the same seed. */
@@ -144,11 +143,9 @@ function journal(now: number): JournalEntry[] {
     j(424, "BUY", "buy", "landed", now - 20 * H + 35_000, "MOSSY", 5, null, sig("buy-424")),
     j(421, "SELL_ALL", "sell", "landed", now - 1.7 * D + 50_000, "PIXL", 4.26, null, sig("sell-421")),
     j(421, "SELL_ALL", "sell", "failed", now - 1.7 * D + 20_000, "PIXL", null, "Solana refused the first try: the price moved past the slippage limit, so nothing changed hands. Tried again 30 s later.", sig("sell-421-try1")),
-    j(0, "BUY", "buy", "landed", lastWeekday(now, 1, 14) + 20_000, "ORBIT", 3, null, sig("rule-buy-orbit"), "rule-2"),
     j(421, "BUY", "buy", "landed", now - 2.8 * D + 30_000, "PIXL", 5, null, sig("buy-421")),
-    j(0, "BUY", "buy", "skipped", now - 1.5 * D, "MOSSY", null, "MOSSY's quote was 14% from CoinGecko's price, more than the 10% allowed, so nothing was bought.", null, "rule-3"),
     j(418, "BUY", "buy", "skipped", now - 3.9 * D + 10_000, "KELPY", null, "Skipped: the $15 daily limit was already used by the two buys before it."),
-    j(415, "SELL_ALL", "sell", "landed", now - 4.8 * D, "ZAPR", 3.82, "ZAPR was down 24% from what the account paid, so your stop-loss sold the copy before Breakout's own exit.", sig("sell-415"), "rule-1"),
+    j(415, "SELL_ALL", "sell", "landed", now - 4.6 * D + 45_000, "ZAPR", 3.82, null, sig("sell-415")),
     j(415, "BUY", "buy", "landed", now - 5.2 * D + 30_000, "ZAPR", 5, null, sig("buy-415")),
     j(412, "SELL_ALL", "sell", "landed", now - 5.9 * D + 40_000, "GLINT", 5.71, null, sig("sell-412")),
     j(412, "BUY", "buy", "landed", now - 6.6 * D + 30_000, "GLINT", 5, null, sig("buy-412")),
@@ -204,15 +201,12 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
     results: results(now),
     vaultValue: vaultValue(now),
     vaultBalances: [
-      { mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: "37210000", usd: 37.21 },
+      { mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: "40310000", usd: 40.31 },
       { mint: mint("TUNDR"), symbol: "TUNDR", decimals: 6, amountRaw: "1873420113", usd: 4.61 },
       { mint: mint("MOSSY"), symbol: "MOSSY", decimals: 6, amountRaw: "600886002", usd: 4.2 },
-      { mint: mint("ORBIT"), symbol: "ORBIT", decimals: 6, amountRaw: "2950100000", usd: 3.1 },
     ],
-    rules: sampleRules(now, mint),
   };
   // A new wording since the owner last accepted: setup and following wait, the money controls don't.
-  if (s === "rule-preview" || s === "rule-refused") return running; // the page reads the sample words (followRules.ts)
   if (s === "reaccept") return { ...running, accepted: { at: iso(now - 8 * D), version: ACCEPT_VERSION - 1 } };
   if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
   if (s === "stopped") return { ...running, status: "stopped" };
@@ -347,22 +341,6 @@ export function mockFollowActions(): FollowActions {
           return s;
         });
       return sent;
-    },
-    async previewRule(input) {
-      await sleep(450);
-      const s = read();
-      if (!s) throw new Error("Not available.");
-      return previewMock(input, s);
-    },
-    async saveRule(previewId) {
-      await sleep(300);
-      const r = takePreview(previewId);
-      patch((s) => ({ ...s, rules: [r, ...s.rules] }));
-      return r;
-    },
-    async ruleAction(id, kind) {
-      await sleep(250);
-      patch((s) => ({ ...s, rules: kind === "delete" ? s.rules.filter((r) => r.id !== id) : s.rules.map((r) => (r.id === id ? { ...r, active: kind === "resume" } : r)) }));
     },
   };
 }

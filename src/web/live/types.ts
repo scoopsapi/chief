@@ -2,7 +2,7 @@
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
 import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
-import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
+import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState, PlanState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
@@ -73,17 +73,22 @@ export type FollowFail = Error & {
   setupStep?: number;
   progress?: FollowSetupProgress;
 };
-export type FollowSetupInput = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number };
+export type FollowSetupInput = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number; buyMints?: string[] };
 /** One setup step's answer: where the setup stands now (the next step built), the step's signature; unknown when it was
  * sent but Solana's answer was lost (it may have landed: the next start reads the chain). */
 export type FollowSetupStepDone = FollowSetupProgress & { signature: string; unknown?: boolean };
-export type FollowOwnerKind = "withdraw" | "revoke" | "stop" | "resume";
+/** Owner-signed actions. "gas" and "tokens" are plan only: SOL to the plan's trading key (amountRaw in lamports), and a
+ * new buy permission for a new list of tokens (buyMints). */
+export type FollowOwnerKind = "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens";
+export type OwnerRequest = { kind: FollowOwnerKind; mint?: string; amountRaw?: string; buyMints?: string[] };
 
-export interface FollowActions {
-  /** The page's state; null when the Danger Zone is not available to this session (signed out, not allowed). */
-  state(): Promise<FollowState | null>;
+/** What a Danger Zone feature's page can ask for (Breakout: /api/follow/*, a plan: /api/plan/*). One implementation
+ * talks to the Worker (api.ts), the other drives the mock under ?mock=1. */
+export interface DangerActions<S> {
+  /** The page's state; null when the feature is not available to this session (signed out, or not allowed). */
+  state(): Promise<S | null>;
   accept(version: number, typed: string): Promise<void>;
-  /** Saves Chief's own limits; the answer is what the server kept (it clamps). */
+  /** Saves Chief's own limits (and pause); the answer is what the server kept (it clamps). */
   saveSettings(settings: FollowSettings): Promise<FollowSettings>;
   /** Starts a setup with these amounts, or (null) resumes the one under way: the server reads the chain for the steps
    * already on it and builds the first one that isn't (nothing is signed yet). */
@@ -91,15 +96,29 @@ export interface FollowActions {
   /** Signs the built step (progress.next) in the wallet; the server checks it, sends it and waits for Solana, then
    * builds the next. One step at a time: a wallet that simulates as it signs needs the earlier steps on chain. */
   setupStep(progress: FollowSetupProgress, onStep: (s: FollowStep) => void): Promise<FollowSetupStepDone>;
-  /** An owner action (withdraw, revoke, raise or lower the stop flag): built by the server, signed in the wallet, sent. */
-  owner(o: { kind: FollowOwnerKind; mint?: string; amountRaw?: string }, onStep: (s: FollowStep) => void): Promise<FollowSent>;
-  /** Your rules: Chief reads a rule (the owner's words, or the form's exact shape) and restates it. Nothing is saved;
-   * a refusal comes back as { ok: false, why }. */
+  /** An owner action: built by the server, signed in the wallet, sent. */
+  owner(o: OwnerRequest, onStep: (s: FollowStep) => void): Promise<FollowSent>;
+}
+export type FollowActions = DangerActions<FollowState>;
+
+/** Your rules (plans only). */
+export interface RuleActions {
+  /** Chief reads a rule (the owner's words, or the form's exact shape) and restates it. Nothing is saved; a refusal
+   * comes back as { ok: false, why }. */
   previewRule(input: { text: string } | { rule: RuleDraft }): Promise<RulePreview>;
   /** Saves exactly the stored preview (the server never takes a rule from the page here). */
   saveRule(previewId: string): Promise<FollowRule>;
   /** Pause and delete only stop things; resume needs the current acceptance, like adding. */
   ruleAction(id: string, kind: "pause" | "resume" | "delete"): Promise<void>;
+}
+
+/** A token the plan may buy, as the server knows it: its name and symbol, and whether it passes the token checks. */
+export type TokenCheck = { mint: string; ok: boolean; symbol: string | null; name: string | null; why: string | null };
+
+export interface PlanActions extends DangerActions<PlanState>, RuleActions {
+  /** Names the pasted tokens and says whether each passes the token checks; null when the server has no such check
+   * (the page then shows the addresses as typed, unconfirmed). */
+  checkTokens(mints: string[]): Promise<TokenCheck[] | null>;
 }
 
 /** A rule as the form builds it, before the server reads and validates it. */
