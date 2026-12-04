@@ -18,6 +18,8 @@ afterAll(() => chief?.close());
 beforeEach(() => {
   world.sendFaults = [];
   world.statusFaults = 0;
+  world.sendHangs = 0;
+  world.statusHangs = 0;
   world.landErr = null;
 });
 
@@ -75,6 +77,32 @@ describe("a trade is sent at most once, and its outcome is never misreported", (
     const r = await submitTrade(cookie, s);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ confirmed: true, ok: true });
+  });
+
+  it("a status read never answers: it times out, watching goes on, and the trade is reported as done", { timeout: 60_000 }, async () => {
+    const { key, cookie } = await owner();
+    const s = await signedSale(key, cookie);
+    world.statusHangs = 1; // the first status read never answers
+    const t0 = Date.now();
+    const r = await submitTrade(cookie, s);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ confirmed: true, ok: true, signature: signatureOf(s.signed) });
+    expect(Date.now() - t0).toBeLessThan(30_000); // one 5 s time limit and a few 2 s waits
+  });
+
+  it("the send never answers: it times out, and the trade ends 'unknown' with its signature within a bounded time", { timeout: 85_000 }, async () => {
+    const { key, cookie } = await owner();
+    const s = await signedSale(key, cookie);
+    world.sendHangs = 1;
+    const sent = world.sent.length;
+    const t0 = Date.now();
+    const r = await submitTrade(cookie, s);
+    expect(r.status, JSON.stringify(r.body)).toBe(202);
+    expect(r.body).toMatchObject({ confirmed: false, unknown: true, signature: signatureOf(s.signed) });
+    expect(r.body.notSent).toBeUndefined();
+    expect(Date.now() - t0).toBeLessThan(70_000); // the 15 s send limit, then about 30 s of watching
+    expect(world.sent.length).toBe(sent);
+    expect((await submitTrade(cookie, s)).status).toBe(409);
   });
 
   it("the send fails in a way that can't tell whether it went out: 'unknown' with its signature, and the quote can't be sent again", async () => {

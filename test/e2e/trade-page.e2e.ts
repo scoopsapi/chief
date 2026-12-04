@@ -1,7 +1,8 @@
 // The Trade tab on the real page, in Chrome, with a test wallet: what you type and what you are shown match what is
 // sold for a scaled Token-2022 holding (shown at twice its raw amount), the 100% preset sells exactly the raw balance,
-// "You can spend up to" counts real USDC (by mint, not by a token calling itself USDC), and a SOL trade says when it
-// also unwraps wrapped SOL you already hold. Same setup as browser.e2e.ts (Chrome on this machine, skipped without it).
+// "You can spend up to" counts real USDC (by mint, not by a token calling itself USDC), a SOL trade says when it also
+// unwraps wrapped SOL you already hold, and a send that may or may not have gone out is never reported as "not sent".
+// Same setup as browser.e2e.ts (Chrome on this machine, skipped without it).
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import type { Address } from "@solana/kit";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
@@ -114,16 +115,19 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
     await panel().getByPlaceholder("Amount of USDC to spend").fill("21");
     await panel().getByText("That's more than you have.").waitFor();
 
-    // Signing the 50: the transaction the wallet signs sells exactly 25 raw. (The send and the recorded trade, in shown
-    // amounts, are covered in trade-amounts.e2e.ts; the send's wait for Solana sometimes stalls in this local runtime.)
+    // Signing the 50: what the wallet signs, and what is sent, sells exactly 25 raw; the page reports it in shown amounts.
     await panel().getByRole("tab", { name: "Sell XSTK" }).click();
     await input.fill("50");
     await panel().getByRole("button", { name: "Get quote" }).click();
     await panel().getByRole("button", { name: /^Review/ }).click({ timeout: 20_000 });
+    const before = world.sent.length;
     await panel().getByRole("button", { name: "Yes, sell XSTK" }).click();
-    await expect.poll(() => wallet.signedTransactions.length, { timeout: 20_000 }).toBe(1);
+    await page.getByText("Done: confirmed on Solana").waitFor({ timeout: 30_000 });
+    await page.getByText("You sold 50 XSTK for about 500 USDC.").waitFor();
+    expect(world.sent.slice(before).map((t) => t.wire)).toEqual(wallet.signedTransactions);
     const swap = describeTx(wallet.signedTransactions[0], world.lookupTables).ixs.find((i) => i.name === "Jupiter")!;
     expect(decodeRouteArgs(swap.data)!.inAmount).toBe(25_000_000n);
+    expect((await chief.state(key.address)).trades?.[0]).toMatchObject({ side: "sell", mint, inUi: 50, status: "confirmed" });
   });
 
   it("a SOL trade says, before you sign, that it also unwraps the wrapped SOL you already hold", async () => {
@@ -151,6 +155,31 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
     await panel().getByRole("button", { name: /^Review/ }).click({ timeout: 20_000 });
     await panel().getByText("Are you sure?").waitFor();
     expect(await panel().locator(".trade-unwrap").count()).toBe(0);
+  });
+
+  it("a send that fails without saying whether it went out: the page says it couldn't confirm it, never 'nothing left'", { timeout: 90_000 }, async () => {
+    const key = await newKey();
+    await standardWallet(world, key.address);
+    const raw = 25_000_000n;
+    await jupiterAnswers(key.address, JUP_MINT, USDC_MINT, raw, BigInt(Math.floor((Number(raw) / 1e6) * JUP_PRICE * 1e6)));
+    const wallet = await installWallet(page, [key]);
+    await signIn(key);
+
+    await row("JUP").locator(".h-trade-btn").click();
+    await panel().getByPlaceholder("Amount of JUP").fill("25");
+    await panel().getByRole("button", { name: "Get quote" }).click();
+    await panel().getByRole("button", { name: /^Review/ }).click({ timeout: 20_000 });
+    world.sendFaults = ["http-error"]; // the send answers with an HTTP error: it can't be told whether it went out
+    try {
+      await panel().getByRole("button", { name: "Yes, sell JUP" }).click();
+      await page.getByText("We couldn't confirm it went out").waitFor({ timeout: 60_000 }); // about 30 s of watching first
+    } finally {
+      world.sendFaults = [];
+    }
+    expect(wallet.signedTransactions).toHaveLength(1);
+    await page.getByText("It may have gone through. Check it on Solscan or in your wallet's activity before trading again.", { exact: false }).waitFor();
+    expect(await page.getByText(/nothing left your wallet/i).count()).toBe(0);
+    expect((await chief.state(key.address)).trades?.[0]).toMatchObject({ side: "sell", mint: JUP_MINT, status: "sent" });
   });
 
   it("raised no page errors", () => {

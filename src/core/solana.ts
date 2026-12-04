@@ -154,15 +154,23 @@ export function refusedByNode(e: unknown): boolean {
 /** How a send ended: refused by Solana (nothing went out), landed (ok or failed on chain), sent, or unknown. */
 export type SendOutcome = { kind: "refused"; why: string } | { kind: "landed"; ok: boolean } | { kind: "sent" } | { kind: "unknown" };
 
+/** How long the send may take before its answer counts as lost (then it may or may not have gone out). */
+export const SEND_TIMEOUT_MS = 15_000;
+/** How long one status read may take before it counts as a failed read (then we keep watching). */
+export const STATUS_TIMEOUT_MS = 5_000;
+
 /**
  * Sends a signed transaction and watches for it (about 30 seconds). Only a refusal by the Solana node counts as not
  * sent. When the send's answer was lost, it may still have gone out, so we keep watching for its signature and report
  * "unknown" if it never shows: never "nothing left your wallet" for something that may have left it.
+ * Every call has a time limit, so the whole wait is bounded (at most 15 s + 15 × (2 s + 5 s), about two minutes) even
+ * when the node never answers.
  */
 export async function sendAndWatch(rpc: Rpc, wire: Base64EncodedWireTransaction, signature: string, opts: { polls?: number; waitMs?: number } = {}): Promise<SendOutcome> {
   let unsure = false;
   try {
-    await rpc.sendTransaction(wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send();
+    // A timeout is an AbortError, never a node's refusal: it counts as unsure.
+    await rpc.sendTransaction(wire, { encoding: "base64", preflightCommitment: "confirmed", maxRetries: 3n }).send({ abortSignal: AbortSignal.timeout(SEND_TIMEOUT_MS) });
   } catch (e) {
     if (refusedByNode(e)) return { kind: "refused", why: String((e as Error).message ?? "refused").slice(0, 160) };
     unsure = true;
@@ -170,11 +178,11 @@ export async function sendAndWatch(rpc: Rpc, wire: Base64EncodedWireTransaction,
   for (let i = 0; i < (opts.polls ?? 15); i++) {
     await new Promise((r) => setTimeout(r, opts.waitMs ?? 2000));
     try {
-      const { value } = await rpc.getSignatureStatuses([signature as Parameters<Rpc["getSignatureStatuses"]>[0][number]]).send();
+      const { value } = await rpc.getSignatureStatuses([signature as Parameters<Rpc["getSignatureStatuses"]>[0][number]]).send({ abortSignal: AbortSignal.timeout(STATUS_TIMEOUT_MS) });
       const s = value[0];
       if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) return { kind: "landed", ok: !s.err };
     } catch {
-      /* a status read failed: the transaction may still land; keep watching */
+      /* a status read failed or timed out: the transaction may still land; keep watching */
     }
   }
   return { kind: unsure ? "unknown" : "sent" };
