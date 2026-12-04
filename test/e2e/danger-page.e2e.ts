@@ -239,13 +239,13 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
 
     // Withdraw: only what the vault holds (vaultBalances), Max is exactly that, and more is refused before review.
     await controls.getByRole("button", { name: "Withdraw" }).click();
-    expect(await controls.getByRole("radiogroup", { name: "Token to withdraw" }).getByRole("radio").allTextContents()).toEqual(["USDC", "TUNDR", "MOSSY"]);
-    await controls.getByText("The vault holds 40.31 USDC (about $40.31).").waitFor();
-    await controls.getByPlaceholder("Amount of USDC").fill("40.32");
+    expect(await controls.getByRole("radiogroup", { name: "Token to withdraw" }).getByRole("radio").allTextContents()).toEqual(["USDC", "TUNDR", "MOSSY", "ORBIT"]);
+    await controls.getByText("The vault holds 37.21 USDC (about $37.21).").waitFor();
+    await controls.getByPlaceholder("Amount of USDC").fill("37.22");
     await controls.getByText("That's more than the vault holds.").waitFor();
     expect(await controls.getByRole("button", { name: "Review" }).isEnabled()).toBe(false);
     await controls.getByRole("button", { name: "Max" }).click();
-    expect(await controls.getByPlaceholder("Amount of USDC").inputValue()).toBe("40.31");
+    expect(await controls.getByPlaceholder("Amount of USDC").inputValue()).toBe("37.21");
     expect(await controls.getByText("That's more than the vault holds.").count()).toBe(0);
     await controls.getByRole("radio", { name: "MOSSY" }).click();
     await controls.getByText("The vault holds 600.886 MOSSY (about $4.20) for an open copy.", { exact: false }).waitFor();
@@ -274,10 +274,10 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.open("running");
     const results = page.locator(".dz-results");
     await results.waitFor();
-    const head = (await results.locator("thead").textContent()) ?? "";
+    const head = (await results.locator(".dz-results-table thead").textContent()) ?? "";
     expect(head).toContain("Breakout: result (paper)");
     expect(head).toContain("Yours: result (on chain)");
-    expect(await results.locator("tbody tr").count()).toBe(6);
+    expect(await results.locator(".dz-results-table tbody tr").count()).toBe(6);
     // Totals: Breakout's 4 closed trades lost $40 on $1,000 (−4.0%); the 3 closed copies lost $1.21 on $15 (−8.1%).
     expect(await results.getByLabel("Breakout's total").textContent()).toMatch(/−\$40\.00.*−4\.0% on 4 closed trades of 6/);
     expect(await results.getByLabel("Your total").textContent()).toMatch(/−\$1\.21.*−8\.1% on 3 closed copies · 2 open · 1 missed/);
@@ -314,7 +314,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.open("problem");
     await page.getByRole("heading", { name: "Problem" }).waitFor();
     await page.getByText("Chief couldn't read the account from Solana", { exact: false }).waitFor();
-    expect(await page.locator(".dz-log-row").count()).toBe(12); // the 11 below and the lost sale on top
+    expect(await page.locator(".dz-log-row").count()).toBe(15); // the running sample's 14 and the lost sale on top
     const first = page.locator(".dz-log-row").first();
     expect(await first.textContent()).toContain("Sell part TUNDR");
     await first.locator(".dz-pill-unknown").getByText("we couldn't confirm it went out, check Solscan").waitFor();
@@ -352,8 +352,8 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await controls.getByRole("button", { name: "Withdraw" }).click();
     await controls.getByRole("button", { name: "Max" }).click();
     await controls.getByRole("button", { name: "Review" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, withdraw 40.31 USDC" }).click();
-    await controls.getByText("Done: 40.31 USDC withdrawn to your wallet").waitFor();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, withdraw 37.21 USDC" }).click();
+    await controls.getByText("Done: 37.21 USDC withdrawn to your wallet").waitFor();
   });
 
   it("raised no page errors", () => {

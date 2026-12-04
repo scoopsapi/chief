@@ -1,8 +1,8 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, FollowActions, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
-import type { FollowSettings, FollowSetupProgress, FollowState } from "../core/follow/contract";
+import type { ChiefActions, FollowActions, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
+import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState } from "../core/follow/contract";
 import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
@@ -341,5 +341,27 @@ export function liveFollowActions(getSigner: () => Promise<Signer>, owner: strin
       onStep({ kind: "send" });
       return submitFollow("/api/follow/owner/submit", { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
     },
+    previewRule,
+    async saveRule(previewId) {
+      return (await post<{ rule: FollowRule }>("/api/follow/rules", { previewId })).rule;
+    },
+    async ruleAction(id, kind) {
+      await post(`/api/follow/rules/${encodeURIComponent(id)}/${kind}`);
+    },
   };
+}
+
+/** Your rules: a refusal may come as 200 or as a 4xx with { ok: false, why }, so the body is read either way. */
+async function previewRule(input: { text: string } | { rule: RuleDraft }): Promise<RulePreview> {
+  const res = await fetch("/api/follow/rules/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+  type Answer = { ok?: boolean; previewId?: string; rule?: FollowRule; understood?: string; why?: string; error?: string };
+  let r: Answer | null = null;
+  try {
+    r = (await res.json()) as Answer;
+  } catch {
+    /* not JSON */
+  }
+  if (res.ok && r?.ok && r.previewId && r.rule) return { ok: true, previewId: r.previewId, rule: r.rule, understood: r.understood ?? r.rule.understood };
+  if (r?.ok === false && r.why) return { ok: false, why: r.why };
+  throw new Error(r?.error ?? r?.why ?? `HTTP ${res.status}`);
 }

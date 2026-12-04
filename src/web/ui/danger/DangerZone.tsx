@@ -12,6 +12,8 @@ import { errorText } from "../../wallet";
 import { Gate } from "./Gate";
 import { Results } from "./Results";
 import { Controls, Journal, Positions, SettingsPanel, StatusPanel, VaultPanel } from "./Running";
+import { RulesPanel } from "./Rules";
+import { MOCK_RULE_WORDS } from "../../mock/followRules";
 import { Setup } from "./Setup";
 
 const REFRESH_MS = 30_000;
@@ -103,6 +105,7 @@ export function DangerZone({ me, meKnown, mock, getSigner }: { me: string | null
               <div className="dz-col">
                 <StatusPanel state={state} waiting />
                 <Controls state={state} actions={actions} onChanged={() => void reload()} />
+                <RulesPanel state={state} actions={actions} canAdd={false} onChanged={() => void reload()} />
               </div>
               <div className="dz-col dz-side">
                 <VaultPanel account={state.account} />
@@ -128,6 +131,7 @@ export function DangerZone({ me, meKnown, mock, getSigner }: { me: string | null
             <div className="dz-col">
               <StatusPanel state={state} />
               <Controls state={state} actions={actions} onChanged={() => void reload()} />
+              <RulesPanel key={scenario} state={state} actions={actions} canAdd onChanged={() => void reload()} demoWords={mock ? MOCK_RULE_WORDS[scenario] : undefined} />
               <Positions state={state} />
               <Results state={state} />
               <Journal state={state} />

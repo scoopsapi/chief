@@ -3833,3 +3833,115 @@ input {
   display: block;
   margin: 0;
 }
+/* your rules */
+.dz-field select,
+.dz-field textarea {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+}
+.dz-rules-line {
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--med) 40%, transparent);
+}
+.dz-rulelist {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.dz-rule {
+  padding: 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  display: grid;
+  gap: 8px;
+}
+.dz-rule-off {
+  opacity: 0.8;
+  border-style: dashed;
+}
+.dz-rule-text {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.dz-rule-meta {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.dz-exact {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+.dz-exact div {
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 10px;
+}
+.dz-addrule {
+  margin-top: 8px;
+}
+.dz-ruleform,
+.dz-words,
+.dz-preview {
+  display: grid;
+  gap: 10px;
+}
+.dz-once {
+  font-weight: 500;
+}
+.dz-understood {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  font-size: 1.02rem;
+  line-height: 1.45;
+}
+.dz-src {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 6px;
+  vertical-align: 1px;
+}
+.dz-src-breakout {
+  border: 1px dashed var(--line-2);
+  color: var(--muted);
+}
+.dz-src-rule {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.dz-log-rule {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.84rem;
+  color: var(--accent);
+}
+.dz-by-rule {
+  margin-top: 4px;
+  color: var(--ink-2);
+}
+.dz-ruletrades {
+  margin-top: 16px;
+}
+@media (max-width: 560px) {
+  .dz-exact div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}

@@ -2,7 +2,7 @@
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
 import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
-import type { FollowSettings, FollowSetupProgress, FollowState } from "../../core/follow/contract";
+import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
@@ -93,4 +93,15 @@ export interface FollowActions {
   setupStep(progress: FollowSetupProgress, onStep: (s: FollowStep) => void): Promise<FollowSetupStepDone>;
   /** An owner action (withdraw, revoke, raise or lower the stop flag): built by the server, signed in the wallet, sent. */
   owner(o: { kind: FollowOwnerKind; mint?: string; amountRaw?: string }, onStep: (s: FollowStep) => void): Promise<FollowSent>;
+  /** Your rules: Chief reads a rule (the owner's words, or the form's exact shape) and restates it. Nothing is saved;
+   * a refusal comes back as { ok: false, why }. */
+  previewRule(input: { text: string } | { rule: RuleDraft }): Promise<RulePreview>;
+  /** Saves exactly the stored preview (the server never takes a rule from the page here). */
+  saveRule(previewId: string): Promise<FollowRule>;
+  /** Pause and delete only stop things; resume needs the current acceptance, like adding. */
+  ruleAction(id: string, kind: "pause" | "resume" | "delete"): Promise<void>;
 }
+
+/** A rule as the form builds it, before the server reads and validates it. */
+export type RuleDraft = { scope: RuleScope; trigger: RuleTrigger; action: RuleAction; once: boolean };
+export type RulePreview = { ok: true; previewId: string; rule: FollowRule; understood: string } | { ok: false; why: string };

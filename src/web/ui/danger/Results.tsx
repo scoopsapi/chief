@@ -1,7 +1,8 @@
 // Breakout's published record next to what this account really made, trade by trade, with totals for both and the
 // vault's value over time. Breakout's numbers are its paper record as Bumpwise Traders publishes it; the account's are
 // real, on chain, each linked to its transaction on Solscan.
-import type { FollowResultRow, FollowState } from "../../../core/follow/contract";
+import type { FollowResultRow, FollowRule, FollowState, JournalEntry } from "../../../core/follow/contract";
+import { sourceOf } from "./ruleText";
 import { shortAddr } from "../format";
 import { Addr, money, signedMoney, signedPct, tone, Tx, when } from "./parts";
 
@@ -46,6 +47,14 @@ function Result({ pnl, pct }: { pnl: number | null; pct: number | null }) {
 export function Results({ state }: { state: FollowState }) {
   const rows = [...state.results].sort((a, b) => Date.parse(b.openedAt) - Date.parse(a.openedAt));
   const t = totals(rows);
+  const rules = state.rules ?? [];
+  // A copy's sale made by one of your rules (found by its transaction in the journal), not by following Breakout.
+  const ruleSale = new Map<string, FollowRule | null>();
+  for (const j of state.journal) {
+    const s = sourceOf(j, rules);
+    if (s.kind === "rule" && j.signature && j.side === "sell") ruleSale.set(j.signature, s.rule);
+  }
+  const soldBy = (sigs: string[]) => sigs.find((s) => ruleSale.has(s));
   return (
     <section className="panel dz-results" aria-labelledby="dz-results-h">
       <p className="section-h">Results, side by side</p>
@@ -154,6 +163,11 @@ export function Results({ state }: { state: FollowState }) {
                               ))}
                             </div>
                           )}
+                          {soldBy(m.signatures) && (
+                            <div className="dz-small dz-by-rule">
+                              <span className="dz-src dz-src-rule">Your rule</span> sold this copy: {ruleSale.get(soldBy(m.signatures)!)?.understood ?? "a rule you've since deleted"}
+                            </div>
+                          )}
                         </td>
                       </>
                     )}
@@ -164,7 +178,50 @@ export function Results({ state }: { state: FollowState }) {
           </table>
         </div>
       )}
+      <RuleTrades journal={state.journal} rules={rules} />
     </section>
+  );
+}
+
+/** Trades your own rules made (landed, or sent and not confirmed), apart from Breakout's: each with its rule. */
+function RuleTrades({ journal, rules }: { journal: JournalEntry[]; rules: FollowRule[] }) {
+  const trades = journal.filter((j) => j.source === "rule" && j.side !== null && (j.state === "landed" || j.state === "sent" || j.state === "unknown")).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  if (trades.length === 0) return null;
+  return (
+    <div className="dz-ruletrades" aria-label="Your rules' trades">
+      <p className="section-h">Your rules' trades (on chain, not Breakout's)</p>
+      <div className="dz-scroll">
+        <table className="dz-table">
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Rule</th>
+              <th scope="col">Trade</th>
+              <th scope="col">On Solscan</th>
+            </tr>
+          </thead>
+          <tbody>
+            {trades.map((j) => {
+              const r = sourceOf(j, rules);
+              return (
+                <tr key={`${j.ticketId}-${j.at}`}>
+                  <td className="dz-small">{when(j.at)}</td>
+                  <td>{r.kind === "rule" && r.rule ? r.rule.understood : "A rule you've since deleted"}</td>
+                  <td>
+                    {j.side === "buy" ? "Bought" : "Sold"} {j.symbol ?? shortAddr(j.mint)}
+                    {j.usd !== null && <> · {money(j.usd)}{j.side === "sell" ? " back" : ""}</>}
+                    {j.tradeSeq > 0 && <div className="muted dz-small">a Breakout copy (#{j.tradeSeq})</div>}
+                    {j.state === "unknown" && <div className="dz-small dz-down-soft">we couldn't confirm it went out, check Solscan</div>}
+                    {j.state === "sent" && <div className="dz-small muted">sent, not confirmed yet</div>}
+                  </td>
+                  <td>{j.signature ? <Tx sig={j.signature} /> : "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

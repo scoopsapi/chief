@@ -7,6 +7,7 @@ import type { FollowActions, FollowOwnerKind, FollowSent, FollowStep } from "../
 import { ago, shortAddr } from "../format";
 import { useNow } from "../shared";
 import { errorText } from "../../wallet";
+import { sourceOf } from "./ruleText";
 import { Addr, AreYouSure, Failure, money, rawToText, Sent, toRaw, Tx, uiAmount, when } from "./parts";
 
 const STATUS: Record<Exclude<FollowState["status"], "not_set_up">, { label: string; text: string }> = {
@@ -483,7 +484,22 @@ export function Journal({ state }: { state: FollowState }) {
   const rows = [...state.journal].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [state.journal.length]);
-  const shown = all ? rows : rows.slice(0, 12);
+  const shown = all ? rows : rows.slice(0, 20);
+  const rules = state.rules ?? [];
+  /** Whose the entry is: Breakout's trade or one of your rules (with that rule's restatement). */
+  const whose = (j: JournalEntry) => {
+    const s = sourceOf(j, rules);
+    return s.kind === "breakout" ? (
+      <span className="dz-src dz-src-breakout">Breakout</span>
+    ) : (
+      <span className="dz-src dz-src-rule">Your rule</span>
+    );
+  };
+  const ruleLine = (j: JournalEntry) => {
+    const s = sourceOf(j, rules);
+    if (s.kind !== "rule") return null;
+    return <span className="dz-log-rule">Rule: {s.rule ? s.rule.understood : "a rule you've since deleted"}</span>;
+  };
   return (
     <section className="panel dz-journal" aria-labelledby="dz-journal-h">
       <p className="section-h">Journal</p>
@@ -491,7 +507,7 @@ export function Journal({ state }: { state: FollowState }) {
         Everything Chief did or chose not to do, newest first
       </h2>
       {rows.length === 0 ? (
-        <p className="empty">Nothing yet. The first entry appears when Breakout trades.</p>
+        <p className="empty">Nothing yet. The first entry appears when Breakout trades or one of your rules fires.</p>
       ) : (
         <ol className="dz-log">
           {shown.map((j) =>
@@ -500,7 +516,8 @@ export function Journal({ state }: { state: FollowState }) {
               <li key={`${j.ticketId}-${j.at}-note`} className="dz-log-row dz-log-note">
                 <span className="dz-log-when">{when(j.at)}</span>
                 <span className="dz-log-what">
-                  <span className="dz-note-k">Note</span> {j.why ?? `About ${j.symbol ?? shortAddr(j.mint)}.`}
+                  <span className="dz-note-k">{j.source === "rule" ? "Note from your rule" : "Note"}</span> {j.why ?? `About ${j.symbol ?? shortAddr(j.mint)}.`}
+                  {ruleLine(j)}
                 </span>
                 <span className="dz-log-tx" />
               </li>
@@ -508,10 +525,12 @@ export function Journal({ state }: { state: FollowState }) {
             <li key={`${j.ticketId}-${j.at}-${j.state}`} className={`dz-log-row dz-state-${j.state}`}>
               <span className="dz-log-when">{when(j.at)}</span>
               <span className="dz-log-what">
+                {whose(j)}{" "}
                 <strong>
                   {ACTION[j.action]} {j.symbol ?? shortAddr(j.mint)}
                 </strong>
                 {j.usd !== null && <> · {money(j.usd)}{j.side === "sell" ? " back" : ""}</>} <span className={`pill dz-pill dz-pill-${j.state}`}>{STATE[j.state]}</span>
+                {ruleLine(j)}
                 {j.why && <span className="dz-log-why">{j.why}</span>}
               </span>
               <span className="dz-log-tx">{j.signature ? <Tx sig={j.signature} /> : <span className="muted">no transaction</span>}</span>
