@@ -25,7 +25,7 @@ import { getAddMemoInstruction } from "@solana-program/memo";
 import type { FollowAccount, FollowChain } from "../follow/contract";
 import { parseBuild, SHARED_ACCOUNTS_ROUTE_V2, toKitInstruction, USDC_DECIMALS, type JupBuild } from "../jupiter";
 import { Reader, sameBytes } from "./bytes";
-import { DISC, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
+import { DISC, GUARD, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
 import {
   ataOf,
   createAtaIx,
@@ -148,6 +148,10 @@ export class SquadsFollowChain implements FollowChain {
 
     const d = await this.derive({ owner, settings, usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd });
     const ownerUsdc = await ataOf(owner, USDC);
+    // Anyone may create the guard's (empty) scratch account for a vault, and the next vault address is predictable, so
+    // one may already exist; it is then used as it is (creating it again would fail the whole first transaction).
+    const scratchInfo = (await this.rpc.getAccountInfo(d.guard.scratch, { encoding: "base64" }).send()).value;
+    const scratchReady = !!scratchInfo && scratchInfo.owner === this.guardProgram && (getBase64Encoder().encode(scratchInfo.data[0]) as Uint8Array).length >= GUARD.scratchLen;
     const mintRent = await this.rpc.getMinimumBalanceForRentExemption(BigInt(STOP_MINT_SPACE)).send();
     const buyPolicyAddr = await policyPda(settings, BUY_POLICY_SEED);
     const sellPolicyAddr = await policyPda(settings, SELL_POLICY_SEED);
@@ -158,7 +162,7 @@ export class SquadsFollowChain implements FollowChain {
       createSmartAccountIx({ programConfig: configAddr, treasury, creator: owner, settings, signer: owner }),
       createAtaIx({ payer: owner, owner: d.vault, mint: USDC, ata: d.vaultUsdc }),
       transferCheckedIx({ source: ownerUsdc, mint: USDC, destination: d.vaultUsdc, authority: owner, amount: o.depositUsdcRaw, decimals: USDC_DECIMALS }),
-      guardInitIx({ guardProgram: this.guardProgram, payer: owner, scratch: d.guard.scratch, bump: d.guard.bump, vault: d.vault }),
+      ...(scratchReady ? [] : [guardInitIx({ guardProgram: this.guardProgram, payer: owner, scratch: d.guard.scratch, bump: d.guard.bump, vault: d.vault })]),
       ...stopFlagCreateIxs({ owner, mint: d.stopMint, flag: d.guard.stopFlag, seed: stopFlagSeed(d.vault), rentLamports: mintRent }),
     ];
     // 2 and 3. The two permissions, each naming the Chief key alone; the owner pays their rent, so only the owner can

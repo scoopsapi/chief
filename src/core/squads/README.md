@@ -98,4 +98,6 @@ return a transaction over 1,232 bytes; ask Jupiter again with fewer accounts.
   "something arrived" is known. The per-swap maximum and the daily cap bound a bad buy; a sell has no bound beyond the
   guard's "the account's USDC rose".
 - **Setup can lose a race** for the next Squads account index; it then fails as a whole and is built again.
+- **Anyone may create a vault's (empty) guard scratch account**, and the next vault's address is known in advance; setup
+  reuses one that exists instead of creating it.
 - **The guard is not audited.**

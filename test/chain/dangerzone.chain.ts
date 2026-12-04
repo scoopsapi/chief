@@ -12,6 +12,7 @@ import {
   createAtaIx,
   decodePolicy,
   guardHookAccounts,
+  guardInitIx,
   guardScratchPda,
   policyExecIx,
   policyRemoveAction,
@@ -140,6 +141,26 @@ describe("setup that loses the race for its account address", () => {
     expect(r.status).toBe("failed");
     expect(await tokenAmount(await ataOf(late.address, USDC))).toBe(usdc(5));
     expect((await signAndSend(lateSetup.transactions[1], [late])).status).toBe("failed"); // nor can it grant permissions there
+  });
+});
+
+describe("setup when a stranger created the guard's scratch account first", () => {
+  it("is built again and uses that account: the account, both permissions and the deposit all land", async () => {
+    const o = await newKey(1n);
+    await setToken(o.address, USDC, usdc(5));
+    const caps = { owner: o.address, chiefKey: chief.address, depositUsdcRaw: usdc(5), usdcDailyCapUsd: 5, perSwapMaxUsd: 3 };
+    const before = await chain.setup(caps);
+    // anyone may create a vault's empty scratch account, and the next vault's address is known in advance
+    const stranger = await newKey(1n);
+    const [scratch, bump] = await guardScratchPda(guardId, address(before.account.vault));
+    expect((await sendIxs(stranger, [guardInitIx({ guardProgram: guardId, payer: stranger.address, scratch, bump, vault: address(before.account.vault) })])).error).toBe(null);
+    expect((await signAndSend(before.transactions[0], [o])).status).toBe("failed"); // built before: it would create it again
+    const again = await chain.setup(caps);
+    expect(again.account.vault).toBe(before.account.vault);
+    for (const t of again.transactions) expect((await signAndSend(t, [o])).error).toBe(null);
+    const read = await chain.read(again.account);
+    expect(read.problems).toEqual([]);
+    expect(read.balancesRaw[USDC]).toBe(String(usdc(5)));
   });
 });
 
