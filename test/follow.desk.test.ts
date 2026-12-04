@@ -333,14 +333,26 @@ describe("the follow desk", () => {
     expect(swaps(r.w)).toHaveLength(0);
   });
 
+  it("claims every buy and sale in the journal, with its signature, before it is sent", async () => {
+    const r = await rig();
+    const seen: string[] = [];
+    r.w.beforeSend = (sig) => {
+      const row = r.desk.state().journal.find((e) => e.signature === sig);
+      seen.push(`${row?.side}:${row?.state}`);
+    };
+    await push(r, pushEvent("opened", 132));
+    await push(r, pushEvent("closed", 132));
+    expect(seen).toEqual(["buy:claimed", "sell:claimed"]);
+  });
+
   it("never acts on what Breakout did before the account was set up", async () => {
     const w = await FakeDeskWorld.create();
     const owner = await newKey();
     const store = new MapStore();
     const desk = new Desk(store, w, w.chain(), owner.address);
+    // No pass runs before setup (no alarm without an account): the push alone must not leave anything queued.
     expect(await desk.onEvents([pushEvent("opened", 130)])).toEqual({ accepted: 0 });
-    w.site = siteBody([siteCard(131)]);
-    await desk.tick(); // no account: the site is read (so its trades count as seen), nothing is queued
+    w.site = siteBody([siteCard(131)]); // already open when the desk first reads the site: never bought either
     await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE);
     const s = await desk.prepareSetup({ depositUsd: 50, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
     await desk.submitSetup(s.body.setupId, await Promise.all((s.body.transactions as string[]).map((t) => signWire(t, owner))));

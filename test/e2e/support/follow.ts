@@ -249,7 +249,10 @@ export class FakeDeskWorld implements DeskIo {
     const why = this.failSim(fakeEffect(wire));
     return why ? { ok: false, unitsConsumed: null, why } : { ok: true, unitsConsumed: 150_000, why: null };
   }
+  /** Called as each transaction is sent (before Solana answers). */
+  beforeSend: ((signature: string) => void) | null = null;
   async send(wire: string, signature: string): Promise<SendOutcome> {
+    this.beforeSend?.(signature);
     const plan = this.sendPlan.shift() ?? "ok";
     if (plan === "refused") return { kind: "refused", why: "Blockhash not found" };
     const effect = fakeEffect(wire);
