@@ -78,8 +78,13 @@ export const SELL_POLICY_SEED = 2n;
  */
 export const SWAP_HEAP_BYTES = 256 * 1024;
 
-/** What a swap through a permission needs from Jupiter: its shared-accounts swap, at most this many accounts. */
-export const JUPITER_BUILD_HINTS = { useSharedAccounts: true, wrapAndUnwrapSol: false, maxAccounts: 24, excludeDexes: ["Manifest"] } as const;
+/** What a swap through a permission needs from Jupiter: its shared-accounts swap, at most 20 accounts (with 24, a buy
+ * on the mainnet copy measured 1,226 of 1,232 bytes), never Manifest (it cannot be swapped through a permission). */
+export const JUPITER_BUILD_HINTS = { useSharedAccounts: true, wrapAndUnwrapSol: false, maxAccounts: 20, excludeDexes: ["Manifest"] } as const;
+/** When policySwap says "too large", ask Jupiter again with this many accounts at most. */
+export const JUPITER_RETRY_MAX_ACCOUNTS = 14;
+/** The memo naming the copied trade, at most this many bytes (every byte counts against the 1,232-byte limit). */
+export const MEMO_MAX_BYTES = 40;
 
 type Derived = {
   vault: Address;
@@ -210,7 +215,9 @@ export class SquadsFollowChain implements FollowChain {
       const outProgram = acc(SHARED_ROUTE.destinationTokenProgram);
       const want = await ataOf(d.vault, acc(SHARED_ROUTE.destinationMint), outProgram);
       if (want !== acc(SHARED_ROUTE.destination)) throw new Error("refused before signing: the output account is not the account's own token account");
-      pre.push(createAtaIx({ payer: chief, owner: d.vault, mint: acc(SHARED_ROUTE.destinationMint), ata: want, tokenProgram: outProgram }));
+      // Only when it does not exist yet: the instruction costs about 45 bytes, and every byte counts here.
+      const exists = (await this.rpc.getAccountInfo(want, { encoding: "base64" }).send()).value !== null;
+      if (!exists) pre.push(createAtaIx({ payer: chief, owner: d.vault, mint: acc(SHARED_ROUTE.destinationMint), ata: want, tokenProgram: outProgram }));
     }
     const call = policyExecIx({
       policy: address(o.side === "buy" ? a.buyPolicy : a.sellPolicy),
@@ -219,7 +226,7 @@ export class SquadsFollowChain implements FollowChain {
       constraintIndexes: [0],
       hookAccounts: [...guardHookAccounts(d.guard), ...guardHookAccounts(d.guard)],
     });
-    const memo = getAddMemoInstruction({ memo: o.memo.slice(0, 120) });
+    const memo = getAddMemoInstruction({ memo: clip(o.memo, MEMO_MAX_BYTES) });
 
     const tableAddrs = build.lookupTables.map((t) => address(t));
     const tables = tableAddrs.length ? await fetchAddressesForLookupTables(tableAddrs, this.rpc) : {};
@@ -228,8 +235,19 @@ export class SquadsFollowChain implements FollowChain {
     const keepOut = new Set<string>([d.vault, d.vaultUsdc, a.buyPolicy, a.sellPolicy, d.guard.scratch, d.guard.stopFlag, this.guardProgram, chief, acc(SHARED_ROUTE.destination), acc(SHARED_ROUTE.source)]);
     const forCompression = Object.fromEntries(Object.entries(tables).map(([k, list]) => [k, list.map((x) => (keepOut.has(x) ? address(k) : x))]));
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
-    const transaction = this.wire(chief, blockhash, [getRequestHeapFrameInstruction({ bytes: SWAP_HEAP_BYTES }), ...pre, call, memo], o.computeUnits, o.microLamports, forCompression);
-    return { transaction, lookupTables: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, [...v] as readonly string[]])) };
+    const heap = getRequestHeapFrameInstruction({ bytes: SWAP_HEAP_BYTES });
+    // The memo costs about 70 bytes (its program's address is always written out). When it alone is the difference
+    // between fitting and not, the swap goes without it and says so; the desk's journal still names the trade.
+    let memoIncluded = true;
+    let transaction: string;
+    try {
+      transaction = this.wire(chief, blockhash, [heap, ...pre, call, memo], o.computeUnits, o.microLamports, forCompression);
+    } catch (e) {
+      if (!/too large/.test((e as Error).message)) throw e;
+      transaction = this.wire(chief, blockhash, [heap, ...pre, call], o.computeUnits, o.microLamports, forCompression);
+      memoIncluded = false;
+    }
+    return { transaction, memoIncluded, lookupTables: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, [...v] as readonly string[]])) };
   }
 
   async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }) {
@@ -341,6 +359,16 @@ export class SquadsFollowChain implements FollowChain {
     if (size > TX_LIMIT_V0) throw new Error(`transaction too large: ${size} bytes (the limit is ${TX_LIMIT_V0})`);
     return getBase64EncodedWireTransaction(tx);
   }
+}
+
+/** At most `max` UTF-8 bytes, never cutting a character in half. */
+export function clip(text: string, max: number): string {
+  let out = "";
+  for (const ch of text) {
+    if (new TextEncoder().encode(out + ch).length > max) break;
+    out += ch;
+  }
+  return out;
 }
 
 const isParsed = (s: unknown): s is JupBuild => !!s && typeof s === "object" && Array.isArray((s as JupBuild).lookupTables) && !!(s as JupBuild).swapInstruction;

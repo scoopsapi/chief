@@ -27,7 +27,7 @@ import {
 } from "@solana/kit";
 import { getRequestHeapFrameInstruction, getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { inject } from "vitest";
-import { TOKEN_PROGRAM } from "../../../src/core/squads";
+import { JUPITER_BUILD_HINTS, TOKEN_PROGRAM } from "../../../src/core/squads";
 
 export const rpcUrl = () => inject("rpcUrl");
 export const rpc = () => createSolanaRpc(rpcUrl());
@@ -135,7 +135,7 @@ export async function jupBuild(p: { inputMint: string; outputMint: string; amoun
     taker: p.taker,
     slippageBps: String(p.slippageBps ?? 100),
     wrapAndUnwrapSol: "false",
-    maxAccounts: String(p.maxAccounts ?? 24),
+    maxAccounts: String(p.maxAccounts ?? JUPITER_BUILD_HINTS.maxAccounts),
     excludeDexes: [COPY_EXCLUDED, ...(p.exclude ?? [])].join(","),
     useSharedAccounts: p.shared === false ? "false" : "true",
   });

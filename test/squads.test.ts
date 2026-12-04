@@ -55,6 +55,7 @@ import {
   TOKEN_2022_PROGRAM,
   TOKEN_PROGRAM,
   usdToRaw,
+  clip,
   USDC,
   vaultExecIx,
   vaultPda,
@@ -391,6 +392,11 @@ describe("Squads instructions", () => {
     const c = createAccountWithSeedIx({ payer: OWNER, created: FLAG, base: OWNER, seed: "ab", lamports: 5n, space: 82, owner: TOKEN_PROGRAM });
     expect(hex(c.data!)).toBe(u32(3) + pk(OWNER) + u64(2) + "6162" + u64(5) + u64(82) + pk(TOKEN_PROGRAM));
     expect(() => createAccountWithSeedIx({ payer: OWNER, created: FLAG, base: OWNER, seed: "x".repeat(33), lamports: 5n, space: 82, owner: TOKEN_PROGRAM })).toThrow();
+  });
+  it("clips the memo to whole UTF-8 characters", () => {
+    expect(clip("abcdef", 4)).toBe("abcd");
+    expect(clip("ab€", 4)).toBe("ab"); // € is 3 bytes
+    expect(clip("ok", 40)).toBe("ok");
   });
   it("dollars to raw USDC", () => {
     expect(usdToRaw(5)).toBe(5_000_000n);

@@ -14,6 +14,8 @@ import {
   guardHookAccounts,
   guardInitIx,
   guardScratchPda,
+  JUPITER_BUILD_HINTS,
+  JUPITER_RETRY_MAX_ACCOUNTS,
   policyExecIx,
   policyRemoveAction,
   settingsSyncIx,
@@ -37,6 +39,8 @@ let chain: SquadsFollowChain;
 let account: FollowAccount;
 let vaultUsdc: Address;
 const sizes: Record<string, number> = {};
+const tooLarge: string[] = [];
+const noMemo: string[] = [];
 /** Every outcome, in order, for the report at the end. */
 const seen: { what: string; status: string; error: string | null; size: number }[] = [];
 const note = (what: string, r: Outcome) => (seen.push({ what, status: r.status, error: r.error, size: r.size }), r);
@@ -51,9 +55,21 @@ const POLICY_ERRORS = /ProgramInteraction|custom program error: 0x(a|b|d|9)$|Not
 async function swap(side: "buy" | "sell", inputMint: string, outputMint: string, amount: bigint, label: string): Promise<Outcome> {
   const exclude: string[] = [];
   let last: Outcome | null = null;
-  for (let i = 0; i < 3; i++) {
-    const body = await jupBuild({ inputMint, outputMint, amount, taker: account.vault, exclude });
-    const { transaction } = await chain.policySwap({ account, side, swap: body, memo: `test ${label}`, computeUnits: 1_400_000, microLamports: 1 });
+  let maxAccounts: number = JUPITER_BUILD_HINTS.maxAccounts;
+  for (let i = 0; i < 4; i++) {
+    const body = await jupBuild({ inputMint, outputMint, amount, taker: account.vault, exclude, maxAccounts });
+    let built;
+    try {
+      built = await chain.policySwap({ account, side, swap: body, memo: `copy Breakout trade 1234 ${label}`, computeUnits: 1_400_000, microLamports: 1 });
+    } catch (e) {
+      // what the desk should do too: ask Jupiter again with fewer accounts
+      if (!/too large/.test((e as Error).message) || maxAccounts === JUPITER_RETRY_MAX_ACCOUNTS) throw e;
+      tooLarge.push(`${label}: ${(e as Error).message}`);
+      maxAccounts = JUPITER_RETRY_MAX_ACCOUNTS;
+      continue;
+    }
+    const { transaction, memoIncluded } = built;
+    if (!memoIncluded) noMemo.push(label);
     last = note(`${side} ${label}`, await signAndSend(transaction, [chief]));
     sizes[label] = last.size;
     if (last.units !== null) units[label] = String(last.units);
@@ -334,7 +350,7 @@ describe("only the owner controls the account", () => {
     expect(after.error).toBe("AccountNotInitialized");
   });
   it("reports the measured transaction sizes", () => {
-    console.log(JSON.stringify({ sizes, units, jupiterCalls, seen, account: { settings: account.settings, vault: account.vault } }, null, 2));
+    console.log(JSON.stringify({ sizes, units, jupiterCalls, tooLarge, noMemo, seen, account: { settings: account.settings, vault: account.vault } }, null, 2));
     for (const v of Object.values(sizes)) expect(v).toBeLessThanOrEqual(1232);
   });
 });
