@@ -404,7 +404,7 @@ export type DangerFeature = "breakout" | "plan";
 
 /** Beta limits for plans (our rules), checked on the server and, where possible, written on chain. */
 export const PLAN_MAX_DEPOSIT_USD = 100;
-export const PLAN_MAX_BUY_MINTS = 8;
+export const PLAN_MAX_BUY_MINTS = 7; // the buy permission grows 32 bytes per token: 7 fit in one setup transaction (1,216 bytes), 8 do not
 export const PLAN_GAS_LAMPORTS = 20_000_000n; // 0.02 SOL to the plan's trading key at setup
 export const PLAN_DEFAULTS = { depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 } as const;
 
@@ -444,6 +444,8 @@ export type PlanState = {
  *   POST /api/plan/owner, /api/plan/owner/submit                       as the follow owner actions (withdraw, revoke,
  *        stop, resume), plus kind "gas" (owner sends SOL to the plan's trading key) and "tokens" (replace buyMints:
  *        a new buy permission, owner-signed)
+ *   POST /api/plan/tokens/preview { mints: string[] }  → { tokens: [{ mint, ok, symbol, name, why }] }  names each token
+ *        and runs the same token rules a buy would, before setup or a token change; saves nothing
  *   POST /api/plan/rules/preview, /api/plan/rules, /api/plan/rules/:id/(pause|resume|delete)   the "your rules" routes,
  *        moved here: rules exist only on plan accounts. The /api/follow/rules routes are removed.
  * The Breakout routes (/api/follow/*) stay allowlisted, unchanged.
