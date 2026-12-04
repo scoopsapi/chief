@@ -47,7 +47,7 @@ describe("your trading, for the owner", () => {
     const t = s.trading!;
     expect(t.status).toBe("ok");
     expect(t.trades).toBe(10);
-    expect(t.window?.complete).toBe(true);
+    expect(t.window).toMatchObject({ complete: true, days: 30 }); // 30 at any hour, though the read starts at midnight UTC
     expect(t.findings.map((f) => f.id)).toEqual(["win_rate", "concentration"]);
     expect(t.wording).toBe("claude");
     expect(t.findings[0].line).toMatch(/^Something stood out here: 2\.$/); // Claude's words, code's number
