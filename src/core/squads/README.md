@@ -72,20 +72,21 @@ A swap through a permission also carries a 256 KiB heap request: without it Squa
 permissions; their rent comes back to the owner), `stop` (mint 1 to the stop flag), `resume` (burn it). Each is one
 transaction signed by the owner alone.
 
-## Measured on the mainnet copy (`npm run test:chain`, Dec 3)
+## Measured on the mainnet copy (`npm run test:chain`, three full runs, Dec 3)
 
 | Transaction | Bytes (limit 1,232) |
 |---|---|
 | setup 1 (account, deposit, scratch, stop flag) | 945 |
 | setup 2 (buy permission; its creation data is 591 bytes) | 985 |
 | setup 3 (sell permission; 626 bytes) | 1,020 |
-| buy through the permission (1 to 3.5 USDC into JUP) | 1,139 to 1,206 |
-| sell through the permission (JUP into USDC) | 1,066 to 1,081 |
+| buy through the permission (`policySwap`, 1 to 3.5 USDC into JUP) | 1,026 to 1,206 |
+| sell through the permission (`policySwap`, JUP into USDC) | 871 to 1,106 |
 | owner withdraw | 531 |
 | owner revoke | 438 |
 
-A buy used about 190,000 to 233,000 compute units, a sell about 164,000 to 201,000 (route dependent). Ask Jupiter for
-at most 24 accounts (`JUPITER_BUILD_HINTS`): a buy was within 26 bytes of the limit.
+A buy used about 105,000 to 233,000 compute units, a sell about 126,000 to 208,000 (route dependent). Ask Jupiter for
+at most 24 accounts (`JUPITER_BUILD_HINTS`): a buy came within 26 bytes of the limit. `policySwap` throws rather than
+return a transaction over 1,232 bytes; ask Jupiter again with fewer accounts.
 
 ## Known limits
 
