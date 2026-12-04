@@ -43,7 +43,16 @@ const WALLET_SCRIPT = `(() => {
       })) },
       "solana:signTransaction": { version: "1.0.0", supportedTransactionVersions: ["legacy", 0], signTransaction: async (...inputs) => Promise.all(inputs.map(async ({ account, transaction }) => {
         if (!connected || !list[current] || list[current].address !== account.address) throw new Error("Test Wallet: that account is not connected");
-        return { signedTransaction: b64ToBytes(await window.__e2eSignTransaction(account.address, bytesToB64(transaction))) };
+        const r = await window.__e2eSignTransaction(account.address, bytesToB64(transaction));
+        if (typeof r !== "string") {
+          // As Phantom refuses after its simulation fails: an Error whose message is "[object Object]" (the wallet's own
+          // error was an object), with the words underneath.
+          const err = new Error(String({}));
+          err.code = -32603;
+          err.error = { code: -32603, message: r.refused };
+          throw err;
+        }
+        return { signedTransaction: b64ToBytes(r) };
       })) },
     },
   };
@@ -62,15 +71,22 @@ export type FakeWalletControls = {
   switchTo(i: number): Promise<void>;
   disconnect(): Promise<void>;
   signedTransactions: string[];
+  /** What the wallet's simulation refused, in Solana's words (with `simulate` only). */
+  simulationRefusals: string[];
   /** Which way each sign-in went: "siws" (solana:signIn) or "message" (solana:signMessage). */
   signIns: ("siws" | "message")[];
 };
 
-/** Installs the wallet in `page` with `keys` as its accounts (the first is selected). Call before page.goto. */
-export async function installWallet(page: Page, keys: TestKey[], opts: { signIn?: boolean } = {}): Promise<FakeWalletControls> {
+/**
+ * Installs the wallet in `page` with `keys` as its accounts (the first is selected). Call before page.goto. With
+ * `simulate`, the wallet behaves like Phantom: before signing it simulates the transaction against the chain as it is
+ * now, and refuses (without signing) when the simulation fails.
+ */
+export async function installWallet(page: Page, keys: TestKey[], opts: { signIn?: boolean; simulate?: (txB64: string) => string | null | Promise<string | null> } = {}): Promise<FakeWalletControls> {
   const byAddress = new Map<string, TestKey>(keys.map((k) => [k.address, k]));
   const signedTransactions: string[] = [];
   const signIns: ("siws" | "message")[] = [];
+  const simulationRefusals: string[] = [];
   await page.exposeFunction("__e2eSignIn", async (address: string, input: Partial<Nonce> & { statement?: string; chainId?: string; version?: string }) => {
     const key = byAddress.get(address)!;
     signIns.push("siws");
@@ -90,6 +106,11 @@ export async function installWallet(page: Page, keys: TestKey[], opts: { signIn?
   await page.exposeFunction("__e2eSignTransaction", async (address: string, txB64: string) => {
     const key = byAddress.get(address)!;
     getTransactionDecoder().decode(getBase64Encoder().encode(txB64)); // must at least be a transaction
+    const refused = opts.simulate ? await opts.simulate(txB64) : null;
+    if (refused) {
+      simulationRefusals.push(refused);
+      return { refused };
+    }
     const signed = await signWire(txB64, key);
     signedTransactions.push(signed);
     return signed;
@@ -101,6 +122,7 @@ export async function installWallet(page: Page, keys: TestKey[], opts: { signIn?
   return {
     signedTransactions,
     signIns,
+    simulationRefusals,
     switchTo: (i) => page.evaluate((n) => (window as unknown as { __testWallet: { switchTo(n: number): void } }).__testWallet.switchTo(n), i),
     disconnect: () => page.evaluate(() => (window as unknown as { __testWallet: { disconnect(): void } }).__testWallet.disconnect()),
   };

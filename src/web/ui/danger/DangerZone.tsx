@@ -122,7 +122,7 @@ export function DangerZone({ me, meKnown, mock, getSigner }: { me: string | null
           <p className="dz-text">You can lose everything in this account. Chief trades from it automatically, within your limits, without asking each time.</p>
         </header>
         {state.status === "not_set_up" || !state.account ? (
-          <Setup actions={actions} onDone={() => void reload()} />
+          <Setup actions={actions} under={state.setup} onDone={() => void reload()} />
         ) : (
           <div className="dz-grid">
             <div className="dz-col">

@@ -2,7 +2,7 @@
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
 import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
-import type { FollowAccount, FollowSettings, FollowState } from "../../core/follow/contract";
+import type { FollowSettings, FollowSetupProgress, FollowState } from "../../core/follow/contract";
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
@@ -65,9 +65,18 @@ export type FollowStep = { kind: "build" } | { kind: "wallet"; n: number; of: nu
 export type FollowSent = { signatures: string[]; unknown?: boolean };
 /** A failure, with where it happened: before anything was signed, in the wallet, or at the send (notSent from the
  * server is the only proof nothing left the wallet; maybeSent means a refusal that came after it may have gone out). */
-export type FollowFail = Error & { stage?: "build" | "wallet" | "send"; notSent?: boolean; maybeSent?: boolean };
+export type FollowFail = Error & {
+  stage?: "build" | "wallet" | "send";
+  notSent?: boolean;
+  maybeSent?: boolean;
+  /** Setup: the step (1 to 4) that failed, and where the setup stands now (that step built again, fresh). */
+  setupStep?: number;
+  progress?: FollowSetupProgress;
+};
 export type FollowSetupInput = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number };
-export type FollowSetupBuilt = { setupId: string; account: FollowAccount; transactions: string[] };
+/** One setup step's answer: where the setup stands now (the next step built), the step's signature; unknown when it was
+ * sent but Solana's answer was lost (it may have landed: the next start reads the chain). */
+export type FollowSetupStepDone = FollowSetupProgress & { signature: string; unknown?: boolean };
 export type FollowOwnerKind = "withdraw" | "revoke" | "stop" | "resume";
 
 export interface FollowActions {
@@ -76,10 +85,12 @@ export interface FollowActions {
   accept(version: number, typed: string): Promise<void>;
   /** Saves Chief's own limits; the answer is what the server kept (it clamps). */
   saveSettings(settings: FollowSettings): Promise<FollowSettings>;
-  /** Builds the setup transactions (nothing is signed yet), so the page can show the addresses before "Are you sure?". */
-  buildSetup(o: FollowSetupInput): Promise<FollowSetupBuilt>;
-  /** Signs each built transaction in order in the wallet, then hands them all to the server to check and send. */
-  signSetup(built: FollowSetupBuilt, onStep: (s: FollowStep) => void): Promise<FollowSent>;
+  /** Starts a setup with these amounts, or (null) resumes the one under way: the server reads the chain for the steps
+   * already on it and builds the first one that isn't (nothing is signed yet). */
+  startSetup(o: FollowSetupInput | null): Promise<FollowSetupProgress>;
+  /** Signs the built step (progress.next) in the wallet; the server checks it, sends it and waits for Solana, then
+   * builds the next. One step at a time: a wallet that simulates as it signs needs the earlier steps on chain. */
+  setupStep(progress: FollowSetupProgress, onStep: (s: FollowStep) => void): Promise<FollowSetupStepDone>;
   /** An owner action (withdraw, revoke, raise or lower the stop flag): built by the server, signed in the wallet, sent. */
   owner(o: { kind: FollowOwnerKind; mint?: string; amountRaw?: string }, onStep: (s: FollowStep) => void): Promise<FollowSent>;
 }

@@ -1,7 +1,7 @@
 // The Danger Zone's sample data for ?mock=1: every state the page can be in (see followScenario.ts), with made-up
 // addresses, signatures and tokens (GLINT, ZAPR, KELPY, PIXL, MOSSY and TUNDR are invented). Signing is simulated and
 // nothing is sent. `dzfail=cancel|notsent|unknown` makes the next sign-and-send fail that way, for the outcome wording.
-import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, type FollowAccount, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
+import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type FollowAccount, type FollowSetupProgress, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowActions, FollowFail, FollowSent, FollowStep } from "../live/types";
 import { followScenario, type FollowScenario } from "./followScenario";
@@ -186,6 +186,7 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
     results: [],
     vaultValue: [],
     vaultBalances: [],
+    setup: null,
   };
   if (s === "gate" || s === "setup") return base;
   const running: FollowState = {
@@ -220,6 +221,7 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
 // ---------------------------------------------------------------------------------------------- the actions
 
 let lastDeposit = 0;
+let mockSetup: FollowSetupProgress | null = null;
 let current: { scenario: FollowScenario; state: FollowState | null } | null = null;
 
 function read(): FollowState | null {
@@ -271,23 +273,50 @@ export function mockFollowActions(): FollowActions {
       patch((s) => ({ ...s, settings: kept, status: s.status === "watching" || s.status === "paused" ? (kept.paused ? "paused" : "watching") : s.status }));
       return kept;
     },
-    async buildSetup(o) {
-      await sleep(400);
-      lastDeposit = o.depositUsd;
-      const a = { ...account(Date.now(), o.depositUsd), usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd, createdAt: iso(Date.now()), createdSignatures: [] };
-      return { setupId: `setup-${Date.now().toString(36)}`, account: a, transactions: ["create", "permissions", "guard", "deposit"].map((t) => btoa(`sample ${t}`)) };
+    async startSetup(o) {
+      await sleep(300);
+      if (o) {
+        lastDeposit = o.depositUsd;
+        const a = { ...account(Date.now(), o.depositUsd), usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd, createdAt: iso(Date.now()), createdSignatures: [] };
+        mockSetup = { setupId: `setup-${Date.now().toString(36)}`, steps: SETUP_STEPS, done: [], account: a, amounts: o, next: null };
+      }
+      if (!mockSetup) throw Object.assign(new Error("No setup is under way."), { stage: "build" }) as FollowFail;
+      const n = Array.from({ length: SETUP_STEPS }, (_, i) => i + 1).find((i) => !mockSetup!.done.includes(i)) ?? null;
+      mockSetup = { ...mockSetup, next: n ? { index: n, transaction: btoa(`sample step ${n}`) } : null };
+      return mockSetup;
     },
-    async signSetup(built, onStep) {
-      const sent = await simulate(built.transactions.length, onStep, "setup");
-      const now = Date.now();
-      patch((s) => ({
-        ...s,
-        status: "watching",
-        account: { ...built.account, createdAt: iso(now), createdSignatures: sent.signatures },
-        vaultValue: [{ at: iso(now), usd: lastDeposit }],
-        vaultBalances: [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: String(Math.round(lastDeposit * 1e6)), usd: lastDeposit }],
-      }));
-      return sent;
+    async setupStep(progress, onStep) {
+      const n = progress.next!.index;
+      const mode = failMode();
+      const at = Number(new URLSearchParams(location.search).get("dzstep") ?? "1");
+      onStep({ kind: "wallet", n, of: progress.steps });
+      await sleep(250);
+      if (mode === "cancel" && n === at) throw Object.assign(new Error("User rejected the request."), { stage: "wallet", setupStep: n }) as FollowFail;
+      if (mode === "simfail" && n === at) {
+        // As Phantom answers when its simulation fails: an Error whose message lost the wallet's object.
+        throw Object.assign(new Error("[object Object]"), { stage: "wallet", setupStep: n, error: { code: -32603, message: "Transaction simulation failed: AccountNotInitialized (sample data)" } }) as FollowFail;
+      }
+      onStep({ kind: "send" });
+      await sleep(350);
+      const signature = sig(`setup-${n}-${Date.now()}`);
+      if (mode === "notsent" && n === at) throw Object.assign(new Error(`Solana refused step ${n} before sending (sample data).`), { stage: "send", notSent: true, setupStep: n, progress }) as FollowFail;
+      if (mode === "unknown" && n === at) return { ...progress, next: null, signature, unknown: true };
+      const done = [...progress.done, n];
+      const next = done.length < SETUP_STEPS ? { index: n + 1, transaction: btoa(`sample step ${n + 1}`) } : null;
+      mockSetup = { ...progress, done, next };
+      if (!next) {
+        const now = Date.now();
+        patch((s) => ({
+          ...s,
+          status: "watching",
+          setup: null,
+          account: { ...progress.account!, createdAt: iso(now), createdSignatures: [signature] },
+          vaultValue: [{ at: iso(now), usd: lastDeposit }],
+          vaultBalances: [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: String(Math.round(lastDeposit * 1e6)), usd: lastDeposit }],
+        }));
+        mockSetup = null;
+      }
+      return { ...progress, done, next, signature };
     },
     async owner(o, onStep) {
       onStep({ kind: "build" });

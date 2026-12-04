@@ -1,8 +1,8 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, FollowActions, FollowFail, FollowSent, FollowSetupBuilt, FollowStep, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
-import type { FollowSettings, FollowState } from "../core/follow/contract";
+import type { ChiefActions, FollowActions, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
+import type { FollowSettings, FollowSetupProgress, FollowState } from "../core/follow/contract";
 import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
@@ -220,6 +220,25 @@ export async function fetchFollowState(): Promise<FollowState | null> {
 
 const fail = (e: unknown, stage: FollowFail["stage"]): FollowFail => Object.assign(e instanceof Error ? e : new Error(String(e)), { stage });
 
+/** How long setup waits for the server: building a step, and sending one (the send itself waits up to two minutes for
+ * Solana). Past these the page stops waiting: a build says nothing was signed; a send counts as possibly sent. */
+const SETUP_BUILD_WAIT_MS = 45_000;
+const SETUP_SEND_WAIT_MS = 150_000;
+
+/** A POST whose answer body is kept even when it is a refusal (setup's answers carry the step built again). */
+async function postKeepingBody<T>(path: string, body: unknown, timeoutMs: number): Promise<{ ok: true; status: number; body: T } | { ok: false; status: number; error: string; raw: unknown }> {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* not JSON */
+  }
+  if (res.ok && data) return { ok: true, status: res.status, body: data as T };
+  const error = (data as { error?: unknown } | null)?.error;
+  return { ok: false, status: res.status, error: typeof error === "string" ? error : `HTTP ${res.status}`, raw: data };
+}
+
 /**
  * Hands signed transactions to the server, which checks them against what it built and sends them. Same rule as the
  * cards and trades: only an answer marked notSent means nothing left the wallet; a lost answer or a server error may
@@ -273,18 +292,41 @@ export function liveFollowActions(getSigner: () => Promise<Signer>, owner: strin
       const r = await post<{ ok?: boolean; settings?: FollowSettings }>("/api/follow/settings", { settings });
       return r.settings ?? settings;
     },
-    async buildSetup(o) {
+    async startSetup(o) {
+      let r: Awaited<ReturnType<typeof postKeepingBody<FollowSetupProgress>>>;
       try {
-        return await post<FollowSetupBuilt>("/api/follow/setup", o);
-      } catch (e) {
-        throw fail(e, "build");
+        r = await postKeepingBody<FollowSetupProgress>("/api/follow/setup", o ?? {}, SETUP_BUILD_WAIT_MS);
+      } catch {
+        throw Object.assign(new Error("The server didn't answer in time. Nothing was signed; try again."), { stage: "build" as const });
       }
+      if (!r.ok) throw Object.assign(new Error(r.error), { stage: "build" as const, status: r.status });
+      return r.body;
     },
-    async signSetup(built, onStep) {
+    async setupStep(progress, onStep) {
+      const next = progress.next;
+      if (!next) throw Object.assign(new Error("There is no step waiting to be signed."), { stage: "build" as const });
       const signer = await ownerSigner(getSigner, owner);
-      const signedTransactions = await signAll(signer, built.transactions, onStep);
+      onStep({ kind: "wallet", n: next.index, of: progress.steps });
+      let signedTransaction: string;
+      try {
+        signedTransaction = await signTransaction(signer, next.transaction);
+      } catch (e) {
+        throw Object.assign(fail(e, "wallet"), { setupStep: next.index });
+      }
       onStep({ kind: "send" });
-      return submitFollow("/api/follow/setup/submit", { setupId: built.setupId, signedTransactions }, signedTransactions);
+      let r: Awaited<ReturnType<typeof postKeepingBody<FollowSetupStepDone>>>;
+      try {
+        r = await postKeepingBody<FollowSetupStepDone>("/api/follow/setup/step", { setupId: progress.setupId, index: next.index, signedTransaction }, SETUP_SEND_WAIT_MS);
+      } catch {
+        // No answer at all: it may have been sent. The next start reads the chain.
+        return { ...progress, next: null, signature: signatureOf(signedTransaction), unknown: true };
+      }
+      if (r.ok && r.status === 202) return { ...r.body, signature: r.body.signature ?? signatureOf(signedTransaction), unknown: true };
+      if (r.ok) return r.body;
+      if (r.status >= 500) return { ...progress, next: null, signature: signatureOf(signedTransaction), unknown: true };
+      const body = r.raw as Partial<FollowSetupProgress> & { failedStep?: number; notSent?: boolean };
+      const progressNow = body.setupId ? (body as FollowSetupProgress) : undefined;
+      throw Object.assign(new Error(r.error), { stage: "send" as const, setupStep: body.failedStep ?? next.index, notSent: body.notSent === true, maybeSent: body.notSent !== true, progress: progressNow });
     },
     async owner(o, onStep) {
       onStep({ kind: "build" });

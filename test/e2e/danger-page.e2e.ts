@@ -144,7 +144,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     expect(await page.locator(".dz-gate").count()).toBe(0);
   });
 
-  it("setup: the limits, what each permission allows, an 'Are you sure?' step, then signing in order", async () => {
+  it("setup: the limits, what each permission allows, an 'Are you sure?' step, then one step signed and confirmed at a time", async () => {
     const d = dz();
     await d.open("setup");
     const setup = page.locator(".dz-setup");
@@ -168,14 +168,21 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     expect(text).toContain("It can never withdraw");
     expect(await summary.locator('a[href^="https://solscan.io/account/"]').count()).toBeGreaterThanOrEqual(5); // vault, guard, flag, Chief key, account
 
-    await summary.getByRole("button", { name: /^Set it up/ }).click();
+    const steps = summary.getByLabel("Setup steps");
+    expect(await steps.locator(".dz-step-status").allTextContents()).toEqual(["Next", "Waiting", "Waiting", "Waiting"]);
+    await summary.getByRole("button", { name: "Set it up" }).click();
     const sure = page.getByRole("alertdialog", { name: /Are you sure\? Set up/ });
     await sure.getByText("You move $50.00 of USDC").waitFor();
+    await sure.getByText("one at a time: each is sent and confirmed on Solana before the next is built").waitFor();
     await sure.getByRole("button", { name: "Go back" }).click();
     expect(await sure.count()).toBe(0);
-    await summary.getByRole("button", { name: /^Set it up/ }).click();
-    await sure.getByRole("button", { name: "Yes, sign 4 transactions" }).click();
-    await sure.getByText(/sign 1 of 4/).waitFor();
+    await summary.getByRole("button", { name: "Set it up" }).click();
+    await sure.getByRole("button", { name: "Yes, sign step 1 of 4" }).click();
+    await expect.poll(() => steps.locator(".dz-step-status").allTextContents()).toEqual(["Confirmed", "Next", "Waiting", "Waiting"]);
+    for (const [n, name] of [[2, "the buy permission"], [3, "the sell permission"], [4, "the account's address table"]] as const) {
+      await summary.getByRole("button", { name: `Sign step ${n} of 4: ${name}` }).click();
+      if (n < 4) await expect.poll(() => steps.locator(".dz-step-status").nth(n - 1).textContent()).toBe("Confirmed");
+    }
     await setup.getByText("Done: your follow account is set up on Solana").waitFor();
     expect(await setup.locator('a[href^="https://solscan.io/tx/"]').count()).toBe(4);
     await setup.getByRole("button", { name: "Go to the account" }).click();
@@ -185,19 +192,22 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
   it("a failed setup says honestly what happened to the money", async () => {
     const d = dz();
     const cases: [string, string, RegExp | null][] = [
-      ["cancel", "Cancelled in your wallet: nothing was sent", null],
-      ["notsent", "Not sent: nothing left your wallet", null],
+      ["cancel", "Step 1 of 4: Cancelled in your wallet: nothing was sent", null],
+      ["notsent", "Step 1 of 4: Not sent: nothing left your wallet", null],
       ["unknown", "We couldn't confirm it went out", /nothing left your wallet/],
+      // Phantom's refusal: an Error whose message lost the wallet's own object; the page shows the words underneath.
+      ["simfail", "Step 1 of 4: Not signed: nothing was sent", /\[object Object\]/],
     ];
     for (const [mode, head, never] of cases) {
       await d.open("setup", `&dzfail=${mode}`);
       const setup = page.locator(".dz-setup");
       await setup.getByLabel("Deposit in dollars of USDC").fill("25");
       await setup.getByRole("button", { name: "Review what this sets up" }).click();
-      await setup.getByRole("button", { name: /^Set it up/ }).click();
+      await setup.getByRole("button", { name: "Set it up" }).click();
       await page.getByRole("button", { name: /^Yes, sign/ }).click();
       await setup.getByText(head).waitFor();
       if (never) expect(await setup.textContent()).not.toMatch(never);
+      if (mode === "simfail") await setup.getByText("Transaction simulation failed: AccountNotInitialized (sample data) (code -32603)").waitFor();
     }
   });
 

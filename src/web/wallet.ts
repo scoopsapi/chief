@@ -14,10 +14,31 @@ export type Signer = { wallet: Wallet; account: WalletAccount };
 
 /** Wallets reject with Error objects, plain objects or strings; show whatever they gave. */
 export function errorText(e: unknown): string {
-  if (e instanceof Error && e.message) return e.message;
-  if (typeof e === "string") return e;
+  // Wallets throw many shapes: an Error, a string, { code, message }, or an Error whose message is "[object Object]"
+  // because the wallet's own error (an object) was turned into a string; the words are then in .error, .cause or .data.
+  const words = (v: unknown, depth: number): string | null => {
+    if (typeof v === "string") {
+      const t = v.trim();
+      return t && t !== "[object Object]" ? t : null;
+    }
+    if (!v || typeof v !== "object" || depth > 4) return null;
+    const o = v as Record<string, unknown>;
+    for (const k of ["message", "error", "cause", "reason", "details", "data", "logs"]) {
+      const val = o[k];
+      const w = Array.isArray(val) ? val.map((x) => words(x, depth + 1)).filter(Boolean).slice(-2).join(" / ") || null : words(val, depth + 1);
+      if (w) return w;
+    }
+    return null;
+  };
+  const o = e && typeof e === "object" ? (e as { code?: unknown; error?: { code?: unknown } }) : null;
+  const code = o ? (o.code ?? (o.error && typeof o.error === "object" ? o.error.code : undefined)) : undefined;
+  const hasCode = typeof code === "number" || (typeof code === "string" && code.trim() !== "");
+  const w = words(e, 0);
+  if (w) return hasCode && !w.includes(String(code)) ? `${w} (code ${code})` : w;
+  if (hasCode) return `the wallet refused it (code ${code}) and gave no reason`;
   try {
-    return JSON.stringify(e) || "the wallet gave no reason";
+    const json = JSON.stringify(e);
+    return json && json !== "{}" && json !== "null" && !json.includes("[object Object]") ? json.slice(0, 300) : "the wallet gave no reason";
   } catch {
     return "the wallet gave no reason";
   }

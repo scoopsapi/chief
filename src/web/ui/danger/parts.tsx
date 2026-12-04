@@ -1,6 +1,7 @@
 // Small pieces the Danger Zone page shares: money and time formats, Solscan links, the "Are you sure?" step, the
 // signing progress line and the honest outcome of a sign-and-send.
 import type { ReactNode } from "react";
+import { SETUP_STEPS } from "../../../core/follow/contract";
 import type { FollowFail, FollowSent, FollowStep } from "../../live/types";
 import { solscanAccount, solscanTx } from "../../config";
 import { shortAddr } from "../format";
@@ -85,7 +86,12 @@ export function StepLine({ step }: { step: FollowStep }) {
 /** What a failed sign-and-send means for the money, in plain words. "Nothing left your wallet" only on the server's notSent. */
 export function failureText(e: unknown): { head: string; why: string } {
   const f = e as FollowFail;
-  const msg = errorText(e);
+  const t = failureWords(f, errorText(e));
+  // A setup step says which one failed; the wallet's or Solana's own words follow.
+  return f.setupStep ? { head: `Step ${f.setupStep} of ${f.progress?.steps ?? SETUP_STEPS}: ${t.head}`, why: t.why } : t;
+}
+
+function failureWords(f: FollowFail, msg: string): { head: string; why: string } {
   const cancelled = /user rejected|rejected the request|declined|cancel/i.test(msg);
   if (f.stage === "build") return { head: "Not built: nothing was signed or sent", why: msg };
   if (f.stage === "wallet") return cancelled ? { head: "Cancelled in your wallet: nothing was sent", why: "You cancelled it in your wallet." } : { head: "Not signed: nothing was sent", why: msg };
