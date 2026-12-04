@@ -196,6 +196,10 @@ export type JournalEntry = {
   signature: string | null;
   /** Plain words: why skipped, refused, missed or failed. */
   why: string | null;
+  /** Which feature acted: Breakout's trade (the default when absent) or one of the owner's own rules. */
+  source?: "breakout" | "rule";
+  /** source "rule": the rule that fired (FollowRule.id). */
+  ruleId?: string | null;
 };
 
 export type FollowPosition = {
@@ -249,6 +253,8 @@ export type FollowState = {
   setup: Omit<FollowSetupProgress, "next"> | null;
   /** What the vault holds now, from the chain (USDC first), for withdrawing: raw amounts as decimal strings. */
   vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
+  /** The owner's own rules ("Your rules"), newest first. */
+  rules: FollowRule[];
 };
 
 /** Where a setup stands: the step numbers on chain, and the next step's transaction for the wallet (null when done). */
@@ -280,3 +286,80 @@ export type FollowSetupProgress = {
 // The controls that protect money (pause, stop flag, withdraw, revoke) are never behind the gate: when a new wording
 // version asks the owner to accept again, they stay reachable; only setup and new following wait for acceptance.
 export const ACCEPT_PHRASE = "I understand this is not financial advice and I may lose everything in this account";
+
+// ------------------------------------------------------------------------------------------------ your rules
+
+// "Your rules": the owner's own rules, carried out automatically from the same Danger Zone account (one account per
+// person; the features are switched on inside it). They trade through the same two permissions and the same guard as
+// the Breakout copies, within the same on-chain caps and Chief's own limits, and they act on everything the account
+// holds, Breakout's copies included (a stop-loss rule can sell a copy before Breakout's own exit; the page says so).
+// Pause, the stop flag, withdraw and revoke stop them like everything else. A rule is only ever one of these fixed
+// shapes, chosen in a form or read from the owner's words; it goes live only after the owner confirms its restatement.
+
+/** At most this many rules per account. */
+export const MAX_RULES = 10;
+
+/** Which holdings a rule watches. Buy rules and price triggers name one token; other sell rules may watch every token. */
+export type RuleScope = { kind: "any_token" } | { kind: "token"; mint: string; symbol: string | null };
+
+/** What makes a rule fire. Costs are what the account paid (its own buys); prices are CoinGecko's. */
+export type RuleTrigger =
+  | { kind: "drawdown_from_cost"; pct: number } // the holding is down at least pct% from what was paid
+  | { kind: "gain_from_cost"; pct: number } // up at least pct% from what was paid
+  | { kind: "price_below"; usd: number } // the token's price is at or under usd
+  | { kind: "price_above"; usd: number } // at or over usd
+  | { kind: "max_share"; pct: number } // one holding is more than pct% of the account's value
+  | { kind: "at_time"; at: string } // at or after this time (ISO), e.g. "sell by Friday"
+  | { kind: "weekly"; weekday: number; hourUtc: number }; // every week, weekday 0 (Sunday) to 6, at this UTC hour
+
+/** What a rule does when it fires. Buys spend USDC from the account; sells go back into its USDC. */
+export type RuleAction =
+  | { kind: "sell"; sharePct: number } // sell this share (1 to 100) of the holding
+  | { kind: "trim_to"; pct: number } // max_share only: sell down until the holding is pct% of the account
+  | { kind: "buy"; usd: number }; // buy this many dollars of the token
+
+/**
+ * Valid combinations (anything else is refused by the server, whatever the page sent):
+ *   sell or trim:  drawdown_from_cost | gain_from_cost | max_share (with trim_to) | at_time, any_token or one token;
+ *                  price_below | price_above, one token only.
+ *   buy:           price_below | weekly, one token only; the usd within the account's per-trade and per-day limits;
+ *                  every buy passes the same token checks, price check and sell probe as a Breakout copy.
+ * When a rule fires (our rules):
+ *   - a price-based trigger must hold for RULE_HOLD_CHECKS one-minute checks in a row, and the swap's quote must be
+ *     within the usual 10% of CoinGecko's price, so one odd price can't set it off;
+ *   - a sell rule fires once per holding: it re-arms for that token only after the holding was sold out and bought
+ *     again; an at_time rule fires once;
+ *   - a price_below buy re-arms only after the price has gone back above its line by RULE_REARM_PCT%; a weekly buy fires
+ *     once per week;
+ *   - `once` true: the rule switches itself off after its first firing.
+ * Every firing is journaled (source "rule", ruleId) before anything is sent, like every other trade.
+ */
+export type FollowRule = {
+  id: string;
+  /** The owner's words, or the form's summary. */
+  text: string;
+  /** Chief's plain restatement, confirmed by the owner before it went live. */
+  understood: string;
+  scope: RuleScope;
+  trigger: RuleTrigger;
+  action: RuleAction;
+  active: boolean;
+  once: boolean;
+  createdAt: string;
+  lastFiredAt: string | null;
+  firedCount: number;
+};
+
+export const RULE_HOLD_CHECKS = 2;
+export const RULE_REARM_PCT = 5;
+
+/**
+ * Routes for rules (owner only, allowlisted, under the cross-site check). Adding or resuming a rule needs the current
+ * acceptance; pausing and deleting never do (they only stop things).
+ *   POST /api/follow/rules/preview { text } | { rule: { scope, trigger, action, once } }
+ *        → { ok: true, previewId, rule: FollowRule (not saved), understood } | { ok: false, why }
+ *        Words are read into exactly one valid shape (Claude may help read them; code validates every field); a form's
+ *        rule is validated the same way. Nothing is saved.
+ *   POST /api/follow/rules { previewId }       → { rule }   saves exactly the stored preview (never a rule from the page)
+ *   POST /api/follow/rules/:id/pause | /resume | /delete → { ok }
+ */
