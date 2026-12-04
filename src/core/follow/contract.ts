@@ -156,7 +156,9 @@ export interface FollowChain {
 
 // ------------------------------------------------------------------------------------------------ the desk's record
 
-export type JournalState = "claimed" | "sent" | "landed" | "failed" | "unknown" | "missed" | "refused" | "skipped";
+/** "unknown" means a transaction may or may not have gone out (check Solscan); "note" is the desk telling the owner
+ * something (a quiet feed, a used-up budget, an urgent sale), never a transaction outcome. */
+export type JournalState = "claimed" | "sent" | "landed" | "failed" | "unknown" | "missed" | "refused" | "skipped" | "note";
 
 /** One thing the desk did or chose not to do, newest first on the page. Claimed before anything is sent. */
 export type JournalEntry = {
@@ -185,6 +187,7 @@ export type FollowPosition = {
   traderEntryUsd: number | null;
   plan: FollowPlan | null;
   status: "open" | "exiting" | "closed";
+  /** USDC that came back from this copy's sales so far: proceeds, not profit (profit = realizedUsd − costUsd). */
   realizedUsd: number | null;
   signatures: string[];
 };
@@ -197,6 +200,8 @@ export type FollowResultRow = {
   openedAt: string;
   closedAt: string | null;
   breakout: { inUsd: number | null; pnlUsd: number | null; pnlPct: number | null };
+  /** realizedUsd: USDC back from the copy's sales (proceeds, not profit); pnlPct: (realizedUsd − costUsd) / costUsd,
+   * only once closed. */
   mine: { costUsd: number; realizedUsd: number | null; pnlPct: number | null; missed: boolean; why: string | null; signatures: string[] } | null;
 };
 
@@ -217,6 +222,8 @@ export type FollowState = {
   results: FollowResultRow[];
   /** The vault's value over time (snapshots), for the chart. */
   vaultValue: { at: string; usd: number }[];
+  /** What the vault holds now, from the chain (USDC first), for withdrawing: raw amounts as decimal strings. */
+  vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
 };
 
 /**
@@ -231,4 +238,6 @@ export type FollowState = {
  *   POST /api/follow/owner/submit { actionId, signedTransaction }       → { ok, signature }
  *   POST /api/follow/events       SignedPush + x-chief-signature          → { accepted, ignored }
  */
+// The controls that protect money (pause, stop flag, withdraw, revoke) are never behind the gate: when a new wording
+// version asks the owner to accept again, they stay reachable; only setup and new following wait for acceptance.
 export const ACCEPT_PHRASE = "I understand this is not financial advice and I may lose everything in this account";
