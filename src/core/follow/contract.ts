@@ -445,7 +445,12 @@ export type PlanState = {
  *        stop, resume), plus kind "gas" (owner sends SOL to the plan's trading key) and "tokens" (replace buyMints:
  *        a new buy permission, owner-signed)
  *   POST /api/plan/tokens/preview { mints: string[] }  → { tokens: [{ mint, ok, symbol, name, why }] }  names each token
- *        and runs the same token rules a buy would, before setup or a token change; saves nothing
+ *        and runs the same token rules a buy would, before setup or a token change; saves nothing; at most
+ *        PLAN_TOKEN_PREVIEWS_PER_HOUR (20) per wallet, then 429
+ *   Owner action "tokens" { kind: "tokens", buyMints } answers { actionId, transaction, more? }: with more true, the
+ *        first transaction only removes the old buy permission; once it lands, the same call (the same list, any order)
+ *        returns the second, which creates the new one. Between them the plan buys nothing and sells as usual; a
+ *        different list mid-change is refused (409). The new list is used only once its transaction has landed.
  *   POST /api/plan/rules/preview, /api/plan/rules, /api/plan/rules/:id/(pause|resume|delete)   the "your rules" routes,
  *        moved here: rules exist only on plan accounts. The /api/follow/rules routes are removed.
  * The Breakout routes (/api/follow/*) stay allowlisted, unchanged.
