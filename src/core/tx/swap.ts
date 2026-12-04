@@ -9,6 +9,7 @@ import {
   createTransactionMessage,
   fetchAddressesForLookupTables,
   getBase64EncodedWireTransaction,
+  getBase64Encoder,
   getTransactionSize,
   pipe,
   setTransactionMessageFeePayer,
@@ -19,7 +20,7 @@ import {
   type Instruction,
 } from "@solana/kit";
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
-import { toKitInstruction, type Jupiter, type JupBuild } from "../jupiter";
+import { chainMinOut, decodeRouteArgs, toKitInstruction, type Jupiter, type JupBuild } from "../jupiter";
 import { checkSwapQuote, checkTransaction, swapContextFrom, swapSlippageCapBps, type SwapContext } from "../policy";
 import { maxMicroLamports, priorityFee, type Rpc } from "../solana";
 import type { CandidateAction, WalletSnapshot } from "../types";
@@ -69,7 +70,7 @@ export async function buildSwapForUser(
 
   let lastReasons: string[] = [];
   for (const maxBytes of ROUTE_MAX_BYTES) {
-    const { build, callId } = await deps.jupiter.build({ inputMint: action.mint, amount: action.amountRaw, taker: owner, slippageBps, maxBytes });
+    const { build, callId } = await deps.jupiter.build({ inputMint: action.mint, amount: action.amountRaw, taker: owner, slippageBps, maxBytes, sharedAccounts: true });
     const quoteReasons = checkSwapQuote(build, action, snapshot);
     if (quoteReasons.length) throw new SwapRefused(quoteReasons);
     const out = await assemble(deps, build, action, owner, snapshot, extra);
@@ -81,9 +82,19 @@ export async function buildSwapForUser(
       ];
       continue;
     }
-    return { ...out, quote: { inAmount: build.inAmount, outAmount: build.outAmount, minOut: build.otherAmountThreshold, slippageBps: build.slippageBps, priceImpactPct: build.priceImpactPct, route: build.routeLabels, callId } };
+    return { ...out, quote: { inAmount: build.inAmount, outAmount: build.outAmount, minOut: swapMinOut(build), slippageBps: build.slippageBps, priceImpactPct: build.priceImpactPct, route: build.routeLabels, callId } };
   }
   throw new SwapRefused(lastReasons);
+}
+
+/**
+ * The "at least" to show for a checked build: the minimum Jupiter's program enforces from the swap instruction we put
+ * in the transaction (see chainMinOut), not the answer's own `otherAmountThreshold`. Call it only after the quote check.
+ */
+export function swapMinOut(build: JupBuild): string {
+  const args = decodeRouteArgs(getBase64Encoder().encode(build.swapInstruction.data));
+  if (!args) throw new SwapRefused(["Jupiter's swap instruction is not the exact-in swap we accept."]);
+  return chainMinOut(args).toString();
 }
 
 async function assemble(

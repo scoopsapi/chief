@@ -26,11 +26,12 @@ describe.runIf(process.env.LIVE === "1")("Jupiter /build, live (quote only)", ()
     const taker = (await generateKeyPairSigner()).address;
     const [usdcAta] = await findAssociatedTokenPda({ owner: taker, mint: address(USDC_MINT), tokenProgram: TOKEN_PROGRAM_ADDRESS });
     for (const p of PAIRS) {
-      const { build } = await jupiter.build({ inputMint: p.mint, amount: p.amount, taker, slippageBps: 100, maxBytes: ROUTE_MAX_BYTES[0] });
+      // Asked as the exit card asks: Jupiter's shared-accounts route, the only swap the policy accepts.
+      const { build } = await jupiter.build({ inputMint: p.mint, amount: p.amount, taker, slippageBps: 100, maxBytes: ROUTE_MAX_BYTES[0], sharedAccounts: true });
       expect(build.swapInstruction.programId).toBe(JUPITER_PROGRAM);
       expect(build.outputMint).toBe(USDC_MINT);
       const args = decodeRouteArgs(Buffer.from(build.swapInstruction.data, "base64"));
-      expect(args, "the swap instruction is one of the two we accept").not.toBeNull();
+      expect(args?.kind, "the swap instruction is the shared-accounts route we accept").toBe("shared_accounts_route_v2");
       expect(args!.inAmount).toBe(BigInt(p.amount));
       const accounts = build.swapInstruction.accounts;
       expect(accounts[args!.layout.authority].pubkey).toBe(taker);

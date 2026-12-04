@@ -7,7 +7,7 @@ import { maxMicroLamports, priorityFee, type Rpc } from "../solana";
 import { checkTradeProposal, checkTradeQuote, checkTradeTransaction, inputMintOf, outputMintOf, solWrapping, tradeContextFrom, WSOL, type TradeAction, type TradeContext } from "../trade";
 import type { WalletSnapshot } from "../types";
 import { MAX_CU, TX_SIZE_LIMIT, WALLET_GUARD_CU, WALLET_GUARD_RESERVE_BYTES } from "./index";
-import { compileSwap, ROUTE_MAX_BYTES, SwapRefused } from "./swap";
+import { compileSwap, ROUTE_MAX_BYTES, swapMinOut, SwapRefused } from "./swap";
 
 /** Jupiter's route failed in simulation (a pool error, usually) or has a shape we refuse: worth one more quote that
  * avoids those DEXes. */
@@ -55,7 +55,7 @@ export async function buildTradeForUser(deps: { jupiter: Jupiter; rpc: Rpc; rpcU
     const valueIn = (Number(build.inAmount) / 10 ** out.context.inputDecimals) * out.context.inputPriceUsd;
     return {
       ...out,
-      quote: { inAmount: build.inAmount, outAmount: build.outAmount, minOut: build.otherAmountThreshold, slippageBps: build.slippageBps, priceImpactPct: build.priceImpactPct, route: build.routeLabels, inputDecimals: out.context.inputDecimals, outputDecimals: out.context.outputDecimals, gapPct: valueIn > 0 ? (gap / valueIn) * 100 : null },
+      quote: { inAmount: build.inAmount, outAmount: build.outAmount, minOut: swapMinOut(build), slippageBps: build.slippageBps, priceImpactPct: build.priceImpactPct, route: build.routeLabels, inputDecimals: out.context.inputDecimals, outputDecimals: out.context.outputDecimals, gapPct: valueIn > 0 ? (gap / valueIn) * 100 : null },
     };
   }
   throw new SwapRefused(last);

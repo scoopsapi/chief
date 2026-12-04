@@ -106,19 +106,23 @@ const withSwapData = (patch: (d: Uint8Array, v: DataView) => void) => {
 // ---------------------------------------------------------------------------------------------- the builder
 
 describe("buildSwapForUser", () => {
-  it("asks Jupiter for an exact-in route to USDC with our slippage and no SOL wrapping, and assembles a checked transaction", async () => {
+  it("asks Jupiter for an exact-in shared-accounts route to USDC with our slippage and no SOL wrapping, and assembles a checked transaction", async () => {
     const { jupiter, urls } = mockJupiter();
     const { rpc, calls } = mockRpc();
     const memo = getAddMemoInstruction({ memo: "chief:v1 run=abc h=0123456789abcdef" });
     const built = await buildSwapForUser({ jupiter, rpc, rpcUrl: "https://example.invalid" }, SWAP, TAKER, wallet(), [memo]);
     const q = new URL(urls[0]).searchParams;
     expect(urls[0]).toMatch(/^https:\/\/api\.jup\.ag\/swap\/v2\/build\?/);
-    expect(Object.fromEntries(q)).toMatchObject({ inputMint: JUP.mint, outputMint: USDC_MINT, amount: "1000000", taker: TAKER, slippageBps: "100", wrapAndUnwrapSol: "false", maxBytes: "900" });
+    expect(Object.fromEntries(q)).toMatchObject({ inputMint: JUP.mint, outputMint: USDC_MINT, amount: "1000000", taker: TAKER, slippageBps: "100", wrapAndUnwrapSol: "false", maxBytes: "900", useSharedAccounts: "true" });
     expect(calls).toEqual(["getMultipleAccounts", "simulate"]); // tables read from Solana, then simulated
     expect(built.computeUnits).toBe(150_000 * 1.2 + 5_000);
     expect(built.microLamports).toBe(20_000);
     expect(built.bytes).toBeLessThanOrEqual(1232 - 200);
     expect(built.quote).toMatchObject({ inAmount: "1000000", outAmount: "223250", slippageBps: 100, route: ["Raydium CLMM", "1DEX", "Deriverse"] });
+    // The "at least" is what Jupiter's program enforces from the instruction (223,250 less 1%, rounded down), not the
+    // answer's own otherAmountThreshold (221,018, rounded up).
+    expect(RECORDED.otherAmountThreshold).toBe("221018");
+    expect(built.quote.minOut).toBe("221017");
     const msg = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(built.wire)).messageBytes);
     expect(msg.version === 0 && (msg.addressTableLookups?.length ?? 0) > 0).toBe(true);
     expect(checkTransaction(built.wire, TAKER, SWAP, built.context)).toEqual({ ok: true, reasons: [] });
@@ -202,6 +206,15 @@ describe("checkSwapQuote: the caps on Jupiter's answer", () => {
     expect(quote(withSwapData((_d, v) => v.setBigUint64(9, 5_000_000n, true))).join(" ")).toMatch(/different amount than its quote/);
     expect(quote(withSwapData((d) => (d[0] ^= 1))).join(" ")).toMatch(/exact-in swap/);
   });
+
+  it("refuses an instruction whose slippage differs from the answer's, even under the cap", () => {
+    expect(quote(withSwapData((_d, v) => v.setUint16(25, 80, true))).join(" ")).toMatch(/different slippage than its answer/);
+    expect(quote({ ...RECORDED, slippageBps: 80 }).join(" ")).toMatch(/different slippage than its answer/);
+  });
+
+  it("refuses an instruction that keeps part of a better price (positive slippage)", () => {
+    expect(quote(withSwapData((_d, v) => v.setUint16(29, 50, true))).join(" ")).toMatch(/better price/);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------- hostile transactions
@@ -268,6 +281,7 @@ describe("checkTransaction for exit cards", () => {
     ["an inflated amount", () => wire([SETUP_IX, swapWith({ data: (v) => v.setBigUint64(9, 1_000_000_000n, true) })]), /different amount/],
     ["more slippage in the instruction", () => wire([SETUP_IX, swapWith({ data: (v) => v.setUint16(25, 2_000, true) })]), /slippage/],
     ["a platform fee", () => wire([SETUP_IX, swapWith({ data: (v) => v.setUint16(27, 100, true) })]), /platform fee/],
+    ["positive slippage kept from a better price", () => wire([SETUP_IX, swapWith({ data: (v) => v.setUint16(29, 50, true) })]), /better price/],
     ["a quoted price far from CoinGecko's", () => wire([SETUP_IX, swapWith({ data: (v) => v.setBigUint64(17, 100_000n, true) })]), /CoinGecko's price/],
     ["a different token sold", () => wire([SETUP_IX, swapWith({ accounts: { [ROUTE_ACCOUNTS.sourceMint]: addr("other-mint") } })]), /different token/],
     ["buying something other than USDC", () => wire([SETUP_IX, swapWith({ accounts: { [ROUTE_ACCOUNTS.destinationMint]: addr("other-mint") } })]), /other than USDC/],
@@ -360,7 +374,7 @@ describe("the recorded answer, decoded", () => {
   });
 });
 
-describe("route_v2, the other swap Jupiter returns (recorded live answer)", () => {
+describe("route_v2, the other swap Jupiter can return (recorded live answer): refused", () => {
   const V2 = JSON.parse(readFileSync(new URL("./fixtures/jupiter-build-route-v2.json", import.meta.url), "utf8"));
   const L = ROUTE_V2_ACCOUNTS;
   const taker = V2.swapInstruction.accounts[L.authority].pubkey as string;
@@ -394,13 +408,17 @@ describe("route_v2, the other swap Jupiter returns (recorded live answer)", () =
   };
   const checkV2 = async (ixs: Instruction[]) => checkTransaction(build(ixs), taker, action, await swapContextFrom(tables, taker, action, snap()));
 
-  it("decodes as route_v2 with the taker's own accounts, and passes the quote caps and the policy", async () => {
+  it("decodes as route_v2 with the taker's own accounts, and is refused by the quote check and the policy", async () => {
     const args = decodeRouteArgs(ix.data!)!;
     expect(args.kind).toBe("route_v2");
-    expect(args).toMatchObject({ inAmount: 1_000_000n, slippageBps: 100, platformFeeBps: 0 });
+    expect(args).toMatchObject({ inAmount: 1_000_000n, slippageBps: 100, platformFeeBps: 0, positiveSlippageBps: 0 });
     expect(ix.accounts![L.destinationOverride].address).toBe(JUPITER_PROGRAM); // the optional override, unused
-    expect(checkSwapQuote(parseBuild(V2), action, snap())).toEqual([]);
-    expect(await checkV2([setup, ix])).toEqual({ ok: true, reasons: [] });
+    // In route_v2 the taker signs for a pool step directly (account 12 of this recorded route).
+    expect(ix.accounts!.findIndex((a, i) => i !== L.authority && a.address === taker)).toBeGreaterThan(L.program);
+    expect(checkSwapQuote(parseBuild(V2), action, snap())).toEqual([expect.stringMatching(/not its shared-accounts route/)]);
+    const r = await checkV2([setup, ix]);
+    refused(r, /not Jupiter's shared-accounts route/);
+    refused(r, /your wallet beyond authorising the swap/);
   });
 
   it("refuses the optional destination override pointed elsewhere, another destination, and a bigger amount", async () => {
@@ -410,9 +428,9 @@ describe("route_v2, the other swap Jupiter returns (recorded live answer)", () =
     refused(await checkV2([setup, patched({ [L.authority]: attacker })]), /someone other than you/);
   });
 
-  it("allows your wallet as a pool step's authority, but never the System program or your other accounts in the route", async () => {
+  it("never your wallet as a pool step's authority, the System program or your other accounts in the route", async () => {
     const withExtra = (extra: string): Instruction => ({ ...ix, accounts: [...ix.accounts!, { address: address(extra), role: AccountRole.READONLY }] });
-    expect((await checkV2([setup, withExtra(taker)])).ok).toBe(true);
+    refused(await checkV2([setup, withExtra(taker)]), /your wallet beyond authorising the swap/);
     refused(await checkV2([setup, withExtra("11111111111111111111111111111111")]), /System program/);
     const other = addr("v2-other-account");
     const snapWithOther = snapshot([{ label: "jup", address: source, mint: JUP.mint, amount: 1_000_000n, owner: taker }, { label: "o", address: other, mint: addr("m2"), amount: 5n, owner: taker }], {

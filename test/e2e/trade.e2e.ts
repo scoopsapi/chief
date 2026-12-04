@@ -57,6 +57,21 @@ describe("the Trade tab", () => {
     expect(again.status).toBe(409);
   });
 
+  it("shows as the minimum the figure the signed swap enforces, not Jupiter's own", async () => {
+    const { key, cookie } = await owner();
+    const raw = 10_000_000n; // 10 JUP at $0.2232: 2.232 USDC quoted, 1% slippage
+    const { answer, tables } = await jupiterAnswerFor(key.address, raw, 0.2232);
+    // Jupiter's answer claims a higher minimum than its instruction enforces; the page must show the instruction's.
+    answer.otherAmountThreshold = answer.outAmount;
+    Object.assign(world.lookupTables, tables);
+    const before = world.jupiter;
+    world.jupiter = (q) => (q.get("taker") === key.address && q.get("amount") === raw.toString() ? answer : before(q));
+    const q = await chief.post<Quoted>("/api/trade/quote", { mint: JUP_MINT, side: "sell", quote: "USDC", amountRaw: raw.toString() }, cookie);
+    expect(q.status, JSON.stringify(q.body)).toBe(200);
+    expect(q.body.quote.outUi).toBe(2.232);
+    expect(q.body.quote.minOutUi).toBe(2.20968); // 2,232,000 less 1%, as the swap instruction says
+  });
+
   it("refuses a signed trade with anything added, and sends nothing", async () => {
     const { key, cookie } = await owner();
     const raw = 10_000_000n;
