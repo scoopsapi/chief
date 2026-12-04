@@ -16,6 +16,7 @@
 // same in the Durable Object and in Node tests.
 import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { matchesBuilt } from "../compare";
+import { MAX_PRICE_GAP } from "../policy";
 import { USDC_MINT, type JupBuild } from "../jupiter";
 import { inspectSigned } from "../solana";
 import {
@@ -24,6 +25,7 @@ import {
   FOLLOW_DEFAULTS,
   SETUP_STEPS,
   type FollowSetupProgress,
+  type FollowRule,
   type FollowAccount,
   type FollowChain,
   type FollowEvent,
@@ -64,7 +66,8 @@ import {
 } from "./rules";
 import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from "./swap";
 import { JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS } from "../squads/chain";
-import { emptyTicketMemory, memoFor, ticketsFor, type TicketMemory } from "./tickets";
+import { emptyTicketMemory, memoFor, ruleIdOf, ticketsFor, type TicketMemory } from "./tickets";
+import { evaluateRule, freshMemory, isPriceBased, MAX_RULES, readRuleWords, RULE_HOLD_CHECKS, RULE_PREVIEW_TTL_MS, understoodRule, validateRule, type RuleHolding, type RuleMemory, type RuleShape } from "./ownerRules";
 
 /** Synchronous key-value storage (the Durable Object's SQLite; a Map in tests). Values are JSON text. */
 export interface DeskStore {
@@ -98,7 +101,7 @@ const BREAKOUT_ROWS = 30;
 const DONE_MAX = 1_000;
 
 type Position = FollowPosition & { tokenProgram: string; cls: TokenClass; boughtRaw: string; underStopChecks: number };
-type BuyOrder = { ticket: FollowTicket; firstTryAt: string | null; tries: number; noted?: boolean };
+type BuyOrder = { ticket: FollowTicket; firstTryAt: string | null; tries: number; noted?: boolean; rule?: { id: string; usd: number } };
 type Ladder = { step: number; priorityLamports: number; slippageBps: number; quotedOut: string | null };
 type SellOrder = {
   id: string;
@@ -170,6 +173,12 @@ type Data = {
   /** What the desk knows of each mint the vault holds (decimals from the mint account), and the latest prices. */
   known?: Record<string, { decimals: number; symbol: string | null }>;
   lastPrices?: Record<string, number>;
+  /** "Your rules": the owner's rules, what each remembers between checks, the previews waiting to be saved, and the
+   * trade numbers given to rule buys (negative, so no Breakout event ever names them). */
+  rules?: FollowRule[];
+  ruleMem?: Record<string, RuleMemory>;
+  rulePreviews?: Record<string, { shape: RuleShape; text: string; understood: string; at: string }>;
+  ruleSeq?: number;
 };
 
 export type RouteResult = { status: number; body: Record<string, unknown> };
@@ -261,7 +270,8 @@ export class Desk {
     this.store.put("journal", JSON.stringify(keep));
   }
   private row(t: { id: string; action: FollowTicket["action"]; tradeSeq: number; mint: string; symbol: string | null }, side: Entry["side"], state: JournalState, why: string | null, usdAmount: number | null = null): Entry {
-    return { ticketId: t.id, tradeSeq: t.tradeSeq, action: t.action, side, state, at: iso(this.io.now()), mint: t.mint, symbol: t.symbol, usd: usdAmount, signature: null, why };
+    const ruleId = ruleIdOf(t.id);
+    return { ticketId: t.id, tradeSeq: t.tradeSeq, action: t.action, side, state, at: iso(this.io.now()), mint: t.mint, symbol: t.symbol, usd: usdAmount, signature: null, why, ...(ruleId ? { source: "rule" as const, ruleId } : {}) };
   }
   private finish(d: Data, ticketId: string) {
     if (!d.done.includes(ticketId)) d.done = [...d.done, ticketId].slice(-DONE_MAX);
@@ -273,7 +283,7 @@ export class Desk {
     const d = this.load();
     const status: FollowState["status"] = !d.account ? "not_set_up" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
     const pushing = d.feed.lastPushAt !== null && this.io.now() - Date.parse(d.feed.lastPushAt) < PUSH_FRESH_MS;
-    const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why });
+    const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why, ...(e.source ? { source: e.source, ruleId: e.ruleId ?? null } : {}) });
     const journal = this.journal();
     return {
       allowed: true,
@@ -288,6 +298,7 @@ export class Desk {
       results: this.results(d, journal),
       vaultValue: JSON.parse(this.store.get("value") ?? "[]"),
       vaultBalances: this.vaultBalances(d),
+      rules: [...(d.rules ?? [])].reverse(),
       setup: d.setupRun && !d.account ? (({ next: _n, ...p }) => p)(this.progress(d.setupRun)) : null,
     };
   }
@@ -478,6 +489,96 @@ export class Desk {
     });
   }
 
+  // ---------------------------------------------------------------------------------------------- your rules
+
+  private ruleLimits(d: Data) {
+    return { settings: d.settings, perSwapMaxUsd: d.account?.perSwapMaxUsd ?? null, usdcDailyCapUsd: d.account?.usdcDailyCapUsd ?? null };
+  }
+
+  /**
+   * Reads a rule (the owner's words, or a form's rule) into one checked shape and keeps it as a preview to be saved.
+   * Saves nothing. Adding a rule needs the follow account and the current acceptance.
+   */
+  previewRule(o: { text?: unknown; rule?: unknown }): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      if (!d.account) return { status: 409, body: { ok: false, why: "Set up the follow account first: rules trade from it." } };
+      if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { ok: false, why: "Accept the Danger Zone's warning first." } };
+      if ((d.rules ?? []).length >= MAX_RULES) return { status: 409, body: { ok: false, why: `You can keep up to ${MAX_RULES} rules.` } };
+      const limits = this.ruleLimits(d);
+      let shape: RuleShape;
+      let text: string;
+      if (o.rule !== undefined) {
+        const v = validateRule(o.rule, limits, this.io.now());
+        if ("why" in v) return { status: 200, body: { ok: false, why: v.why } };
+        shape = v.shape;
+        text = understoodRule(shape);
+      } else {
+        if (!this.io.ruleReader) return { status: 200, body: { ok: false, why: "Rules in words can't be read here right now; use the form." } };
+        const known = d.known ?? {};
+        const tokens = [...new Map([...d.positions.filter((p) => p.status !== "closed").map((p) => [p.mint, p.symbol] as const), ...Object.keys(d.chain.balances).map((m) => [m, known[m]?.symbol ?? null] as const)]).entries()].map(([mint, symbol]) => ({ mint, symbol }));
+        const r = await readRuleWords(typeof o.text === "string" ? o.text : "", tokens, limits, this.io.ruleReader, this.io.now());
+        if (!r.ok) return { status: 200, body: { ok: false, why: r.why } };
+        shape = r.shape;
+        text = typeof o.text === "string" ? o.text.slice(0, 300) : "";
+      }
+      const previewId = crypto.randomUUID();
+      const now = this.io.now();
+      const understood = understoodRule(shape);
+      d.rulePreviews = Object.fromEntries(Object.entries(d.rulePreviews ?? {}).filter(([, p]) => now - Date.parse(p.at) < RULE_PREVIEW_TTL_MS));
+      d.rulePreviews[previewId] = { shape, text, understood, at: iso(now) };
+      this.save(d);
+      return { status: 200, body: { ok: true, previewId, understood, rule: this.ruleOf("preview", shape, text, understood, now) } };
+    });
+  }
+
+  private ruleOf(id: string, shape: RuleShape, text: string, understood: string, now: number): FollowRule {
+    return { id, text, understood, scope: shape.scope, trigger: shape.trigger, action: shape.action, active: true, once: shape.once, createdAt: iso(now), lastFiredAt: null, firedCount: 0 };
+  }
+
+  /** Saves exactly the stored preview (never a rule from the page), checked again against today's limits. */
+  saveRule(previewId: unknown): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      if (!d.account) return { status: 409, body: { error: "Set up the follow account first: rules trade from it." } };
+      if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
+      const p = typeof previewId === "string" ? d.rulePreviews?.[previewId] : undefined;
+      if (!p || this.io.now() - Date.parse(p.at) > RULE_PREVIEW_TTL_MS) return { status: 409, body: { error: "this preview has expired or was already saved: read the rule again" } };
+      if ((d.rules ?? []).length >= MAX_RULES) return { status: 409, body: { error: `You can keep up to ${MAX_RULES} rules.` } };
+      const v = validateRule(p.shape, this.ruleLimits(d), this.io.now());
+      if ("why" in v) return { status: 409, body: { error: v.why } };
+      const rule = this.ruleOf(crypto.randomUUID().slice(0, 12), v.shape, p.text, p.understood, this.io.now());
+      d.rules = [...(d.rules ?? []), rule];
+      d.ruleMem = { ...(d.ruleMem ?? {}), [rule.id]: freshMemory() };
+      delete d.rulePreviews![previewId as string];
+      this.save(d);
+      return { status: 200, body: { rule } };
+    });
+  }
+
+  /** Pause, resume or delete a rule. Resuming needs the current acceptance (and still fits today's limits); pausing
+   * and deleting never need anything (they only stop things). */
+  changeRule(id: unknown, kind: "pause" | "resume" | "delete"): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      const rule = (d.rules ?? []).find((r) => r.id === id);
+      if (!rule) return { status: 404, body: { error: "no such rule" } };
+      if (kind === "delete") {
+        d.rules = (d.rules ?? []).filter((r) => r !== rule);
+        delete d.ruleMem?.[rule.id];
+      } else if (kind === "pause") rule.active = false;
+      else {
+        if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
+        const v = validateRule({ scope: rule.scope, trigger: rule.trigger, action: rule.action, once: rule.once }, this.ruleLimits(d), this.io.now());
+        if ("why" in v) return { status: 409, body: { error: v.why } };
+        rule.active = true;
+        d.ruleMem = { ...(d.ruleMem ?? {}), [rule.id]: { ...freshMemory(), fired: d.ruleMem?.[rule.id]?.fired ?? {}, week: d.ruleMem?.[rule.id]?.week ?? null } };
+      }
+      this.save(d);
+      return { status: 200, body: { ok: true } };
+    });
+  }
+
   prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
@@ -549,7 +650,10 @@ export class Desk {
       if (d.account && !d.chain.stopped) {
         await this.runSells(d);
         await this.runBuys(d);
-        await this.backstops(d);
+        // One price read for the minute: the owner's rules, the backstops and the vault's value share it.
+        const prices = await this.readPrices(d);
+        await this.runRules(d, prices);
+        await this.backstops(d, prices);
       } else if (d.account) {
         // The stop flag freezes both permissions: no buy is tried, and each is told so at once rather than missed later.
         // Sales wait for the flag to come down.
@@ -818,7 +922,7 @@ export class Desk {
     if (d.tickets.trades[String(e.tradeSeq)]?.exitTicket) throw new Refused("missed", "Breakout's exit had already started");
     if (d.accepted?.version !== ACCEPT_VERSION) throw new Refused("skipped", "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
     if (d.settings.paused) throw new Refused("skipped", "you paused following: no new buys; sells and backstops go on");
-    if (d.traderPaused) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
+    if (d.traderPaused && !o.rule) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
     if (now - Date.parse(e.at) > BUY_MAX_AGE_MS) throw new Refused("missed", `over 5 minutes old (${Math.round((now - Date.parse(e.at)) / 1000)} s); never chased`);
     if (o.tries >= BUY_TRIES || (o.firstTryAt && now - Date.parse(o.firstTryAt) > BUY_MAX_AGE_MS)) throw new Refused("missed", "did not land, and one more try inside 5 minutes did not land either; never chased");
     const held = d.positions.find((p) => p.tradeSeq === e.tradeSeq && p.status !== "closed");
@@ -839,7 +943,10 @@ export class Desk {
     const inFlight = journalNow.filter((x) => x.side === "buy" && ["claimed", "sent", "unknown"].includes(x.state)).reduce((n, x) => n + Math.round((x.usd ?? 0) * 100), 0);
     const openCents = d.positions.filter((p) => p.status !== "closed").reduce((n, p) => n + Math.round(p.costUsd * 100 * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1)), 0) + inFlight;
     const dayCents = journalNow.filter((x) => x.side === "buy" && x.signature && x.state !== "failed" && now - Date.parse(x.at) < 24 * 3600_000).reduce((n, x) => n + Math.round((x.usd ?? 0) * 100), 0);
-    const size = sizeBuy(d.settings, e.traderPaidUsd, { openCents, dayCents, heldCents: held ? Math.round(held.costUsd * 100) : 0 }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd });
+    // A rule's buy is its own amount, within the same limits (each rule buy is a new position, so nothing is held yet).
+    const size = o.rule
+      ? sizeBuy({ ...d.settings, perTradeUsd: Math.min(o.rule.usd, d.settings.perTradeUsd), sharePct: null }, null, { openCents, dayCents, heldCents: 0 }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd })
+      : sizeBuy(d.settings, e.traderPaidUsd, { openCents, dayCents, heldCents: held ? Math.round(held.costUsd * 100) : 0 }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd });
     if (size.skip) throw new Refused("skipped", size.reason);
 
     o.tries += 1;
@@ -1057,22 +1164,117 @@ export class Desk {
 
   // ---------------------------------------------------------------------------------------------- backstops
 
-  private async backstops(d: Data) {
+  /**
+   * The owner's rules, checked once a minute after Breakout's tickets: each rule is evaluated on what the account holds
+   * (ownerRules.ts evaluateRule), and what fires goes through the same sell and buy paths as everything else, journaled
+   * with source "rule" before anything is sent. A price-based sale also needs Jupiter's quote within the usual 10% of
+   * CoinGecko's price, so one odd price can't set it off; otherwise the rule waits.
+   */
+  private async runRules(d: Data, prices: Record<string, number>) {
+    const rules = (d.rules ?? []).filter((r) => r.active);
+    if (!rules.length) return;
+    const now = this.io.now();
+    const bal = d.chain.balances;
+    const known = d.known ?? {};
+    const open = d.positions.filter((p) => p.status !== "closed");
+    let accountValue: number | null = Number(big(bal[USDC_MINT])) / 1e6;
+    const holdings: RuleHolding[] = [];
+    for (const [mint, raw] of Object.entries(bal)) {
+      if (mint === USDC_MINT || big(raw) <= 0n) continue;
+      const mine = open.filter((p) => p.mint === mint);
+      // What a closed copy left behind (crumbs) is not a holding: the rule counts it as sold out.
+      if (!mine.length && d.positions.some((p) => p.mint === mint)) continue;
+      const decimals = mine[0]?.decimals ?? known[mint]?.decimals;
+      const price = prices[mint];
+      const valueUsd = price !== undefined && decimals !== undefined ? (Number(big(raw)) / 10 ** decimals) * price : null;
+      if (valueUsd === null) accountValue = null;
+      else if (accountValue !== null) accountValue += valueUsd;
+      // What the account's own buys of it cost, for what is still held (null when it holds some it didn't buy).
+      const heldByPositions = mine.reduce((n, p) => n + big(p.heldRaw), 0n);
+      const cost = mine.length && heldByPositions >= big(raw) - big(raw) / 200n ? mine.reduce((n, p) => n + p.costUsd * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1), 0) : null;
+      holdings.push({ mint, symbol: mine[0]?.symbol ?? known[mint]?.symbol ?? null, valueUsd, priceUsd: price ?? null, costUsd: cost, bought: mine.length > 0 });
+    }
+    d.ruleMem ??= {};
+    for (const rule of rules) {
+      const r = evaluateRule(rule, d.ruleMem[rule.id] ?? freshMemory(), { holdings, accountValueUsd: accountValue, prices, now });
+      d.ruleMem[rule.id] = r.mem;
+      for (const n of r.notes) this.write(this.row({ id: `rule:${rule.id}:note:${n.key}`, action: "STORE", tradeSeq: 0, mint: n.mint, symbol: holdings.find((h) => h.mint === n.mint)?.symbol ?? null }, null, "note", n.why));
+      let fired = false;
+      for (const f of r.firings) {
+        const n = rule.firedCount + 1;
+        if (f.kind === "buy") {
+          const seq = (d.ruleSeq ?? 0) - 1;
+          d.ruleSeq = seq;
+          const event: FollowEvent = { v: 1, id: `rule:${rule.id}:${n}`, source: "site", ledgerSeq: null, trader: "breakout", tradeSeq: seq, kind: "opened", at: iso(now), mint: f.mint, symbol: f.symbol, priceUsd: f.priceUsd, traderPaidUsd: null, sharePct: null, plan: null, exitReason: null };
+          d.buys.push({ ticket: { id: `rule:${rule.id}:${n}:buy`, action: "BUY", event, continues: null }, firstTryAt: null, tries: 0, rule: { id: rule.id, usd: (rule.action as { usd: number }).usd } });
+          fired = true;
+          continue;
+        }
+        // A sale: of every open position in that token (Breakout's copies and rule buys alike), the same share of each.
+        const positions = open.filter((p) => p.mint === f.mint && p.status === "open");
+        if (isPriceBased(rule.trigger) && !(await this.quoteNearPrice(d, positions, f.sharePct, prices[f.mint]))) {
+          // Not confirmed by the market: the rule waits (it fires on the next check if the price still holds).
+          delete d.ruleMem[rule.id].fired[f.mint];
+          d.ruleMem[rule.id].hold[f.mint] = RULE_HOLD_CHECKS - 1;
+          this.write(this.row({ id: `rule:${rule.id}:note:quote:${f.mint}:${n}`, action: "STORE", tradeSeq: 0, mint: f.mint, symbol: f.symbol }, "sell", "note", "rule waiting: Jupiter's price for this sale is more than 10% away from CoinGecko's; it fires once they agree"));
+          continue;
+        }
+        for (const p of positions) {
+          const all = f.sharePct >= 100;
+          const amountRaw = all ? null : ((big(p.heldRaw) * BigInt(Math.round(f.sharePct * 100))) / 10_000n).toString();
+          this.openSell(d, { id: `rule:${rule.id}:${n}:${p.tradeSeq}`, action: all ? "SELL_ALL" : "SELL_PART", tradeSeq: p.tradeSeq, mint: p.mint, symbol: p.symbol, all, amountRaw, why: `your rule: ${rule.understood}` });
+        }
+        fired = true;
+      }
+      if (fired) {
+        rule.firedCount += 1;
+        rule.lastFiredAt = iso(now);
+        if (rule.once || rule.trigger.kind === "at_time") rule.active = false;
+      }
+    }
+    this.save(d);
+    // What fired goes now, in this pass: sales first, then buys.
+    await this.runSells(d);
+    await this.runBuys(d);
+  }
+
+  /** Whether Jupiter's quote for a rule's sale is within the usual 10% of CoinGecko's price (a check, never a sale). */
+  private async quoteNearPrice(d: Data, positions: Position[], sharePct: number, price: number | undefined): Promise<boolean> {
+    const p = positions[0];
+    if (!p || price === undefined || !d.account) return false;
+    const amount = (big(p.heldRaw) * BigInt(Math.round(Math.min(100, sharePct) * 100))) / 10_000n;
+    if (amount <= 0n) return false;
+    try {
+      const q = await this.io.jupiter({ inputMint: p.mint, outputMint: USDC_MINT, amount: amount.toString(), taker: d.account.vault, slippageBps: SELL_CEILING_BPS, ...jupiterHints() });
+      const valueIn = (Number(amount) / 10 ** p.decimals) * price;
+      const valueOut = Number(big(q.outAmount)) / 1e6;
+      return valueIn > 0 && Math.abs(valueOut - valueIn) / valueIn <= MAX_PRICE_GAP;
+    } catch {
+      return false;
+    }
+  }
+
+  /** CoinGecko's prices for everything the minute needs: open positions, the vault's tokens, the rules' tokens. */
+  private async readPrices(d: Data): Promise<Record<string, number>> {
+    const now = this.io.now();
+    const bal = d.chain.balances;
+    const ruleMints = (d.rules ?? []).filter((r) => r.active && r.scope.kind === "token").map((r) => (r.scope as { mint: string }).mint);
+    const mints = [...new Set([...d.positions.filter((p) => p.status !== "closed").map((p) => p.mint), ...Object.keys(bal).filter((m) => m !== USDC_MINT && big(bal[m]) > 0n), ...ruleMints])];
+    if (!mints.length && !Object.keys(bal).length) return {};
+    const r = await this.io.prices(mints).catch(() => ({ prices: {} as Record<string, number>, budgetOut: false }));
+    d.lastPrices = { ...(d.lastPrices ?? {}), ...r.prices };
+    const day = iso(now).slice(0, 10);
+    if (r.budgetOut && d.feed.budgetNotedDay !== day) {
+      d.feed.budgetNotedDay = day;
+      this.write({ ticketId: `note:budget:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Note: the day's CoinGecko budget is used up: the price backstop, your price-based rules and the vault's value wait; sells and the time backstop go on." });
+    }
+    return r.prices;
+  }
+
+  private async backstops(d: Data, prices: Record<string, number>) {
     const now = this.io.now();
     const open = d.positions.filter((p) => p.status !== "closed");
     const bal = d.chain.balances;
-    const mints = [...new Set(open.map((p) => p.mint))];
-    let prices: Record<string, number> = {};
-    if (mints.length || Object.keys(bal).length) {
-      const r = await this.io.prices([...new Set([...mints, ...Object.keys(bal).filter((m) => m !== USDC_MINT && big(bal[m]) > 0n)])]).catch(() => ({ prices: {}, budgetOut: false }));
-      prices = r.prices;
-      d.lastPrices = { ...(d.lastPrices ?? {}), ...r.prices };
-      const day = iso(now).slice(0, 10);
-      if (r.budgetOut && d.feed.budgetNotedDay !== day) {
-        d.feed.budgetNotedDay = day;
-        this.write({ ticketId: `note:budget:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Note: the day's CoinGecko budget is used up: the price backstop and the vault's value wait; sells and the time backstop go on." });
-      }
-    }
     for (const p of open) {
       if (d.sells.some((o) => o.tradeSeq === p.tradeSeq)) continue;
       const price = prices[p.mint];

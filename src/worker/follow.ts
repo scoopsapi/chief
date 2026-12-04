@@ -51,7 +51,19 @@ export async function handleFollow(request: Request, env: AppEnv, url: URL, json
   const body = (await readJson(request)) ?? {};
   const desk = deskFor(env, owner);
   let r: { status: number; body: Record<string, unknown> };
+  const ruleMatch = path.match(/^\/api\/follow\/rules\/([A-Za-z0-9-]{1,40})\/(pause|resume|delete)$/);
+  if (ruleMatch) {
+    const changed: { status: number; body: Record<string, unknown> } = await desk.changeRule(owner, ruleMatch[1], ruleMatch[2] as "pause" | "resume" | "delete");
+    return json(changed.body, changed.status);
+  }
   switch (path) {
+    case "/api/follow/rules/preview":
+      // Only the words, or the form's rule: nothing else from the request reaches the desk.
+      r = await desk.previewRule(owner, body.rule !== undefined ? { rule: body.rule } : { text: body.text });
+      break;
+    case "/api/follow/rules":
+      r = await desk.saveRule(owner, body.previewId);
+      break;
     case "/api/follow/accept":
       if (body.version !== ACCEPT_VERSION || body.typed !== ACCEPT_PHRASE) return json({ ok: false, error: "type the sentence exactly as shown to go on" }, 400);
       r = await desk.accept(owner, body.version, body.typed);

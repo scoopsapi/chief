@@ -3,6 +3,7 @@
 import type { BuildParams, JupBuild } from "../jupiter";
 import type { SendOutcome } from "../solana";
 import type { MarketFacts, MintFacts } from "./rules";
+import type { RuleReader } from "./ownerRules";
 
 export type Simulated = { ok: boolean; unitsConsumed: number | null; why: string | null };
 /** A signature's status on Solana: landed (ok or failed on chain), or not found yet. */
@@ -26,6 +27,8 @@ export interface DeskIo {
   status(signature: string): Promise<SigStatus>;
   /** Whether a blockhash can still land a transaction; null when Solana didn't answer. */
   blockhashValid(blockhash: string): Promise<boolean | null>;
+  /** Reads an owner's rule written in words (Claude, within the per-wallet and global Claude caps). Absent: words can't be read. */
+  readonly ruleReader?: RuleReader<unknown>;
   /** The Chief key's public address, and its signature on a transaction (base64 wire in, signed wire out). */
   readonly chiefKey: string;
   sign(wireBase64: string): Promise<{ wire: string; signature: string }>;
