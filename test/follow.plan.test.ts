@@ -5,10 +5,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getBase58Decoder, getBase64Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, type FollowRule } from "../src/core/follow/contract";
-import { Desk, PLAN_GAS_MIN_BUY_LAMPORTS, PLAN_GAS_MIN_SELL_LAMPORTS, PLAN_SETUP_STARTS_PER_HOUR, PLANS_NOT_CONFIGURED, type DeskStore } from "../src/core/follow/desk";
+import { Desk, PLAN_GAS_MIN_BUY_LAMPORTS, PLAN_GAS_MIN_SELL_LAMPORTS, PLAN_SETUP_STARTS_PER_HOUR, PLAN_TOKEN_PREVIEWS_PER_HOUR, PLANS_NOT_CONFIGURED, type DeskStore } from "../src/core/follow/desk";
 import { openPlanKey, planKeyRing, wrapKeyFrom, type WrappedKey } from "../src/core/follow/planKey";
 import { USDC_MINT } from "../src/core/jupiter";
-import { BREAKOUT_MINT, FakeDeskWorld, OTHER_MINT, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
+import { BREAKOUT_MINT, FakeDeskWorld, mintData, OTHER_MINT, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
 import { newKey, signWire, type TestKey } from "./e2e/support/keys";
 
 class MapStore implements DeskStore {
@@ -32,6 +32,8 @@ async function planDesk(o: { w?: FakeDeskWorld; secret?: string; open?: boolean 
   const desk = new Desk(store, w, w.chain(), owner.address, { kind: "plan", keys: planKeyRing(store, secret, owner.address), planOpen: () => open.v });
   return { w, desk, store, owner, secret, open };
 }
+/** More token addresses (any 32 bytes), for long token lists. */
+const EXTRA = Array.from({ length: 6 }, (_, i) => getBase58Decoder().decode(new Uint8Array(32).fill(40 + i)));
 const AMOUNTS = { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25, buyMints: [BREAKOUT_MINT] };
 async function setUp(r: Rig, amounts: Record<string, unknown> = AMOUNTS) {
   await r.desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
@@ -294,18 +296,140 @@ describe("gas on the plan's trading key", () => {
 });
 
 describe("the tokens action", () => {
-  it("replaces the plan's token list once it lands; a rule for a newly listed token is then allowed", async () => {
+  const sign = (r: Rig, t: unknown) => signWire(t as string, r.owner);
+  it("a short list in one step: the chain's account (a new buy permission) is stored once it lands, and only then used", async () => {
     const r = await setUp(await planDesk());
     const oth = { ...BUY_BRK, scope: { kind: "token", mint: OTHER_MINT, symbol: "OTH" }, trigger: { kind: "price_below", usd: 2.2 } };
     expect((await r.desk.previewRule({ rule: oth })).body.ok).toBe(false);
     expect((await r.desk.prepareOwnerAction({ kind: "tokens", buyMints: [] })).status).toBe(400);
+    const before = r.desk.state().account!;
     const a = await r.desk.prepareOwnerAction({ kind: "tokens", buyMints: [BREAKOUT_MINT, OTHER_MINT] });
     expect(a.status, JSON.stringify(a.body)).toBe(200);
-    expect(r.desk.state().account!.buyMints).toEqual([BREAKOUT_MINT]); // not before it lands
-    const done = await r.desk.submitOwnerAction(a.body.actionId, await signWire(a.body.transaction as string, r.owner));
+    expect(a.body.more).toBeUndefined();
+    expect(r.desk.state().account).toEqual(before); // not before it lands
+    expect((await r.desk.previewRule({ rule: oth })).body.ok).toBe(false);
+    const done = await r.desk.submitOwnerAction(a.body.actionId, await sign(r, a.body.transaction));
     expect(done.status, JSON.stringify(done.body)).toBe(200);
-    expect(r.desk.state().account!.buyMints).toEqual([BREAKOUT_MINT, OTHER_MINT]);
+    const after = r.desk.state().account!;
+    expect(after.buyMints).toEqual([BREAKOUT_MINT, OTHER_MINT]);
+    expect(after.buyPolicy).not.toBe(before.buyPolicy); // the chain's new permission, as it returned it
+    expect(r.desk.state().status).toBe("watching");
     expect((await r.desk.previewRule({ rule: oth })).body.ok).toBe(true);
+  });
+
+  it("a long list in two steps (more): no buys between them, sells go on, only the same list finishes it, then the new list is used", async () => {
+    const r = await setUp(await planDesk());
+    await addRule(r, BUY_BRK);
+    await r.desk.tick();
+    await r.desk.tick(); // a $10 BRK holding
+    const list = [BREAKOUT_MINT, OTHER_MINT, ...EXTRA.slice(0, 3)]; // 5: more than fit with the removal
+    const before = r.desk.state().account!;
+    const first = await r.desk.prepareOwnerAction({ kind: "tokens", buyMints: list });
+    expect(first.body.more).toBe(true);
+    const sent1 = await r.desk.submitOwnerAction(first.body.actionId, await sign(r, first.body.transaction));
+    expect(sent1.body).toMatchObject({ ok: true, more: true });
+    let s = r.desk.state();
+    expect(s.account).toEqual(before); // nothing new stored yet
+    expect(s.status).toBe("watching"); // the missing old permission is expected, not a problem
+    expect(s.journal.find((e) => e.ticketId.startsWith("note:tokens:"))!.why).toMatch(/^Step 1 of 2 of your token change landed/);
+    // A different list now: refused; the half-done change stays.
+    const other = await r.desk.prepareOwnerAction({ kind: "tokens", buyMints: [BREAKOUT_MINT] });
+    expect(other.status).toBe(409);
+    expect(String(other.body.error)).toMatch(/half done/);
+    // No buys meanwhile; a rule that sells still sells.
+    await addRule(r, { ...BUY_BRK, action: { kind: "buy", usd: 3 } });
+    await addRule(r, { scope: { kind: "any_token" }, trigger: { kind: "at_time", at: new Date(r.w.clock + 60_000).toISOString() }, action: { kind: "sell", sharePct: 50 }, once: true });
+    r.w.clock += 60_000;
+    await r.desk.tick();
+    await r.desk.tick();
+    s = r.desk.state();
+    expect(s.journal.filter((e) => e.side === "buy" && e.state === "skipped").map((e) => e.why)).toContain("the plan's token list is being changed: no buys until the change is in place; sells go on");
+    expect(swaps(r.w).filter((e) => e!.side === "buy")).toHaveLength(1);
+    expect(swaps(r.w).filter((e) => e!.side === "sell")).toHaveLength(1);
+    // The same list (any order) finishes it: the chain's account is stored, the new list is used.
+    const second = await r.desk.prepareOwnerAction({ kind: "tokens", buyMints: [...list].reverse() });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(second.body.more).toBeUndefined();
+    expect((await r.desk.submitOwnerAction(second.body.actionId, await sign(r, second.body.transaction))).status).toBe(200);
+    s = r.desk.state();
+    expect([...s.account!.buyMints!].sort()).toEqual([...list].sort());
+    expect(s.account!.buyPolicy).not.toBe(before.buyPolicy);
+    const oth = { ...BUY_BRK, scope: { kind: "token", mint: OTHER_MINT, symbol: "OTH" }, trigger: { kind: "price_below", usd: 2.2 } };
+    await addRule(r, oth);
+    await r.desk.tick();
+    await r.desk.tick();
+    expect(swaps(r.w).filter((e) => e!.side === "buy" && e!.out === OTHER_MINT)).toHaveLength(1);
+  });
+
+  it("a token change whose end isn't known: no buys and no new change until Solana says it landed, then stored", async () => {
+    const r = await setUp(await planDesk());
+    const a = await r.desk.prepareOwnerAction({ kind: "tokens", buyMints: [BREAKOUT_MINT, OTHER_MINT] });
+    r.w.sendPlan = ["lost"];
+    const sent = await r.desk.submitOwnerAction(a.body.actionId, await sign(r, a.body.transaction));
+    expect(sent.status).toBe(202);
+    expect(r.desk.state().account!.buyMints).toEqual([BREAKOUT_MINT]);
+    expect((await r.desk.prepareOwnerAction({ kind: "tokens", buyMints: [OTHER_MINT] })).status).toBe(409);
+    // It did land after all.
+    const last = r.w.sent.at(-1)!;
+    r.w.landed.set(last.signature, true);
+    r.w.apply(last.effect);
+    await r.desk.tick();
+    expect(r.desk.state().account!.buyMints).toEqual([BREAKOUT_MINT, OTHER_MINT]);
+  });
+});
+
+describe("a paused plan", () => {
+  it("makes no rule buys; rules that sell keep running", async () => {
+    const r = await setUp(await planDesk());
+    await addRule(r, BUY_BRK);
+    await r.desk.tick();
+    await r.desk.tick();
+    await r.desk.setSettings({ paused: true });
+    expect(r.desk.planState(true).status).toBe("paused");
+    await addRule(r, { ...BUY_BRK, action: { kind: "buy", usd: 3 } });
+    await addRule(r, { scope: { kind: "any_token" }, trigger: { kind: "at_time", at: new Date(r.w.clock + 60_000).toISOString() }, action: { kind: "sell", sharePct: 100 }, once: true });
+    r.w.clock += 60_000;
+    await r.desk.tick();
+    await r.desk.tick();
+    const s = r.desk.state();
+    expect(s.journal.find((e) => e.side === "buy" && e.state === "skipped")!.why).toBe("you paused the plan: no rule buys; rules that sell keep running");
+    expect(swaps(r.w).filter((e) => e!.side === "buy")).toHaveLength(1);
+    expect(swaps(r.w).filter((e) => e!.side === "sell")).toHaveLength(1);
+  });
+});
+
+describe("checking tokens before a plan (tokens/preview)", () => {
+  it("names each token and runs the buy token rules; refuses bad addresses, USDC and repeats; saves nothing", async () => {
+    const r = await planDesk();
+    const before = JSON.stringify([...r.store.m.entries()].filter(([k]) => k !== "desk"));
+    const out = await r.desk.previewTokens([BREAKOUT_MINT, "not-a-mint", USDC_MINT, BREAKOUT_MINT]);
+    expect(out.status).toBe(200);
+    expect(out.body.tokens).toEqual([
+      { mint: BREAKOUT_MINT, ok: true, symbol: "BRK", name: "Breakout Token", why: null },
+      { mint: "not-a-mint", ok: false, symbol: null, name: null, why: "not a token address" },
+      { mint: USDC_MINT, ok: false, symbol: "USDC", name: "USD Coin", why: "USDC is what the plan pays with, not a token it buys" },
+      { mint: BREAKOUT_MINT, ok: false, symbol: null, name: null, why: "named twice" },
+    ]);
+    r.w.mint = mintData({ freezeAuthority: true });
+    expect((await r.desk.previewTokens([OTHER_MINT])).body.tokens).toEqual([{ mint: OTHER_MINT, ok: false, symbol: "BRK", name: "Breakout Token", why: "not clean: someone can still freeze it" }]);
+    r.w.budgetOut = true;
+    expect(((await r.desk.previewTokens([OTHER_MINT])).body.tokens as { why: string }[])[0].why).toMatch(/budget is used up/);
+    for (const bad of [[], "x", Array.from({ length: PLAN_MAX_BUY_MINTS + 1 }, () => BREAKOUT_MINT)]) expect((await r.desk.previewTokens(bad)).status).toBe(400);
+    expect(r.desk.state().account).toBeNull();
+    expect(r.store.get("planKey")).toBeNull();
+    expect(JSON.stringify([...r.store.m.entries()].filter(([k]) => k !== "desk"))).toBe(before);
+  });
+
+  it("a few an hour per wallet; plans only", async () => {
+    const r = await planDesk();
+    for (let i = 0; i < PLAN_TOKEN_PREVIEWS_PER_HOUR; i++) expect((await r.desk.previewTokens([BREAKOUT_MINT])).status).toBe(200);
+    expect((await r.desk.previewTokens([BREAKOUT_MINT])).status).toBe(429);
+    r.w.clock += 3_600_001;
+    expect((await r.desk.previewTokens([BREAKOUT_MINT])).status).toBe(200);
+    const w = await FakeDeskWorld.create();
+    const owner = await newKey();
+    const breakout = new Desk(new MapStore(), w, w.chain(), owner.address);
+    expect((await breakout.previewTokens([BREAKOUT_MINT])).status).toBe(404);
   });
 });
 

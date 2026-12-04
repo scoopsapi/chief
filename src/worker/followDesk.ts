@@ -89,7 +89,7 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       if (!r.value || !r.value.m) return { facts: null, priceUsd: null, symbol: null, budgetOut: r.budgetOut };
       const { m, info, pool } = r.value;
       const facts: MarketFacts | null = info ? { liquidityUsd: m.reserveUsd, poolCreatedAt: pool?.createdAt ?? null, holders: info.holderCount, top10Pct: info.top10Pct, categories: info.categories ?? [] } : null;
-      return { facts, priceUsd: m.priceUsd, symbol: m.symbol || null, budgetOut: false };
+      return { facts, priceUsd: m.priceUsd, symbol: m.symbol || null, name: m.name || null, budgetOut: false };
     },
     async mintAccount(mint) {
       await helius();
@@ -252,6 +252,9 @@ export class FollowDesk extends DurableObject<AppEnv> {
     const r = await desk.changeRule(id, change);
     await this.wake(desk, 1_000);
     return r;
+  }
+  async previewTokens(owner: string, mints: unknown) {
+    return (await this.deskFor(owner, "plan")).previewTokens(mints);
   }
   async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown }, kind: DeskKind = "breakout") {
     return (await this.deskFor(owner, kind)).prepareOwnerAction(body);

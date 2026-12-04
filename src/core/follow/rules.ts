@@ -188,13 +188,14 @@ export const PRICE_LIMIT_PCT = { deep: 1.5, thin: 3, sealed: 1.5 } as const;
  * Our price at our size (USDC spent per whole token) must be at most 1.5% (thin 3%) above Breakout's fill, and above
  * Breakout's stop.
  */
-export function priceCheck(o: { usdcRaw: bigint; outRaw: bigint; decimals: number; traderPrice: number | null; stop: number | null; cls: TokenClass }) {
+export function priceCheck(o: { usdcRaw: bigint; outRaw: bigint; decimals: number; traderPrice: number | null; stop: number | null; cls: TokenClass; against?: string }) {
+  const against = o.against ?? "Breakout's fill";
   const ours = Number(o.usdcRaw) / 1e6 / (Number(o.outRaw) / 10 ** o.decimals);
   const limitPct = PRICE_LIMIT_PCT[o.cls];
   const fails: string[] = [];
-  if (o.traderPrice === null || !(o.traderPrice > 0)) fails.push("Breakout's fill price is not known");
+  if (o.traderPrice === null || !(o.traderPrice > 0)) fails.push(`${against} is not known`);
   const abovePct = o.traderPrice ? (ours / o.traderPrice - 1) * 100 : NaN;
-  if (abovePct > limitPct) fails.push(`our price is ${abovePct.toFixed(2)}% above Breakout's fill (limit ${limitPct}%)`);
+  if (abovePct > limitPct) fails.push(`our price is ${abovePct.toFixed(2)}% above ${against} (limit ${limitPct}%)`);
   if (o.stop !== null && ours <= o.stop) fails.push(`our price ${ours.toPrecision(6)} is at or under Breakout's stop ${o.stop.toPrecision(6)}`);
   if (!Number.isFinite(ours) || !(ours > 0)) fails.push("Jupiter's route gives no usable price");
   return { ours, abovePct, limitPct, ok: fails.length === 0, fails };

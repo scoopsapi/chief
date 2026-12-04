@@ -252,6 +252,25 @@ describe("plans, through the Worker", () => {
     expect(bRows.find((r) => r.k === "planKey")!.v).not.toBe(aKey);
   });
 
+  it("tokens/preview names each token and runs the buy token rules, counted against the Budget; needs a session", async () => {
+    expect((await post("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT] }, null)).status).toBe(401);
+    const { cookie } = await chief.signIn(planners[2]);
+    const budget = await chief.budget();
+    const spent = (await budget.usage()).coingecko_credits.spent;
+    await chief.purgeCache();
+    const r = await post<{ tokens: { mint: string; ok: boolean; symbol: string | null; why: string | null }[] }>("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT, USDC_MINT, "nope"] }, cookie);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.tokens.map((t) => [t.mint, t.ok, t.symbol])).toEqual([
+      [BREAKOUT_MINT, true, "BRK"],
+      [USDC_MINT, false, "USDC"],
+      ["nope", false, null],
+    ]);
+    expect((await budget.usage()).coingecko_credits.spent).toBeGreaterThan(spent);
+    // Nothing saved: this wallet still has no plan, no key.
+    expect((await planOf(cookie)).trader).toBeNull();
+    expect((await storedRows(deskName(planners[2]))).some((x) => x.k === "planKey")).toBe(false);
+  });
+
   it("the plan keys never appear in any answer, outbound request, stored row or log line", async () => {
     const wrap = (await wrapKeyFrom(WRAP))!;
     const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
