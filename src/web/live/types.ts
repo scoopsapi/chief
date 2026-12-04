@@ -62,7 +62,12 @@ export const isInvestigation = (c: { source: Source; note?: string }) => c.sourc
 /** Where a sign-and-send is: building, the wallet signing transaction n of `of`, or sending and confirming. */
 export type FollowStep = { kind: "build" } | { kind: "wallet"; n: number; of: number } | { kind: "send" };
 /** What came back from a send. unknown: the answer was lost after sending, so it may have gone out (check Solscan). */
-export type FollowSent = { signatures: string[]; unknown?: boolean };
+/** What came back from a send: confirmed (the default); pending: sent, Solana hasn't confirmed it yet (202); failed: it
+ * landed but failed on chain, so nothing changed; unknown: the answer was lost after sending (check Solscan). */
+export type FollowSent = { signatures: string[]; unknown?: boolean; pending?: boolean; failed?: boolean };
+/** Where a token change is: which of its transactions (1 of 1, or 1 and 2 of 2 when the removal of the old list and
+ * the new list don't fit one transaction) and the signing step within it. */
+export type TokenChangeStep = { part: number; of: number; step: FollowStep };
 /** A failure, with where it happened: before anything was signed, in the wallet, or at the send (notSent from the
  * server is the only proof nothing left the wallet; maybeSent means a refusal that came after it may have gone out). */
 export type FollowFail = Error & {
@@ -119,6 +124,10 @@ export interface PlanActions extends DangerActions<PlanState>, RuleActions {
   /** Names the pasted tokens and says whether each passes the token checks; null when the server has no such check
    * (the page then shows the addresses as typed, unconfirmed). */
   checkTokens(mints: string[]): Promise<TokenCheck[] | null>;
+  /** Replaces the tokens the plan may buy. When the server answers `more`, the first transaction only removes the old
+   * list: it is signed, sent and must land before the second (the new list) is built and signed. Between them the
+   * plan can't buy, but can still sell. Stops after a part that didn't land (its outcome is the last of `parts`). */
+  changeTokens(buyMints: string[], onStep: (s: TokenChangeStep) => void): Promise<{ parts: FollowSent[]; of: number }>;
 }
 
 /** A rule as the form builds it, before the server reads and validates it. */

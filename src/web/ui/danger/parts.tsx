@@ -112,11 +112,14 @@ export function Failure({ error }: { error: unknown }) {
 
 /** A send that answered: confirmed, or (answer lost) possibly sent, never shown as success. */
 export function Sent({ sent, what, onClose }: { sent: FollowSent; what: string; onClose?: () => void }) {
+  const caution = sent.unknown || sent.pending || sent.failed;
+  const head = sent.failed ? "It reached Solana but failed: nothing changed" : sent.unknown ? "We couldn't confirm it went out" : sent.pending ? "Sent: waiting for Solana to confirm" : `Done: ${what}`;
+  const lead = sent.failed ? "See the reason on Solscan: " : sent.unknown ? "It may have gone through. Check each transaction on Solscan before trying again: " : sent.pending ? "Check it on Solscan before doing it again: " : "On Solscan: ";
   return (
-    <div className={`trade done${sent.unknown ? " unknown" : ""}`} role="status">
-      <p className="trade-h">{sent.unknown ? "We couldn't confirm it went out" : `Done: ${what}`}</p>
+    <div className={`trade done${caution ? " unknown" : ""}`} role="status">
+      <p className="trade-h">{head}</p>
       <p className="trade-line">
-        {sent.unknown ? "It may have gone through. Check each transaction on Solscan before trying again: " : "On Solscan: "}
+        {lead}
         {sent.signatures.map((s, i) => (
           <span key={s}>
             {i > 0 && ", "}
