@@ -42,6 +42,8 @@ export interface ChiefActions {
   previewOrder(text: string): Promise<OrderPreview>;
   createOrder(text: string, rule: OrderRule): Promise<StandingOrder>;
   deleteOrder(id: string): Promise<void>;
+  /** "Your trading": turn on one suggested standing order. Only its id is sent; the server keeps the rule. */
+  turnOnSuggestion(id: string): Promise<StandingOrder>;
   /** The Trade tab: a checked quote (the transaction stays server-side under its id), then sign and send it. */
   quoteTrade(t: TradeRequest): Promise<TradeQuoteView>;
   signTrade(q: TradeQuoteView, onStep: (s: SignStep) => void): Promise<SignResult>;

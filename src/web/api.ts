@@ -89,6 +89,12 @@ export async function deleteOrder(id: string): Promise<void> {
   await post(`/api/orders/${encodeURIComponent(id)}/delete`);
 }
 
+/** "Your trading": turns on one suggested standing order by its id (the rule is the server's own, never sent from here). */
+export async function turnOnSuggestion(id: string): Promise<StandingOrder> {
+  const r = await post<{ order: StandingOrder }>(`/api/trading/suggestions/${encodeURIComponent(id)}/on`);
+  return r.order;
+}
+
 /** Forgets one learned rule (owner only). */
 export async function forgetRule(key: string): Promise<void> {
   await post("/api/memory/forget", { key });
@@ -190,6 +196,7 @@ export function liveActions(wallet: string, getSigner: () => Promise<Signer>): C
     previewOrder,
     createOrder,
     deleteOrder,
+    turnOnSuggestion,
   };
 }
 

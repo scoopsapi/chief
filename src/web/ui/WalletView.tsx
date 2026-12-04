@@ -7,6 +7,7 @@ import { Holdings } from "./Holdings";
 import { BriefPanel } from "./BriefPanel";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { Orders } from "./Orders";
+import { TradingPanel } from "./TradingPanel";
 import { useNow } from "./shared";
 import { ago, movePct, shortAddr, until } from "./format";
 import { solscanAccount } from "../config";
@@ -158,6 +159,7 @@ export function WalletView({ me }: { me: string | null }) {
                   ))}
                 </section>
               )}
+              <TradingPanel canAct={canAct} />
             </div>
             <aside className="col-side col-stack" aria-label="Your standing orders and what I've learned">
               <Orders canAct={canAct} />

@@ -21,9 +21,11 @@ import { templateCard } from "../core/templates";
 import { movers, writeBrief, type BriefInput } from "../core/brief";
 import { explainHolding, keepWhys, whyIsFresh, WHYS_PER_RUN } from "../core/why";
 import { readDesk, type DeskNote } from "../core/bumpwise";
+import { readYourTrading } from "../core/yourTrading";
+import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
 import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../core/portfolio";
-import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, WalletSnapshot } from "../core/types";
+import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
@@ -45,6 +47,11 @@ const SAME_VISIT_MS = 30 * 60_000; // page opens within this long of the last co
 const FRESH_RUN_MS = 10 * 60_000; // a visit after a run this old looks again before writing the brief
 const CLEANUP_MENTION_DAYS = 7; // the brief mentions housekeeping at most this often
 const SENDING_HOLD_MS = 3 * 60_000; // a sent card can't be sent again this long (a blockhash lives about 1 to 2 minutes)
+const MAX_ORDERS = 10;
+/** "Your trading" is read at most once a day per wallet (our rule), on the owner's open; never hourly. */
+const TRADING_EVERY_MS = 24 * 3600_000;
+/** After CoinGecko failed to answer, the owner's next open may try again this much later (our rule). */
+const TRADING_RETRY_MS = 3600_000;
 
 /** Workers' shared cache, so popular tokens' info and pools cost one credit for everyone. */
 /** Detectors that need more than the snapshot (outside reads, the person's orders, the move that woke the run). Wired as each lands. */
@@ -144,10 +151,76 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       if (!parsed.ok) return { ok: false, reason: parsed.reason };
       ({ rule, understood } = parsed);
     }
-    if ((this.state.orders ?? []).length >= 10) return { ok: false, reason: "You can keep up to 10 standing orders." };
-    const order: StandingOrder = { id: crypto.randomUUID().slice(0, 8), text: text.slice(0, 300), understood, rule, active: true, createdAt: new Date().toISOString() };
+    return this.saveOrder(text, understood, rule);
+  }
+
+  /** The one way an order is saved: from the person's words (addOrder) or from a suggestion they turned on. */
+  private saveOrder(text: string, understood: string, rule: OrderRule, extra: Pick<StandingOrder, "suggestionId"> = {}): { ok: true; order: StandingOrder } | { ok: false; reason: string } {
+    if ((this.state.orders ?? []).length >= MAX_ORDERS) return { ok: false, reason: `You can keep up to ${MAX_ORDERS} standing orders.` };
+    const order: StandingOrder = { id: crypto.randomUUID().slice(0, 8), text: text.slice(0, 300), understood, rule, active: true, createdAt: new Date().toISOString(), ...extra };
     this.setState({ ...this.state, orders: [...(this.state.orders ?? []), order] });
     return { ok: true, order };
+  }
+
+  // ------------------------------------------------------------------------------------------------ your trading
+
+  /** Only a wallet's own agent reads its trading: never a read-only look ("peek-…") or a public demo or sample wallet. */
+  private tradingAllowed(): boolean {
+    const w = this.state.wallet;
+    return !!w && !this.name.startsWith("peek-") && this.kvGet("public") !== "1" && w !== DEMO_WALLET && !SAMPLE_WALLETS.some((s) => s.address === w);
+  }
+
+  /** Due when never read, a day after the last read, or an hour after a read CoinGecko didn't answer. */
+  private tradingDue(now = Date.now()): boolean {
+    const last = this.kvGet("tradingAt");
+    if (!last) return true;
+    const failed = this.kvGet("tradingFailed") === "1";
+    return now - Date.parse(last) >= (failed ? TRADING_RETRY_MS : TRADING_EVERY_MS);
+  }
+
+  /**
+   * Reads the owner's trading (see core/yourTrading.ts): their trades over the last 30 days and their profit and loss,
+   * the patterns in them, one worded line per finding. Scheduled by the owner's open; at most once a day.
+   */
+  async analyzeTrading() {
+    if (!this.tradingAllowed() || !this.tradingDue()) return;
+    this.kvSet("tradingAt", new Date().toISOString()); // claimed before any await, so a second open can't start another
+    const budget = budgetStub(this.env);
+    const usage = await budget.usage().catch(() => null);
+    const keep = (failed: TradingAnalysis) => {
+      // A failed read never replaces a good one: the last reading stays, and the next open may try again in an hour.
+      this.kvSet("tradingFailed", "1");
+      if (!this.state.trading || this.state.trading.status === "unavailable") this.setState({ ...this.state, trading: failed });
+    };
+    if (!usage || usage.coingecko_credits.spent >= usage.coingecko_credits.cap) {
+      keep({ v: 1, at: new Date().toISOString(), status: "unavailable", reason: "The daily CoinGecko limit is used up; I'll read your trades after midnight UTC.", window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
+      return;
+    }
+    const log = new CallLog(3);
+    const cg = new CoinGecko(this.env.COINGECKO_API_KEY, log, workersCache(this.env));
+    let r: Awaited<ReturnType<typeof readYourTrading>>;
+    try {
+      r = await readYourTrading(this.state.wallet!, { cg, anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log });
+    } catch {
+      r = { analysis: { v: 1, at: new Date().toISOString(), status: "unavailable", reason: "I couldn't read your trades this time; I'll try again later.", window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [...log.records] }, costUsd: 0 };
+    }
+    await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
+    if (r.analysis.status === "unavailable") return keep(r.analysis);
+    this.kvSet("tradingFailed", "0");
+    this.setState({ ...this.state, trading: r.analysis });
+  }
+
+  /**
+   * Turns on one of "Your trading"'s suggestions as a standing order. Only the id comes from the page: the rule is the
+   * one stored with today's suggestion, saved through the same path and limit as any order. Turning it on twice keeps one.
+   */
+  turnOnSuggestion(id: string): { ok: true; order: StandingOrder } | { ok: false; reason: string } {
+    if (!this.tradingAllowed()) return { ok: false, reason: "Suggestions are only for your own wallet." };
+    const s = (this.state.trading?.findings ?? []).map((f) => f.suggestion).find((x) => x?.id === id);
+    if (!s) return { ok: false, reason: "That suggestion isn't in today's reading of your trading." };
+    const already = (this.state.orders ?? []).find((o) => o.suggestionId === s.id);
+    if (already) return { ok: true, order: already };
+    return this.saveOrder(s.text, s.understood, s.rule, { suggestionId: s.id });
   }
 
   deleteOrder(id: string) {
@@ -689,6 +762,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     }
     const since = this.kvGet("visitSince") || null;
     this.setState({ ...this.state, lastSeenAt: since });
+    // "Your trading", when a day has passed since the last read: a few seconds later, without holding up the page.
+    if (this.tradingAllowed() && this.tradingDue(now)) await this.schedule(3, "analyzeTrading");
     const briefIsCurrent = this.state.brief && !newVisit && now - Date.parse(this.state.brief.at) < SAME_VISIT_MS;
     if (briefIsCurrent) return { ok: true, since };
     const lastRunAt = this.state.lastRun?.finishedAt ?? this.state.lastRun?.startedAt;
