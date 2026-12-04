@@ -1,0 +1,270 @@
+// The Danger Zone's sample data for ?mock=1: every state the page can be in (see followScenario.ts), with made-up
+// addresses, signatures and tokens (GLINT, ZAPR, KELPY, PIXL, MOSSY and TUNDR are invented). Signing is simulated and
+// nothing is sent. `dzfail=cancel|notsent|unknown` makes the next sign-and-send fail that way, for the outcome wording.
+import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, type FollowAccount, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
+import { USDC_MINT } from "../../core/jupiter";
+import type { FollowActions, FollowFail, FollowSent, FollowStep } from "../live/types";
+import { followScenario, type FollowScenario } from "./followScenario";
+
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+/** A made-up base58 string (an address at 44, a signature at 88), the same for the same seed. */
+export function fakeB58(seed: string, len = 44): string {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619) >>> 0; // the whole seed first
+  let out = "";
+  while (out.length < len) {
+    h ^= h << 13;
+    h ^= h >>> 17;
+    h ^= h << 5;
+    h >>>= 0;
+    out += B58[h % 58];
+  }
+  return out;
+}
+const sig = (seed: string) => fakeB58(`sig:${seed}`, 88);
+const mint = (sym: string) => fakeB58(`mint:${sym}`);
+
+const H = 3600_000;
+const D = 24 * H;
+const iso = (t: number) => new Date(t).toISOString();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export const MOCK_OWNER = fakeB58("owner");
+
+function account(now: number, deposit = 50): FollowAccount {
+  return {
+    owner: MOCK_OWNER,
+    settings: fakeB58("settings"),
+    vault: fakeB58("vault"),
+    chiefKey: fakeB58("chief-key"),
+    buyPolicy: fakeB58("buy-policy"),
+    sellPolicy: fakeB58("sell-policy"),
+    guardProgram: fakeB58("guard-program"),
+    stopFlag: fakeB58("stop-flag"),
+    usdcDailyCapUsd: 15,
+    perSwapMaxUsd: 5,
+    createdAt: iso(now - 7 * D),
+    createdSignatures: ["create", "permissions", "guard", "flag", `deposit-${deposit}`].map(sig),
+  };
+}
+
+type Trade = { seq: number; sym: string; opened: number; closed: number | null; bIn: number; bPnl: number | null; mine: { cost: number; pnl: number | null } | { missed: string } };
+
+/** Breakout's trades over the last week and the copies (P&L in dollars; percent is P&L over what went in). */
+function trades(now: number): Trade[] {
+  return [
+    { seq: 412, sym: "GLINT", opened: now - 6.6 * D, closed: now - 5.9 * D, bIn: 250, bPnl: 41, mine: { cost: 5, pnl: 0.71 } },
+    { seq: 415, sym: "ZAPR", opened: now - 5.2 * D, closed: now - 4.6 * D, bIn: 300, bPnl: -63, mine: { cost: 5, pnl: -1.18 } },
+    { seq: 418, sym: "KELPY", opened: now - 3.9 * D, closed: now - 3.1 * D, bIn: 200, bPnl: 12, mine: { missed: "Skipped: the $15 daily limit was already used by the two buys before it." } },
+    { seq: 421, sym: "PIXL", opened: now - 2.8 * D, closed: now - 1.7 * D, bIn: 250, bPnl: -30, mine: { cost: 5, pnl: -0.74 } },
+    { seq: 424, sym: "MOSSY", opened: now - 20 * H, closed: null, bIn: 250, bPnl: null, mine: { cost: 5, pnl: null } },
+    { seq: 426, sym: "TUNDR", opened: now - 3 * H, closed: null, bIn: 210, bPnl: null, mine: { cost: 4.2, pnl: null } },
+  ];
+}
+
+function results(now: number): FollowResultRow[] {
+  return trades(now).map((t) => ({
+    tradeSeq: t.seq,
+    mint: mint(t.sym),
+    symbol: t.sym,
+    openedAt: iso(t.opened),
+    closedAt: t.closed === null ? null : iso(t.closed),
+    breakout: { inUsd: t.bIn, pnlUsd: t.bPnl, pnlPct: t.bPnl === null ? null : (t.bPnl / t.bIn) * 100 },
+    mine:
+      "missed" in t.mine
+        ? { costUsd: 0, realizedUsd: null, pnlPct: null, missed: true, why: t.mine.missed, signatures: [] }
+        : {
+            costUsd: t.mine.cost,
+            realizedUsd: t.mine.pnl,
+            pnlPct: t.mine.pnl === null ? null : (t.mine.pnl / t.mine.cost) * 100,
+            missed: false,
+            why: null,
+            signatures: t.closed === null ? [sig(`buy-${t.seq}`)] : [sig(`buy-${t.seq}`), sig(`sell-${t.seq}`)],
+          },
+  }));
+}
+
+function positions(now: number): FollowPosition[] {
+  return [
+    {
+      tradeSeq: 426,
+      mint: mint("TUNDR"),
+      symbol: "TUNDR",
+      decimals: 6,
+      heldRaw: "1873420113",
+      costUsd: 4.2,
+      openedAt: iso(now - 3 * H),
+      traderEntryUsd: 0.002231,
+      plan: { stopUsd: 0.00191, targetUsd: 0.00305, exitBy: iso(now + 45 * H), trailBps: null },
+      status: "open",
+      realizedUsd: null,
+      signatures: [sig("buy-426")],
+    },
+    {
+      tradeSeq: 424,
+      mint: mint("MOSSY"),
+      symbol: "MOSSY",
+      decimals: 6,
+      heldRaw: "1201772004",
+      costUsd: 5,
+      openedAt: iso(now - 20 * H),
+      traderEntryUsd: 0.00412,
+      plan: { stopUsd: 0.0036, targetUsd: 0.0055, exitBy: iso(now + 28 * H), trailBps: 800 },
+      status: "open",
+      realizedUsd: null,
+      signatures: [sig("buy-424")],
+    },
+  ];
+}
+
+function journal(now: number): JournalEntry[] {
+  const j = (seq: number, action: JournalEntry["action"], side: JournalEntry["side"], state: JournalEntry["state"], at: number, sym: string, usd: number | null, why: string | null = null, signature: string | null = null): JournalEntry => ({
+    ticketId: `site:${seq}:${action}:${Math.round(at / 1000)}`,
+    tradeSeq: seq,
+    action,
+    side,
+    state,
+    at: iso(at),
+    mint: mint(sym),
+    symbol: sym,
+    usd,
+    signature,
+    why,
+  });
+  return [
+    j(426, "BUY", "buy", "landed", now - 3 * H + 40_000, "TUNDR", 4.2, "$5 asked; $4.20 was what was left of today's $15 limit.", sig("buy-426")),
+    j(424, "BUY", "buy", "landed", now - 20 * H + 35_000, "MOSSY", 5, null, sig("buy-424")),
+    j(421, "SELL_ALL", "sell", "landed", now - 1.7 * D + 50_000, "PIXL", 4.26, null, sig("sell-421")),
+    j(421, "SELL_ALL", "sell", "failed", now - 1.7 * D + 20_000, "PIXL", null, "Solana refused the first try: the price moved past the slippage limit, so nothing changed hands. Tried again 30 s later.", sig("sell-421-try1")),
+    j(421, "BUY", "buy", "landed", now - 2.8 * D + 30_000, "PIXL", 5, null, sig("buy-421")),
+    j(418, "BUY", "buy", "skipped", now - 3.9 * D + 10_000, "KELPY", null, "Skipped: the $15 daily limit was already used by the two buys before it."),
+    j(415, "SELL_ALL", "sell", "landed", now - 4.6 * D + 45_000, "ZAPR", 3.82, null, sig("sell-415")),
+    j(415, "BUY", "buy", "landed", now - 5.2 * D + 30_000, "ZAPR", 5, null, sig("buy-415")),
+    j(412, "SELL_ALL", "sell", "landed", now - 5.9 * D + 40_000, "GLINT", 5.71, null, sig("sell-412")),
+    j(412, "BUY", "buy", "landed", now - 6.6 * D + 30_000, "GLINT", 5, null, sig("buy-412")),
+  ];
+}
+
+function vaultValue(now: number): FollowState["vaultValue"] {
+  const pts = [50, 50, 50.3, 50.71, 50.62, 49.4, 49.53, 49.53, 49.1, 48.79, 48.84, 49.05, 48.96, 49.12];
+  return pts.map((usd, i) => ({ at: iso(now - 7 * D + (i * 7 * D) / (pts.length - 1)), usd }));
+}
+
+/** The sample state for one scenario; null for "denied" (the page shows only that it isn't available). */
+export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowState | null {
+  if (s === "denied") return null;
+  const base: FollowState = {
+    allowed: true,
+    accepted: s === "gate" ? null : { at: iso(now - 8 * D), version: ACCEPT_VERSION },
+    status: "not_set_up",
+    problem: null,
+    account: null,
+    settings: { ...FOLLOW_DEFAULTS },
+    feed: { source: "site", lastEventAt: iso(now - 3 * H), lastCheckedAt: iso(now - 2 * 60_000) },
+    positions: [],
+    journal: [],
+    results: [],
+    vaultValue: [],
+  };
+  if (s === "gate" || s === "setup") return base;
+  const running: FollowState = { ...base, status: "watching", account: account(now), positions: positions(now), journal: journal(now), results: results(now), vaultValue: vaultValue(now) };
+  if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
+  if (s === "stopped") return { ...running, status: "stopped" };
+  if (s === "problem")
+    return {
+      ...running,
+      status: "problem",
+      problem: "Chief couldn't read the account from Solana for the last 40 minutes, so it makes no new buys until it can. Open copies are still watched for their exits.",
+      feed: { ...running.feed, lastCheckedAt: iso(now - 41 * 60_000) },
+    };
+  return running;
+}
+
+// ---------------------------------------------------------------------------------------------- the actions
+
+let lastDeposit = 0;
+let current: { scenario: FollowScenario; state: FollowState | null } | null = null;
+
+function read(): FollowState | null {
+  const s = followScenario();
+  if (!current || current.scenario !== s) current = { scenario: s, state: sampleFollowState(s) };
+  return current.state;
+}
+const patch = (f: (s: FollowState) => FollowState) => {
+  const s = read();
+  if (s && current) current.state = f(s);
+};
+
+/** dzfail=cancel|notsent|unknown: the next sign-and-send fails that way (the wording is what is being shown). */
+const failMode = () => new URLSearchParams(location.search).get("dzfail");
+
+async function simulate(transactions: number, onStep: (s: FollowStep) => void, seed: string): Promise<FollowSent> {
+  const mode = failMode();
+  for (let i = 1; i <= transactions; i++) {
+    onStep({ kind: "wallet", n: i, of: transactions });
+    await sleep(250);
+    if (mode === "cancel" && i === transactions) throw Object.assign(new Error("User rejected the request."), { stage: "wallet" }) as FollowFail;
+  }
+  onStep({ kind: "send" });
+  await sleep(350);
+  const signatures = Array.from({ length: transactions }, (_, i) => sig(`${seed}-${Date.now()}-${i}`));
+  if (mode === "notsent") throw Object.assign(new Error("Solana refused the transaction in simulation (sample data)."), { stage: "send", notSent: true }) as FollowFail;
+  if (mode === "unknown") return { signatures, unknown: true };
+  return { signatures };
+}
+
+export function mockFollowActions(): FollowActions {
+  return {
+    async state() {
+      await sleep(120);
+      return read();
+    },
+    async accept(version, typed) {
+      await sleep(200);
+      // As the server does: the exact phrase, for the current wording.
+      if (typed !== ACCEPT_PHRASE) throw new Error("The sentence wasn't typed exactly.");
+      if (version !== ACCEPT_VERSION) throw new Error("The wording changed; reload the page.");
+      patch((s) => ({ ...s, accepted: { at: iso(Date.now()), version } }));
+    },
+    async saveSettings(settings) {
+      await sleep(250);
+      // The server clamps: a buy never above the account's own per-swap cap.
+      const cap = read()?.account?.perSwapMaxUsd ?? Infinity;
+      const kept = { ...settings, perTradeUsd: Math.min(settings.perTradeUsd, cap) };
+      patch((s) => ({ ...s, settings: kept, status: s.status === "watching" || s.status === "paused" ? (kept.paused ? "paused" : "watching") : s.status }));
+      return kept;
+    },
+    async buildSetup(o) {
+      await sleep(400);
+      lastDeposit = o.depositUsd;
+      const a = { ...account(Date.now(), o.depositUsd), usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd, createdAt: iso(Date.now()), createdSignatures: [] };
+      return { setupId: `setup-${Date.now().toString(36)}`, account: a, transactions: ["create", "permissions", "guard", "deposit"].map((t) => btoa(`sample ${t}`)) };
+    },
+    async signSetup(built, onStep) {
+      const sent = await simulate(built.transactions.length, onStep, "setup");
+      const now = Date.now();
+      patch((s) => ({
+        ...s,
+        status: "watching",
+        account: { ...built.account, createdAt: iso(now), createdSignatures: sent.signatures },
+        vaultValue: [{ at: iso(now), usd: lastDeposit }],
+      }));
+      return sent;
+    },
+    async owner(o, onStep) {
+      onStep({ kind: "build" });
+      await sleep(250);
+      const sent = await simulate(1, onStep, o.kind);
+      if (!sent.unknown)
+        patch((s) => {
+          if (o.kind === "stop") return { ...s, status: "stopped" };
+          if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "watching" };
+          if (o.kind === "revoke") return { ...s, status: "stopped", problem: null };
+          if (o.kind === "withdraw" && o.mint && o.mint !== USDC_MINT && o.amountRaw)
+            return { ...s, positions: s.positions.map((p) => (p.mint === o.mint ? { ...p, heldRaw: (BigInt(p.heldRaw) - BigInt(o.amountRaw!) > 0n ? BigInt(p.heldRaw) - BigInt(o.amountRaw!) : 0n).toString() } : p)) };
+          return s;
+        });
+      return sent;
+    },
+  };
+}

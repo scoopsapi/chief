@@ -5,9 +5,12 @@ import { Landing } from "./ui/Landing";
 import { WalletView } from "./ui/WalletView";
 // The receipt page loads only when a /r/ link is opened.
 const Receipt = lazy(() => import("./ui/Receipt").then((m) => ({ default: m.Receipt })));
+// The Danger Zone loads only when /danger is opened (and shows anything only to an allowed, signed-in wallet).
+const DangerZone = lazy(() => import("./ui/danger/DangerZone").then((m) => ({ default: m.DangerZone })));
 import { PhoneQR } from "./ui/PhoneQR";
 import { CgAttribution, PoweredByCoinGecko, useView, ViewProvider } from "./ui/shared";
-import { fetchMe, logout } from "./api";
+import { fetchFollowState, fetchMe, logout } from "./api";
+import { followScenario, followScenarioChanged, useFollowScenario } from "./mock/followScenario";
 import { useAccountWatch, type Mismatch } from "./live/accountWatch";
 import { connect, errorText, onWalletsChange, rememberWallet, sharedAddresses, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "./config";
@@ -33,6 +36,29 @@ function readReceipt(): ReceiptRoute {
   return m ? { agentName: m[1]!, runId: m[2]!, tx: params().get("tx") } : null;
 }
 
+/** /danger: the Danger Zone page. */
+const readDanger = () => /^\/danger\/?$/.test(location.pathname);
+
+/**
+ * Whether the header shows the Danger Zone link: only for a signed-in wallet the server allows (GET /api/follow/state).
+ * Under ?mock=1 the follow mock decides (dz=<sample> in the address; none on the plain mock pages).
+ */
+function useFollowAllowed(me: string | null): boolean {
+  const scenario = useFollowScenario();
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    if (FORCE_MOCK || !me) return setAllowed(false);
+    let off = false;
+    fetchFollowState()
+      .then((s) => !off && setAllowed(Boolean(s?.allowed)))
+      .catch(() => !off && setAllowed(false));
+    return () => {
+      off = true;
+    };
+  }, [me]);
+  return FORCE_MOCK ? scenario !== "denied" : allowed;
+}
+
 function readRoute(me: string | null): Route {
   const p = params();
   const w = p.get("w");
@@ -55,7 +81,7 @@ function useTheme(): [Theme, () => void] {
   return [theme, cycle];
 }
 
-function Header({ route, onHome, onTheme }: { route: Route; onHome: () => void; onTheme: () => void }) {
+function Header({ route, onHome, onTheme, onDanger }: { route: Route; onHome: () => void; onTheme: () => void; onDanger: (() => void) | null }) {
   const { sources, setSources } = useView();
   return (
     <header className="top">
@@ -70,6 +96,18 @@ function Header({ route, onHome, onTheme }: { route: Route; onHome: () => void; 
       </button>
       <PoweredByCoinGecko className="top-powered" />
       <div className="top-tools">
+        {onDanger && (
+          <a
+            className="dz-link"
+            href="/danger"
+            onClick={(e) => {
+              e.preventDefault();
+              onDanger();
+            }}
+          >
+            Danger Zone
+          </a>
+        )}
         <PhoneQR />
         {route && (
           <label className="switch">
@@ -138,6 +176,7 @@ export function App() {
   const [me, setMe] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(() => readRoute(null));
   const [receipt, setReceipt] = useState<ReceiptRoute>(() => readReceipt());
+  const [danger, setDanger] = useState(readDanger);
   const [wallets, setWallets] = useState<Wallet[]>(() => solanaWallets());
   const [, cycleTheme] = useTheme();
   const signer = useRef<Signer | null>(null);
@@ -162,6 +201,7 @@ export function App() {
     const onPop = () => {
       setRoute(readRoute(me));
       setReceipt(readReceipt());
+      setDanger(readDanger());
     };
     addEventListener("popstate", onPop);
     return () => {
@@ -178,6 +218,8 @@ export function App() {
   const go = useCallback((r: Route) => {
     const p = new URLSearchParams();
     if (FORCE_MOCK) p.set("mock", "1");
+    const dz = params().get("dz"); // the follow mock's sample stays with the sample-data switch
+    if (FORCE_MOCK && dz) p.set("dz", dz);
     if (r) {
       p.set("w", r.wallet);
       if (r.kind === "own") p.set("k", "own");
@@ -186,8 +228,26 @@ export function App() {
     history.pushState(null, "", `/${qs ? `?${qs}` : ""}`);
     setRoute(r);
     setReceipt(null);
+    setDanger(false);
+    followScenarioChanged();
     scrollTo(0, 0);
   }, []);
+
+  // To /danger, keeping the sample-data switch and its sample when they are on.
+  const goDanger = useCallback(() => {
+    const p = new URLSearchParams();
+    if (FORCE_MOCK) {
+      p.set("mock", "1");
+      p.set("dz", followScenario());
+    }
+    const qs = p.toString();
+    history.pushState(null, "", `/danger${qs ? `?${qs}` : ""}`);
+    setRoute(null);
+    setReceipt(null);
+    setDanger(true);
+    scrollTo(0, 0);
+  }, []);
+  const followAllowed = useFollowAllowed(me);
 
   // The wallet is on another account than the session: end the session (no silent sign-in, that needs a tap), forget
   // the signer, and show the account the wallet is on now, with a "Sign in as …" prompt.
@@ -263,7 +323,7 @@ export function App() {
 
   return (
     <ViewProvider>
-      <Header route={route} onHome={() => go(null)} onTheme={cycleTheme} />
+      <Header route={route} onHome={() => go(null)} onTheme={cycleTheme} onDanger={followAllowed ? goDanger : null} />
       <AccountPrompt
         prompt={!route ? null : (prompt ?? (connected && route.wallet === connected.address && me !== connected.address ? { wallet: connected.wallet, address: connected.address } : null))}
         signingIn={signingIn}
@@ -272,7 +332,11 @@ export function App() {
         onSwitch={(p) => switchTo({ wallet: p.wallet, address: p.address })}
         onDismiss={() => setPrompt(null)}
       />
-      {receipt ? (
+      {danger ? (
+        <Suspense fallback={<main id="main" className="danger" aria-busy="true" />}>
+          <DangerZone me={me} meKnown={meKnown} mock={FORCE_MOCK} getSigner={getSigner} />
+        </Suspense>
+      ) : receipt ? (
         <Suspense fallback={<main id="main" className="receipt" aria-busy="true" />}>
           <Receipt agentName={receipt.agentName} runId={receipt.runId} tx={receipt.tx} />
         </Suspense>
