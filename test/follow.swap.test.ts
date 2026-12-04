@@ -7,7 +7,7 @@ import { Desk, type DeskStore } from "../src/core/follow/desk";
 import { checkChainTx, checkFollowSwap, vaultAccount, type SwapExpect } from "../src/core/follow/swap";
 import { ROUTE_ACCOUNTS, USDC_MINT, type JupBuild } from "../src/core/jupiter";
 import { addr } from "./support/wallet";
-import { BREAKOUT_MINT, FakeDeskWorld, pushEvent, TOKEN_PROGRAM, vaultRoute } from "./e2e/support/follow";
+import { BREAKOUT_MINT, FakeDeskWorld, pushEvent, setUpOneByOne, TOKEN_PROGRAM, vaultRoute } from "./e2e/support/follow";
 import { newKey, signWire } from "./e2e/support/keys";
 
 const VAULT = addr("vault:test");
@@ -99,8 +99,7 @@ async function deskRig() {
   const owner = await newKey();
   const desk = new Desk(new MapStore(), w, w.chain(), owner.address);
   await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE);
-  const s = await desk.prepareSetup({ depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
-  await desk.submitSetup(s.body.setupId, await Promise.all((s.body.transactions as string[]).map((t) => signWire(t, owner))));
+  await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t));
   await desk.tick();
   return { w, desk };
 }

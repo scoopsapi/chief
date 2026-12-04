@@ -22,16 +22,20 @@ import {
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction, MEMO_PROGRAM_ADDRESS } from "@solana-program/memo";
 import type { JupBuild } from "../jupiter";
-import type { FollowAccount, FollowChain } from "./contract";
+import { SETUP_STEPS, type FollowAccount, type FollowChain, type SetupParams } from "./contract";
 
 export const FAKE_TAG = "fake-follow-chain";
+/** The label of the fake Squads config's address (fakeAddress(label)), whose 8 bytes hold the account counter. */
+export const FAKE_SQUADS_CONFIG_LABEL = "squads-config";
 
 export type FakeChainDeps = {
   blockhash(): Promise<{ blockhash: string; lastValidBlockHeight: bigint }>;
   /** Balances by mint for an address (the vault). */
   balances(owner: string): Promise<Record<string, string>>;
-  /** Whether a flag address is raised: the stop flag, or (on a permission's address) a revoke. */
+  /** Whether a flag address is raised: the stop flag, the revoke marker, or a setup step's marker (step on chain). */
   flagged(addr: string): Promise<boolean>;
+  /** The fake Squads' account counter: the next account takes index + 1 (as Squads' program config counts). */
+  squadsIndex(): Promise<bigint>;
 };
 
 /** A made-up but valid address for a label (sha256 of the label). */
@@ -54,28 +58,62 @@ export class FakeFollowChain implements FollowChain {
     return getBase64EncodedWireTransaction(compileTransaction(msg));
   }
 
-  async setup(o: { owner: string; chiefKey: string; depositUsdcRaw: bigint; usdcDailyCapUsd: number; perSwapMaxUsd: number }) {
-    const a = async (what: string) => fakeAddress(`${o.owner}:${what}`);
-    const account: FollowAccount = {
+  /** The account a fake Squads index gives (its addresses all follow from the settings address, as on Squads). */
+  private async accountAt(o: SetupParams, index: bigint, table: string | null): Promise<FollowAccount> {
+    const settings = await fakeAddress(`${o.owner}:settings:${index}`);
+    const a = async (what: string) => fakeAddress(`${settings}:${what}`);
+    return {
       owner: o.owner,
-      settings: await a("settings"),
+      settings,
       vault: await a("vault"),
       chiefKey: o.chiefKey,
       buyPolicy: await a("buy"),
       sellPolicy: await a("sell"),
       guardProgram: await fakeAddress("guard-program"),
       stopFlag: await a("stop"),
-      lookupTable: await a("lookup-table"),
+      lookupTable: table ?? (await a("lookup-table:none")),
       usdcDailyCapUsd: o.usdcDailyCapUsd,
       perSwapMaxUsd: o.perSwapMaxUsd,
       createdAt: new Date().toISOString(),
       createdSignatures: [],
     };
-    const transactions = [
-      await this.tx(o.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} setup step=1 vault=${account.vault}` })]),
-      await this.tx(o.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} setup step=2 vault=${account.vault} deposit=${o.depositUsdcRaw}` })]),
-    ];
-    return { account, transactions };
+  }
+
+  async setup(o: SetupParams) {
+    let account: FollowAccount | null = null;
+    const transactions: string[] = [];
+    for (let step = 1; step <= SETUP_STEPS; step++) {
+      const r = await this.setupStep({ ...o, step, account });
+      account = r.account;
+      transactions.push(r.transaction);
+    }
+    return { account: account!, transactions };
+  }
+
+  /**
+   * One setup step. Its memo says what the real one would do, for the test worlds: `marker` is the address that shows
+   * the step is on chain; `requires` an address that must already be (steps 2 and 3 need step 1's account, as Squads
+   * does); step 1 names the `index` it takes, which must still be the next one when it lands.
+   */
+  async setupStep(o: SetupParams & { step: number; account: FollowAccount | null }) {
+    const tag = (step: number, a: FollowAccount, extra: string) => getAddMemoInstruction({ memo: `${FAKE_TAG} setup step=${step} vault=${a.vault} settings=${a.settings}${extra}` });
+    if (o.step === 1) {
+      if (o.account && (await this.setupProgress(o.account)).done[0]) throw new Error("step 1 is already on chain: the account is fixed");
+      const index = (await this.deps.squadsIndex()) + 1n;
+      const a = await this.accountAt(o, index, o.account?.lookupTable ?? null);
+      return { account: a, transaction: await this.tx(o.owner, [tag(1, a, ` index=${index} marker=${a.settings} deposit=${o.depositUsdcRaw}`)]) };
+    }
+    const a = o.account;
+    if (!a || o.step < 2 || o.step > SETUP_STEPS) throw new Error(`setup step ${o.step} can't be built here`);
+    if (o.step === 2) return { account: a, transaction: await this.tx(o.owner, [tag(2, a, ` marker=${a.buyPolicy} requires=${a.settings}`)]) };
+    if (o.step === 3) return { account: a, transaction: await this.tx(o.owner, [tag(3, a, ` marker=${a.sellPolicy} requires=${a.settings}`)]) };
+    const { blockhash } = await this.deps.blockhash();
+    const table = await fakeAddress(`${a.settings}:lookup-table:${blockhash}`);
+    return { account: { ...a, lookupTable: table }, transaction: await this.tx(o.owner, [tag(4, a, ` marker=${table}`)]) };
+  }
+
+  async setupProgress(a: FollowAccount) {
+    return { done: await Promise.all([a.settings, a.buyPolicy, a.sellPolicy, a.lookupTable].map((x) => this.deps.flagged(x))) };
   }
 
   async policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number }) {
@@ -103,14 +141,15 @@ export class FakeFollowChain implements FollowChain {
   async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }) {
     // stop and resume move the stop flag; revoke raises a flag on the buy permission's address (the fake's way to say
     // both permissions are gone).
-    const flag = o.kind === "revoke" ? ` flag=${o.account.buyPolicy}` : o.kind === "stop" || o.kind === "resume" ? ` flag=${o.account.stopFlag}` : "";
+    const flag = o.kind === "revoke" ? ` flag=${await fakeAddress(`${o.account.settings}:revoked`)}` : o.kind === "stop" || o.kind === "resume" ? ` flag=${o.account.stopFlag}` : "";
     const memo = `${FAKE_TAG} owner action=${o.kind} vault=${o.account.vault}${flag}${o.mint ? ` mint=${o.mint}` : ""}${o.amountRaw !== undefined ? ` amount=${o.amountRaw}` : ""}`;
     return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo })]) };
   }
 
   async read(account: FollowAccount) {
-    const [balancesRaw, stopped, revoked] = await Promise.all([this.deps.balances(account.vault), this.deps.flagged(account.stopFlag), this.deps.flagged(account.buyPolicy)]);
-    return { ok: !revoked, stopped, balancesRaw, problems: revoked ? ["both permissions were revoked"] : [] };
+    const [balancesRaw, stopped, revoked, progress] = await Promise.all([this.deps.balances(account.vault), this.deps.flagged(account.stopFlag), this.deps.flagged(await fakeAddress(`${account.settings}:revoked`)), this.setupProgress(account)]);
+    const problems = [...(revoked ? ["both permissions were revoked"] : []), ...progress.done.flatMap((ok, i) => (ok ? [] : [`setup step ${i + 1} is not on chain`]))];
+    return { ok: problems.length === 0, stopped, balancesRaw, problems };
   }
 }
 
@@ -130,5 +169,19 @@ export function fakeEffect(wireBase64: string): Record<string, string> | null {
   } catch {
     /* not a transaction */
   }
+  return null;
+}
+
+/**
+ * What Solana (a wallet's simulation, or the node's preflight) says about a fake transaction, given what is on the
+ * fake chain: null when it would succeed, else the error in Solana's words. A setup step whose marker is already
+ * there fails like a create of an existing account; steps 2 and 3 fail before step 1's account exists (Squads'
+ * AccountNotInitialized, as Phantom showed); step 1 fails if Squads' index moved since it was built.
+ */
+export function fakeSimulation(effect: Record<string, string> | null, chain: { flagged(addr: string): boolean; squadsIndex: bigint }): string | null {
+  if (!effect || effect.kind !== "setup") return null;
+  if (effect.marker && chain.flagged(effect.marker)) return `Transaction simulation failed: Error processing Instruction 0: custom program error: 0x0 (setup step ${effect.step} is already on chain)`;
+  if (effect.requires && !chain.flagged(effect.requires)) return "Transaction simulation failed: Error processing Instruction 0: AnchorError caused by account: consensus_account. Error Code: AccountNotInitialized. Error Number: 3012. Error Message: The program expected this account to be already initialized.";
+  if (effect.index && BigInt(effect.index) !== chain.squadsIndex + 1n) return "Transaction simulation failed: Error processing Instruction 0: custom program error: 0xbbf (the smart account index moved: another account took it)";
   return null;
 }

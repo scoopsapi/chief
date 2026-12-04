@@ -171,12 +171,12 @@ export class FollowDesk extends DurableObject<AppEnv> {
   async settings(owner: string, settings: unknown) {
     return (await this.deskFor(owner)).setSettings(settings);
   }
-  async prepareSetup(owner: string, body: { depositUsd: unknown; usdcDailyCapUsd: unknown; perSwapMaxUsd: unknown }) {
-    return (await this.deskFor(owner)).prepareSetup(body);
+  async startSetup(owner: string, body: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }) {
+    return (await this.deskFor(owner)).startSetup(body);
   }
-  async submitSetup(owner: string, setupId: unknown, signed: unknown) {
+  async submitSetupStep(owner: string, setupId: unknown, index: unknown, signed: unknown) {
     const desk = await this.deskFor(owner);
-    const r = await desk.submitSetup(setupId, signed);
+    const r = await desk.submitSetupStep(setupId, index, signed);
     await this.wake(desk, 1_000);
     return r;
   }

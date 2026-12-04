@@ -87,15 +87,30 @@ async function waitFor(key: TestKey, pred: (s: FollowState) => boolean, timeoutM
 }
 const row = (s: FollowState, ticket: string) => s.journal.find((e) => e.ticketId.startsWith(ticket));
 
-/** Signs in, accepts, sets up a $100 account (both transactions signed by the owner), and waits for the first pass. */
+type Progress = { setupId: string; steps: number; done: number[]; next: { index: number; transaction: string } | null; error?: string; failedStep?: number; ok?: boolean; signature?: string };
+
+/** The page's way through the routes: each step simulated as Phantom does (fw), signed by the owner, sent and confirmed. */
+async function stepThrough(key: TestKey, cookie: string, start: Progress, stopAfter = Infinity) {
+  let p = start;
+  const answers: { status: number; body: Progress }[] = [];
+  for (let n = 0; p.next && n < stopAfter; n++) {
+    expect(fw.simulateNow(p.next.transaction), `step ${p.next.index} would fail in the wallet`).toBeNull();
+    const r = await chief.post<Progress>("/api/follow/setup/step", { setupId: p.setupId, index: p.next.index, signedTransaction: await signWire(p.next.transaction, key) }, cookie);
+    answers.push(r);
+    if (r.status !== 200) break;
+    p = r.body;
+  }
+  return { last: p, answers };
+}
+
+/** Signs in, accepts, sets up a $100 account (the four steps signed one at a time), and waits for the first pass. */
 async function setUp(key: TestKey) {
   const cookie = await cookieOf(key);
   expect((await chief.post("/api/follow/accept", { version: ACCEPT_VERSION, typed: ACCEPT_PHRASE }, cookie)).status).toBe(200);
-  const s = await chief.post<{ setupId: string; transactions: string[]; account: { vault: string } }>("/api/follow/setup", { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 }, cookie);
+  const s = await chief.post<Progress>("/api/follow/setup", { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 }, cookie);
   expect(s.status, JSON.stringify(s.body)).toBe(200);
-  const signed = await Promise.all(s.body.transactions.map((t) => signWire(t, key)));
-  const r = await chief.post("/api/follow/setup/submit", { setupId: s.body.setupId, signedTransactions: signed }, cookie);
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
+  const { last } = await stepThrough(key, cookie, s.body);
+  expect(last.done, JSON.stringify(last)).toEqual([1, 2, 3, 4]);
   const st = await waitFor(key, (x) => x.status === "watching" && x.feed.lastCheckedAt !== null);
   return { cookie, vault: st.account!.vault };
 }
@@ -122,7 +137,7 @@ describe("the Danger Zone routes", () => {
     const state = await chief.call("/api/follow/state", { cookie });
     expect(state.status).toBe(200);
     expect(state.body).toEqual({ allowed: false });
-    for (const path of ["/api/follow/accept", "/api/follow/settings", "/api/follow/setup", "/api/follow/setup/submit", "/api/follow/owner", "/api/follow/owner/submit"]) {
+    for (const path of ["/api/follow/accept", "/api/follow/settings", "/api/follow/setup", "/api/follow/setup/step", "/api/follow/owner", "/api/follow/owner/submit"]) {
       const r = await chief.post(path, { version: ACCEPT_VERSION, typed: ACCEPT_PHRASE, settings: {}, depositUsd: 10, kind: "stop" }, cookie);
       expect(r.status, path).toBe(403);
       expect(JSON.stringify(r.body)).not.toMatch(/vault|account|journal/);
@@ -141,23 +156,29 @@ describe("the Danger Zone routes", () => {
     const st = await chief.post<{ settings: { perTradeUsd: number; minUsd: number } }>("/api/follow/settings", { settings: { perTradeUsd: 1e9, minUsd: -5, sharePct: null, maxOpenUsd: 15, perDayUsd: 15, paused: false } }, cookie);
     expect(st.body.settings).toMatchObject({ perTradeUsd: 250, minUsd: 1 });
     await chief.post("/api/follow/settings", { settings: { perTradeUsd: 5, sharePct: null, minUsd: 1, maxOpenUsd: 15, perDayUsd: 15, paused: false } }, cookie);
-    const s = await chief.post<{ setupId: string; transactions: string[] }>("/api/follow/setup", { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 }, cookie);
+    const s = await chief.post<Progress>("/api/follow/setup", { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 }, cookie);
     expect(s.status).toBe(200);
+    expect(s.body).toMatchObject({ steps: 4, done: [], next: { index: 1 } });
     const sent = world.sent.length;
-    // A wallet that adds a SOL transfer to the setup: refused, nothing sent.
-    const tampered = [await withExtraInstruction(s.body.transactions[0], key, addr("attacker")), await signWire(s.body.transactions[1], key)];
-    const bad = await chief.post<{ error: string; notSent: boolean }>("/api/follow/setup/submit", { setupId: s.body.setupId, signedTransactions: tampered }, cookie);
+    // A wallet that adds a SOL transfer to step 1: refused, nothing sent.
+    const tampered = await withExtraInstruction(s.body.next!.transaction, key, addr("attacker"));
+    const bad = await chief.post<{ error: string; notSent: boolean }>("/api/follow/setup/step", { setupId: s.body.setupId, index: 1, signedTransaction: tampered }, cookie);
     expect(bad.status).toBe(403);
     expect(bad.body).toMatchObject({ notSent: true });
     expect(bad.body.error).toMatch(/your wallet changed the transaction/);
     expect(world.sent.length).toBe(sent);
-    const good = await chief.post("/api/follow/setup/submit", { setupId: s.body.setupId, signedTransactions: await Promise.all(s.body.transactions.map((t) => signWire(t, key))) }, cookie);
-    expect(good.status, JSON.stringify(good.body)).toBe(200);
+    // Partway: the state shows the setup under way, and step 2 is built only after step 1 is on chain.
+    const one = await stepThrough(key, cookie, s.body, 1);
+    expect(one.last).toMatchObject({ ok: true, done: [1], next: { index: 2 } });
+    expect((await stateOf(key)).setup).toMatchObject({ done: [1], steps: 4 });
+    // The same step sent again: refused.
+    expect((await chief.post("/api/follow/setup/step", { setupId: s.body.setupId, index: 1, signedTransaction: await signWire(s.body.next!.transaction, key) }, cookie)).status).toBe(409);
+    const rest = await stepThrough(key, cookie, one.last);
+    expect(rest.last).toMatchObject({ ok: true, done: [1, 2, 3, 4], next: null });
     const after = await waitFor(key, (x) => x.status === "watching");
+    expect(after.setup).toBeNull();
     expect(after.account).toMatchObject({ owner: key.address, chiefKey: chiefAddress, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
-    expect(after.account!.createdSignatures).toHaveLength(2);
-    // Used once.
-    expect((await chief.post("/api/follow/setup/submit", { setupId: s.body.setupId, signedTransactions: await Promise.all(s.body.transactions.map((t) => signWire(t, key))) }, cookie)).status).toBe(409);
+    expect(after.account!.createdSignatures).toHaveLength(4);
   });
 });
 

@@ -15,7 +15,7 @@ import { mintFacts } from "../../src/core/follow/rules";
 import { parseBuild, USDC_MINT } from "../../src/core/jupiter";
 import { sendAndWatch } from "../../src/core/solana";
 import { ataOf, JUPITER_BUILD_HINTS, SquadsFollowChain, USDC } from "../../src/core/squads";
-import { newChiefKey, pushEvent } from "../e2e/support/follow";
+import { newChiefKey, pushEvent, setUpOneByOne } from "../e2e/support/follow";
 import { COPY_EXCLUDED, errName, jupBuild, newKey, rpc, setLamports, setToken, tokenAmount, writeProgram } from "./support/fork";
 
 const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
@@ -93,6 +93,11 @@ async function ownerSigns(wire: string): Promise<string> {
   const tx = getTransactionDecoder().decode(getBase64Encoder().encode(wire)) as Transaction;
   return getBase64EncodedWireTransaction(await partiallySignTransaction([owner.keyPair], tx));
 }
+/** What a wallet's simulation says about a transaction on the copy now: null when it would succeed, else the error. */
+async function simulateOnCopy(wire: string): Promise<string | null> {
+  const { value } = await rpc().simulateTransaction(wire as never, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" }).send();
+  return value.err === null ? null : (errName(value.logs) ?? JSON.stringify(value.err));
+}
 async function push(...events: FollowEvent[]): Promise<FollowState> {
   await desk.onEvents(events);
   await desk.tick();
@@ -120,19 +125,18 @@ beforeAll(async () => {
 });
 
 describe("the follow desk with the real on-chain part", () => {
-  it("sets up through the desk's routes: the owner signs the four transactions, the desk checks and sends them", async () => {
+  it("sets up through the desk's routes, one step at a time: each simulated (as Phantom does), signed, sent and confirmed before the next", async () => {
     expect((await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE)).status).toBe(200);
-    const s = await desk.prepareSetup({ depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 });
-    expect(s.status, JSON.stringify(s.body)).toBe(200);
-    const built = s.body.transactions as string[];
-    expect(built).toHaveLength(4);
-    const sub = await desk.submitSetup(s.body.setupId, await Promise.all(built.map(ownerSigns)));
-    expect(sub.status, JSON.stringify(sub.body)).toBe(200);
+    // The wallet's simulation runs against the copy as it is when each step comes (it would refuse a failing step).
+    const { answers } = await setUpOneByOne(desk, owner, ownerSigns, simulateOnCopy, { depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 });
+    expect(answers.map((a) => a.status), JSON.stringify(answers.map((a) => a.body.error ?? null))).toEqual([200, 200, 200, 200, 200]);
     await desk.tick();
     const st = desk.state();
     account = st.account!;
     expect(st.status, JSON.stringify(st.problem)).toBe("watching");
+    expect(account.createdSignatures).toHaveLength(4);
     expect((await chain.read(account)).problems).toEqual([]);
+    expect((await chain.setupProgress(account)).done).toEqual([true, true, true, true]);
     expect((await vault()).usdc).toBe(20_000_000n);
   });
 

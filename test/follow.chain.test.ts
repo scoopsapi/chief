@@ -27,7 +27,7 @@ describe("the on-chain part the Worker uses", () => {
     const w = await FakeDeskWorld.create();
     const desk = new Desk(new (class { m = new Map<string, string>(); get = (k: string) => this.m.get(k) ?? null; put = (k: string, v: string) => void this.m.set(k, v); })(), w, null, (await newKey()).address);
     await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE);
-    expect(await desk.prepareSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 })).toEqual({ status: 503, body: { error: NO_CHAIN } });
+    expect(await desk.startSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 })).toEqual({ status: 503, body: { error: NO_CHAIN } });
     expect(NO_CHAIN).toMatch(/isn't configured/);
   });
   it("is the stand-in only with the test-only FOLLOW_FAKE_CHAIN=1, which wins over the guard", () => {

@@ -22,6 +22,8 @@ import {
   ACCEPT_PHRASE,
   ACCEPT_VERSION,
   FOLLOW_DEFAULTS,
+  SETUP_STEPS,
+  type FollowSetupProgress,
   type FollowAccount,
   type FollowChain,
   type FollowEvent,
@@ -129,6 +131,21 @@ type Entry = JournalEntry & {
   buy?: { decimals: number; tokenProgram: string; cls: TokenClass; traderEntryUsd: number | null; plan: FollowPlan | null };
 };
 type Built = { at: string; used: boolean; transactions: string[] };
+type SetupAmounts = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number };
+type SetupRun = {
+  id: string;
+  startedAt: string;
+  amounts: SetupAmounts;
+  account: FollowAccount | null;
+  /** Step numbers on chain (read from the chain, or confirmed by a send). */
+  done: number[];
+  /** Each step's signature, once sent. */
+  signatures: Record<string, string>;
+  /** The one step built and waiting for the wallet. Never rebuilt for a step already on chain. */
+  built: { index: number; transaction: string; at: string; used: boolean } | null;
+  /** A step was sent but its end isn't known: passes look at the chain until it is. */
+  unknownAt: string | null;
+};
 
 type Data = {
   v: 1;
@@ -136,7 +153,8 @@ type Data = {
   accepted: { at: string; version: number } | null;
   settings: FollowSettings;
   account: FollowAccount | null;
-  pendingAccount: (Built & { account: FollowAccount; signatures: string[] }) | null;
+  /** A setup under way: one step built at a time, each sent and confirmed before the next is built. */
+  setupRun?: SetupRun | null;
   chain: { ok: boolean; stopped: boolean; problems: string[]; checkedAt: string | null; balances: Record<string, string> };
   traderPaused: boolean;
   site: SiteMemory;
@@ -147,7 +165,6 @@ type Data = {
   sells: SellOrder[];
   positions: Position[];
   breakout: SiteTrade[];
-  setups: Record<string, Built & { account: FollowAccount }>;
   actions: Record<string, Built & { kind: string }>;
   done: string[];
   /** What the desk knows of each mint the vault holds (decimals from the mint account), and the latest prices. */
@@ -211,7 +228,7 @@ export class Desk {
       accepted: null,
       settings: { ...FOLLOW_DEFAULTS },
       account: null,
-      pendingAccount: null,
+      setupRun: null,
       chain: { ok: true, stopped: false, problems: [], checkedAt: null, balances: {} },
       traderPaused: false,
       site: emptySiteMemory(),
@@ -222,7 +239,6 @@ export class Desk {
       sells: [],
       positions: [],
       breakout: [],
-      setups: {},
       actions: {},
       done: [],
     };
@@ -272,6 +288,7 @@ export class Desk {
       results: this.results(d, journal),
       vaultValue: JSON.parse(this.store.get("value") ?? "[]"),
       vaultBalances: this.vaultBalances(d),
+      setup: d.setupRun && !d.account ? (({ next: _n, ...p }) => p)(this.progress(d.setupRun)) : null,
     };
   }
 
@@ -307,7 +324,7 @@ export class Desk {
   /** Whether the desk wants a pass soon: an account exists and isn't stopped (or a setup is waiting to be seen). */
   wantsPasses(): boolean {
     const d = this.load();
-    return d.account !== null || d.pendingAccount !== null;
+    return d.account !== null || !!d.setupRun?.unknownAt;
   }
 
   // ---------------------------------------------------------------------------------------------- the owner's choices
@@ -351,64 +368,113 @@ export class Desk {
 
   // ---------------------------------------------------------------------------------------------- setup and owner actions
 
-  prepareSetup(o: { depositUsd: unknown; usdcDailyCapUsd: unknown; perSwapMaxUsd: unknown }): Promise<RouteResult> {
+  /** The setup's amounts from a request, checked; null when none were given (a resume). */
+  private setupAmounts(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): SetupAmounts | string | null {
+    if (o.depositUsd === undefined && o.usdcDailyCapUsd === undefined && o.perSwapMaxUsd === undefined) return null;
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
+    const depositUsd = n(o.depositUsd);
+    const usdcDailyCapUsd = n(o.usdcDailyCapUsd);
+    const perSwapMaxUsd = n(o.perSwapMaxUsd);
+    if (!(depositUsd >= 1 && depositUsd <= 10_000)) return "the deposit must be between $1 and $10,000";
+    if (!(usdcDailyCapUsd >= 1 && usdcDailyCapUsd <= 1_000)) return "the daily cap must be between $1 and $1,000";
+    if (!(perSwapMaxUsd >= 1 && perSwapMaxUsd <= Math.min(250, usdcDailyCapUsd))) return "the most per swap must be between $1 and $250, and no more than the daily cap";
+    return { depositUsd, usdcDailyCapUsd, perSwapMaxUsd };
+  }
+
+  private setupParams(run: SetupRun) {
+    return { owner: this.owner, chiefKey: this.io.chiefKey, depositUsdcRaw: BigInt(Math.floor(run.amounts.depositUsd * 100)) * 10_000n, usdcDailyCapUsd: run.amounts.usdcDailyCapUsd, perSwapMaxUsd: run.amounts.perSwapMaxUsd };
+  }
+
+  private progress(run: SetupRun): FollowSetupProgress {
+    const fresh = run.built && !run.built.used && this.io.now() - Date.parse(run.built.at) < BUILT_TTL_MS;
+    return { setupId: run.id, steps: SETUP_STEPS, done: [...run.done].sort((a, b) => a - b), account: run.account, amounts: run.amounts, next: fresh ? { index: run.built!.index, transaction: run.built!.transaction } : null };
+  }
+
+  /** Reads from the chain which steps of the run's account are on it (never forgetting one a send confirmed). */
+  private async readProgress(run: SetupRun) {
+    if (!run.account || !this.chain) return;
+    const { done } = await this.chain.setupProgress(run.account);
+    run.done = [...new Set([...run.done, ...done.flatMap((ok, i) => (ok ? [i + 1] : []))])].sort((a, b) => a - b);
+    if (run.done.length) run.unknownAt = null;
+  }
+
+  /** Builds the first step not on chain (fresh), or, with every step on chain, makes the account the desk's. */
+  private async advance(d: Data, run: SetupRun): Promise<FollowSetupProgress> {
+    const next = Array.from({ length: SETUP_STEPS }, (_, i) => i + 1).find((i) => !run.done.includes(i));
+    if (next === undefined) {
+      const signatures = Object.keys(run.signatures).sort().map((k) => run.signatures[k]);
+      d.account = { ...run.account!, createdSignatures: signatures };
+      d.settings = clampSettings(d.settings, { perSwapMaxUsd: d.account.perSwapMaxUsd, usdcDailyCapUsd: d.account.usdcDailyCapUsd });
+      d.setupRun = null;
+      this.save(d);
+      return { ...this.progress(run), next: null };
+    }
+    const built = await this.chain!.setupStep({ ...this.setupParams(run), step: next, account: run.account });
+    if (built.account.owner !== this.owner || built.account.chiefKey !== this.io.chiefKey) throw new Error("the on-chain part built a setup for someone else");
+    if (run.done.includes(1) && run.account && built.account.settings !== run.account.settings) throw new Error("the on-chain part moved an account whose first step is on chain");
+    run.account = built.account;
+    run.built = { index: next, transaction: built.transaction, at: iso(this.io.now()), used: false };
+    d.setupRun = run;
+    this.save(d);
+    return this.progress(run);
+  }
+
+  /**
+   * Starts a setup, or resumes one under way: reads the chain for the steps already on it and builds the first one
+   * that isn't. New amounts replace the old only while nothing is on chain; after step 1 the account is fixed.
+   */
+  startSetup(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
       if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
       if (d.account) return { status: 409, body: { error: "the follow account is already set up" } };
       if (!this.chain) return { status: 503, body: { error: NO_CHAIN } };
-      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
-      const deposit = n(o.depositUsd);
-      const daily = n(o.usdcDailyCapUsd);
-      const perSwap = n(o.perSwapMaxUsd);
-      if (!(deposit >= 1 && deposit <= 10_000)) return { status: 400, body: { error: "the deposit must be between $1 and $10,000" } };
-      if (!(daily >= 1 && daily <= 1_000)) return { status: 400, body: { error: "the daily cap must be between $1 and $1,000" } };
-      if (!(perSwap >= 1 && perSwap <= Math.min(250, daily))) return { status: 400, body: { error: "the most per swap must be between $1 and $250, and no more than the daily cap" } };
-      const built = await this.chain.setup({ owner: this.owner, chiefKey: this.io.chiefKey, depositUsdcRaw: BigInt(Math.floor(deposit * 100)) * 10_000n, usdcDailyCapUsd: daily, perSwapMaxUsd: perSwap });
-      if (built.account.owner !== this.owner || built.account.chiefKey !== this.io.chiefKey || !built.transactions.length) return { status: 502, body: { error: "the on-chain part built a setup for someone else" } };
-      const id = crypto.randomUUID();
-      const now = this.io.now();
-      d.setups = Object.fromEntries(Object.entries(d.setups).filter(([, s]) => now - Date.parse(s.at) < BUILT_TTL_MS));
-      d.setups[id] = { at: iso(now), used: false, transactions: built.transactions, account: built.account };
-      this.save(d);
-      return { status: 200, body: { setupId: id, account: built.account, transactions: built.transactions } };
+      const given = this.setupAmounts(o);
+      if (typeof given === "string") return { status: 400, body: { error: given } };
+      let run = d.setupRun ?? null;
+      if (run) await this.readProgress(run);
+      if (given && !(run && run.done.length)) {
+        run = { id: crypto.randomUUID(), startedAt: iso(this.io.now()), amounts: given, account: run?.account ?? null, done: [], signatures: {}, built: null, unknownAt: null };
+      }
+      if (!run) return { status: 400, body: { error: "give the deposit and the limits to start" } };
+      return { status: 200, body: await this.advance(d, run) };
     });
   }
 
-  /** Checks each signed copy against what was built, claims the setup once, then sends them in order. */
-  submitSetup(setupId: unknown, signed: unknown): Promise<RouteResult> {
+  /**
+   * Sends one step the owner signed: it must be exactly what was built for that step, signed by the owner. When it
+   * lands, the next step is built fresh and comes back; when it fails, the same step is built fresh again (for step 1
+   * with Squads' index as it is now) and comes back with the reason.
+   */
+  submitSetupStep(setupId: unknown, index: unknown, signed: unknown): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
-      const s = typeof setupId === "string" ? d.setups[setupId] : undefined;
-      if (!s || s.used || this.io.now() - Date.parse(s.at) > BUILT_TTL_MS) return { status: 409, body: { error: "this setup has expired or was already used: start again", notSent: true } };
-      if (!Array.isArray(signed) || signed.length !== s.transactions.length || !signed.every((x) => typeof x === "string")) return { status: 400, body: { error: "send back every setup transaction, signed, in order", notSent: true } };
-      const checked = [];
-      for (let i = 0; i < signed.length; i++) {
-        const why = this.checkOwnerSigned(s.transactions[i], signed[i] as string);
-        if (typeof why === "string") return { status: 403, body: { error: why, notSent: true } };
-        checked.push(why);
-      }
-      s.used = true;
+      const run = d.setupRun;
+      if (!run || run.id !== setupId || d.account) return { status: 409, body: { error: "this setup is not under way: start it again", notSent: true } };
+      const b = run.built;
+      if (!b || b.index !== index || b.used || this.io.now() - Date.parse(b.at) > BUILT_TTL_MS) return { status: 409, body: { error: `step ${index} expired or was already sent: build it again`, notSent: true, ...this.progress(run) } };
+      if (typeof signed !== "string") return { status: 400, body: { error: "bad request", notSent: true } };
+      const tx = this.checkOwnerSigned(b.transaction, signed);
+      if (typeof tx === "string") return { status: 403, body: { error: tx, notSent: true, failedStep: b.index, ...this.progress(run) } };
+      b.used = true;
       this.save(d);
-      const signatures: string[] = [];
-      for (const tx of checked) {
-        const out = await this.io.send(tx.wire, tx.signature!);
-        signatures.push(tx.signature!);
-        if (out.kind === "refused") return { status: 422, body: { error: `Solana refused setup step ${signatures.length} (${out.why})`, signatures } };
-        if (out.kind === "landed" && !out.ok) return { status: 422, body: { error: `setup step ${signatures.length} failed on Solana`, signatures } };
-        if (out.kind !== "landed") {
-          // Sent but not confirmed: the next pass looks at the chain before the account counts as set up.
-          const dd = this.load();
-          dd.pendingAccount = { at: iso(this.io.now()), used: true, transactions: [], account: s.account, signatures };
-          this.save(dd);
-          return { status: 202, body: { ok: false, signatures, unknown: true } };
-        }
+      const out = await this.io.send(tx.wire, tx.signature!);
+      run.signatures[String(b.index)] = tx.signature!;
+      if (out.kind === "landed" && out.ok) {
+        run.done = [...new Set([...run.done, b.index])];
+        await this.readProgress(run).catch(() => {});
+        return { status: 200, body: { ok: true, signature: tx.signature, ...(await this.advance(d, run)) } };
       }
-      const dd = this.load();
-      dd.account = { ...s.account, createdSignatures: signatures };
-      dd.settings = clampSettings(dd.settings, { perSwapMaxUsd: s.account.perSwapMaxUsd, usdcDailyCapUsd: s.account.usdcDailyCapUsd });
-      this.save(dd);
-      return { status: 200, body: { ok: true, signatures } };
+      if (out.kind === "sent" || out.kind === "unknown") {
+        run.unknownAt = iso(this.io.now());
+        this.save(d);
+        return { status: 202, body: { ok: false, unknown: true, signature: tx.signature, failedStep: b.index, error: `step ${b.index} was sent but not confirmed yet: look again in a moment`, ...this.progress(run) } };
+      }
+      const why = out.kind === "refused" ? `Solana refused step ${b.index} before sending (${out.why})` : `step ${b.index} failed on Solana`;
+      if (out.kind === "landed") delete run.signatures[String(b.index)];
+      await this.readProgress(run).catch(() => {});
+      const again = await this.advance(d, run);
+      return { status: 422, body: { ok: false, error: why, failedStep: b.index, ...(out.kind === "refused" ? { notSent: true } : {}), ...again } };
     });
   }
 
@@ -507,14 +573,12 @@ export class Desk {
 
   /** The account as the chain has it: balances, the stop flag, both permissions. A setup sent but unconfirmed is checked here. */
   private async readChain(d: Data) {
-    if (d.pendingAccount && !d.account && this.chain) {
+    if (d.setupRun && !d.account && this.chain && d.setupRun.unknownAt) {
+      // A step was sent and its end wasn't known: once the chain shows every step, the account is the desk's.
       try {
-        const r = await this.chain.read(d.pendingAccount.account);
-        if (r.ok) {
-          d.account = { ...d.pendingAccount.account, createdSignatures: d.pendingAccount.signatures };
-          d.settings = clampSettings(d.settings, { perSwapMaxUsd: d.account.perSwapMaxUsd, usdcDailyCapUsd: d.account.usdcDailyCapUsd });
-          d.pendingAccount = null;
-        } else if (this.io.now() - Date.parse(d.pendingAccount.at) > 30 * 60_000) d.pendingAccount = null;
+        await this.readProgress(d.setupRun);
+        if (d.setupRun.done.length === SETUP_STEPS) await this.advance(d, d.setupRun);
+        else if (this.io.now() - Date.parse(d.setupRun.unknownAt ?? d.setupRun.startedAt) > 30 * 60_000) d.setupRun.unknownAt = null;
       } catch {
         /* the next pass looks again */
       }

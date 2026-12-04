@@ -4,9 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, type FollowAccount, type FollowEvent, type FollowState } from "../src/core/follow/contract";
 import { Desk, DESK_PASS_MS, STOPPED_PASS_MS, type DeskStore } from "../src/core/follow/desk";
-import { fakeEffect } from "../src/core/follow/fakeChain";
 import { USDC_MINT } from "../src/core/jupiter";
-import { BREAKOUT_MINT, FakeDeskWorld, mintData, pushEvent, siteBody, siteCard } from "./e2e/support/follow";
+import { BREAKOUT_MINT, FakeDeskWorld, mintData, pushEvent, setUpOneByOne, siteBody, siteCard } from "./e2e/support/follow";
 import { newKey, signWire, type TestKey } from "./e2e/support/keys";
 
 class MapStore implements DeskStore {
@@ -29,11 +28,9 @@ async function rig(o: { deposit?: number } = {}): Promise<Rig> {
   const chain = w.chain();
   const desk = new Desk(store, w, chain, owner.address);
   expect((await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE)).status).toBe(200);
-  const s = await desk.prepareSetup({ depositUsd: o.deposit ?? 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
-  expect(s.status, JSON.stringify(s.body)).toBe(200);
-  const signed = await Promise.all((s.body.transactions as string[]).map((t) => signWire(t, owner)));
-  const sub = await desk.submitSetup(s.body.setupId, signed);
-  expect(sub.status, JSON.stringify(sub.body)).toBe(200);
+  const { last } = await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), { depositUsd: o.deposit ?? 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
+  expect(last.status, JSON.stringify(last.body)).toBe(200);
+  expect(desk.state().account).not.toBeNull();
   await desk.tick();
   const account = desk.state().account!;
   return { w, desk, store, owner, account, again: () => new Desk(store, w, chain, owner.address) };
@@ -351,6 +348,8 @@ describe("the follow desk", () => {
     };
     return new Desk(r.store, r.w, {
       setup: chain.setup.bind(chain),
+      setupStep: chain.setupStep.bind(chain),
+      setupProgress: chain.setupProgress.bind(chain),
       read: chain.read.bind(chain),
       ownerAction: chain.ownerAction.bind(chain),
       policyProbe: async (o) => (where === "probe" && last() > fits ? tooLarge() : chain.policyProbe(o)),
@@ -393,7 +392,7 @@ describe("the follow desk", () => {
   it("checks what the on-chain part built before the Chief key signs (who pays, the memo)", async () => {
     const r = await rig();
     const chain = r.w.chain();
-    const bad = new Desk(r.store, r.w, { ...chain, setup: chain.setup.bind(chain), read: chain.read.bind(chain), ownerAction: chain.ownerAction.bind(chain), policyProbe: chain.policyProbe.bind(chain), policySwap: async (o) => chain.policySwap({ ...o, memo: `${o.memo} extra` }) }, r.owner.address);
+    const bad = new Desk(r.store, r.w, { ...chain, setup: chain.setup.bind(chain), setupStep: chain.setupStep.bind(chain), setupProgress: chain.setupProgress.bind(chain), read: chain.read.bind(chain), ownerAction: chain.ownerAction.bind(chain), policyProbe: chain.policyProbe.bind(chain), policySwap: async (o) => chain.policySwap({ ...o, memo: `${o.memo} extra` }) }, r.owner.address);
     await bad.onEvents([pushEvent("opened", 129)]);
     await bad.tick();
     const s = bad.state();
@@ -466,7 +465,7 @@ describe("the follow desk", () => {
     d.accepted = null;
     d.account = null;
     r.store.put("desk", JSON.stringify(d));
-    expect((await r.desk.prepareSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 })).status).toBe(409);
+    expect((await r.desk.startSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 })).status).toBe(409);
   });
 
   it("a partial settings change (only paused) keeps every other setting", async () => {
@@ -484,36 +483,10 @@ describe("the follow desk", () => {
     expect(await desk.onEvents([pushEvent("opened", 130)])).toEqual({ accepted: 0 });
     w.site = siteBody([siteCard(131)]); // already open when the desk first reads the site: never bought either
     await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE);
-    const s = await desk.prepareSetup({ depositUsd: 50, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
-    await desk.submitSetup(s.body.setupId, await Promise.all((s.body.transactions as string[]).map((t) => signWire(t, owner))));
+    await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), { depositUsd: 50, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
+    expect(desk.state().account).not.toBeNull();
     await desk.tick();
     expect(desk.state().journal).toEqual([]);
     expect(swaps(w)).toHaveLength(0);
-  });
-
-  it("setup: refuses a signed copy that differs from what was built, a reused setup, and one paid by someone else", async () => {
-    const w = await FakeDeskWorld.create();
-    const owner = await newKey();
-    const desk = new Desk(new MapStore(), w, w.chain(), owner.address);
-    expect((await desk.prepareSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 })).status).toBe(409); // not accepted yet
-    expect((await desk.accept(ACCEPT_VERSION, "I understand")).status).toBe(400);
-    await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE);
-    expect((await desk.prepareSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 50 })).status).toBe(400);
-    const s = await desk.prepareSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 });
-    const txs = s.body.transactions as string[];
-    // Step 1's transaction in place of step 2's.
-    const swapped = [await signWire(txs[0], owner), await signWire(txs[0], owner)];
-    expect((await desk.submitSetup(s.body.setupId, swapped)).body.error).toMatch(/your wallet changed the transaction/);
-    expect((await desk.submitSetup(s.body.setupId, [txs[0], txs[1]])).body.error).toBe("the transaction is not signed");
-    // Another wallet's setup, signed by that wallet.
-    const other = await newKey();
-    const theirs = (await w.chain().setup({ owner: other.address, chiefKey: w.chiefKey, depositUsdcRaw: 1n, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 })).transactions;
-    expect((await desk.submitSetup(s.body.setupId, await Promise.all(theirs.map((t) => signWire(t, other))))).body.error).toBe("the transaction is not paid by your wallet");
-    expect(w.sent).toHaveLength(0);
-    const good = await Promise.all(txs.map((t) => signWire(t, owner)));
-    expect((await desk.submitSetup(s.body.setupId, good)).status).toBe(200);
-    expect((await desk.submitSetup(s.body.setupId, good)).status).toBe(409);
-    expect(w.bal(desk.state().account!.vault, USDC_MINT)).toBe(10_000_000n);
-    expect(w.sent.map((x) => fakeEffect(x.wire)?.kind)).toEqual(["setup", "setup"]);
   });
 });

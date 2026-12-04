@@ -6,7 +6,7 @@ import { createKeyPairSignerFromBytes, getBase58Decoder, getBase64Decoder } from
 import { USDC_MINT, parseBuild, type BuildParams, type JupBuild } from "../../../src/core/jupiter";
 import { PUSH_DOMAIN, type FollowEvent, type FollowEventKind, type SignedPush } from "../../../src/core/follow/contract";
 import { chiefSigner } from "../../../src/core/follow/chief";
-import { fakeEffect, FakeFollowChain } from "../../../src/core/follow/fakeChain";
+import { FAKE_SQUADS_CONFIG_LABEL, fakeAddress, fakeEffect, FakeFollowChain, fakeSimulation } from "../../../src/core/follow/fakeChain";
 import type { DeskIo, SigStatus } from "../../../src/core/follow/io";
 import { mintFacts, type MarketFacts } from "../../../src/core/follow/rules";
 import type { SendOutcome } from "../../../src/core/solana";
@@ -195,7 +195,14 @@ export class FakeDeskWorld implements DeskIo {
       blockhash: async () => ({ blockhash: this.nextBlockhash(), lastValidBlockHeight: 1_000n }),
       balances: async (owner) => Object.fromEntries([...(this.balances.get(owner) ?? new Map()).entries()].map(([m, v]) => [m, v.toString()])),
       flagged: async (a) => this.flags.has(a),
+      squadsIndex: async () => this.squads,
     });
+  }
+  /** The fake Squads' account counter (the next account takes squads + 1). */
+  squads = 0n;
+  /** What a wallet's simulation (or Solana's preflight) says about a transaction now: null when it would succeed. */
+  simulateNow(wire: string): string | null {
+    return fakeSimulation(fakeEffect(wire), { flagged: (a) => this.flags.has(a), squadsIndex: this.squads });
   }
   bal(owner: string, mint: string) {
     return this.balances.get(owner)?.get(mint) ?? 0n;
@@ -210,8 +217,11 @@ export class FakeDeskWorld implements DeskIo {
     if (e.kind === "swap") {
       this.setBal(e.vault, e.in, this.bal(e.vault, e.in) - BigInt(e.in_amount));
       this.setBal(e.vault, e.out, this.bal(e.vault, e.out) + BigInt(e.out_amount));
-    } else if (e.kind === "setup" && e.deposit) this.setBal(e.vault, USDC_MINT, this.bal(e.vault, USDC_MINT) + BigInt(e.deposit));
-    else if (e.kind === "owner" && e.flag) {
+    } else if (e.kind === "setup") {
+      if (e.marker) this.flags.add(e.marker);
+      if (e.index) this.squads = BigInt(e.index);
+      if (e.deposit) this.setBal(e.vault, USDC_MINT, this.bal(e.vault, USDC_MINT) + BigInt(e.deposit));
+    } else if (e.kind === "owner" && e.flag) {
       if (e.action === "resume") this.flags.delete(e.flag);
       else this.flags.add(e.flag);
     }
@@ -258,6 +268,9 @@ export class FakeDeskWorld implements DeskIo {
     this.beforeSend?.(signature);
     const plan = this.sendPlan.shift() ?? "ok";
     if (plan === "refused") return { kind: "refused", why: "Blockhash not found" };
+    // Solana's preflight: what simulation refuses is never sent.
+    const preflight = this.simulateNow(wire);
+    if (preflight) return { kind: "refused", why: preflight };
     const effect = fakeEffect(wire);
     this.sent.push({ signature, wire, effect });
     if (plan === "fail") {
@@ -285,7 +298,16 @@ export const effectsSent = (world: World) => world.sent.map((s) => fakeEffect(s.
 
 // ------------------------------------------------------------------------------------------------ the e2e world
 
-export type FollowWorld = { site: unknown; mint: Record<string, Uint8Array>; blockhashValid: boolean; probeFails: boolean };
+export type FollowWorld = {
+  site: unknown;
+  mint: Record<string, Uint8Array>;
+  blockhashValid: boolean;
+  probeFails: boolean;
+  /** The fake Squads' account counter (the next account takes squads + 1); a test may move it, as another account would. */
+  squads: bigint;
+  /** What a wallet's simulation (or Solana's preflight) says about a transaction now: null when it would succeed. */
+  simulateNow(wire: string): string | null;
+};
 
 /**
  * Adds the follow desk's outside world to the e2e World: Bumpwise's site.json (`fw.site`), mint accounts, the
@@ -293,12 +315,20 @@ export type FollowWorld = { site: unknown; mint: Record<string, Uint8Array>; blo
  * transaction is sent (a swap moves the vault's tokens; setup's deposit funds it; stop and revoke raise their flags).
  */
 export function installFollowWorld(world: World, chiefKey: string): FollowWorld {
-  const fw: FollowWorld = { site: siteBody([]), mint: {}, blockhashValid: true, probeFails: false };
+  const flagged = (addr: string) => (world.wallets.get(addr)?.accounts ?? []).some((a) => (a.amount ?? 0n) > 0n);
+  const fw: FollowWorld = { site: siteBody([]), mint: {}, blockhashValid: true, probeFails: false, squads: 0n, simulateNow: (wire) => fakeSimulation(fakeEffect(wire), { flagged, squadsIndex: fw.squads }) };
   const json = (id: unknown, result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { headers: { "content-type": "application/json" } });
+  let configAddress = "";
+  void fakeAddress(FAKE_SQUADS_CONFIG_LABEL).then((a) => (configAddress = a));
   world.overrides.push(({ service, method, url, body }) => {
     if (service === "bumpwise" && url.pathname === "/data/site.json") return new Response(JSON.stringify(fw.site), { headers: { "content-type": "application/json" } });
     if (service !== "helius") return undefined;
     const req = body as { id: unknown; params: unknown[] };
+    if (method === "getAccountInfo" && req.params[0] === configAddress) {
+      const data = new Uint8Array(8);
+      new DataView(data.buffer).setBigUint64(0, fw.squads, true);
+      return json(req.id, { context: { slot: 381000000 }, value: { data: [Buffer.from(data).toString("base64"), "base64"], executable: false, lamports: 1_000_000, owner: "11111111111111111111111111111111", rentEpoch: 0, space: 8 } });
+    }
     if (method === "getAccountInfo") {
       const mint = req.params[0] as string;
       const data = fw.mint[mint];
@@ -310,14 +340,20 @@ export function installFollowWorld(world: World, chiefKey: string): FollowWorld 
       const e = fakeEffect(req.params[0] as string);
       if (e?.kind === "probe") return json(req.id, { context: { slot: 381000000 }, value: { err: { InstructionError: [2, { Custom: 6001 }] }, logs: ["Program log: Error: the sell permission refused the sale"], unitsConsumed: 0 } });
     }
-    if (method === "sendTransaction" && world.sendFaults[0] !== "refused" && world.sendFaults[0] !== "http-error" && world.sendHangs === 0) applyToWorld(world, fakeEffect(req.params[0] as string));
+    // Solana's preflight and simulation: a setup step the fake chain says would fail is refused, as the node would.
+    if (method === "simulateTransaction" || method === "sendTransaction") {
+      const why = fw.simulateNow(req.params[0] as string);
+      if (why && method === "simulateTransaction") return json(req.id, { context: { slot: 381000000 }, value: { err: { InstructionError: [0, { Custom: 3012 }] }, logs: [`Program log: ${why}`], unitsConsumed: 0 } });
+      if (why) return new Response(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32002, message: why, data: { err: { InstructionError: [0, { Custom: 3012 }] }, logs: [why] } } }), { headers: { "content-type": "application/json" } });
+    }
+    if (method === "sendTransaction" && world.sendFaults[0] !== "refused" && world.sendFaults[0] !== "http-error" && world.sendHangs === 0) applyToWorld(world, fakeEffect(req.params[0] as string), fw);
     return undefined;
   });
   void chiefKey;
   return fw;
 }
 
-function applyToWorld(world: World, e: Record<string, string> | null) {
+function applyToWorld(world: World, e: Record<string, string> | null, fw: FollowWorld) {
   if (!e) return;
   const holding = (owner: string) => world.wallets.get(owner) ?? { lamports: 0, accounts: [] };
   const add = (owner: string, mint: string, delta: bigint) => {
@@ -331,9 +367,45 @@ function applyToWorld(world: World, e: Record<string, string> | null) {
   if (e.kind === "swap") {
     add(e.vault, e.in, -BigInt(e.in_amount));
     add(e.vault, e.out, BigInt(e.out_amount));
-  } else if (e.kind === "setup" && e.deposit) add(e.vault, USDC_MINT, BigInt(e.deposit));
-  else if (e.kind === "owner" && e.flag) {
+  } else if (e.kind === "setup") {
+    if (e.marker) world.setWallet(e.marker, [{ label: `${e.marker}:on-chain`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.marker }]);
+    if (e.index) fw.squads = BigInt(e.index);
+    if (e.deposit) add(e.vault, USDC_MINT, BigInt(e.deposit));
+  } else if (e.kind === "owner" && e.flag) {
     if (e.action === "resume") world.setWallet(e.flag, []);
     else world.setWallet(e.flag, [{ label: `${e.flag}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.flag }]);
   }
+}
+
+// ------------------------------------------------------------------------------------------------ setting up, as the page does
+
+/** What a Phantom-like wallet does when asked to sign: simulate first against the chain as it is now, and refuse a
+ * transaction that fails (the error comes back as the wallet's own words). */
+export class WalletRefused extends Error {}
+
+/**
+ * Sets up a follow account the way the page does: start, then for each step the owner's wallet simulates and signs
+ * that one step, the desk sends and confirms it and builds the next. `simulate` is the wallet's simulation.
+ */
+export async function setUpOneByOne(
+  desk: { startSetup(o: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }>; submitSetupStep(id: unknown, i: unknown, s: unknown): Promise<{ status: number; body: Record<string, unknown> }> },
+  owner: { address: string },
+  sign: (wire: string) => Promise<string>,
+  simulate: (wire: string) => string | null | Promise<string | null>,
+  amounts: { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number } = { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 },
+  stopAfter = Infinity,
+) {
+  let r = await desk.startSetup(amounts);
+  const answers = [r];
+  let signed = 0;
+  while (r.status === 200 && (r.body.next as { index: number } | null) && signed < stopAfter) {
+    const next = r.body.next as { index: number; transaction: string };
+    const why = await simulate(next.transaction);
+    if (why) throw new WalletRefused(why);
+    r = await desk.submitSetupStep(r.body.setupId, next.index, await sign(next.transaction));
+    answers.push(r);
+    signed++;
+  }
+  void owner;
+  return { last: r, answers };
 }

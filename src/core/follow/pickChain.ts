@@ -5,7 +5,7 @@
 import { type Rpc, type SolanaRpcApi } from "@solana/kit";
 import { SquadsFollowChain } from "../squads/chain";
 import type { FollowChain } from "./contract";
-import { FakeFollowChain } from "./fakeChain";
+import { FAKE_SQUADS_CONFIG_LABEL, fakeAddress, FakeFollowChain } from "./fakeChain";
 
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -40,6 +40,13 @@ function fakeChainOver(rpc: Rpc<SolanaRpcApi>): FakeFollowChain {
     },
     async flagged(addr) {
       return (await accounts(addr, TOKEN)).some((a) => BigInt((a.account.data as Parsed).parsed?.info?.tokenAmount?.amount ?? "0") > 0n);
+    },
+    async squadsIndex() {
+      // The fake Squads config: 8 bytes, the counter (little-endian), served by the test world.
+      const v = (await rpc.getAccountInfo((await fakeAddress(FAKE_SQUADS_CONFIG_LABEL)) as never, { encoding: "base64" }).send()).value;
+      if (!v) return 0n;
+      const bytes = Uint8Array.from(atob((v.data as unknown as [string, string])[0]), (c) => c.charCodeAt(0));
+      return bytes.length >= 8 ? new DataView(bytes.buffer).getBigUint64(0, true) : 0n;
     },
   });
 }

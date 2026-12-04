@@ -22,7 +22,7 @@ import {
 } from "@solana/kit";
 import { getRequestHeapFrameInstruction, getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction } from "@solana-program/memo";
-import type { FollowAccount, FollowChain } from "../follow/contract";
+import { SETUP_STEPS, type FollowAccount, type FollowChain, type SetupParams } from "../follow/contract";
 import { chainMinOut, decodeRouteArgs, parseBuild, SHARED_ACCOUNTS_ROUTE_V2, toKitInstruction, USDC_DECIMALS, type JupBuild } from "../jupiter";
 import { Reader, sameBytes } from "./bytes";
 import { DISC, GUARD, HOOK_AUTHORITY, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
@@ -137,7 +137,8 @@ export class SquadsFollowChain implements FollowChain {
     };
   }
 
-  async setup(o: { owner: string; chiefKey: string; depositUsdcRaw: bigint; usdcDailyCapUsd: number; perSwapMaxUsd: number }) {
+  /** The setup's inputs, checked (the same checks for setup and every step). */
+  private checkSetup(o: SetupParams) {
     const owner = address(o.owner);
     const chiefKey = address(o.chiefKey);
     if (owner === chiefKey) throw new Error("the Chief key cannot be the owner's wallet");
@@ -145,8 +146,11 @@ export class SquadsFollowChain implements FollowChain {
     for (const [k, v] of [["usdcDailyCapUsd", o.usdcDailyCapUsd], ["perSwapMaxUsd", o.perSwapMaxUsd]] as const)
       if (!Number.isFinite(v) || v < 0.01) throw new Error(`${k} must be at least $0.01`);
     if (o.perSwapMaxUsd > o.usdcDailyCapUsd) throw new Error("the per-swap maximum cannot be above the daily cap");
+    return { owner, chiefKey };
+  }
 
-    // The next smart account index, from Squads' program config (its counter and treasury).
+  /** The next smart account index, from Squads' program config (its counter and treasury), read now. */
+  private async nextSettings() {
     const configAddr = await programConfigPda();
     const cfg = await this.rpc.getAccountInfo(configAddr, { encoding: "base64" }).send();
     if (!cfg.value) throw new Error("Squads program config not found");
@@ -158,48 +162,56 @@ export class SquadsFollowChain implements FollowChain {
     r.u64(); // creation fee
     const treasury = r.pubkey();
     const [settings, settingsBump] = await settingsPda(index + 1n);
+    return { configAddr, treasury, settings, settingsBump };
+  }
 
+  /**
+   * Everything setup builds for an account at `settings`, step by step: the same instructions whether they are built
+   * all at once (setup) or one step at a time (setupStep). Step 1's instructions need Squads' config (`next`); step 4's
+   * need a recent slot, so it comes as a function of the slot.
+   */
+  private async setupPlan(o: SetupParams, settings: Address, next: Awaited<ReturnType<SquadsFollowChain["nextSettings"]>> | null) {
+    const { owner, chiefKey } = this.checkSetup(o);
     const d = await this.derive({ owner, settings, usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd });
     const ownerUsdc = await ataOf(owner, USDC);
-    // Anyone may create the guard's (empty) scratch account for a vault, and the next vault address is predictable, so
-    // one may already exist; it is then used as it is (creating it again would fail the whole first transaction).
-    const scratchInfo = (await this.rpc.getAccountInfo(d.guard.scratch, { encoding: "base64" }).send()).value;
-    const scratchReady = !!scratchInfo && scratchInfo.owner === this.guardProgram && (getBase64Encoder().encode(scratchInfo.data[0]) as Uint8Array).length >= GUARD.scratchLen;
-    const mintRent = await this.rpc.getMinimumBalanceForRentExemption(BigInt(STOP_MINT_SPACE)).send();
     const buyPolicyAddr = await policyPda(settings, BUY_POLICY_SEED);
     const sellPolicyAddr = await policyPda(settings, SELL_POLICY_SEED);
 
     // 1. The account, its USDC account, the deposit, the guard's scratch account and the stop flag, all at once: if the
     //    account cannot be created at this address, nothing else in it happens (the deposit included).
-    const first: Instruction[] = [
-      createSmartAccountIx({ programConfig: configAddr, treasury, creator: owner, settings, signer: owner }),
-      createAtaIx({ payer: owner, owner: d.vault, mint: USDC, ata: d.vaultUsdc }),
-      transferCheckedIx({ source: ownerUsdc, mint: USDC, destination: d.vaultUsdc, authority: owner, amount: o.depositUsdcRaw, decimals: USDC_DECIMALS }),
-      ...(scratchReady ? [] : [guardInitIx({ guardProgram: this.guardProgram, payer: owner, scratch: d.guard.scratch, bump: d.guard.bump, vault: d.vault })]),
-      ...stopFlagCreateIxs({ owner, mint: d.stopMint, flag: d.guard.stopFlag, seed: stopFlagSeed(d.vault), rentLamports: mintRent }),
-    ];
+    const first = async (): Promise<Instruction[]> => {
+      if (!next) throw new Error("step 1 needs Squads' next account index");
+      // Anyone may create the guard's (empty) scratch account for a vault, and the next vault address is predictable, so
+      // one may already exist; it is then used as it is (creating it again would fail the whole first transaction).
+      const scratchInfo = (await this.rpc.getAccountInfo(d.guard.scratch, { encoding: "base64" }).send()).value;
+      const scratchReady = !!scratchInfo && scratchInfo.owner === this.guardProgram && (getBase64Encoder().encode(scratchInfo.data[0]) as Uint8Array).length >= GUARD.scratchLen;
+      const mintRent = await this.rpc.getMinimumBalanceForRentExemption(BigInt(STOP_MINT_SPACE)).send();
+      return [
+        createSmartAccountIx({ programConfig: next.configAddr, treasury: next.treasury, creator: owner, settings, signer: owner }),
+        createAtaIx({ payer: owner, owner: d.vault, mint: USDC, ata: d.vaultUsdc }),
+        transferCheckedIx({ source: ownerUsdc, mint: USDC, destination: d.vaultUsdc, authority: owner, amount: o.depositUsdcRaw, decimals: USDC_DECIMALS }),
+        ...(scratchReady ? [] : [guardInitIx({ guardProgram: this.guardProgram, payer: owner, scratch: d.guard.scratch, bump: d.guard.bump, vault: d.vault })]),
+        ...stopFlagCreateIxs({ owner, mint: d.stopMint, flag: d.guard.stopFlag, seed: stopFlagSeed(d.vault), rentLamports: mintRent }),
+      ];
+    };
     // 2 and 3. The two permissions, each naming the Chief key alone; the owner pays their rent, so only the owner can
     //    remove them (Squads returns a removed policy's rent to its rent payer and checks it is the one removing it).
     const grant = (seed: bigint, creation: PolicyCreation, policy: Address) =>
       settingsSyncIx({ settings, rentPayer: owner, signers: [owner], actions: [policyCreateAction({ seed, creation, signers: [chiefKey] })], extra: [policy] });
-
-    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
-    const unitsFirst = 140_000 + (255 - settingsBump) * 1_600;
     // 4. The account's lookup table of its fixed addresses, the owner its payer and only authority. Its address comes
-    //    from a recent slot, so it must land within a few minutes (the blockhash expires sooner anyway).
-    const recentSlot = await this.rpc.getSlot({ commitment: "finalized" }).send();
-    const [lookupTable, tableBump] = await lookupTablePda(owner, recentSlot);
+    //    from a recent slot, so it must land within a few minutes of being built.
     const tableAddrs = this.tableAddresses(d, buyPolicyAddr, sellPolicyAddr);
-    const transactions = [
-      this.wire(owner, blockhash, first, unitsFirst, this.ownerMicroLamports),
-      this.wire(owner, blockhash, [grant(BUY_POLICY_SEED, d.buy, buyPolicyAddr)], 60_000, this.ownerMicroLamports),
-      this.wire(owner, blockhash, [grant(SELL_POLICY_SEED, d.sell, sellPolicyAddr)], 60_000, this.ownerMicroLamports),
-      this.wire(owner, blockhash, [
-        createLookupTableIx({ table: lookupTable, bump: tableBump, recentSlot, authority: owner, payer: owner }),
-        extendLookupTableIx({ table: lookupTable, authority: owner, payer: owner, addresses: tableAddrs }),
-      ], 40_000, this.ownerMicroLamports),
-    ];
-    const account: FollowAccount = {
+    const table = async (recentSlot: bigint) => {
+      const [lookupTable, tableBump] = await lookupTablePda(owner, recentSlot);
+      return {
+        lookupTable,
+        ixs: [
+          createLookupTableIx({ table: lookupTable, bump: tableBump, recentSlot, authority: owner, payer: owner }),
+          extendLookupTableIx({ table: lookupTable, authority: owner, payer: owner, addresses: tableAddrs }),
+        ],
+      };
+    };
+    const account = (lookupTable: Address): FollowAccount => ({
       owner,
       settings,
       vault: d.vault,
@@ -213,8 +225,86 @@ export class SquadsFollowChain implements FollowChain {
       perSwapMaxUsd: o.perSwapMaxUsd,
       createdAt: this.now().toISOString(),
       createdSignatures: [],
+    });
+    const unitsFirst = next ? 140_000 + (255 - next.settingsBump) * 1_600 : 0;
+    return { d, first, grantBuy: () => [grant(BUY_POLICY_SEED, d.buy, buyPolicyAddr)], grantSell: () => [grant(SELL_POLICY_SEED, d.sell, sellPolicyAddr)], table, account, unitsFirst };
+  }
+
+  async setup(o: SetupParams) {
+    const next = await this.nextSettings();
+    const plan = await this.setupPlan(o, next.settings, next);
+    const owner = address(o.owner);
+    const first = await plan.first();
+    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+    const recentSlot = await this.rpc.getSlot({ commitment: "finalized" }).send();
+    const t = await plan.table(recentSlot);
+    const transactions = [
+      this.wire(owner, blockhash, first, plan.unitsFirst, this.ownerMicroLamports),
+      this.wire(owner, blockhash, plan.grantBuy(), 60_000, this.ownerMicroLamports),
+      this.wire(owner, blockhash, plan.grantSell(), 60_000, this.ownerMicroLamports),
+      this.wire(owner, blockhash, t.ixs, 40_000, this.ownerMicroLamports),
+    ];
+    return { account: plan.account(t.lookupTable), transactions };
+  }
+
+  /**
+   * One setup step, built now (see FollowChain.setupStep). Step 1 reads the next index now and may give new addresses,
+   * but only while nothing of `account` is on chain; steps 2 to 4 are built for `account` as it is, which must be the
+   * account these inputs give (the same owner, Chief key and limits). Step 4 gives a new lookup table address.
+   */
+  async setupStep(o: SetupParams & { step: number; account: FollowAccount | null }) {
+    const owner = address(o.owner);
+    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+    if (o.step === 1) {
+      if (o.account && (await this.setupProgress(o.account)).done[0]) throw new Error("step 1 is already on chain: the account is fixed");
+      const next = await this.nextSettings();
+      const plan = await this.setupPlan(o, next.settings, next);
+      // The table address is filled in at step 4; until then it is the one an earlier step 4 built, or a placeholder.
+      const lookupTable = o.account && o.account.settings === next.settings ? address(o.account.lookupTable) : (await lookupTablePda(owner, 0n))[0];
+      return { account: plan.account(lookupTable), transaction: this.wire(owner, blockhash, await plan.first(), plan.unitsFirst, this.ownerMicroLamports) };
+    }
+    if (!Number.isInteger(o.step) || o.step < 2 || o.step > SETUP_STEPS) throw new Error(`there is no setup step ${o.step}`);
+    const a = o.account;
+    if (!a) throw new Error(`step ${o.step} needs the account step 1 created`);
+    const plan = await this.setupPlan(o, address(a.settings), null);
+    const same = plan.account(address(a.lookupTable));
+    for (const k of ["owner", "settings", "vault", "chiefKey", "buyPolicy", "sellPolicy", "guardProgram", "stopFlag", "usdcDailyCapUsd", "perSwapMaxUsd"] as const)
+      if (same[k] !== a[k]) throw new Error(`the account does not match these setup inputs (${k})`);
+    if (o.step === 2) return { account: a, transaction: this.wire(owner, blockhash, plan.grantBuy(), 60_000, this.ownerMicroLamports) };
+    if (o.step === 3) return { account: a, transaction: this.wire(owner, blockhash, plan.grantSell(), 60_000, this.ownerMicroLamports) };
+    const recentSlot = await this.rpc.getSlot({ commitment: "finalized" }).send();
+    const t = await plan.table(recentSlot);
+    return { account: { ...a, lookupTable: t.lookupTable }, transaction: this.wire(owner, blockhash, t.ixs, 40_000, this.ownerMicroLamports) };
+  }
+
+  /** Which setup steps are on chain, from the chain alone (see FollowChain.setupProgress). */
+  async setupProgress(a: FollowAccount) {
+    const d = await this.derive(a);
+    const addrs = [a.settings, d.vaultUsdc, d.guard.stopFlag, d.guard.scratch, a.buyPolicy, a.sellPolicy, a.lookupTable].map((x) => address(x));
+    const [settings, vaultUsdc, flag, scratch, buy, sell, table] = (await this.rpc.getMultipleAccounts(addrs, { encoding: "base64" }).send()).value;
+    const bytes = (x: { data: readonly [string, string] } | null) => (x ? (getBase64Encoder().encode(x.data[0]) as Uint8Array) : null);
+    const step1 =
+      !!settings &&
+      settings.owner === SQUADS_PROGRAM &&
+      settingsProblems(bytes(settings)!, a.owner).length === 0 &&
+      d.vault === a.vault &&
+      !!vaultUsdc &&
+      vaultUsdc.owner === TOKEN_PROGRAM &&
+      !!flag &&
+      flag.owner === TOKEN_PROGRAM &&
+      !!scratch &&
+      scratch.owner === this.guardProgram;
+    const granted = (acc: typeof buy, creation: PolicyCreation) => {
+      if (!acc || acc.owner !== SQUADS_PROGRAM) return false;
+      try {
+        return policyProblems("permission", decodePolicy(bytes(acc)!), { settings: address(a.settings), chiefKey: address(a.chiefKey), owner: address(a.owner), creation }).length === 0;
+      } catch {
+        return false;
+      }
     };
-    return { account, transactions };
+    const tableState = table ? lookupTableState(table.owner, bytes(table)!) : null;
+    const step4 = lookupTableProblems(tableState, a.owner, this.tableAddresses(d, address(a.buyPolicy), address(a.sellPolicy))).length === 0;
+    return { done: [step1, granted(buy, d.buy), granted(sell, d.sell), step4] };
   }
 
   /** One swap through a permission: the instructions that must come first (the output account when it is new) and the

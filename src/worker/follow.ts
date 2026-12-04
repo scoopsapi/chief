@@ -60,10 +60,10 @@ export async function handleFollow(request: Request, env: AppEnv, url: URL, json
       r = await desk.settings(owner, body.settings);
       break;
     case "/api/follow/setup":
-      r = await desk.prepareSetup(owner, { depositUsd: body.depositUsd, usdcDailyCapUsd: body.usdcDailyCapUsd, perSwapMaxUsd: body.perSwapMaxUsd });
+      r = await desk.startSetup(owner, { depositUsd: body.depositUsd, usdcDailyCapUsd: body.usdcDailyCapUsd, perSwapMaxUsd: body.perSwapMaxUsd });
       break;
-    case "/api/follow/setup/submit":
-      r = await desk.submitSetup(owner, body.setupId, body.signedTransactions);
+    case "/api/follow/setup/step":
+      r = await desk.submitSetupStep(owner, body.setupId, body.index, body.signedTransaction);
       break;
     case "/api/follow/owner":
       r = await desk.prepareOwnerAction(owner, { kind: body.kind, mint: body.mint, amountRaw: body.amountRaw });
