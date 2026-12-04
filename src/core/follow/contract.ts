@@ -111,13 +111,18 @@ export const FOLLOW_DEFAULTS: FollowSettings = { perTradeUsd: 5, sharePct: null,
 
 /** The owner's follow account and what was granted, as created at setup. All addresses base58. */
 export type FollowAccount = {
-  /** The wallet that owns it (an allowlisted address; the signed-in owner). */
+  /** Which Danger Zone feature this account belongs to. Absent on accounts made before plans existed: "breakout". */
+  feature?: DangerFeature;
+  /** The wallet that owns it (the signed-in owner; for "breakout", an allowlisted address). */
   owner: string;
   /** Squads smart account settings address, and its vault (the address that holds the funds; track it on Solscan). */
   settings: string;
   vault: string;
-  /** The Chief key the permissions name (its public address only). */
+  /** The trading key the permissions name (its public address only): Chief's key for "breakout"; the plan account's own
+   * trading key for "plan" (one key per plan account, made by Chief, its fees paid from SOL the owner sends it). */
   chiefKey: string;
+  /** "plan" only: the tokens the buy permission allows, enforced on chain (the destination mint must be one of them). */
+  buyMints?: string[];
   buyPolicy: string;
   sellPolicy: string;
   guardProgram: string;
@@ -141,7 +146,19 @@ export type FollowAccount = {
  *   2. the buy permission;  3. the sell permission;  4. the account's lookup table.
  */
 export const SETUP_STEPS = 4;
-export type SetupParams = { owner: string; chiefKey: string; depositUsdcRaw: bigint; usdcDailyCapUsd: number; perSwapMaxUsd: number };
+export type SetupParams = {
+  owner: string;
+  /** The trading key the permissions name (Chief's key, or the plan account's own key). */
+  chiefKey: string;
+  depositUsdcRaw: bigint;
+  usdcDailyCapUsd: number;
+  perSwapMaxUsd: number;
+  /** "plan": also restrict buys to these tokens on chain (1 to PLAN_MAX_BUY_MINTS), and have the owner send `gasLamports`
+   * of SOL to the plan's trading key in the setup, for its fees and new token accounts. */
+  feature?: DangerFeature;
+  buyMints?: string[];
+  gasLamports?: bigint;
+};
 
 /** What the on-chain part offers the desk and the routes. Implemented in src/core/squads/; faked in tests. */
 export interface FollowChain {
@@ -362,4 +379,67 @@ export const RULE_REARM_PCT = 5;
  *        rule is validated the same way. Nothing is saved.
  *   POST /api/follow/rules { previewId }       → { rule }   saves exactly the stored preview (never a rule from the page)
  *   POST /api/follow/rules/:id/pause | /resume | /delete → { ok }
+ */
+
+// ------------------------------------------------------------------------------------------------ set your plan
+
+// The Danger Zone has two separate features, each with its own Squads account for the same owner:
+//   "breakout": follow Bumpwise Traders' Breakout. Allowlisted wallets only. Chief's key trades it. No owner rules.
+//   "plan":     "Set your plan": the owner's own rules (the "your rules" shapes above), carried out automatically.
+//               Open to any signed-in wallet. Its own account, deposit, caps, page and journal; it never touches the
+//               Breakout account or its tokens, and Breakout never touches it.
+// The plan account's contract (Squads permissions + the same guard) controls it on chain: Jupiter swaps only, output
+// stays in the account, the daily cap and per-swap maximum, the stop flag, and the tokens it may buy (buyMints). Chief
+// decides when, from the owner's rules, inside those limits. Each plan account has its own trading key: Chief makes it
+// at setup, keeps its secret only encrypted (Worker secret PLAN_KEY_WRAP) in that plan's own desk, never returns it,
+// and the owner funds it with gas SOL in the setup, so Chief never pays a stranger's fees and one key never reaches
+// another account. Rules on a plan act only on what that plan's account bought.
+
+export type DangerFeature = "breakout" | "plan";
+
+/** Beta limits for plans (our rules), checked on the server and, where possible, written on chain. */
+export const PLAN_MAX_DEPOSIT_USD = 100;
+export const PLAN_MAX_BUY_MINTS = 8;
+export const PLAN_GAS_LAMPORTS = 20_000_000n; // 0.02 SOL to the plan's trading key at setup
+export const PLAN_DEFAULTS = { depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 } as const;
+
+/** The plan's own warning (no Breakout in it). Raising the version asks again; money controls stay reachable. */
+export const PLAN_ACCEPT_VERSION = 1;
+export const PLAN_ACCEPT_PHRASE = "I understand this is not financial advice and I may lose everything in this plan account";
+
+/** Everything the plan page shows. `GET /api/plan/state`, for the signed-in owner (any wallet). */
+export type PlanState = {
+  /** New plan setups are open (Worker variable PLAN_OPEN = "1"). Closed: existing plans keep working, sells are never
+   * blocked, but no new plan can be set up. */
+  open: boolean;
+  accepted: { at: string; version: number } | null;
+  status: "not_set_up" | "running" | "paused" | "stopped" | "problem";
+  problem: string | null;
+  account: FollowAccount | null;
+  settings: FollowSettings;
+  setup: Omit<FollowSetupProgress, "next"> | null;
+  rules: FollowRule[];
+  positions: FollowPosition[];
+  journal: JournalEntry[];
+  vaultValue: { at: string; usd: number }[];
+  vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
+  /** The plan's trading key: its address and its SOL for fees (the owner tops it up from their wallet). */
+  trader: { address: string; solLamports: string } | null;
+};
+
+/**
+ * Plan routes (owner only, any signed-in wallet, under the cross-site check). Shapes as the follow routes unless said:
+ *   GET  /api/plan/state                     → PlanState (401 when signed out)
+ *   POST /api/plan/accept      { version, typed }                      typed must equal PLAN_ACCEPT_PHRASE
+ *   POST /api/plan/settings    { settings }                            clamped; pause/resume here
+ *   POST /api/plan/setup       { depositUsd, usdcDailyCapUsd, perSwapMaxUsd, buyMints } (or {} to resume)
+ *        → FollowSetupProgress; refused when PLAN_OPEN isn't "1", over PLAN_MAX_DEPOSIT_USD, or a mint fails the token
+ *          checks (each buyMint must pass the same token rules as any buy)
+ *   POST /api/plan/setup/step  { setupId, index, signedTransaction }   as /api/follow/setup/step
+ *   POST /api/plan/owner, /api/plan/owner/submit                       as the follow owner actions (withdraw, revoke,
+ *        stop, resume), plus kind "gas" (owner sends SOL to the plan's trading key) and "tokens" (replace buyMints:
+ *        a new buy permission, owner-signed)
+ *   POST /api/plan/rules/preview, /api/plan/rules, /api/plan/rules/:id/(pause|resume|delete)   the "your rules" routes,
+ *        moved here: rules exist only on plan accounts. The /api/follow/rules routes are removed.
+ * The Breakout routes (/api/follow/*) stay allowlisted, unchanged.
  */
