@@ -71,7 +71,11 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
   }
   /** Signs in (the wallet connects on a fresh page, as Phantom's browser does) and opens Breakout from the header link. */
   async function openDanger(key: TestKey) {
+    // The landing shows "Sign in" until /api/me answers; with a session it then swaps the button for "Signed in as…".
+    // Clicking before that answer raced it (the button was detached for good), so wait for the answer first.
+    const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/me");
     await page.goto(chief.url.href);
+    await me;
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address);
     const link = page.locator("header.top a.dz-link");
@@ -172,8 +176,9 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     await review("30");
     await signStep(1);
     await signStep(2);
-    // Leave, and come back later: a new visit signs in again.
+    // Leave, and come back later: a new visit (no session left: its cookie is cleared) signs in again.
     await page.goto("about:blank");
+    await context.clearCookies();
     await openDanger(key);
     await setup().getByLabel("Setup steps").waitFor();
     expect(await stepStatus(1).textContent()).toBe("Confirmed");

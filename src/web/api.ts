@@ -247,8 +247,12 @@ async function postKeepingBody<T>(path: string, body: unknown, timeoutMs: number
  */
 async function submitFollow(path: string, body: Record<string, unknown>, signed: string[]): Promise<FollowSent> {
   try {
-    const r = await post<{ ok?: boolean; signatures?: string[]; signature?: string }>(path, body);
-    return { signatures: r.signatures ?? (r.signature ? [r.signature] : signed.map(signatureOf)) };
+    const r = await post<{ ok?: boolean; signatures?: string[]; signature?: string; confirmed?: boolean }>(path, body);
+    const signatures = r.signatures ?? (r.signature ? [r.signature] : signed.map(signatureOf));
+    // 202: sent, not confirmed yet. ok false once confirmed: it landed but failed on chain (nothing changed).
+    if (r.confirmed === false) return { signatures, pending: true };
+    if (r.ok === false) return { signatures, failed: true };
+    return { signatures };
   } catch (e) {
     const err = e as Error & { status?: number; notSent?: boolean };
     if (err.notSent) throw Object.assign(err, { stage: "send" as const });
@@ -359,6 +363,28 @@ export function livePlanActions(getSigner: () => Promise<Signer>, owner: string)
       await post(`/api/plan/rules/${encodeURIComponent(id)}/${kind}`);
     },
     checkTokens,
+    async changeTokens(buyMints, onStep) {
+      const parts: FollowSent[] = [];
+      let of = 1;
+      for (let part = 1; part <= of; part++) {
+        onStep({ part, of, step: { kind: "build" } });
+        let built: { actionId: string; transaction: string; more?: boolean };
+        try {
+          built = await post<{ actionId: string; transaction: string; more?: boolean }>("/api/plan/owner", { kind: "tokens", buyMints });
+        } catch (e) {
+          if (parts.length) return { parts, of }; // the removal landed; the new list wasn't built (the page says so)
+          throw fail(e, "build");
+        }
+        if (built.more && part === 1) of = 2;
+        const signer = await ownerSigner(getSigner, owner);
+        const [signedTransaction] = await signAll(signer, [built.transaction], (step) => onStep({ part, of, step }));
+        onStep({ part, of, step: { kind: "send" } });
+        const sent = await submitFollow("/api/plan/owner/submit", { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
+        parts.push(sent);
+        if (sent.unknown || sent.pending || sent.failed) break; // the next part waits until this one has landed
+      }
+      return { parts, of };
+    },
   };
 }
 

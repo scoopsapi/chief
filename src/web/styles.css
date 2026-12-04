@@ -4044,3 +4044,10 @@ input {
   color: var(--muted);
   min-width: 64px;
 }
+.dz-parts {
+  list-style: none;
+  padding-left: 0;
+  margin: 10px 0;
+  display: grid;
+  gap: 6px;
+}

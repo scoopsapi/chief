@@ -1,6 +1,9 @@
 // "Set your plan" sample data for ?mock=1 (plan=<sample>, see followScenario.ts): a plan account of its own, apart from
 // the Breakout one, with made-up addresses, signatures and tokens (ORBIT, LUMEN, FERN and PEBL are invented). Signing is
-// simulated and nothing is sent. The rules and their checks are in followRules.ts.
+// simulated and nothing is sent. The rules and their checks are in followRules.ts. A token change takes two transactions
+// here (remove the old list, then the new list), as on chain when both don't fit one; `tokfail=2` makes the second
+// fail to build (once) after the first landed, and `tokfail=pending` leaves the first unconfirmed. `planfail=onchain` or
+// `planfail=pending` makes an owner action land and fail, or stay unconfirmed.
 import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type PlanState } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
@@ -150,6 +153,7 @@ export function samplePlanState(s: PlanScenario, now = Date.now()): PlanState {
 // ---------------------------------------------------------------------------------------------- the actions
 
 let current: { scenario: PlanScenario; state: PlanState } | null = null;
+let tokFailedOnce = false;
 let setup: FollowSetupProgress | null = null;
 
 function read(): PlanState {
@@ -176,7 +180,8 @@ async function signOne(onStep: (s: FollowStep) => void, seed: string): Promise<F
   await sleep(250);
   onStep({ kind: "send" });
   await sleep(300);
-  return { signatures: [sig(`${seed}-${Date.now()}`)] };
+  const mode = new URLSearchParams(location.search).get("planfail");
+  return { signatures: [sig(`${seed}-${Date.now()}`)], ...(mode === "onchain" ? { failed: true } : mode === "pending" ? { pending: true } : {}) };
 }
 
 export function mockPlanActions(): PlanActions {
@@ -240,12 +245,12 @@ export function mockPlanActions(): PlanActions {
     },
     async owner(o, onStep) {
       const sent = await signOne(onStep, o.kind);
+      if (sent.failed || sent.pending) return sent; // nothing changed (yet)
       patch((s) => {
         if (o.kind === "stop") return { ...s, status: "stopped" };
         if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "running" };
         if (o.kind === "revoke") return { ...s, status: "stopped", problem: null };
         if (o.kind === "gas" && s.trader && o.amountRaw) return { ...s, trader: { ...s.trader, solLamports: (BigInt(s.trader.solLamports) + BigInt(o.amountRaw)).toString() }, status: s.status === "problem" ? "running" : s.status, problem: s.status === "problem" ? null : s.problem };
-        if (o.kind === "tokens" && s.account && o.buyMints) return { ...s, account: { ...s.account, buyMints: o.buyMints } };
         if (o.kind === "withdraw" && o.mint && o.amountRaw) {
           const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
           return { ...s, vaultBalances: s.vaultBalances.map((b) => (b.mint === o.mint ? { ...b, amountRaw: less(b.amountRaw), usd: b.usd === null ? null : (b.usd * Number(less(b.amountRaw))) / Number(b.amountRaw) } : b)) };
@@ -267,6 +272,39 @@ export function mockPlanActions(): PlanActions {
     async ruleAction(id, kind) {
       await sleep(250);
       patch((s) => ({ ...s, rules: kind === "delete" ? s.rules.filter((r) => r.id !== id) : s.rules.map((r) => (r.id === id ? { ...r, active: kind === "resume" } : r)) }));
+    },
+    async changeTokens(buyMints, onStep) {
+      const mode = new URLSearchParams(location.search).get("tokfail");
+      const parts: FollowSent[] = [];
+      // As the server does: with the old list already removed, only the new list is left to sign (one transaction).
+      if ((read().account?.buyMints ?? []).length === 0) {
+        onStep({ part: 1, of: 1, step: { kind: "build" } });
+        await sleep(200);
+        onStep({ part: 1, of: 1, step: { kind: "wallet", n: 1, of: 1 } });
+        await sleep(250);
+        onStep({ part: 1, of: 1, step: { kind: "send" } });
+        await sleep(300);
+        patch((s) => (s.account ? { ...s, account: { ...s.account, buyMints } } : s));
+        return { parts: [{ signatures: [sig(`tokens-only-${Date.now()}`)] }], of: 1 };
+      }
+      for (let part = 1; part <= 2; part++) {
+        onStep({ part, of: 2, step: { kind: "build" } });
+        await sleep(200);
+        if (part === 2 && mode === "2" && !tokFailedOnce) {
+          tokFailedOnce = true;
+          return { parts, of: 2 }; // the removal landed; the new list wasn't built
+        }
+        onStep({ part, of: 2, step: { kind: "wallet", n: 1, of: 1 } });
+        await sleep(250);
+        onStep({ part, of: 2, step: { kind: "send" } });
+        await sleep(300);
+        const sent: FollowSent = { signatures: [sig(`tokens-${part}-${Date.now()}`)], ...(part === 1 && mode === "pending" ? { pending: true } : {}) };
+        parts.push(sent);
+        if (sent.pending) break;
+        // Part 1 removes the old list (the plan can't buy until part 2 lands); part 2 grants the new one.
+        patch((s) => (s.account ? { ...s, account: { ...s.account, buyMints: part === 1 ? [] : buyMints } } : s));
+      }
+      return { parts, of: 2 };
     },
     async checkTokens(mints) {
       await sleep(350);

@@ -6,7 +6,7 @@
 // Same Chrome setup as the other browser files (support/chrome.ts; skipped without Chrome).
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { ACCEPT_PHRASE, PLAN_ACCEPT_PHRASE, SETUP_STEPS } from "../../src/core/follow/contract";
+import { ACCEPT_PHRASE, PLAN_ACCEPT_PHRASE, PLAN_MAX_BUY_MINTS, SETUP_STEPS } from "../../src/core/follow/contract";
 import { PLAN_TOKENS } from "../../src/web/mock/plan";
 import { openChrome } from "./support/chrome";
 import { startChief, type Chief } from "./support/harness";
@@ -45,6 +45,14 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
   const rules = () => page.locator(".dz-rules");
   const row = (text: string) => rules().getByRole("listitem", { name: `Rule: ${text}` });
   const sure = () => page.getByRole("alertdialog", { name: /^Are you sure\?/ });
+  /** Opens "Change tokens", pastes the list, checks it and reviews: the "Are you sure?" is showing. */
+  async function changeTokens(list: string[]) {
+    const tokens = page.locator(".dz-planTokens");
+    await tokens.getByRole("button", { name: "Change tokens" }).click();
+    await tokens.getByLabel("Token addresses").fill(list.join("\n"));
+    await tokens.getByRole("button", { name: list.length === 1 ? "Check this token" : `Check these ${list.length} tokens` }).click();
+    await tokens.getByRole("button", { name: "Review" }).click();
+  }
   const status = (title: "Follow Breakout" | "Set your plan") => d().card(title).locator(".dz-card-status").textContent();
 
   it("the home: two separate cards for an allowlisted wallet, the plan's alone for any other, each with its status and value", async () => {
@@ -123,8 +131,8 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await setup.getByText(`"not-a-token" isn't a token address`, { exact: false }).waitFor();
     await tokens.fill("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
     await setup.getByText("USDC is what the plan holds", { exact: false }).waitFor();
-    await tokens.fill(Array.from({ length: 9 }, (_, i) => PLAN_TOKENS.ORBIT.slice(0, -1) + "123456789"[i]).join("\n"));
-    await setup.getByText("At most 8 tokens during the beta.").waitFor();
+    await tokens.fill(Array.from({ length: PLAN_MAX_BUY_MINTS + 1 }, (_, i) => PLAN_TOKENS.ORBIT.slice(0, -1) + "123456789"[i]).join("\n"));
+    await setup.getByText(`At most ${PLAN_MAX_BUY_MINTS} tokens during the beta.`).waitFor();
 
     await tokens.fill([PLAN_TOKENS.ORBIT, PLAN_TOKENS.LUMEN, PLAN_TOKENS.NAMELESS, PLAN_TOKENS.FAILS].join("\n"));
     expect(await review.isEnabled()).toBe(false); // not checked yet
@@ -246,15 +254,14 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await gas.getByText("Done: 0.02 SOL sent to the plan's trading key").waitFor();
     await expect.poll(() => gas.locator("h2").textContent()).toBe("The trading key's SOL: 0.0342");
 
-    // Tokens: a new list, checked, confirmed; then a buy rule for a token no longer listed is refused.
+    // Tokens: a new list, checked, confirmed, in two steps (remove the old list, then the new list); then a buy rule
+    // for a token no longer listed is refused.
     const tokens = page.locator(".dz-planTokens");
-    await tokens.getByRole("button", { name: "Change tokens" }).click();
-    await tokens.getByLabel("Token addresses").fill([PLAN_TOKENS.ORBIT, PLAN_TOKENS.LUMEN].join("\n"));
-    await tokens.getByRole("button", { name: "Check these 2 tokens" }).click();
-    await tokens.getByRole("button", { name: "Review" }).click();
-    await sure().getByText("Buy rules for other tokens stop buying.", { exact: false }).waitFor();
+    await changeTokens([PLAN_TOKENS.ORBIT, PLAN_TOKENS.LUMEN]);
+    await sure().getByText("first the old list is removed, then the new list is put in place. Between them the plan can't buy, but it can still sell.", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
-    await tokens.getByText("Done: the plan's buy permission now names the new tokens").waitFor();
+    await tokens.getByText("Done: the plan may now buy only ORBIT, LUMEN.").waitFor();
+    expect(await tokens.getByLabel("Token change steps").locator("li").allTextContents()).toEqual(["1 of 2: remove the old list Confirmed", "2 of 2: the new list Confirmed"]);
     await expect.poll(() => tokens.locator(".dz-tokenlist li").count()).toBe(2);
     await rules().getByRole("button", { name: "Add a rule" }).click();
     await rules().getByRole("tab", { name: "In your own words" }).click();
@@ -269,6 +276,75 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await row(R5).getByRole("button", { name: "Delete" }).click();
     await sure().getByRole("button", { name: "Yes, delete it" }).click();
     await expect.poll(() => row(R5).count()).toBe(0);
+  });
+
+  it("changing tokens: between the two steps the plan can't buy but can sell, and the page says so until the new list lands", async () => {
+    await d().openPlan("running", "&tokfail=2");
+    const tokens = page.locator(".dz-planTokens");
+    await changeTokens([PLAN_TOKENS.ORBIT]);
+    await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
+    const between = tokens.locator(".dz-between");
+    await between.getByText("The old list is removed; the new one isn't in place yet").waitFor();
+    await between.getByText("Until it is, the plan can't buy anything, but it can still sell.", { exact: false }).waitFor();
+    expect(await tokens.getByLabel("Token change steps").locator("li").allTextContents()).toEqual(["1 of 2: remove the old list Confirmed", "2 of 2: the new list Not in place yet"]);
+    await tokens.getByText("None right now: the plan can't buy until a new list is in place. It can still sell.").waitFor();
+    expect(await tokens.getByRole("button", { name: "Change tokens" }).count()).toBe(0);
+    await between.getByRole("button", { name: "Sign 2 of 2: the new list" }).click();
+    await tokens.getByText("Done: the plan may now buy only ORBIT.").waitFor();
+    await expect.poll(() => tokens.locator(".dz-tokenlist li").allTextContents()).toEqual([expect.stringMatching(/^ORBIT /)]);
+    expect(await tokens.getByText("None right now", { exact: false }).count()).toBe(0);
+    expect(await tokens.getByLabel("Token change steps").locator("li").allTextContents()).toEqual(["1 of 2: remove the old list Confirmed", "2 of 2: the new list Confirmed"]);
+    expect(await tokens.locator(".dz-between").count()).toBe(0);
+
+    // The first step sent but not confirmed: never shown as done, and step 2 isn't started.
+    await d().openPlan("running", "&tokfail=pending");
+    await changeTokens([PLAN_TOKENS.LUMEN]);
+    await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
+    await tokens.getByText("Sent: waiting for Solana to confirm").waitFor();
+    expect(await tokens.getByLabel("Token change steps").locator("li").allTextContents()).toEqual(["1 of 2: remove the old list Sent, not confirmed yet", "2 of 2: the new list Waiting"]);
+    expect(await tokens.getByText(/^Done:/).count()).toBe(0);
+  });
+
+  it("an owner action that lands and fails on chain, or isn't confirmed yet, is never shown as done", async () => {
+    await d().openPlan("running", "&planfail=onchain");
+    const gas = page.locator(".dz-gaspanel");
+    await gas.getByRole("button", { name: "Top up gas" }).click();
+    await sure().getByRole("button", { name: "Yes, send 0.02 SOL and sign" }).click();
+    await gas.getByText("It reached Solana but failed: nothing changed").waitFor();
+    expect(await gas.getByText(/^Done:/).count()).toBe(0);
+    expect(await gas.locator("h2").textContent()).toBe("The trading key's SOL: 0.0142");
+    await d().openPlan("running", "&planfail=pending");
+    await page.locator(".dz-controls").getByRole("button", { name: "Raise the stop flag" }).click();
+    await sure().getByRole("button", { name: "Yes, raise it and sign" }).click();
+    await page.locator(".dz-controls").getByText("Sent: waiting for Solana to confirm").waitFor();
+    expect(await page.locator(".dz-controls").getByText(/^Done:/).count()).toBe(0);
+  });
+
+  it("the limits panel: the plan's own sizing, saved and clamped by the server, and rule buys follow it", async () => {
+    await d().openPlan("running");
+    const limits = page.locator(".dz-planLimits");
+    expect(await limits.getByLabel("Most per buy ($)").inputValue()).toBe("5");
+    expect(await limits.getByLabel("Most bought in any 24 hours ($)").inputValue()).toBe("10");
+    expect(await limits.getByLabel("Most held across the plan's tokens ($)").inputValue()).toBe("50");
+    await limits.getByText("($10.00 a day, $5.00 per swap)", { exact: false }).waitFor();
+    await limits.getByLabel("Most per buy ($)").fill("9");
+    await limits.getByRole("button", { name: "Save limits" }).click();
+    await limits.getByText("Saved, but the server adjusted the most per buy to stay inside the plan's limits.").waitFor();
+    expect(await limits.getByLabel("Most per buy ($)").inputValue()).toBe("5");
+    await limits.getByLabel("Most per buy ($)").fill("3");
+    await limits.getByLabel("Most bought in any 24 hours ($)").fill("");
+    await limits.getByText("Each limit must be a number of dollars above 0.").waitFor();
+    expect(await limits.getByRole("button", { name: "Save limits" }).isEnabled()).toBe(false);
+    await limits.getByLabel("Most bought in any 24 hours ($)").fill("8");
+    await limits.getByRole("button", { name: "Save limits" }).click();
+    await limits.getByText("Saved.").waitFor();
+    // A rule's buy now follows the new $3 limit.
+    await rules().getByRole("button", { name: "Add a rule" }).click();
+    const form = rules().getByLabel("Rule form");
+    await form.getByRole("radio", { name: "Weekly buy" }).click();
+    await form.getByLabel("Buy ($ of USDC)").fill("4");
+    await form.getByRole("button", { name: "Check this rule" }).click();
+    await rules().locator(".dz-refused").getByText("A rule's buy can't be more than your $3 limit per trade", { exact: false }).waitFor();
   });
 
   it("low on gas: the problem says so, and a top-up clears it", async () => {
