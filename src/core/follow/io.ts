@@ -1,0 +1,32 @@
+// What the desk needs from the outside world, as one interface, so the same desk runs inside the Durable Object (real
+// Solana, Jupiter and CoinGecko, every call counted against the daily Budget) and in Node tests (fakes).
+import type { BuildParams, JupBuild } from "../jupiter";
+import type { SendOutcome } from "../solana";
+import type { MarketFacts, MintFacts } from "./rules";
+
+export type Simulated = { ok: boolean; unitsConsumed: number | null; why: string | null };
+/** A signature's status on Solana: landed (ok or failed on chain), or not found yet. */
+export type SigStatus = { found: false } | { found: true; ok: boolean };
+
+export interface DeskIo {
+  now(): number;
+  /** Bumpwise's public site.json, read fresh. Throws when it can't be read. */
+  fetchSite(): Promise<unknown>;
+  /** Dollar prices for tokens (CoinGecko). `budgetOut` when the day's CoinGecko budget is used up (then no call). */
+  prices(mints: string[]): Promise<{ prices: Record<string, number>; budgetOut: boolean }>;
+  /** CoinGecko's facts about one token, and its price. Null facts when CoinGecko has none. */
+  marketFacts(mint: string): Promise<{ facts: MarketFacts | null; priceUsd: number | null; symbol: string | null; budgetOut: boolean }>;
+  /** The mint account from Solana: authorities, decimals, token program, Token-2022 features. */
+  mintAccount(mint: string): Promise<MintFacts | null>;
+  /** Jupiter's /swap/v2/build. Throws when there is no route. */
+  jupiter(p: BuildParams): Promise<JupBuild>;
+  simulate(wireBase64: string): Promise<Simulated>;
+  /** Sends a signed transaction and watches for it (sendAndWatch). */
+  send(wireBase64: string, signature: string): Promise<SendOutcome>;
+  status(signature: string): Promise<SigStatus>;
+  /** Whether a blockhash can still land a transaction; null when Solana didn't answer. */
+  blockhashValid(blockhash: string): Promise<boolean | null>;
+  /** The Chief key's public address, and its signature on a transaction (base64 wire in, signed wire out). */
+  readonly chiefKey: string;
+  sign(wireBase64: string): Promise<{ wire: string; signature: string }>;
+}

@@ -1,0 +1,999 @@
+// THE FOLLOW DESK: one per allowlisted owner. Takes Breakout's trade events (the signed push, and the public site.json
+// read every minute as a check), makes tickets, and carries each out for the owner's follow account with the Chief
+// key: buy, buy more, sell all, sell part, store the plan, pause, resume. Runs the backstops from the stored plan, and
+// keeps the journal: every transaction is claimed (written with its signature) before it is sent, and after a restart
+// every claim whose end is not known is looked up on Solana, never blindly sent again.
+//
+// Adapted from the author's private follow build (bumpwise-follow, src/exec/executor.mjs and journal.mjs), copied with
+// the author's permission. Kept: the buy checks (pauses, token rules, size and caps, the sell probe and depth test, the
+// price rule, at most two tries inside 5 minutes and then "missed", never chased); sells never blocked by our own
+// software (a fresh route each try, the slippage start and ceiling, the priority-fee ladder, crumbs, the strange-price
+// hold of at most two tries, an urgent note after 5 minutes); the once-only journal. Changed: one account per desk, no
+// co-signer (the on-chain swap guard and the two narrow permissions take its place), the backstops run here from
+// CoinGecko's price, and a pass runs once a minute instead of a loop that never stops.
+//
+// Every outside thing comes in through `DeskIo` and `FollowChain`, and storage through `DeskStore`, so this runs the
+// same in the Durable Object and in Node tests.
+import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
+import { matchesBuilt } from "../compare";
+import { USDC_MINT, type JupBuild } from "../jupiter";
+import { inspectSigned } from "../solana";
+import {
+  ACCEPT_PHRASE,
+  ACCEPT_VERSION,
+  FOLLOW_DEFAULTS,
+  type FollowAccount,
+  type FollowChain,
+  type FollowEvent,
+  type FollowPlan,
+  type FollowPosition,
+  type FollowResultRow,
+  type FollowSettings,
+  type FollowState,
+  type FollowTicket,
+  type JournalEntry,
+  type JournalState,
+} from "./contract";
+import { diffSite, emptySiteMemory, parseSiteTrades, type SiteMemory, type SiteTrade } from "./feed";
+import type { DeskIo } from "./io";
+import {
+  BACKSTOP,
+  BUY_MAX_AGE_MS,
+  BUY_TRIES,
+  buySlippageBps,
+  clampSettings,
+  DEPTH_LIMIT_PCT,
+  firstSellTry,
+  isCrumbs,
+  judgeToken,
+  nextSellTry,
+  pastTimeLimit,
+  PRIORITY_LADDER,
+  priceCheck,
+  SELL_CEILING_BPS,
+  SELL_TRIES_PER_PASS,
+  SELL_URGENT_MS,
+  sellStartBps,
+  sizeBuy,
+  STRANGE_SELL_HOLDS,
+  strangeSell,
+  underStop,
+  type TokenClass,
+} from "./rules";
+import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from "./swap";
+import { emptyTicketMemory, memoFor, ticketsFor, type TicketMemory } from "./tickets";
+
+/** Synchronous key-value storage (the Durable Object's SQLite; a Map in tests). Values are JSON text. */
+export interface DeskStore {
+  get(key: string): string | null;
+  put(key: string, value: string): void;
+}
+
+/** A pass every minute while an account exists and isn't stopped. */
+export const DESK_PASS_MS = 60_000;
+/** A buy's network fee: the ladder's second step (a missed buy is never chased, but a buy should land). */
+export const BUY_PRIORITY_LAMPORTS = PRIORITY_LADDER[1];
+/** The feed counts as "push" while a push arrived this recently. */
+export const PUSH_FRESH_MS = 10 * 60_000;
+/** A built setup or owner action is kept this long for its signed copy. */
+export const BUILT_TTL_MS = 10 * 60_000;
+const SIM_UNITS = 1_400_000;
+const JOURNAL_MAX = 400;
+const VALUE_MAX = 1_500;
+const BREAKOUT_ROWS = 30;
+const DONE_MAX = 1_000;
+
+type Position = FollowPosition & { tokenProgram: string; cls: TokenClass; boughtRaw: string; underStopChecks: number };
+type BuyOrder = { ticket: FollowTicket; firstTryAt: string | null; tries: number };
+type Ladder = { step: number; priorityLamports: number; slippageBps: number; quotedOut: string | null };
+type SellOrder = {
+  id: string;
+  action: "SELL_ALL" | "SELL_PART";
+  tradeSeq: number;
+  mint: string;
+  symbol: string | null;
+  all: boolean;
+  amountRaw: string | null;
+  why: string;
+  startedAt: string;
+  tries: number;
+  holds: number;
+  ladder: Ladder;
+  urgentNoted: boolean;
+  avoid: string[];
+};
+/** A journal row, with what the desk needs to settle it later (never shown beyond the contract's fields). */
+type Entry = JournalEntry & {
+  blockhash?: string;
+  preTokenRaw?: string;
+  preUsdcRaw?: string;
+  amountRaw?: string;
+  applied?: boolean;
+  order?: string;
+  buy?: { decimals: number; tokenProgram: string; cls: TokenClass; traderEntryUsd: number | null; plan: FollowPlan | null };
+};
+type Built = { at: string; used: boolean; transactions: string[] };
+
+type Data = {
+  v: 1;
+  owner: string;
+  accepted: { at: string; version: number } | null;
+  settings: FollowSettings;
+  account: FollowAccount | null;
+  pendingAccount: (Built & { account: FollowAccount; signatures: string[] }) | null;
+  chain: { ok: boolean; stopped: boolean; problems: string[]; checkedAt: string | null; balances: Record<string, string> };
+  traderPaused: boolean;
+  site: SiteMemory;
+  tickets: TicketMemory;
+  feed: { lastPushAt: string | null; lastEventAt: string | null; lastCheckedAt: string | null; siteUpdatedAt: string | null; quietNoted: boolean; budgetNotedDay: string | null };
+  inbox: FollowEvent[];
+  buys: BuyOrder[];
+  sells: SellOrder[];
+  positions: Position[];
+  breakout: SiteTrade[];
+  setups: Record<string, Built & { account: FollowAccount }>;
+  actions: Record<string, Built & { kind: string }>;
+  done: string[];
+};
+
+export type RouteResult = { status: number; body: Record<string, unknown> };
+
+const big = (s: string | null | undefined) => {
+  try {
+    return BigInt(s ?? "0");
+  } catch {
+    return 0n;
+  }
+};
+const iso = (ms: number) => new Date(ms).toISOString();
+const blockhashOf = (wire: string): string | undefined => {
+  try {
+    const tx = getTransactionDecoder().decode(getBase64Encoder().encode(wire));
+    return String(getCompiledTransactionMessageDecoder().decode(tx.messageBytes).lifetimeToken);
+  } catch {
+    return undefined;
+  }
+};
+
+class Refused extends Error {
+  constructor(
+    readonly state: JournalState,
+    readonly why: string,
+  ) {
+    super(why);
+  }
+}
+
+export class Desk {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly store: DeskStore,
+    private readonly io: DeskIo,
+    private readonly chain: FollowChain | null,
+    readonly owner: string,
+  ) {}
+
+  /** One thing at a time: a pass, a push, a route. Nothing interleaves across the awaits inside. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  // ---------------------------------------------------------------------------------------------- storage
+
+  private load(): Data {
+    const raw = this.store.get("desk");
+    if (raw) return JSON.parse(raw) as Data;
+    return {
+      v: 1,
+      owner: this.owner,
+      accepted: null,
+      settings: { ...FOLLOW_DEFAULTS },
+      account: null,
+      pendingAccount: null,
+      chain: { ok: true, stopped: false, problems: [], checkedAt: null, balances: {} },
+      traderPaused: false,
+      site: emptySiteMemory(),
+      tickets: emptyTicketMemory(),
+      feed: { lastPushAt: null, lastEventAt: null, lastCheckedAt: null, siteUpdatedAt: null, quietNoted: false, budgetNotedDay: null },
+      inbox: [],
+      buys: [],
+      sells: [],
+      positions: [],
+      breakout: [],
+      setups: {},
+      actions: {},
+      done: [],
+    };
+  }
+  private save(d: Data) {
+    this.store.put("desk", JSON.stringify(d));
+  }
+  private journal(): Entry[] {
+    return JSON.parse(this.store.get("journal") ?? "[]") as Entry[];
+  }
+  /** Adds a row (newest first) or replaces the row with the same signature; written at once. */
+  private write(e: Entry) {
+    const j = this.journal();
+    const at = e.signature ? j.findIndex((x) => x.signature === e.signature) : -1;
+    if (at >= 0) j[at] = e;
+    else j.unshift(e);
+    // Never drop a row whose end isn't known yet.
+    const keep = j.slice(0, JOURNAL_MAX);
+    for (const x of j.slice(JOURNAL_MAX)) if (x.signature && !x.applied && ["claimed", "sent", "unknown"].includes(x.state)) keep.push(x);
+    this.store.put("journal", JSON.stringify(keep));
+  }
+  private row(t: { id: string; action: FollowTicket["action"]; tradeSeq: number; mint: string; symbol: string | null }, side: Entry["side"], state: JournalState, why: string | null, usdAmount: number | null = null): Entry {
+    return { ticketId: t.id, tradeSeq: t.tradeSeq, action: t.action, side, state, at: iso(this.io.now()), mint: t.mint, symbol: t.symbol, usd: usdAmount, signature: null, why };
+  }
+  private finish(d: Data, ticketId: string) {
+    if (!d.done.includes(ticketId)) d.done = [...d.done, ticketId].slice(-DONE_MAX);
+  }
+
+  // ---------------------------------------------------------------------------------------------- the page
+
+  state(): FollowState {
+    const d = this.load();
+    const status: FollowState["status"] = !d.account ? "not_set_up" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
+    const pushing = d.feed.lastPushAt !== null && this.io.now() - Date.parse(d.feed.lastPushAt) < PUSH_FRESH_MS;
+    const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why });
+    const journal = this.journal();
+    return {
+      allowed: true,
+      accepted: d.accepted,
+      status,
+      problem: d.chain.ok ? null : d.chain.problems.join(" ") || "the follow account could not be read",
+      account: d.account,
+      settings: d.settings,
+      feed: { source: pushing ? "push" : "site", lastEventAt: d.feed.lastEventAt, lastCheckedAt: d.feed.lastCheckedAt },
+      positions: d.positions.map(({ tokenProgram: _a, cls: _b, boughtRaw: _c, underStopChecks: _d, ...p }) => p),
+      journal: journal.slice(0, 200).map(strip),
+      results: this.results(d, journal),
+      vaultValue: JSON.parse(this.store.get("value") ?? "[]"),
+    };
+  }
+
+  private results(d: Data, journal: Entry[]): FollowResultRow[] {
+    return d.breakout.slice(0, BREAKOUT_ROWS).map((t) => {
+      const pos = d.positions.find((p) => p.tradeSeq === t.seq);
+      const buyRows = journal.filter((e) => e.tradeSeq === t.seq && (e.action === "BUY" || e.action === "BUY_MORE"));
+      const notBought = buyRows.find((e) => ["missed", "skipped", "refused", "failed"].includes(e.state));
+      let mine: FollowResultRow["mine"] = null;
+      if (pos) {
+        const done = pos.status === "closed" && pos.realizedUsd !== null;
+        mine = { costUsd: pos.costUsd, realizedUsd: pos.realizedUsd, pnlPct: done && pos.costUsd > 0 ? Math.round(((pos.realizedUsd! - pos.costUsd) / pos.costUsd) * 10_000) / 100 : null, missed: false, why: null, signatures: pos.signatures };
+      } else if (notBought) mine = { costUsd: 0, realizedUsd: null, pnlPct: null, missed: true, why: notBought.why, signatures: [] };
+      return { tradeSeq: t.seq, mint: t.mint, symbol: t.symbol, openedAt: t.openedAt, closedAt: t.closedAt, breakout: { inUsd: t.inUsd, pnlUsd: t.pnlUsd, pnlPct: t.pnlPct }, mine };
+    });
+  }
+
+  /** Whether the desk wants a pass soon: an account exists and isn't stopped (or a setup is waiting to be seen). */
+  wantsPasses(): boolean {
+    const d = this.load();
+    return (d.account !== null && !d.chain.stopped) || d.pendingAccount !== null;
+  }
+
+  // ---------------------------------------------------------------------------------------------- the owner's choices
+
+  accept(version: unknown, typed: unknown): Promise<RouteResult> {
+    return this.serial(async () => {
+      if (version !== ACCEPT_VERSION || typed !== ACCEPT_PHRASE) return { status: 400, body: { ok: false, error: "type the sentence exactly as shown to go on" } };
+      const d = this.load();
+      d.accepted = { at: iso(this.io.now()), version: ACCEPT_VERSION };
+      this.save(d);
+      return { status: 200, body: { ok: true } };
+    });
+  }
+
+  setSettings(input: unknown): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      d.settings = clampSettings(input, { perSwapMaxUsd: d.account?.perSwapMaxUsd ?? null, usdcDailyCapUsd: d.account?.usdcDailyCapUsd ?? null });
+      this.save(d);
+      return { status: 200, body: { ok: true, settings: d.settings } };
+    });
+  }
+
+  /** Events from a verified push: kept for the next pass, which comes at once. */
+  onEvents(events: FollowEvent[]): Promise<{ accepted: number }> {
+    return this.serial(async () => {
+      const d = this.load();
+      const now = iso(this.io.now());
+      d.inbox = [...d.inbox, ...events].slice(-500);
+      d.feed.lastPushAt = now;
+      d.feed.lastEventAt = now;
+      this.save(d);
+      return { accepted: events.length };
+    });
+  }
+
+  // ---------------------------------------------------------------------------------------------- setup and owner actions
+
+  prepareSetup(o: { depositUsd: unknown; usdcDailyCapUsd: unknown; perSwapMaxUsd: unknown }): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
+      if (d.account) return { status: 409, body: { error: "the follow account is already set up" } };
+      if (!this.chain) return { status: 503, body: { error: "the on-chain part is not connected yet" } };
+      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
+      const deposit = n(o.depositUsd);
+      const daily = n(o.usdcDailyCapUsd);
+      const perSwap = n(o.perSwapMaxUsd);
+      if (!(deposit >= 1 && deposit <= 10_000)) return { status: 400, body: { error: "the deposit must be between $1 and $10,000" } };
+      if (!(daily >= 1 && daily <= 1_000)) return { status: 400, body: { error: "the daily cap must be between $1 and $1,000" } };
+      if (!(perSwap >= 1 && perSwap <= Math.min(250, daily))) return { status: 400, body: { error: "the most per swap must be between $1 and $250, and no more than the daily cap" } };
+      const built = await this.chain.setup({ owner: this.owner, chiefKey: this.io.chiefKey, depositUsdcRaw: BigInt(Math.floor(deposit * 100)) * 10_000n, usdcDailyCapUsd: daily, perSwapMaxUsd: perSwap });
+      if (built.account.owner !== this.owner || built.account.chiefKey !== this.io.chiefKey || !built.transactions.length) return { status: 502, body: { error: "the on-chain part built a setup for someone else" } };
+      const id = crypto.randomUUID();
+      const now = this.io.now();
+      d.setups = Object.fromEntries(Object.entries(d.setups).filter(([, s]) => now - Date.parse(s.at) < BUILT_TTL_MS));
+      d.setups[id] = { at: iso(now), used: false, transactions: built.transactions, account: built.account };
+      this.save(d);
+      return { status: 200, body: { setupId: id, account: built.account, transactions: built.transactions } };
+    });
+  }
+
+  /** Checks each signed copy against what was built, claims the setup once, then sends them in order. */
+  submitSetup(setupId: unknown, signed: unknown): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      const s = typeof setupId === "string" ? d.setups[setupId] : undefined;
+      if (!s || s.used || this.io.now() - Date.parse(s.at) > BUILT_TTL_MS) return { status: 409, body: { error: "this setup has expired or was already used: start again", notSent: true } };
+      if (!Array.isArray(signed) || signed.length !== s.transactions.length || !signed.every((x) => typeof x === "string")) return { status: 400, body: { error: "send back every setup transaction, signed, in order", notSent: true } };
+      const checked = [];
+      for (let i = 0; i < signed.length; i++) {
+        const why = this.checkOwnerSigned(s.transactions[i], signed[i] as string);
+        if (typeof why === "string") return { status: 403, body: { error: why, notSent: true } };
+        checked.push(why);
+      }
+      s.used = true;
+      this.save(d);
+      const signatures: string[] = [];
+      for (const tx of checked) {
+        const out = await this.io.send(tx.wire, tx.signature!);
+        signatures.push(tx.signature!);
+        if (out.kind === "refused") return { status: 422, body: { error: `Solana refused setup step ${signatures.length} (${out.why})`, signatures } };
+        if (out.kind === "landed" && !out.ok) return { status: 422, body: { error: `setup step ${signatures.length} failed on Solana`, signatures } };
+        if (out.kind !== "landed") {
+          // Sent but not confirmed: the next pass looks at the chain before the account counts as set up.
+          const dd = this.load();
+          dd.pendingAccount = { at: iso(this.io.now()), used: true, transactions: [], account: s.account, signatures };
+          this.save(dd);
+          return { status: 202, body: { ok: false, signatures, unknown: true } };
+        }
+      }
+      const dd = this.load();
+      dd.account = { ...s.account, createdSignatures: signatures };
+      dd.settings = clampSettings(dd.settings, { perSwapMaxUsd: s.account.perSwapMaxUsd, usdcDailyCapUsd: s.account.usdcDailyCapUsd });
+      this.save(dd);
+      return { status: 200, body: { ok: true, signatures } };
+    });
+  }
+
+  prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown }): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      if (!d.account) return { status: 409, body: { error: "there is no follow account yet" } };
+      if (!this.chain) return { status: 503, body: { error: "the on-chain part is not connected yet" } };
+      const kind = o.kind;
+      if (kind !== "withdraw" && kind !== "revoke" && kind !== "stop" && kind !== "resume") return { status: 400, body: { error: "unknown action" } };
+      let mint: string | undefined;
+      let amountRaw: bigint | undefined;
+      if (kind === "withdraw") {
+        if (typeof o.mint !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(o.mint) || typeof o.amountRaw !== "string" || !/^\d{1,20}$/.test(o.amountRaw) || big(o.amountRaw) <= 0n) return { status: 400, body: { error: "a withdrawal needs a token and a whole-number amount" } };
+        mint = o.mint;
+        amountRaw = big(o.amountRaw);
+      }
+      const built = await this.chain.ownerAction({ account: d.account, kind, mint, amountRaw });
+      const id = crypto.randomUUID();
+      const now = this.io.now();
+      d.actions = Object.fromEntries(Object.entries(d.actions).filter(([, a]) => now - Date.parse(a.at) < BUILT_TTL_MS));
+      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind };
+      this.save(d);
+      return { status: 200, body: { actionId: id, transaction: built.transaction } };
+    });
+  }
+
+  submitOwnerAction(actionId: unknown, signed: unknown): Promise<RouteResult> {
+    return this.serial(async () => {
+      const d = this.load();
+      const a = typeof actionId === "string" ? d.actions[actionId] : undefined;
+      if (!a || a.used || this.io.now() - Date.parse(a.at) > BUILT_TTL_MS) return { status: 409, body: { error: "this action has expired or was already used: start again", notSent: true } };
+      if (typeof signed !== "string") return { status: 400, body: { error: "bad request", notSent: true } };
+      const tx = this.checkOwnerSigned(a.transactions[0], signed);
+      if (typeof tx === "string") return { status: 403, body: { error: tx, notSent: true } };
+      a.used = true;
+      this.save(d);
+      const out = await this.io.send(tx.wire, tx.signature!);
+      if (out.kind === "refused") return { status: 422, body: { error: `Solana refused it before sending (${out.why})`, notSent: true } };
+      if (out.kind === "landed") {
+        await this.refreshChain();
+        return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true } };
+      }
+      return { status: 202, body: { ok: false, signature: tx.signature, confirmed: false } };
+    });
+  }
+
+  /** The signed copy must be the owner's, fully signed, and exactly what was built. A string says why not. */
+  private checkOwnerSigned(builtWire: string, signedWire: string) {
+    let tx;
+    try {
+      tx = inspectSigned(signedWire);
+    } catch {
+      return "not a transaction";
+    }
+    if (!tx.signed || !tx.signature) return "the transaction is not signed";
+    if (tx.feePayer !== this.owner) return "the transaction is not paid by your wallet";
+    const mismatch = matchesBuilt(builtWire, signedWire, {});
+    if (mismatch) return `your wallet changed the transaction (${mismatch}), so we didn't send it`;
+    return tx;
+  }
+
+  // ---------------------------------------------------------------------------------------------- a pass
+
+  /** One pass: settle claims, read the account, read the feed, carry out tickets, run the backstops, value the vault. */
+  tick(): Promise<{ next: number | null }> {
+    return this.serial(async () => {
+      const d = this.load();
+      await this.recover(d);
+      await this.readChain(d);
+      await this.readFeed(d);
+      if (d.account && !d.chain.stopped) {
+        await this.runSells(d);
+        await this.runBuys(d);
+        await this.backstops(d);
+      }
+      this.save(d);
+      return { next: this.wantsPasses() ? this.io.now() + DESK_PASS_MS : null };
+    });
+  }
+
+  private async refreshChain() {
+    const d = this.load();
+    await this.readChain(d);
+    this.save(d);
+  }
+
+  /** The account as the chain has it: balances, the stop flag, both permissions. A setup sent but unconfirmed is checked here. */
+  private async readChain(d: Data) {
+    if (d.pendingAccount && !d.account && this.chain) {
+      try {
+        const r = await this.chain.read(d.pendingAccount.account);
+        if (r.ok) {
+          d.account = { ...d.pendingAccount.account, createdSignatures: d.pendingAccount.signatures };
+          d.settings = clampSettings(d.settings, { perSwapMaxUsd: d.account.perSwapMaxUsd, usdcDailyCapUsd: d.account.usdcDailyCapUsd });
+          d.pendingAccount = null;
+        } else if (this.io.now() - Date.parse(d.pendingAccount.at) > 30 * 60_000) d.pendingAccount = null;
+      } catch {
+        /* the next pass looks again */
+      }
+    }
+    if (!d.account) return;
+    if (!this.chain) {
+      d.chain = { ...d.chain, ok: false, problems: ["the on-chain part is not connected yet"], checkedAt: iso(this.io.now()) };
+      return;
+    }
+    try {
+      const r = await this.chain.read(d.account);
+      d.chain = { ok: r.ok, stopped: r.stopped, problems: r.problems.slice(0, 5), checkedAt: iso(this.io.now()), balances: r.balancesRaw };
+    } catch (e) {
+      d.chain = { ...d.chain, ok: false, problems: [`the follow account could not be read (${String((e as Error).message).slice(0, 80)})`], checkedAt: iso(this.io.now()) };
+    }
+  }
+
+  private async balances(d: Data): Promise<Record<string, string> | null> {
+    if (!d.account || !this.chain) return null;
+    try {
+      const r = await this.chain.read(d.account);
+      d.chain.balances = r.balancesRaw;
+      return r.balancesRaw;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- the feed
+
+  private async readFeed(d: Data) {
+    const now = this.io.now();
+    const events: FollowEvent[] = [...d.inbox];
+    d.inbox = [];
+    try {
+      const body = await this.io.fetchSite();
+      const { trades, updatedAt } = parseSiteTrades(body);
+      const diff = diffSite(d.site, trades, iso(now), updatedAt);
+      d.site = diff.memory;
+      d.breakout = trades.slice(0, BREAKOUT_ROWS);
+      d.feed.lastCheckedAt = iso(now);
+      if (updatedAt && updatedAt !== d.feed.siteUpdatedAt) {
+        d.feed.siteUpdatedAt = updatedAt;
+        if (!d.feed.lastEventAt || Date.parse(updatedAt) > Date.parse(d.feed.lastEventAt)) d.feed.lastEventAt = updatedAt;
+      }
+      events.push(...diff.events);
+    } catch {
+      /* the site could not be read: the push and the backstops still run */
+    }
+    if (!d.account) return; // events before an account exists are seen (so never acted on later) but make no tickets
+    const { tickets, memory } = ticketsFor(d.tickets, events);
+    d.tickets = memory;
+    for (const t of tickets) this.take(d, t);
+  }
+
+  /** A ticket's first step: stored at once (STORE, PAUSE, RESUME), or queued as a buy or a sell. */
+  private take(d: Data, t: FollowTicket) {
+    if (d.done.includes(t.id)) return;
+    const e = t.event;
+    const ref = { id: t.id, action: t.action, tradeSeq: e.tradeSeq, mint: e.mint, symbol: e.symbol };
+    const pos = d.positions.find((p) => p.tradeSeq === e.tradeSeq && p.status !== "closed");
+    switch (t.action) {
+      case "STORE":
+        if (pos && e.plan) pos.plan = e.plan;
+        this.finish(d, t.id);
+        return;
+      case "PAUSE":
+      case "RESUME":
+        d.traderPaused = t.action === "PAUSE";
+        this.write(this.row(ref, null, "skipped", t.action === "PAUSE" ? "Breakout's desk paused: no new buys; sells and backstops go on" : "Breakout's desk resumed"));
+        this.finish(d, t.id);
+        return;
+      case "BUY":
+      case "BUY_MORE":
+        d.buys.push({ ticket: t, firstTryAt: null, tries: 0 });
+        return;
+      case "SELL_ALL":
+      case "SELL_PART": {
+        if (t.continues || (t.action === "SELL_PART" && pos?.status === "exiting")) {
+          // Part of an exit already started: that SELL ALL sells everything. Only if nothing is selling and something
+          // is still held does this one take over.
+          if (!pos || d.sells.some((o) => o.tradeSeq === e.tradeSeq)) {
+            this.finish(d, t.id);
+            return;
+          }
+        }
+        if (!pos) {
+          this.write(this.row(ref, "sell", "skipped", "nothing held: this account did not buy this trade (or already sold it)"));
+          this.finish(d, t.id);
+          // An exit that starts before a buy lands means the buy, if it still waits, is missed.
+          return;
+        }
+        const all = t.action === "SELL_ALL";
+        if (!all && !(e.sharePct && e.sharePct > 0)) {
+          this.write(this.row(ref, "sell", "skipped", "a part sale with no share given"));
+          this.finish(d, t.id);
+          return;
+        }
+        this.openSell(d, { id: t.id, action: t.action, tradeSeq: e.tradeSeq, mint: pos.mint, symbol: pos.symbol, all, amountRaw: all ? null : ((big(pos.heldRaw) * BigInt(Math.round(e.sharePct! * 100))) / 10_000n).toString(), why: all ? `Breakout's exit (${e.exitReason ?? e.kind})` : `Breakout sold ${e.sharePct}% at a check-in` });
+        return;
+      }
+    }
+  }
+
+  private openSell(d: Data, o: Pick<SellOrder, "id" | "action" | "tradeSeq" | "mint" | "symbol" | "all" | "amountRaw" | "why">) {
+    const pos = d.positions.find((p) => p.tradeSeq === o.tradeSeq && p.status !== "closed");
+    if (!pos) return;
+    if (o.all) {
+      // One exit per position: a SELL ALL replaces any part sale still trying.
+      d.sells = d.sells.filter((x) => x.tradeSeq !== o.tradeSeq || x.all);
+      if (d.sells.some((x) => x.tradeSeq === o.tradeSeq)) return;
+      pos.status = "exiting";
+    } else if (d.sells.some((x) => x.tradeSeq === o.tradeSeq)) {
+      return; // a sale for this position is already under way
+    }
+    const l = firstSellTry(pos.cls);
+    d.sells.push({ ...o, startedAt: iso(this.io.now()), tries: 0, holds: 0, ladder: { ...l, quotedOut: null }, urgentNoted: false, avoid: [] });
+  }
+
+  // ---------------------------------------------------------------------------------------------- the journal after a restart
+
+  /** Every claim whose end isn't known is looked up on Solana: landed, failed, or (blockhash expired) never landed. */
+  private async recover(d: Data) {
+    for (const e of this.journal().filter((x) => x.signature && ["claimed", "sent", "unknown"].includes(x.state))) {
+      let st;
+      try {
+        st = await this.io.status(e.signature!);
+      } catch {
+        continue;
+      }
+      if (st.found) {
+        if (st.ok) await this.landed(d, { ...e, state: "landed" });
+        else this.write({ ...e, state: "failed", why: "it failed on Solana" });
+        continue;
+      }
+      const valid = e.blockhash ? await this.io.blockhashValid(e.blockhash).catch(() => null) : null;
+      if (valid === false || (!e.blockhash && this.io.now() - Date.parse(e.at) > 10 * 60_000)) this.write({ ...e, state: "failed", why: "it never landed (its blockhash expired); nothing was resent" });
+    }
+    // Landed rows whose effect wasn't recorded yet (a restart between landing and reading the balances).
+    for (const e of this.journal().filter((x) => x.state === "landed" && x.signature && !x.applied)) await this.landed(d, e);
+  }
+
+  /** Records what a landed swap did to the account, from the balances on chain. */
+  private async landed(d: Data, e: Entry) {
+    const bal = await this.balances(d);
+    if (!bal) {
+      this.write({ ...e, state: "landed", applied: false });
+      return;
+    }
+    const tokenDelta = big(bal[e.mint]) - big(e.preTokenRaw);
+    const usdcDelta = big(bal[USDC_MINT]) - big(e.preUsdcRaw);
+    if (e.side === "buy") {
+      const got = tokenDelta > 0n ? tokenDelta : 0n;
+      const spentUsd = usdcDelta < 0n ? Number(-usdcDelta) / 1e6 : (e.usd ?? 0);
+      let pos = d.positions.find((p) => p.tradeSeq === e.tradeSeq && p.status !== "closed");
+      if (!pos) {
+        const b = e.buy!;
+        pos = { tradeSeq: e.tradeSeq, mint: e.mint, symbol: e.symbol, decimals: b.decimals, heldRaw: "0", costUsd: 0, openedAt: e.at, traderEntryUsd: b.traderEntryUsd, plan: b.plan, status: "open", realizedUsd: null, signatures: [], tokenProgram: b.tokenProgram, cls: b.cls, boughtRaw: "0", underStopChecks: 0 };
+        d.positions.unshift(pos);
+      }
+      pos.heldRaw = (big(pos.heldRaw) + got).toString();
+      pos.boughtRaw = (big(pos.boughtRaw) + got).toString();
+      pos.costUsd = Math.round((pos.costUsd + spentUsd) * 1e6) / 1e6;
+      if (!pos.signatures.includes(e.signature!)) pos.signatures.push(e.signature!);
+      this.write({ ...e, state: "landed", applied: true, usd: Math.round(spentUsd * 100) / 100, why: null });
+      this.finish(d, e.ticketId);
+      d.buys = d.buys.filter((b) => b.ticket.id !== e.ticketId);
+      return;
+    }
+    const pos = d.positions.find((p) => p.tradeSeq === e.tradeSeq && p.status !== "closed");
+    const sold = tokenDelta < 0n ? -tokenDelta : 0n;
+    const back = usdcDelta > 0n ? Number(usdcDelta) / 1e6 : 0;
+    this.write({ ...e, state: "landed", applied: true, usd: Math.round(back * 100) / 100, why: null });
+    const order = d.sells.find((o) => o.id === e.order);
+    if (pos) {
+      const left = big(pos.heldRaw) - sold;
+      pos.heldRaw = (left > 0n ? left : 0n).toString();
+      pos.realizedUsd = Math.round(((pos.realizedUsd ?? 0) + back) * 1e6) / 1e6;
+      if (!pos.signatures.includes(e.signature!)) pos.signatures.push(e.signature!);
+      const onChain = big(bal[pos.mint]);
+      if (order?.all || isCrumbs(onChain, big(pos.boughtRaw))) {
+        pos.status = "closed";
+        pos.heldRaw = "0";
+      }
+    }
+    if (order) {
+      d.sells = d.sells.filter((o) => o.id !== order.id);
+      this.finish(d, order.id);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- buys
+
+  private async runBuys(d: Data) {
+    for (const o of [...d.buys]) {
+      if (!d.buys.includes(o)) continue;
+      try {
+        // A try refused by Solana before sending gets its one more try at once.
+        let r = await this.buy(d, o);
+        if (r === "retry") r = await this.buy(d, o);
+        if (r === "done") d.buys = d.buys.filter((b) => b !== o);
+      } catch (err) {
+        const ref = this.refOf(o.ticket);
+        const state = err instanceof Refused ? err.state : "missed";
+        const why = err instanceof Refused ? err.why : `an error while buying (${String((err as Error).message).slice(0, 100)}); not tried again`;
+        this.write(this.row(ref, "buy", state, why));
+        d.buys = d.buys.filter((b) => b !== o);
+        this.finish(d, o.ticket.id);
+      }
+      this.save(d);
+    }
+  }
+
+  private refOf(t: FollowTicket) {
+    return { id: t.id, action: t.action, tradeSeq: t.event.tradeSeq, mint: t.event.mint, symbol: t.event.symbol };
+  }
+
+  /** One buy try (or none, with the reason). "done" when the ticket has its outcome; "again" to try next pass. */
+  private async buy(d: Data, o: BuyOrder): Promise<"done" | "again" | "retry"> {
+    const t = o.ticket;
+    const e = t.event;
+    const account = d.account!;
+    const now = this.io.now();
+    // A claim of this ticket still in flight: never a second buy until it is settled.
+    const j = this.journal();
+    if (j.some((x) => x.ticketId === t.id && x.side === "buy" && ["claimed", "sent", "unknown"].includes(x.state))) return "again";
+    if (j.some((x) => x.ticketId === t.id && x.side === "buy" && x.state === "landed")) return "done";
+    const failedTries = j.filter((x) => x.ticketId === t.id && x.side === "buy" && x.signature && x.state === "failed").length;
+    o.tries = Math.max(o.tries, failedTries);
+    // Why not to go on, looked at before every try.
+    if (d.tickets.trades[String(e.tradeSeq)]?.exitTicket) throw new Refused("missed", "Breakout's exit had already started");
+    if (d.settings.paused) throw new Refused("skipped", "you paused following: no new buys; sells and backstops go on");
+    if (d.traderPaused) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
+    if (now - Date.parse(e.at) > BUY_MAX_AGE_MS) throw new Refused("missed", `over 5 minutes old (${Math.round((now - Date.parse(e.at)) / 1000)} s); never chased`);
+    if (o.tries >= BUY_TRIES || (o.firstTryAt && now - Date.parse(o.firstTryAt) > BUY_MAX_AGE_MS)) throw new Refused("missed", "did not land, and one more try inside 5 minutes did not land either; never chased");
+    const held = d.positions.find((p) => p.tradeSeq === e.tradeSeq && p.status !== "closed");
+    if (t.action === "BUY_MORE" && !held) throw new Refused("skipped", "nothing held for this trade, so nothing to add to");
+    if (held && held.status === "exiting") throw new Refused("missed", "this position is being sold");
+
+    // Token rules, from Solana and CoinGecko.
+    const chainFacts = await this.io.mintAccount(e.mint);
+    const market = await this.io.marketFacts(e.mint);
+    if (market.budgetOut) throw new Refused("skipped", "the day's CoinGecko budget is used up, so the token can't be checked");
+    const verdict = judgeToken(e.mint, chainFacts, market.facts, now);
+    if (!verdict.ok) throw new Refused("refused", `token rules: ${verdict.refusals.join("; ")}`);
+    const decimals = chainFacts!.decimals;
+    const tokenProgram = chainFacts!.program;
+
+    // Size and caps.
+    const journalNow = this.journal();
+    const inFlight = journalNow.filter((x) => x.side === "buy" && ["claimed", "sent", "unknown"].includes(x.state)).reduce((n, x) => n + Math.round((x.usd ?? 0) * 100), 0);
+    const openCents = d.positions.filter((p) => p.status !== "closed").reduce((n, p) => n + Math.round(p.costUsd * 100 * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1)), 0) + inFlight;
+    const dayCents = journalNow.filter((x) => x.side === "buy" && x.signature && x.state !== "failed" && now - Date.parse(x.at) < 24 * 3600_000).reduce((n, x) => n + Math.round((x.usd ?? 0) * 100), 0);
+    const size = sizeBuy(d.settings, e.traderPaidUsd, { openCents, dayCents, heldCents: held ? Math.round(held.costUsd * 100) : 0 }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd });
+    if (size.skip) throw new Refused("skipped", size.reason);
+
+    o.tries += 1;
+    o.firstTryAt ??= iso(now);
+    this.save(d);
+
+    // The buy's route, checked; the price rule; the sell probe and the depth test.
+    const vaultUsdc = await vaultAccount(account.vault, USDC_MINT, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+    const vaultToken = await vaultAccount(account.vault, e.mint, tokenProgram);
+    const buySlip = buySlippageBps(verdict.cls);
+    let buyR: JupBuild;
+    try {
+      buyR = await this.io.jupiter({ inputMint: USDC_MINT, outputMint: e.mint, amount: size.usdcRaw.toString(), taker: account.vault, slippageBps: buySlip, sharedAccounts: true });
+    } catch (err) {
+      throw new Refused("refused", `Jupiter found no buy route (${String((err as Error).message).slice(0, 80)})`);
+    }
+    const buyCheck = checkFollowSwap(buyR, { side: "buy", vault: account.vault, inputMint: USDC_MINT, outputMint: e.mint, amountRaw: size.usdcRaw, slippageCapBps: buySlip, inputAccount: vaultUsdc, outputAccount: vaultToken, prices: market.priceUsd ? { inputUsd: 1, outputUsd: market.priceUsd, inputDecimals: 6, outputDecimals: decimals } : undefined });
+    if (buyCheck.length) throw new Refused("refused", `the buy route failed our checks: ${buyCheck.join(" ")}`);
+    const plan = held?.plan ?? e.plan;
+    const price = priceCheck({ usdcRaw: size.usdcRaw, outRaw: big(buyR.outAmount), decimals, traderPrice: e.priceUsd, stop: plan?.stopUsd ?? null, cls: verdict.cls });
+    if (!price.ok) throw new Refused("refused", `price rule: ${price.fails.join("; ")}`);
+    const memo = memoFor(t);
+    await this.probe(account, e.mint, buyR, verdict.cls, size.usdcRaw, vaultToken, vaultUsdc, memo);
+
+    // Build through the buy permission, size the compute, check what the on-chain part built, sign, claim, send.
+    let tx;
+    try {
+      tx = await this.buildSigned(account, "buy", buyR, memo, BUY_PRIORITY_LAMPORTS);
+    } catch (err) {
+      if (err instanceof SimFail) throw new Refused("refused", `the buy would fail right now (Solana's simulation: ${err.message.slice(0, 100)})`);
+      throw err;
+    }
+    const bal = (await this.balances(d)) ?? {};
+    const claim: Entry = {
+      ...this.row(this.refOf(t), "buy", "claimed", null, size.cents / 100),
+      signature: tx.signature,
+      blockhash: blockhashOf(tx.wire),
+      preTokenRaw: bal[e.mint] ?? "0",
+      preUsdcRaw: bal[USDC_MINT] ?? "0",
+      amountRaw: size.usdcRaw.toString(),
+      buy: { decimals, tokenProgram, cls: verdict.cls, traderEntryUsd: e.priceUsd, plan: e.plan },
+    };
+    this.write(claim);
+    const out = await this.io.send(tx.wire, tx.signature);
+    if (out.kind === "refused") {
+      this.write({ ...claim, state: "failed", why: `Solana refused it before sending (${out.why}); nothing left the account` });
+      return "retry";
+    }
+    if (out.kind === "landed") {
+      if (!out.ok) {
+        this.write({ ...claim, state: "failed", why: "the buy failed on Solana" });
+        this.finish(d, t.id);
+        return "done";
+      }
+      await this.landed(d, { ...claim, state: "landed" });
+      return "done";
+    }
+    this.write({ ...claim, state: out.kind === "sent" ? "sent" : "unknown", why: out.kind === "unknown" ? "sent, but Solana's answer was lost: looked up on the next pass" : null });
+    return "again";
+  }
+
+  /** The sell probe: a simulated buy then sale of the buy's minimum, through both permissions. No working sell, no buy. */
+  private async probe(account: FollowAccount, mint: string, buyR: JupBuild, cls: TokenClass, usdcRaw: bigint, vaultToken: string, vaultUsdc: string, memo: string) {
+    const sellSlip = sellStartBps(cls);
+    let sellR: JupBuild;
+    try {
+      sellR = await this.io.jupiter({ inputMint: mint, outputMint: USDC_MINT, amount: buyR.otherAmountThreshold, taker: account.vault, slippageBps: sellSlip, sharedAccounts: true });
+    } catch (err) {
+      throw new Refused("refused", `sell probe failed: Jupiter found no sell route (${String((err as Error).message).slice(0, 80)})`);
+    }
+    const sellCheck = checkFollowSwap(sellR, { side: "sell", vault: account.vault, inputMint: mint, outputMint: USDC_MINT, amountRaw: big(buyR.otherAmountThreshold), slippageCapBps: sellSlip, inputAccount: vaultToken, outputAccount: vaultUsdc });
+    if (sellCheck.length) throw new Refused("refused", `sell probe failed: the sell route failed our checks: ${sellCheck.join(" ")}`);
+    const lossPct = (Number(usdcRaw - big(sellR.outAmount)) / Number(usdcRaw)) * 100;
+    if (lossPct > DEPTH_LIMIT_PCT(cls)) throw new Refused("refused", `depth test: a round trip at our size loses ${lossPct.toFixed(2)}%, over ${DEPTH_LIMIT_PCT(cls)}%`);
+    let probeTx: string;
+    try {
+      probeTx = (await this.chain!.policyProbe({ account, buy: buyR, sell: sellR, memo, computeUnits: SIM_UNITS })).transaction;
+    } catch (err) {
+      throw new Refused("refused", `sell probe failed: it could not be built (${String((err as Error).message).slice(0, 80)})`);
+    }
+    const sim = await this.io.simulate(probeTx);
+    if (!sim.ok) throw new Refused("refused", `sell probe failed: selling it back through the sell permission would fail (${sim.why ?? "simulation refused"})`);
+  }
+
+  /** Builds through the permission, simulates for the compute, rebuilds with the fee, checks it, and signs with the Chief key. */
+  private async buildSigned(account: FollowAccount, side: "buy" | "sell", swap: JupBuild, memo: string, priorityLamports: number) {
+    const draft = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: SIM_UNITS, microLamports: 0 });
+    const draftCheck = checkChainTx(draft.transaction, this.io.chiefKey, memo);
+    if (draftCheck.length) throw new Refused("refused", `the on-chain part's transaction failed our checks: ${draftCheck.join(" ")}`);
+    const sim = await this.io.simulate(draft.transaction);
+    if (!sim.ok) throw new SimFail(sim.why ?? "simulation refused");
+    const units = Math.min(SIM_UNITS, Math.ceil((sim.unitsConsumed ?? 200_000) * 1.2) + 20_000);
+    const built = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: units, microLamports: microLamportsFor(priorityLamports, units) });
+    const check = checkChainTx(built.transaction, this.io.chiefKey, memo);
+    if (check.length) throw new Refused("refused", `the on-chain part's transaction failed our checks: ${check.join(" ")}`);
+    return this.io.sign(built.transaction);
+  }
+
+  // ---------------------------------------------------------------------------------------------- sells
+
+  private async runSells(d: Data) {
+    for (const o of [...d.sells]) {
+      if (!d.sells.includes(o)) continue;
+      for (let n = 0; n < SELL_TRIES_PER_PASS && d.sells.includes(o); n++) {
+        let r: "done" | "again" | "wait";
+        try {
+          r = await this.sellTry(d, o);
+        } catch (err) {
+          // An error while building, asking or sending is another try, never the end of a sell.
+          o.tries += 1;
+          const why = err instanceof SimFail ? `the sale would fail right now (${err.message.slice(0, 100)}); a fresh route next try` : `an error while selling (${String((err as Error).message).slice(0, 100)}); trying again`;
+          if (o.tries === 1) this.write({ ...this.row(this.sellRef(o), "sell", "unknown", why) });
+          r = "again";
+        }
+        this.save(d);
+        if (r !== "again") break;
+      }
+    }
+  }
+
+  private sellRef(o: SellOrder) {
+    return { id: o.id, action: o.action, tradeSeq: o.tradeSeq, mint: o.mint, symbol: o.symbol };
+  }
+
+  private async sellTry(d: Data, o: SellOrder): Promise<"done" | "again" | "wait"> {
+    const account = d.account!;
+    const now = this.io.now();
+    const j = this.journal();
+    if (j.some((x) => x.order === o.id && ["claimed", "sent", "unknown"].includes(x.state) && x.signature)) return "wait"; // never two sells in flight
+    const pos = d.positions.find((p) => p.tradeSeq === o.tradeSeq && p.status !== "closed");
+    if (!pos) {
+      d.sells = d.sells.filter((x) => x !== o);
+      this.finish(d, o.id);
+      return "done";
+    }
+    if (!o.urgentNoted && now - Date.parse(o.startedAt) > SELL_URGENT_MS) {
+      o.urgentNoted = true;
+      this.write(this.row(this.sellRef(o), "sell", "unknown", `URGENT: this sale has not landed in ${Math.round((now - Date.parse(o.startedAt)) / 60_000)} minutes; still trying`));
+    }
+    const bal = await this.balances(d);
+    if (!bal) throw new Error("the account's balances could not be read");
+    const onChain = big(bal[pos.mint]);
+    let amount = o.all ? big(pos.heldRaw) : big(o.amountRaw);
+    if (amount > onChain) amount = onChain;
+    if (amount <= 0n || isCrumbs(onChain, big(pos.boughtRaw))) {
+      pos.status = "closed";
+      pos.heldRaw = "0";
+      this.write(this.row(this.sellRef(o), "sell", "skipped", "nothing left to sell"));
+      d.sells = d.sells.filter((x) => x !== o);
+      this.finish(d, o.id);
+      return "done";
+    }
+    o.tries += 1;
+    const vaultUsdc = await vaultAccount(account.vault, USDC_MINT, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+    const vaultToken = await vaultAccount(account.vault, pos.mint, pos.tokenProgram);
+    const slip = Math.min(o.ladder.slippageBps, SELL_CEILING_BPS);
+    const r = await this.io.jupiter({ inputMint: pos.mint, outputMint: USDC_MINT, amount: amount.toString(), taker: account.vault, slippageBps: slip, sharedAccounts: true, excludeDexes: o.avoid });
+    const problems = checkFollowSwap(r, { side: "sell", vault: account.vault, inputMint: pos.mint, outputMint: USDC_MINT, amountRaw: amount, slippageCapBps: slip, inputAccount: vaultToken, outputAccount: vaultUsdc });
+    if (problems.length) {
+      o.avoid = [...new Set([...o.avoid, ...r.routeLabels])].slice(-6);
+      return "again";
+    }
+    // A strange price: held (not signed) for at most two tries, with a note; then sold anyway.
+    const odd = strangeSell({ quotedOutRaw: big(r.outAmount), amountRaw: amount, costUsd: pos.costUsd, heldRaw: big(pos.boughtRaw), stopUsd: pos.plan?.stopUsd ?? null, decimals: pos.decimals });
+    if (odd.strange && o.holds < STRANGE_SELL_HOLDS) {
+      o.holds += 1;
+      o.avoid = [];
+      if (o.holds === 1) this.write(this.row(this.sellRef(o), "sell", "unknown", `held: the quote is ${Math.round(odd.underOursPct!)}% under our buy price and the stop; held for at most two tries, then sold anyway`));
+      return "again";
+    }
+    let tx;
+    try {
+      tx = await this.buildSigned(account, "sell", r, memoFor({ id: o.id, event: { tradeSeq: o.tradeSeq } as FollowEvent }), o.ladder.priorityLamports);
+    } catch (err) {
+      if (err instanceof SimFail) o.avoid = [...new Set([...o.avoid, ...r.routeLabels])].slice(-6);
+      throw err;
+    }
+    const claim: Entry = {
+      ...this.row(this.sellRef(o), "sell", "claimed", null, null),
+      signature: tx.signature,
+      blockhash: blockhashOf(tx.wire),
+      preTokenRaw: bal[pos.mint] ?? "0",
+      preUsdcRaw: bal[USDC_MINT] ?? "0",
+      amountRaw: amount.toString(),
+      order: o.id,
+      why: o.why,
+    };
+    this.write(claim);
+    const out = await this.io.send(tx.wire, tx.signature);
+    const next = nextSellTry({ ...o.ladder, quotedOut: o.ladder.quotedOut === null ? null : big(o.ladder.quotedOut) }, big(r.outAmount));
+    o.ladder = { ...next, quotedOut: next.quotedOut === null ? null : next.quotedOut.toString() };
+    if (out.kind === "landed" && out.ok) {
+      await this.landed(d, { ...claim, state: "landed" });
+      return "done";
+    }
+    if (out.kind === "landed") this.write({ ...claim, state: "failed", why: "the sale failed on Solana; trying again with a fresh route" });
+    else if (out.kind === "refused") this.write({ ...claim, state: "failed", why: `Solana refused it before sending (${out.why}); trying again` });
+    else {
+      this.write({ ...claim, state: out.kind === "sent" ? "sent" : "unknown", why: "sent, not confirmed yet: looked up before any other try" });
+      return "wait";
+    }
+    return "again";
+  }
+
+  // ---------------------------------------------------------------------------------------------- backstops
+
+  private async backstops(d: Data) {
+    const now = this.io.now();
+    const open = d.positions.filter((p) => p.status !== "closed");
+    const bal = d.chain.balances;
+    const mints = [...new Set(open.map((p) => p.mint))];
+    let prices: Record<string, number> = {};
+    if (mints.length || Object.keys(bal).length) {
+      const r = await this.io.prices([...new Set([...mints, ...Object.keys(bal).filter((m) => m !== USDC_MINT && big(bal[m]) > 0n)])]).catch(() => ({ prices: {}, budgetOut: false }));
+      prices = r.prices;
+      const day = iso(now).slice(0, 10);
+      if (r.budgetOut && d.feed.budgetNotedDay !== day) {
+        d.feed.budgetNotedDay = day;
+        this.write({ ticketId: `note:budget:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "unknown", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Note: the day's CoinGecko budget is used up: the price backstop and the vault's value wait; sells and the time backstop go on." });
+      }
+    }
+    for (const p of open) {
+      if (d.sells.some((o) => o.tradeSeq === p.tradeSeq)) continue;
+      const price = prices[p.mint];
+      if (price !== undefined && underStop(price, p.plan)) p.underStopChecks += 1;
+      else if (price !== undefined) p.underStopChecks = 0;
+      const exitSeen = !!d.tickets.trades[String(p.tradeSeq)]?.exitTicket;
+      let why: string | null = null;
+      let kind: "stop" | "time" = "stop";
+      if (p.underStopChecks >= BACKSTOP.stopChecks) why = `backstop: the price was ${BACKSTOP.stopGapPct}% or more under Breakout's stop for ${p.underStopChecks} checks in a row`;
+      else if (!exitSeen && pastTimeLimit(now, p.plan)) {
+        why = "backstop: 60 minutes past Breakout's time limit with no exit seen";
+        kind = "time";
+      }
+      if (why) {
+        const id = `bs:${p.tradeSeq}:${kind}`;
+        this.write(this.row({ id, action: "SELL_ALL", tradeSeq: p.tradeSeq, mint: p.mint, symbol: p.symbol }, "sell", "unknown", `${why}: selling everything`));
+        this.openSell(d, { id, action: "SELL_ALL", tradeSeq: p.tradeSeq, mint: p.mint, symbol: p.symbol, all: true, amountRaw: null, why });
+        await this.runSells(d);
+      }
+    }
+    // The feed's silence is a note only.
+    const last = Math.max(d.feed.lastEventAt ? Date.parse(d.feed.lastEventAt) : 0, d.feed.lastPushAt ? Date.parse(d.feed.lastPushAt) : 0);
+    const quiet = last > 0 && now - last > BACKSTOP.silenceMs;
+    if (quiet && open.length && !d.feed.quietNoted) {
+      d.feed.quietNoted = true;
+      this.write({ ticketId: `note:quiet:${iso(now)}`, tradeSeq: open[0].tradeSeq, action: "STORE", side: null, state: "unknown", at: iso(now), mint: open[0].mint, symbol: open[0].symbol, usd: null, signature: null, why: "Note: no word from Breakout's feed for 90 minutes; the backstops keep watching. Nothing was sold." });
+    } else if (!quiet) d.feed.quietNoted = false;
+    // The vault's value: USDC plus each token at CoinGecko's price.
+    if (Object.keys(bal).length) {
+      let value = Number(big(bal[USDC_MINT])) / 1e6;
+      let priced = true;
+      for (const [mint, raw] of Object.entries(bal)) {
+        if (mint === USDC_MINT || big(raw) <= 0n) continue;
+        const p = d.positions.find((x) => x.mint === mint);
+        const pr = prices[mint];
+        if (pr === undefined || !p) {
+          priced = priced && !p;
+          continue;
+        }
+        value += (Number(big(raw)) / 10 ** p.decimals) * pr;
+      }
+      if (priced) {
+        const series = JSON.parse(this.store.get("value") ?? "[]") as { at: string; usd: number }[];
+        const lastAt = series.length ? Date.parse(series[series.length - 1].at) : 0;
+        if (now - lastAt >= 55_000) {
+          series.push({ at: iso(now), usd: Math.round(value * 100) / 100 });
+          this.store.put("value", JSON.stringify(series.slice(-VALUE_MAX)));
+        }
+      }
+    }
+  }
+}
+
+/** The swap would fail in simulation now (a pool error, usually): another try with a fresh route. */
+class SimFail extends Error {}
+

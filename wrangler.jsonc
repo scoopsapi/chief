@@ -11,9 +11,10 @@
       { "name": "ChiefAgent", "class_name": "ChiefAgent" },
       { "name": "Budget", "class_name": "Budget" },
       { "name": "Watcher", "class_name": "Watcher" },
-      { "name": "SharedCache", "class_name": "SharedCache" }
+      { "name": "SharedCache", "class_name": "SharedCache" },
+      { "name": "FollowDesk", "class_name": "FollowDesk" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChiefAgent", "Budget"] }, { "tag": "v2", "new_sqlite_classes": ["Watcher"] }, { "tag": "v3", "new_sqlite_classes": ["SharedCache"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChiefAgent", "Budget"] }, { "tag": "v2", "new_sqlite_classes": ["Watcher"] }, { "tag": "v3", "new_sqlite_classes": ["SharedCache"] }, { "tag": "v4", "new_sqlite_classes": ["FollowDesk"] }],
   "observability": { "enabled": true }
 }

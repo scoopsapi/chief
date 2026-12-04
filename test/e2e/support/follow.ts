@@ -1,0 +1,333 @@
+// Test support for the follow desk: a throwaway Chief key and push key (made fresh each run, never read from disk), the
+// push's signature, Breakout's site.json cards, Jupiter routes for the vault (the recorded route moved onto it), an
+// in-memory outside world for the desk's unit tests, and the e2e world's additions (site.json, mint accounts,
+// blockhash checks, a failing probe, and fake balances that move when a fake-follow-chain swap is sent).
+import { createKeyPairSignerFromBytes, getBase58Decoder, getBase64Decoder } from "@solana/kit";
+import { USDC_MINT, parseBuild, type BuildParams, type JupBuild } from "../../../src/core/jupiter";
+import { PUSH_DOMAIN, type FollowEvent, type FollowEventKind, type SignedPush } from "../../../src/core/follow/contract";
+import { chiefSigner } from "../../../src/core/follow/chief";
+import { fakeEffect, FakeFollowChain } from "../../../src/core/follow/fakeChain";
+import type { DeskIo, SigStatus } from "../../../src/core/follow/io";
+import { mintFacts, type MarketFacts } from "../../../src/core/follow/rules";
+import type { SendOutcome } from "../../../src/core/solana";
+import { addr } from "../../support/wallet";
+import { jupiterRoute, type World } from "./world";
+
+// ------------------------------------------------------------------------------------------------ keys
+
+/** An Ed25519 key pair made with WebCrypto, extractable so its 64-byte Solana form can be written as a Worker secret. */
+async function ed25519() {
+  const kp = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", kp.privateKey));
+  const pub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+  const seed = pkcs8.slice(pkcs8.length - 32);
+  return { kp, pub, seed };
+}
+
+/** A throwaway Chief key: its secret in the Worker secret's form (base58, 64 bytes) and its address. */
+export async function newChiefKey(): Promise<{ secret: string; address: string }> {
+  const { pub, seed } = await ed25519();
+  const bytes = new Uint8Array(64);
+  bytes.set(seed, 0);
+  bytes.set(pub, 32);
+  const signer = await createKeyPairSignerFromBytes(bytes);
+  return { secret: getBase58Decoder().decode(bytes), address: signer.address };
+}
+
+/** A throwaway push key: the public key as the Worker variable holds it (base58), and a signer for push bodies. */
+export async function newPushKey(keyId = "bumpwise-test-1") {
+  const { kp, pub } = await ed25519();
+  return {
+    keyId,
+    pubkey: getBase58Decoder().decode(pub),
+    /** base64 of the Ed25519 signature over PUSH_DOMAIN + body, as the x-chief-signature header carries it. */
+    async sign(body: string): Promise<string> {
+      const bytes = new TextEncoder().encode(PUSH_DOMAIN + body);
+      return getBase64Decoder().decode(new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, kp.privateKey, bytes)));
+    },
+  };
+}
+export type PushKey = Awaited<ReturnType<typeof newPushKey>>;
+
+// ------------------------------------------------------------------------------------------------ events and cards
+
+export const BREAKOUT_MINT = addr("mint:BRK");
+export const BREAKOUT_PRICE = 0.5; // dollars per whole token; 6 decimals
+
+let nextLedger = 1_000;
+/** A pushed event (ledger numbers rise across the whole run). */
+export function pushEvent(kind: FollowEventKind, tradeSeq: number, extra: Partial<FollowEvent> = {}): FollowEvent {
+  const ledgerSeq = ++nextLedger;
+  return {
+    v: 1,
+    id: `push:${ledgerSeq}`,
+    source: "push",
+    ledgerSeq,
+    trader: "breakout",
+    tradeSeq,
+    kind,
+    at: new Date().toISOString(),
+    mint: BREAKOUT_MINT,
+    symbol: "BRK",
+    priceUsd: kind === "opened" || kind === "entry_added" ? BREAKOUT_PRICE : null,
+    traderPaidUsd: kind === "opened" ? 100 : kind === "entry_added" ? 150 : null,
+    sharePct: kind === "exit_partial" ? 50 : null,
+    plan: { stopUsd: 0.45, targetUsd: 0.6, exitBy: new Date(Date.now() + 12 * 3600_000).toISOString(), trailBps: null },
+    exitReason: kind === "closed" || kind === "exit_started" ? "take_profit" : null,
+    ...extra,
+  };
+}
+export const pushBody = (events: FollowEvent[], keyId: string, sentAt = new Date().toISOString()): string => JSON.stringify({ v: 1, keyId, sentAt, events } satisfies SignedPush);
+
+/** One Breakout card as site.json shows it (the fields the desk reads, named as the site names them). */
+export function siteCard(seq: number, o: Partial<{ open: boolean; openedAt: string; closedAt: string | null; exitReason: string | null; inUsd: number; entry: number; exit: number | null; stops: number[]; target: number; exitBy: string; partials: { at: string; price: number; share_pct: number }[]; checkins: { at: string; action: string }[]; mint: string; profile: string; pnlUsd: number | null; pnlPct: number | null }> = {}) {
+  const openedAt = o.openedAt ?? new Date().toISOString();
+  return {
+    seq,
+    profile: o.profile ?? "momentum",
+    name: "Breakout",
+    symbol: "BRK",
+    mint: o.mint ?? BREAKOUT_MINT,
+    open: o.open ?? true,
+    status: o.open === false ? "Closed" : "Open",
+    exit_reason: o.exitReason ?? null,
+    entry_price: o.entry ?? BREAKOUT_PRICE,
+    exit_price: o.exit ?? null,
+    in_usd: o.inUsd ?? 100,
+    pnl_usd: o.pnlUsd ?? null,
+    pnl_pct: o.pnlPct ?? null,
+    opened_at: openedAt,
+    closed_at: o.closedAt ?? null,
+    exit_by: o.exitBy ?? new Date(Date.parse(openedAt) + 12 * 3600_000).toISOString(),
+    stops: (o.stops ?? [0.45]).map((price, i) => ({ at: openedAt, price, why: i ? "raised at a check-in" : "locked at the fill" })),
+    target: o.target ?? 0.6,
+    targets: [{ at: openedAt, price: o.target ?? 0.6, why: "locked at the fill" }],
+    trail_bps: null,
+    trail_changes: [],
+    exit_bys: [],
+    partials: o.partials ?? [],
+    checkins: (o.checkins ?? []).map((c) => ({ ...c, changes: [], new_stop: null, words: "" })),
+  };
+}
+export const siteBody = (cards: unknown[]) => ({ updated_at: new Date().toISOString(), market: { at: new Date().toISOString(), label: "neutral", fear_greed: "50", fear_greed_label: "Neutral", why: "calm" }, trades: cards });
+
+// ------------------------------------------------------------------------------------------------ Jupiter for the vault
+
+/** Jupiter's answer for a swap by the vault: the recorded route moved onto it, parsed as the desk parses it. */
+export async function vaultRoute(vault: string, inMint: string, outMint: string, inRaw: bigint, outRaw: bigint): Promise<{ answer: Record<string, unknown>; build: JupBuild }> {
+  const { answer } = await jupiterRoute(vault, inMint, outMint, inRaw, outRaw);
+  return { answer, build: parseBuild(answer) };
+}
+
+/** Prices a route the way the fake market does: the token at `priceUsd`, USDC at 1, 6 decimals each side. */
+export const outFor = (p: BuildParams, priceUsd: number): bigint => {
+  const inRaw = BigInt(p.amount);
+  return p.inputMint === USDC_MINT ? BigInt(Math.floor(Number(inRaw) / priceUsd)) : BigInt(Math.floor(Number(inRaw) * priceUsd));
+};
+
+// ------------------------------------------------------------------------------------------------ mint accounts
+
+/** A classic SPL mint account's data: authorities as asked, the given decimals. */
+export function mintData(o: { decimals?: number; mintAuthority?: boolean; freezeAuthority?: boolean } = {}): Uint8Array {
+  const d = new Uint8Array(82);
+  const v = new DataView(d.buffer);
+  if (o.mintAuthority) {
+    v.setUint32(0, 1, true);
+    d.fill(7, 4, 36);
+  }
+  v.setBigUint64(36, 1_000_000_000_000n, true);
+  d[44] = o.decimals ?? 6;
+  d[45] = 1;
+  if (o.freezeAuthority) {
+    v.setUint32(46, 1, true);
+    d.fill(9, 50, 82);
+  }
+  return d;
+}
+
+export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const GOOD_MARKET: MarketFacts = { liquidityUsd: 2_000_000, poolCreatedAt: "2025-01-01T00:00:00.000Z", holders: 50_000, top10Pct: 20, categories: [] };
+
+// ------------------------------------------------------------------------------------------------ the unit tests' world
+
+/** Everything outside the desk, in memory: balances, prices, Jupiter, Solana's answers, and their faults. */
+export class FakeDeskWorld implements DeskIo {
+  clock = Date.now();
+  balances = new Map<string, Map<string, bigint>>();
+  flags = new Set<string>();
+  prices_: Record<string, number> = { [BREAKOUT_MINT]: BREAKOUT_PRICE };
+  market: MarketFacts | null = GOOD_MARKET;
+  budgetOut = false;
+  mint: Uint8Array | null = mintData();
+  site: unknown = siteBody([]);
+  /** The next sends' outcomes (default: landed ok). "lost" sends but the answer is lost; "refused" sends nothing. */
+  sendPlan: ("ok" | "refused" | "lost" | "fail")[] = [];
+  /** Signatures Solana has seen land. */
+  landed = new Map<string, boolean>();
+  sent: { signature: string; wire: string; effect: Record<string, string> | null }[] = [];
+  /** A simulation that fails when this matches the transaction's fake effect. */
+  failSim: (effect: Record<string, string> | null) => string | null = () => null;
+  /** Jupiter: the market price, unless a test answers differently (null: no route). */
+  route: ((p: BuildParams) => { price: number } | null) | null = null;
+  expiredBlockhash = false;
+  calls: { cg: number; jupiter: number; sim: number } = { cg: 0, jupiter: 0, sim: 0 };
+  /** Each build gets a new blockhash, as on Solana a few seconds apart (so a retry is a new transaction). */
+  private blockhashes = 0;
+  nextBlockhash() {
+    const b = new Uint8Array(32);
+    new DataView(b.buffer).setUint32(0, ++this.blockhashes + 1);
+    b[31] = 7;
+    return getBase58Decoder().decode(b);
+  }
+
+  private constructor(
+    readonly chiefKey: string,
+    private readonly signer: NonNullable<Awaited<ReturnType<typeof chiefSigner>>>,
+  ) {}
+  static async create() {
+    const k = await newChiefKey();
+    const s = (await chiefSigner(k.secret))!;
+    return new FakeDeskWorld(k.address, s);
+  }
+
+  chain(): FakeFollowChain {
+    return new FakeFollowChain({
+      blockhash: async () => ({ blockhash: this.nextBlockhash(), lastValidBlockHeight: 1_000n }),
+      balances: async (owner) => Object.fromEntries([...(this.balances.get(owner) ?? new Map()).entries()].map(([m, v]) => [m, v.toString()])),
+      flagged: async (a) => this.flags.has(a),
+    });
+  }
+  bal(owner: string, mint: string) {
+    return this.balances.get(owner)?.get(mint) ?? 0n;
+  }
+  setBal(owner: string, mint: string, raw: bigint) {
+    if (!this.balances.has(owner)) this.balances.set(owner, new Map());
+    this.balances.get(owner)!.set(mint, raw);
+  }
+  /** What a landed fake transaction does: a swap moves the vault's balances at the quoted amounts; a deposit funds it. */
+  apply(e: Record<string, string> | null) {
+    if (!e) return;
+    if (e.kind === "swap") {
+      this.setBal(e.vault, e.in, this.bal(e.vault, e.in) - BigInt(e.in_amount));
+      this.setBal(e.vault, e.out, this.bal(e.vault, e.out) + BigInt(e.out_amount));
+    } else if (e.kind === "setup" && e.deposit) this.setBal(e.vault, USDC_MINT, this.bal(e.vault, USDC_MINT) + BigInt(e.deposit));
+    else if (e.kind === "owner" && e.flag) {
+      if (e.action === "resume") this.flags.delete(e.flag);
+      else this.flags.add(e.flag);
+    }
+  }
+
+  now() {
+    return this.clock;
+  }
+  async fetchSite() {
+    if (this.site instanceof Error) throw this.site;
+    return structuredClone(this.site);
+  }
+  async prices(mints: string[]) {
+    if (this.budgetOut) return { prices: {}, budgetOut: true };
+    this.calls.cg++;
+    return { prices: Object.fromEntries(mints.filter((m) => this.prices_[m] !== undefined).map((m) => [m, this.prices_[m]])), budgetOut: false };
+  }
+  async marketFacts(mint: string) {
+    if (this.budgetOut) return { facts: null, priceUsd: null, symbol: null, budgetOut: true };
+    this.calls.cg += 3;
+    return { facts: this.market, priceUsd: this.prices_[mint] ?? null, symbol: "BRK", budgetOut: false };
+  }
+  async mintAccount() {
+    return this.mint ? mintFacts(TOKEN_PROGRAM, this.mint) : null;
+  }
+  async jupiter(p: BuildParams): Promise<JupBuild> {
+    this.calls.jupiter++;
+    const mint = p.inputMint === USDC_MINT ? p.outputMint! : p.inputMint;
+    const answer = this.route ? this.route(p) : { price: this.prices_[mint] };
+    if (!answer || answer.price === undefined) throw new Error("no route");
+    return (await vaultRoute(p.taker, p.inputMint, p.outputMint ?? USDC_MINT, BigInt(p.amount), outFor(p, answer.price))).build;
+  }
+  async simulate(wire: string) {
+    this.calls.sim++;
+    const why = this.failSim(fakeEffect(wire));
+    return why ? { ok: false, unitsConsumed: null, why } : { ok: true, unitsConsumed: 150_000, why: null };
+  }
+  async send(wire: string, signature: string): Promise<SendOutcome> {
+    const plan = this.sendPlan.shift() ?? "ok";
+    if (plan === "refused") return { kind: "refused", why: "Blockhash not found" };
+    const effect = fakeEffect(wire);
+    this.sent.push({ signature, wire, effect });
+    if (plan === "fail") {
+      this.landed.set(signature, false);
+      return { kind: "landed", ok: false };
+    }
+    if (plan === "lost") return { kind: "unknown" };
+    this.landed.set(signature, true);
+    this.apply(effect);
+    return { kind: "landed", ok: true };
+  }
+  async status(signature: string): Promise<SigStatus> {
+    return this.landed.has(signature) ? { found: true, ok: this.landed.get(signature)! } : { found: false };
+  }
+  async blockhashValid() {
+    return !this.expiredBlockhash;
+  }
+  sign(wire: string) {
+    return this.signer.sign(wire);
+  }
+}
+
+/** The fake-follow-chain effect of each transaction the e2e world was sent. */
+export const effectsSent = (world: World) => world.sent.map((s) => fakeEffect(s.wire));
+
+// ------------------------------------------------------------------------------------------------ the e2e world
+
+export type FollowWorld = { site: unknown; mint: Record<string, Uint8Array>; blockhashValid: boolean; probeFails: boolean };
+
+/**
+ * Adds the follow desk's outside world to the e2e World: Bumpwise's site.json (`fw.site`), mint accounts, the
+ * blockhash check, a failing sell probe on request, and the vault's fake balances moving when a fake-follow-chain
+ * transaction is sent (a swap moves the vault's tokens; setup's deposit funds it; stop and revoke raise their flags).
+ */
+export function installFollowWorld(world: World, chiefKey: string): FollowWorld {
+  const fw: FollowWorld = { site: siteBody([]), mint: {}, blockhashValid: true, probeFails: false };
+  const json = (id: unknown, result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { headers: { "content-type": "application/json" } });
+  world.overrides.push(({ service, method, url, body }) => {
+    if (service === "bumpwise" && url.pathname === "/data/site.json") return new Response(JSON.stringify(fw.site), { headers: { "content-type": "application/json" } });
+    if (service !== "helius") return undefined;
+    const req = body as { id: unknown; params: unknown[] };
+    if (method === "getAccountInfo") {
+      const mint = req.params[0] as string;
+      const data = fw.mint[mint];
+      if (!data) return json(req.id, { context: { slot: 381000000 }, value: null });
+      return json(req.id, { context: { slot: 381000000 }, value: { data: [Buffer.from(data).toString("base64"), "base64"], executable: false, lamports: 1461600, owner: TOKEN_PROGRAM, rentEpoch: 0, space: 82 } });
+    }
+    if (method === "isBlockhashValid") return json(req.id, { context: { slot: 381000000 }, value: fw.blockhashValid });
+    if (method === "simulateTransaction" && fw.probeFails) {
+      const e = fakeEffect(req.params[0] as string);
+      if (e?.kind === "probe") return json(req.id, { context: { slot: 381000000 }, value: { err: { InstructionError: [2, { Custom: 6001 }] }, logs: ["Program log: Error: the sell permission refused the sale"], unitsConsumed: 0 } });
+    }
+    if (method === "sendTransaction" && world.sendFaults[0] !== "refused" && world.sendFaults[0] !== "http-error" && world.sendHangs === 0) applyToWorld(world, fakeEffect(req.params[0] as string));
+    return undefined;
+  });
+  void chiefKey;
+  return fw;
+}
+
+function applyToWorld(world: World, e: Record<string, string> | null) {
+  if (!e) return;
+  const holding = (owner: string) => world.wallets.get(owner) ?? { lamports: 0, accounts: [] };
+  const add = (owner: string, mint: string, delta: bigint) => {
+    const w = holding(owner);
+    const accounts = [...w.accounts];
+    const i = accounts.findIndex((a) => a.mint === mint);
+    if (i >= 0) accounts[i] = { ...accounts[i], amount: (accounts[i].amount ?? 0n) + delta };
+    else accounts.push({ label: `${owner}:${mint}`, mint, amount: delta, decimals: 6, owner });
+    world.setWallet(owner, accounts, w.lamports);
+  };
+  if (e.kind === "swap") {
+    add(e.vault, e.in, -BigInt(e.in_amount));
+    add(e.vault, e.out, BigInt(e.out_amount));
+  } else if (e.kind === "setup" && e.deposit) add(e.vault, USDC_MINT, BigInt(e.deposit));
+  else if (e.kind === "owner" && e.flag) {
+    if (e.action === "resume") world.setWallet(e.flag, []);
+    else world.setWallet(e.flag, [{ label: `${e.flag}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.flag }]);
+  }
+}
