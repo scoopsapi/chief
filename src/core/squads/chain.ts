@@ -541,13 +541,19 @@ export class SquadsFollowChain implements FollowChain {
     const oldExists = oldAcc !== null && oldAcc.owner === SQUADS_PROGRAM;
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
     const next: FollowAccount = { ...a, buyMints: [...buyMints], buyPolicy: newPolicy };
-    const sync = (actions: Uint8Array[], extra: Address[]) => this.wire(owner, blockhash, [settingsSyncIx({ settings: settingsAddr, rentPayer: owner, signers: [owner], actions, extra })], 80_000, this.ownerMicroLamports);
-    if (!oldExists) return { transaction: sync([create], [newPolicy]), account: next };
+    const ix = (actions: Uint8Array[], extra: Address[]) => settingsSyncIx({ settings: settingsAddr, rentPayer: owner, signers: [owner], actions, extra });
+    const removeIx = ix([policyRemoveAction(address(a.buyPolicy))], [address(a.buyPolicy)]);
+    const createIx = ix([create], [newPolicy]);
+    const wire = (ixs: Instruction[]) => this.wire(owner, blockhash, ixs, 120_000, this.ownerMicroLamports);
+    if (!oldExists) return { transaction: wire([createIx]), account: next };
+    // Two settings changes, not one with two actions: Squads refuses a removal and a creation in the same change ("sum
+    // of account balances before and after instruction do not match": the removal pays the owner back directly, then
+    // the creation charges the owner by a call to the system program).
     try {
-      return { transaction: sync([policyRemoveAction(address(a.buyPolicy)), create], [address(a.buyPolicy), newPolicy]), account: next };
+      return { transaction: wire([removeIx, createIx]), account: next };
     } catch (e) {
       if (!/too large/.test((e as Error).message)) throw e;
-      return { transaction: sync([policyRemoveAction(address(a.buyPolicy))], [address(a.buyPolicy)]), more: true };
+      return { transaction: wire([removeIx]), more: true };
     }
   }
 
