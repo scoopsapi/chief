@@ -93,10 +93,31 @@ does not exist yet, and leaves the memo out (returning `memoIncluded: false`) wh
 It throws rather than return a transaction over 1,232 bytes: then ask Jupiter again with at most
 `JUPITER_RETRY_MAX_ACCOUNTS` (14).
 
+## The sell probe (`policyProbe`)
+
+One transaction, for simulation only: the buy through the buy permission, then the sale of the buy's guaranteed
+minimum through the sell permission, each inside the guard, paid by the Chief key with no priority fee. It refuses to
+build a probe whose sale sells another token or more than the buy is sure to get, and throws "too large" when the two
+calls do not fit in 1,232 bytes.
+
+**They mostly do not fit as the contract stands.** Measured on the copy (JUP, real routes): one hop each way came to
+1,302 bytes; with a two-hop sale, 1,564. With a lookup table of the account's own fixed addresses (vault, its USDC
+account, both permissions, the scratch account, the hook authority, the stop flag, the guard, USDC, the token and system
+programs; `accountTableAddresses`) the same probes came to 1,102 (fits; simulated, the guard ran four times) and 1,319
+(too large; with Jupiter asked for 14 accounts, it fits). The table also takes a single buy from 1,027 to 813 bytes.
+
+PROPOSED (needs a contract change, the lead's call): `FollowAccount.lookupTable`, made by a fourth setup transaction
+signed by the owner (create and extend; the owner is its authority, so the Chief key cannot change or close it), and
+passed by policySwap and policyProbe. Until then `policySwap` and `policyProbe` take it as an optional
+`accountTables` argument. Alternatives considered: a version 1 transaction (4,096 bytes) for the probe alone, which
+would only work where the RPC simulates version 1 transactions (not checked for mainnet); simulating the sale alone with
+the vault's balance replaced, which standard Solana RPCs do not offer (Surfpool can, mainnet RPCs cannot).
+
 ## Known limits
 
-- **Manifest routes cannot be swapped through a permission** (the follow build's finding: "unauthorized signer or
-  writable account"); leave Manifest out of every route.
+- **Manifest**: the follow build found Manifest routes refused through a permission ("unauthorized signer or writable
+  account", Nov 24). On Dec 3 a Manifest-only wSOL sale passed through the sell permission in simulation on the copy.
+  Not understood yet, so `JUPITER_BUILD_HINTS` still leaves Manifest out.
 - **Only one swap per call**: the guard requires exactly one inner instruction, so the output account is created first,
   in the same transaction, by the Chief key.
 - **Price is not checked on chain.** Jupiter's minimum output is set by whoever builds the swap; on chain only

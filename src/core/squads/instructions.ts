@@ -236,4 +236,22 @@ function signerLike(address: Address) {
   };
 }
 
+// ------------------------------------------------------------------------------------------------ lookup tables
+
+export const LOOKUP_TABLE_PROGRAM = "AddressLookupTab1e1111111111111111111111111" as Address;
+/** A lookup table's address: PDA([authority, recent_slot u64 LE]) under the lookup table program. */
+export async function lookupTablePda(authority: Address, recentSlot: bigint): Promise<readonly [Address, number]> {
+  return getProgramDerivedAddress({ programAddress: LOOKUP_TABLE_PROGRAM, seeds: [enc.encode(authority), new Writer().u64(recentSlot).done()] });
+}
+/** CreateLookupTable (tag 0): recent slot u64, bump u8; accounts [table, authority, payer, system]. */
+export function createLookupTableIx(o: { table: Address; bump: number; recentSlot: bigint; authority: Address; payer: Address }): Instruction {
+  return { programAddress: LOOKUP_TABLE_PROGRAM, accounts: [w(o.table), rs(o.authority), ws(o.payer), ro(SYSTEM_PROGRAM)], data: new Writer().u32(0).u64(o.recentSlot).u8(o.bump).done() };
+}
+/** ExtendLookupTable (tag 2): u64 count then the addresses; accounts [table, authority, payer, system]. */
+export function extendLookupTableIx(o: { table: Address; authority: Address; payer: Address; addresses: readonly Address[] }): Instruction {
+  const data = new Writer().u32(2).u64(o.addresses.length);
+  for (const a of o.addresses) data.pubkey(a);
+  return { programAddress: LOOKUP_TABLE_PROGRAM, accounts: [w(o.table), rs(o.authority), ws(o.payer), ro(SYSTEM_PROGRAM)], data: data.done() };
+}
+
 export { ATA_PROGRAM };

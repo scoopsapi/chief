@@ -23,9 +23,9 @@ import {
 import { getRequestHeapFrameInstruction, getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction } from "@solana-program/memo";
 import type { FollowAccount, FollowChain } from "../follow/contract";
-import { parseBuild, SHARED_ACCOUNTS_ROUTE_V2, toKitInstruction, USDC_DECIMALS, type JupBuild } from "../jupiter";
+import { chainMinOut, decodeRouteArgs, parseBuild, SHARED_ACCOUNTS_ROUTE_V2, toKitInstruction, USDC_DECIMALS, type JupBuild } from "../jupiter";
 import { Reader, sameBytes } from "./bytes";
-import { DISC, GUARD, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
+import { DISC, GUARD, HOOK_AUTHORITY, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
 import {
   ataOf,
   createAtaIx,
@@ -79,7 +79,8 @@ export const SELL_POLICY_SEED = 2n;
 export const SWAP_HEAP_BYTES = 256 * 1024;
 
 /** What a swap through a permission needs from Jupiter: its shared-accounts swap, at most 20 accounts (with 24, a buy
- * on the mainnet copy measured 1,226 of 1,232 bytes), never Manifest (it cannot be swapped through a permission). */
+ * on the mainnet copy measured 1,226 of 1,232 bytes), never Manifest (the follow build found it refused through a permission; a Manifest-only sale passed in simulation on
+ * the copy on Dec 3, not understood yet, so it stays out). */
 export const JUPITER_BUILD_HINTS = { useSharedAccounts: true, wrapAndUnwrapSol: false, maxAccounts: 20, excludeDexes: ["Manifest"] } as const;
 /** When policySwap says "too large", ask Jupiter again with this many accounts at most. */
 export const JUPITER_RETRY_MAX_ACCOUNTS = 14;
@@ -199,55 +200,114 @@ export class SquadsFollowChain implements FollowChain {
     return { account, transactions };
   }
 
-  async policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number }) {
-    const a = o.account;
-    const d = await this.derive(a);
+  /** One swap through a permission: the instructions that must come first (the output account when it is new) and the
+   * Squads call with the guard before and after. Refuses locally whatever the permission would refuse. */
+  private async swapCall(a: FollowAccount, d: Derived, side: "buy" | "sell", build: JupBuild, created: Set<string> = new Set()) {
     const chief = address(a.chiefKey);
-    const build: JupBuild = isParsed(o.swap) ? o.swap : parseBuild(o.swap);
     const swap = toKitInstruction(build.swapInstruction);
-    const problems = checkSwap(swap, o.side, d);
+    const problems = checkSwap(swap, side, d);
     if (problems.length) throw new Error(`refused before signing: ${problems.join("; ")}`);
     const acc = (i: number) => swap.accounts![i].address;
-
     const pre: Instruction[] = [];
-    if (o.side === "buy") {
+    if (side === "buy") {
       // Squads checks the output account's owner before the swap runs, so it must exist first; the Chief key pays.
       const outProgram = acc(SHARED_ROUTE.destinationTokenProgram);
       const want = await ataOf(d.vault, acc(SHARED_ROUTE.destinationMint), outProgram);
       if (want !== acc(SHARED_ROUTE.destination)) throw new Error("refused before signing: the output account is not the account's own token account");
       // Only when it does not exist yet: the instruction costs about 45 bytes, and every byte counts here.
       const exists = (await this.rpc.getAccountInfo(want, { encoding: "base64" }).send()).value !== null;
-      if (!exists) pre.push(createAtaIx({ payer: chief, owner: d.vault, mint: acc(SHARED_ROUTE.destinationMint), ata: want, tokenProgram: outProgram }));
+      if (!exists && !created.has(want)) {
+        pre.push(createAtaIx({ payer: chief, owner: d.vault, mint: acc(SHARED_ROUTE.destinationMint), ata: want, tokenProgram: outProgram }));
+        created.add(want);
+      }
     }
     const call = policyExecIx({
-      policy: address(o.side === "buy" ? a.buyPolicy : a.sellPolicy),
+      policy: address(side === "buy" ? a.buyPolicy : a.sellPolicy),
       signers: [chief],
       inner: [swap],
       constraintIndexes: [0],
       hookAccounts: [...guardHookAccounts(d.guard), ...guardHookAccounts(d.guard)],
     });
-    const memo = getAddMemoInstruction({ memo: clip(o.memo, MEMO_MAX_BYTES) });
+    return { swap, pre, call, keepOut: [acc(SHARED_ROUTE.destination), acc(SHARED_ROUTE.source)] };
+  }
 
-    const tableAddrs = build.lookupTables.map((t) => address(t));
+  /** The lookup tables of the given swaps, read from the chain, with the account's own addresses kept out of them. */
+  private async tablesFor(builds: JupBuild[], keep: string[], accountTables: readonly string[] = []) {
+    const tableAddrs = [...new Set(builds.flatMap((b) => b.lookupTables))].filter((t) => !accountTables.includes(t)).map((t) => address(t));
     const tables = tableAddrs.length ? await fetchAddressesForLookupTables(tableAddrs, this.rpc) : {};
-    // The account's own addresses stay written out in the transaction, never taken from a lookup table, so anyone
-    // reading it sees them directly. A kept-out entry is replaced by the table's own address (positions never shift).
-    const keepOut = new Set<string>([d.vault, d.vaultUsdc, a.buyPolicy, a.sellPolicy, d.guard.scratch, d.guard.stopFlag, this.guardProgram, chief, acc(SHARED_ROUTE.destination), acc(SHARED_ROUTE.source)]);
-    const forCompression = Object.fromEntries(Object.entries(tables).map(([k, list]) => [k, list.map((x) => (keepOut.has(x) ? address(k) : x))]));
-    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+    const own = accountTables.length ? await fetchAddressesForLookupTables(accountTables.map((t) => address(t)), this.rpc) : {};
+    // The account's own addresses never come from Jupiter's tables: they are written out in the transaction, or taken
+    // from the account's own table when one is given. A kept-out entry is replaced by the table's own address
+    // (positions never shift).
+    const keepOut = new Set(keep);
+    const forCompression = {
+      ...Object.fromEntries(Object.entries(tables).map(([k, list]) => [k, list.map((x) => (keepOut.has(x) ? address(k) : x))])),
+      ...own,
+    };
+    const contents = Object.fromEntries(Object.entries({ ...tables, ...own }).map(([k, v]) => [k, [...v] as readonly string[]]));
+    return { forCompression, contents };
+  }
+
+  /**
+   * PROPOSED, not in the contract yet: what a lookup table of the account's own fixed addresses would hold. Passed as
+   * `accountTables` to policySwap / policyProbe, it turns each of these from 32 bytes into 1 in every swap.
+   */
+  async accountTableAddresses(a: FollowAccount): Promise<Address[]> {
+    const d = await this.derive(a);
+    return [d.vault, d.vaultUsdc, address(a.buyPolicy), address(a.sellPolicy), d.guard.scratch, HOOK_AUTHORITY, d.guard.stopFlag, this.guardProgram, USDC, TOKEN_PROGRAM, SYSTEM_PROGRAM];
+  }
+
+  /** With the memo when it fits; without it (memoIncluded false) when the memo alone is what does not fit. */
+  private wireWithMemo(payer: Address, blockhash: { blockhash: string; lastValidBlockHeight: bigint }, body: Instruction[], memoText: string, units: number, microLamports: number, tables: Record<string, Address[]>) {
+    // The memo costs about 70 bytes (its program's address is always written out).
+    const memo = getAddMemoInstruction({ memo: clip(memoText, MEMO_MAX_BYTES) });
     const heap = getRequestHeapFrameInstruction({ bytes: SWAP_HEAP_BYTES });
-    // The memo costs about 70 bytes (its program's address is always written out). When it alone is the difference
-    // between fitting and not, the swap goes without it and says so; the desk's journal still names the trade.
-    let memoIncluded = true;
-    let transaction: string;
     try {
-      transaction = this.wire(chief, blockhash, [heap, ...pre, call, memo], o.computeUnits, o.microLamports, forCompression);
+      return { transaction: this.wire(payer, blockhash, [heap, ...body, memo], units, microLamports, tables), memoIncluded: true };
     } catch (e) {
       if (!/too large/.test((e as Error).message)) throw e;
-      transaction = this.wire(chief, blockhash, [heap, ...pre, call], o.computeUnits, o.microLamports, forCompression);
-      memoIncluded = false;
+      return { transaction: this.wire(payer, blockhash, [heap, ...body], units, microLamports, tables), memoIncluded: false };
     }
-    return { transaction, memoIncluded, lookupTables: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, [...v] as readonly string[]])) };
+  }
+
+  private ownAddresses(a: FollowAccount, d: Derived): string[] {
+    return [d.vault, d.vaultUsdc, a.buyPolicy, a.sellPolicy, d.guard.scratch, d.guard.stopFlag, this.guardProgram, a.chiefKey];
+  }
+
+  async policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number; accountTables?: readonly string[] }) {
+    const a = o.account;
+    const d = await this.derive(a);
+    const build: JupBuild = isParsed(o.swap) ? o.swap : parseBuild(o.swap);
+    const s = await this.swapCall(a, d, o.side, build);
+    const t = await this.tablesFor([build], [...this.ownAddresses(a, d), ...s.keepOut], o.accountTables);
+    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+    const w = this.wireWithMemo(address(a.chiefKey), blockhash, [...s.pre, s.call], o.memo, o.computeUnits, o.microLamports, t.forCompression);
+    return { transaction: w.transaction, memoIncluded: w.memoIncluded, lookupTables: t.contents };
+  }
+
+  /**
+   * The sell probe (simulation only, never signed or sent): `buy` through the buy permission, then `sell` (a sale of at
+   * most the buy's guaranteed minimum back to USDC) through the sell permission, each inside the guard, in one version 0
+   * transaction paid by the Chief key, with no priority fee. Throws "too large" when the two do not fit in 1,232 bytes.
+   */
+  async policyProbe(o: { account: FollowAccount; buy: unknown; sell: unknown; memo: string; computeUnits: number; accountTables?: readonly string[] }) {
+    const a = o.account;
+    const d = await this.derive(a);
+    const buy: JupBuild = isParsed(o.buy) ? o.buy : parseBuild(o.buy);
+    const sell: JupBuild = isParsed(o.sell) ? o.sell : parseBuild(o.sell);
+    const created = new Set<string>();
+    const b = await this.swapCall(a, d, "buy", buy, created);
+    const s = await this.swapCall(a, d, "sell", sell, created);
+    const at = (ix: Instruction, i: number) => ix.accounts![i].address;
+    if (at(s.swap, SHARED_ROUTE.source) !== at(b.swap, SHARED_ROUTE.destination) || at(s.swap, SHARED_ROUTE.sourceMint) !== at(b.swap, SHARED_ROUTE.destinationMint))
+      throw new Error("refused: the probe's sale does not sell what its buy bought");
+    const bought = decodeRouteArgs(b.swap.data!)!;
+    const sold = decodeRouteArgs(s.swap.data!)!;
+    if (sold.inAmount > chainMinOut(bought)) throw new Error("refused: the probe's sale sells more than its buy is sure to receive");
+    const t = await this.tablesFor([buy, sell], [...this.ownAddresses(a, d), ...b.keepOut, ...s.keepOut], o.accountTables);
+    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+    const w = this.wireWithMemo(address(a.chiefKey), blockhash, [...b.pre, b.call, ...s.pre, s.call], o.memo, o.computeUnits, 0, t.forCompression);
+    return { transaction: w.transaction, memoIncluded: w.memoIncluded, lookupTables: t.contents };
   }
 
   async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }) {

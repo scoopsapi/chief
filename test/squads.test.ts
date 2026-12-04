@@ -56,6 +56,10 @@ import {
   TOKEN_PROGRAM,
   usdToRaw,
   clip,
+  createLookupTableIx,
+  extendLookupTableIx,
+  lookupTablePda,
+  LOOKUP_TABLE_PROGRAM,
   USDC,
   vaultExecIx,
   vaultPda,
@@ -392,6 +396,20 @@ describe("Squads instructions", () => {
     const c = createAccountWithSeedIx({ payer: OWNER, created: FLAG, base: OWNER, seed: "ab", lamports: 5n, space: 82, owner: TOKEN_PROGRAM });
     expect(hex(c.data!)).toBe(u32(3) + pk(OWNER) + u64(2) + "6162" + u64(5) + u64(82) + pk(TOKEN_PROGRAM));
     expect(() => createAccountWithSeedIx({ payer: OWNER, created: FLAG, base: OWNER, seed: "x".repeat(33), lamports: 5n, space: 82, owner: TOKEN_PROGRAM })).toThrow();
+  });
+  it("lookup tables: create (tag 0, slot, bump) and extend (tag 2, count, addresses); the address from authority and slot", async () => {
+    const [table, bump] = await lookupTablePda(OWNER, 123n);
+    const c = createLookupTableIx({ table, bump, recentSlot: 123n, authority: OWNER, payer: CHIEF });
+    expect(c.programAddress).toBe(LOOKUP_TABLE_PROGRAM);
+    expect(c.accounts!.map((a) => [a.address, a.role])).toEqual([
+      [table, AccountRole.WRITABLE],
+      [OWNER, AccountRole.READONLY_SIGNER],
+      [CHIEF, AccountRole.WRITABLE_SIGNER],
+      [SYSTEM_PROGRAM, AccountRole.READONLY],
+    ]);
+    expect(hex(c.data!)).toBe(u32(0) + u64(123) + hexOf([bump]));
+    const e = extendLookupTableIx({ table, authority: OWNER, payer: CHIEF, addresses: [VAULT, FLAG] });
+    expect(hex(e.data!)).toBe(u32(2) + u64(2) + pk(VAULT) + pk(FLAG));
   });
   it("clips the memo to whole UTF-8 characters", () => {
     expect(clip("abcdef", 4)).toBe("abcd");

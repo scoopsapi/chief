@@ -117,14 +117,15 @@ export async function sendIxs(payer: KeyPairSigner, ixs: Instruction[], o: { sig
 
 /**
  * Pools left out of every route on the copy: proprietary market makers, whose pools do not work on a Surfpool copy
- * (the follow build's finding), and Manifest, which cannot be swapped through a Squads permission (also its finding).
+ * (the follow build's finding), and Manifest, which the follow build found refused through a Squads permission
+ * (probe.chain.ts records what it does today).
  */
 export const COPY_EXCLUDED = "Manifest,BisonFi,ZeroFi,Kipseli,Scorch,HumidiFi,SolFi,SolFi V2,TesseraV,GoonFi V2,Obric V2,Aquifer,AlphaQ,Quantum,BinaryFi,Hadron,Archer";
 
 let nextJup = 0;
 export let jupiterCalls = 0;
 /** Keyless Jupiter /swap/v2/build, at most one call every 2.5 seconds (Jupiter allows 0.5 a second without a key). */
-export async function jupBuild(p: { inputMint: string; outputMint: string; amount: bigint; taker: string; shared?: boolean; exclude?: string[]; slippageBps?: number; maxAccounts?: number }): Promise<Record<string, unknown>> {
+export async function jupBuild(p: { inputMint: string; outputMint: string; amount: bigint; taker: string; shared?: boolean; exclude?: string[]; slippageBps?: number; maxAccounts?: number; dexes?: string[] }): Promise<Record<string, unknown>> {
   const wait = nextJup - Date.now();
   nextJup = Math.max(Date.now(), nextJup) + 2_500;
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
@@ -136,7 +137,7 @@ export async function jupBuild(p: { inputMint: string; outputMint: string; amoun
     slippageBps: String(p.slippageBps ?? 100),
     wrapAndUnwrapSol: "false",
     maxAccounts: String(p.maxAccounts ?? JUPITER_BUILD_HINTS.maxAccounts),
-    excludeDexes: [COPY_EXCLUDED, ...(p.exclude ?? [])].join(","),
+    ...(p.dexes ? { dexes: p.dexes.join(",") } : { excludeDexes: [COPY_EXCLUDED, ...(p.exclude ?? [])].join(",") }),
     useSharedAccounts: p.shared === false ? "false" : "true",
   });
   for (let i = 0; i < 4; i++) {
