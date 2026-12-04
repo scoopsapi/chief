@@ -64,6 +64,8 @@ const isBriefRequest = (body: unknown) => typeof (body as { system?: unknown })?
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const clone = <T>(v: T): T => structuredClone(v);
+/** An answer that never comes. */
+const never = () => new Promise<Response>(() => {});
 
 export class World {
   wallets = new Map<string, { lamports: number; accounts: AccountSpec[] }>();
@@ -84,6 +86,10 @@ export class World {
   sendFaults: ("refused" | "answer-lost" | "http-error")[] = [];
   /** This many status reads answer with an HTTP error before they work again. */
   statusFaults = 0;
+  /** This many sends never answer at all (and never reach Solana): only the Worker's own time limit ends the wait. */
+  sendHangs = 0;
+  /** This many status reads never answer at all before they work again. */
+  statusHangs = 0;
   jupiter: (q: URLSearchParams) => unknown = () => ({ error: "no route" });
   claude: ClaudeScript = compliantClaude();
   /** Per-test failures or delays, consulted before the normal answer. */
@@ -220,6 +226,10 @@ export class World {
         return ok({ context: { slot: 381000000 }, value });
       }
       case "sendTransaction": {
+        if (this.sendHangs > 0) {
+          this.sendHangs--;
+          return never();
+        }
         const fault = this.sendFaults.shift();
         if (fault === "refused") return json({ jsonrpc: "2.0", id: req.id, error: { code: -32002, message: "Transaction simulation failed: Blockhash not found", data: { accounts: null, err: "BlockhashNotFound", logs: [], unitsConsumed: 0 } } });
         if (fault === "http-error") return new Response("upstream unavailable", { status: 503 });
@@ -237,6 +247,10 @@ export class World {
         return ok(signature);
       }
       case "getSignatureStatuses": {
+        if (this.statusHangs > 0) {
+          this.statusHangs--;
+          return never();
+        }
         if (this.statusFaults > 0) {
           this.statusFaults--;
           return new Response("rate limited", { status: 429 });
