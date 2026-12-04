@@ -78,7 +78,7 @@ describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
       return { color: getComputedStyle(document.querySelector(sel)!).color, ok: probe("--ok"), med: probe("--med") };
     }, selector);
 
-  it("a scaled holding: typed and shown amounts are what is sold (50 shown is 25 raw), and 100% sells exactly the raw balance", async () => {
+  it("a scaled holding: typed and shown amounts are what is sold (50 shown is 25 raw), and 100% sells exactly the raw balance", { timeout: 150_000 }, async () => {
     const key = await newKey();
     await standardWallet(world, key.address);
     const { mint } = await addScaledHolding(world, key.address); // 50 raw shown as 100, at $10 a shown token
@@ -126,7 +126,8 @@ describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
     await panel().getByRole("button", { name: /^Review/ }).click({ timeout: 20_000 });
     const before = world.sent.length;
     await panel().getByRole("button", { name: "Yes, sell XSTK" }).click();
-    await page.getByText("Done: confirmed on Solana").waitFor({ timeout: 30_000 });
+    // Up to the page's own limits: a lost send answer (15 s), then a status read (5 s) and its 2 s waits.
+    await page.getByText("Done: confirmed on Solana").waitFor({ timeout: 60_000 });
     expect(await page.locator(".trade.done").count()).toBe(1);
     expect(await page.locator(".trade.done.unknown").count()).toBe(0);
     const done = await colours(".trade.done .trade-h");
