@@ -136,11 +136,21 @@ export interface FollowChain {
    * guard's scratch account, the stop flag, and deposit `depositUsdcRaw`. The addresses come back with them. */
   setup(o: { owner: string; chiefKey: string; depositUsdcRaw: bigint; usdcDailyCapUsd: number; perSwapMaxUsd: number }): Promise<{ account: FollowAccount; transactions: string[] }>;
   /** A swap for the Chief key to sign: Jupiter's shared-accounts swap with the vault as taker, called through the buy
-   * or sell permission with the guard before and after, plus a memo naming the copied trade. Unsigned base64 wire. */
+   * or sell permission with the guard before and after, plus a memo naming the copied trade. Unsigned base64 wire.
+   * `swap` is Jupiter's /swap/v2/build answer as parsed by src/core/jupiter.ts (`JupBuild`), already checked by the
+   * desk. The Chief key is the fee payer and the only signer; the memo appears exactly once. */
   policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number }): Promise<{ transaction: string; lookupTables: Record<string, readonly string[]> }>;
+  /** The sell probe, for simulation only (never signed or sent): `buy` through the buy permission, then `sell` (a sale
+   * of the buy's guaranteed minimum back to USDC) through the sell permission, each inside the guard, in one
+   * transaction paid by the Chief key. A lone sell can't be simulated before the vault holds the token, so the desk
+   * simulates this before every buy of a token the account doesn't hold: no working sell, no buy. Both are `JupBuild`s.
+   * May throw when the two swaps don't fit one transaction (the desk then refuses the buy). */
+  policyProbe(o: { account: FollowAccount; buy: unknown; sell: unknown; memo: string; computeUnits: number }): Promise<{ transaction: string; lookupTables: Record<string, readonly string[]> }>;
   /** Owner-signed actions: withdraw a token to the owner's wallet, revoke both permissions, raise or lower the stop flag. */
   ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }): Promise<{ transaction: string }>;
-  /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances. */
+  /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances
+   * (`balancesRaw`: mint address → raw amount as a decimal string, USDC included, a mint the vault has no account for
+   * left out). */
   read(account: FollowAccount): Promise<{ ok: boolean; stopped: boolean; balancesRaw: Record<string, string>; problems: string[] }>;
 }
 

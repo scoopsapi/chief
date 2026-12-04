@@ -8,11 +8,13 @@ import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
 import { MEMO_PROGRAM } from "../core/solana";
 import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySignIn, type ClaimNonce } from "./session";
 import type { SharedCache } from "./sharedCache";
+import { handleFollow } from "./follow";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
 export { Watcher } from "./watcher";
 export { SharedCache } from "./sharedCache";
+export { FollowDesk } from "./followDesk";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)), {
@@ -260,6 +262,10 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const r = path.endsWith("/quote") ? await quoteTrade(env, agent, owner, body) : await submitTrade(env, agent, owner, body);
       return json(r.body, r.status);
     }
+
+    // The Danger Zone: owner only and allowlisted, except the signed push (src/worker/follow.ts).
+    const follow = await handleFollow(request, env, url, json);
+    if (follow) return follow;
 
     // Standing orders: preview (understand the words, save nothing), save, delete. Owner only.
     if (path === "/api/orders/preview" && request.method === "POST") {

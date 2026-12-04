@@ -6,6 +6,17 @@ export interface AppEnv extends Env {
   ANTHROPIC_API_KEY: string;
   JUPITER_API_KEY?: string;
   SESSION_SECRET: string;
+  // The Danger Zone (src/worker/follow.ts, followDesk.ts). Variables and secrets, none of them in the repository:
+  /** Comma-separated wallet addresses allowed into the Danger Zone. Unset: nobody. */
+  FOLLOW_WALLETS?: string;
+  /** Bumpwise's push key: its id and its Ed25519 public key (base58, 32 bytes). Unset: every push is refused. */
+  FOLLOW_PUSH_KEY_ID?: string;
+  FOLLOW_PUSH_PUBKEY?: string;
+  /** Secret: the Chief key (base58, 64-byte secret key) the follow account's permissions name. */
+  FOLLOW_CHIEF_KEY?: string;
+  /** Tests only, never set on Cloudflare: "1" plugs in the stand-in for the on-chain part. */
+  FOLLOW_FAKE_CHAIN?: string;
+  FollowDesk: DurableObjectNamespace<import("./followDesk").FollowDesk>;
 }
 
 export function heliusRpcUrl(env: AppEnv): string {
