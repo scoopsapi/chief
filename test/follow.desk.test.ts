@@ -105,7 +105,7 @@ describe("the follow desk", () => {
     await r.desk.tick();
     const s = r.desk.state();
     expect(swaps(r.w)).toHaveLength(2);
-    expect(journalOf(s, "bs:103:stop").map((e) => e.state)).toEqual(["landed", "unknown"]);
+    expect(journalOf(s, "bs:103:stop").map((e) => e.state)).toEqual(["landed", "note"]);
     expect(s.positions[0].status).toBe("closed");
   });
 
@@ -343,6 +343,68 @@ describe("the follow desk", () => {
     await push(r, pushEvent("opened", 132));
     await push(r, pushEvent("closed", 132));
     expect(seen).toEqual(["buy:claimed", "sell:claimed"]);
+  });
+
+  it("keeps notes apart from outcomes: a note never carries a signature, and \"unknown\" always does", async () => {
+    const r = await rig();
+    await push(r, pushEvent("paused", 0), pushEvent("resumed", 0), pushEvent("opened", 133));
+    r.w.prices_[BREAKOUT_MINT] = 0.3; // a strange price: held twice, with a note
+    r.w.sendPlan = ["refused", "refused", "refused"];
+    await push(r, pushEvent("exit_started", 133));
+    r.w.clock += 6 * 60_000; // urgent
+    await r.desk.tick();
+    r.w.budgetOut = true;
+    await push(r, pushEvent("opened", 134));
+    const s = r.desk.state();
+    const notes = s.journal.filter((e) => e.state === "note");
+    expect(notes.map((e) => e.why!.slice(0, 22))).toEqual(expect.arrayContaining(["Breakout's desk paused", "Breakout's desk resumed", "held: the quote is 40%", "URGENT: this sale has n", "Note: the day's CoinGe"].map((x) => x.slice(0, 22))));
+    expect(notes.every((e) => e.signature === null)).toBe(true);
+    expect(s.journal.filter((e) => e.state === "unknown").every((e) => e.signature !== null)).toBe(true);
+  });
+
+  it("shows what the vault holds, USDC first, each priced (or null) with its mint's decimals", async () => {
+    const r = await rig();
+    await push(r, pushEvent("opened", 135));
+    const gift = "Gift1111111111111111111111111111111111111111";
+    r.w.setBal(r.account.vault, gift, 7_000_000_000n);
+    r.w.mint = mintData({ decimals: 9 });
+    await r.desk.tick();
+    expect(r.desk.state().vaultBalances).toEqual([
+      { mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: "95000000", usd: 95 },
+      { mint: BREAKOUT_MINT, symbol: "BRK", decimals: 6, amountRaw: "10000000", usd: 5 },
+      { mint: gift, symbol: null, decimals: 9, amountRaw: "7000000000", usd: null },
+    ]);
+  });
+
+  it("keeps the money controls open when the warning needs accepting again; only setup and new buys wait", async () => {
+    const r = await rig();
+    await push(r, pushEvent("opened", 136));
+    // A new wording version: the stored acceptance is an old one (or missing).
+    const d = JSON.parse(r.store.get("desk")!);
+    d.accepted = { at: d.accepted.at, version: ACCEPT_VERSION - 1 };
+    r.store.put("desk", JSON.stringify(d));
+    let s = await push(r, pushEvent("opened", 137));
+    expect(journalOf(s, "tk:137")[0]).toMatchObject({ state: "skipped" });
+    expect(journalOf(s, "tk:137")[0].why).toMatch(/new wording to accept/);
+    // Sells go on, pausing works, and the owner's stop is built and sent.
+    s = await push(r, pushEvent("closed", 136));
+    expect(journalOf(s, "tk:136:closed")[0]).toMatchObject({ state: "landed" });
+    expect((await r.desk.setSettings({ paused: true })).body.settings).toMatchObject({ paused: true, perTradeUsd: 5 });
+    const built = await r.desk.prepareOwnerAction({ kind: "stop" });
+    expect(built.status).toBe(200);
+    const sent = await r.desk.submitOwnerAction(built.body.actionId, await signWire(built.body.transaction as string, r.owner));
+    expect(sent.body).toMatchObject({ ok: true, confirmed: true });
+    expect(r.desk.state().status).toBe("stopped");
+    d.accepted = null;
+    d.account = null;
+    r.store.put("desk", JSON.stringify(d));
+    expect((await r.desk.prepareSetup({ depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 })).status).toBe(409);
+  });
+
+  it("a partial settings change (only paused) keeps every other setting", async () => {
+    const r = await rig();
+    await r.desk.setSettings({ perTradeUsd: 7, sharePct: 10, minUsd: 2, maxOpenUsd: 20, perDayUsd: 30, paused: false });
+    expect((await r.desk.setSettings({ paused: true })).body.settings).toEqual({ perTradeUsd: 7, sharePct: 10, minUsd: 2, maxOpenUsd: 20, perDayUsd: 30, paused: true });
   });
 
   it("never acts on what Breakout did before the account was set up", async () => {
