@@ -41,6 +41,7 @@ function account(now: number, deposit = 50): FollowAccount {
     sellPolicy: fakeB58("sell-policy"),
     guardProgram: fakeB58("guard-program"),
     stopFlag: fakeB58("stop-flag"),
+    lookupTable: fakeB58("lookup-table"),
     usdcDailyCapUsd: 15,
     perSwapMaxUsd: 5,
     createdAt: iso(now - 7 * D),

@@ -14,6 +14,8 @@ export interface AppEnv extends Env {
   FOLLOW_PUSH_PUBKEY?: string;
   /** Secret: the Chief key (base58, 64-byte secret key) the follow account's permissions name. */
   FOLLOW_CHIEF_KEY?: string;
+  /** The deployed swap guard's program address (base58). Unset: the on-chain part isn't configured and the desk says so. */
+  FOLLOW_GUARD_PROGRAM?: string;
   /** Tests only, never set on Cloudflare: "1" plugs in the stand-in for the on-chain part. */
   FOLLOW_FAKE_CHAIN?: string;
   FollowDesk: DurableObjectNamespace<import("./followDesk").FollowDesk>;

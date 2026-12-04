@@ -2,7 +2,7 @@
 // shape (who pays, who signs, the ticket's memo) but no Squads or swap instructions: each carries a second memo that
 // says what the real one would do ("fake-follow-chain swap side=buy in=... out=..."), which the test world reads to
 // move the fake balances. It holds no keys and never touches mainnet. The Worker uses it only when the test-only
-// variable FOLLOW_FAKE_CHAIN is "1" (see src/worker/followDesk.ts); the real FollowChain lives in src/core/squads/.
+// variable FOLLOW_FAKE_CHAIN is "1" (see pickChain.ts); the real FollowChain lives in src/core/squads/.
 import {
   address,
   appendTransactionMessageInstructions,
@@ -65,6 +65,7 @@ export class FakeFollowChain implements FollowChain {
       sellPolicy: await a("sell"),
       guardProgram: await fakeAddress("guard-program"),
       stopFlag: await a("stop"),
+      lookupTable: await a("lookup-table"),
       usdcDailyCapUsd: o.usdcDailyCapUsd,
       perSwapMaxUsd: o.perSwapMaxUsd,
       createdAt: new Date().toISOString(),

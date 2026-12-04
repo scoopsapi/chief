@@ -13,8 +13,9 @@ import { Jupiter } from "../core/jupiter";
 import { sendAndWatch } from "../core/solana";
 import { chiefSigner, type ChiefSigner } from "../core/follow/chief";
 import type { FollowChain, FollowEvent } from "../core/follow/contract";
-import { Desk, type DeskStore } from "../core/follow/desk";
-import { FakeFollowChain } from "../core/follow/fakeChain";
+import { Desk, jupiterHints, type DeskStore } from "../core/follow/desk";
+import { JUPITER_BUILD_HINTS } from "../core/squads/chain";
+import { pickFollowChain } from "../core/follow/pickChain";
 import { siteUrlAt } from "../core/follow/feed";
 import type { DeskIo } from "../core/follow/io";
 import { pushKeyFrom, PUSH_RATE_PER_MIN, verifyPush } from "../core/follow/push";
@@ -24,35 +25,9 @@ import { heliusRpcUrl, type AppEnv } from "./env";
 
 const toBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
-/**
- * The on-chain part. Until the lead wires in the real one (src/core/squads/), only the tests' stand-in exists, and only
- * when the test-only variable FOLLOW_FAKE_CHAIN is "1" (never set on Cloudflare); otherwise the desk reports that the
- * on-chain part is not connected and does nothing.
- */
+/** The on-chain part for this Worker (see src/core/follow/pickChain.ts). */
 export function chainFor(env: AppEnv): FollowChain | null {
-  if (env.FOLLOW_FAKE_CHAIN !== "1") return null;
-  const rpc = createSolanaRpc(heliusRpcUrl(env));
-  return new FakeFollowChain({
-    async blockhash() {
-      const { value } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
-      return { blockhash: value.blockhash, lastValidBlockHeight: value.lastValidBlockHeight };
-    },
-    async balances(owner) {
-      const out: Record<string, string> = {};
-      for (const programId of ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]) {
-        const r = await rpc.getTokenAccountsByOwner(owner as never, { programId: programId as never }, { encoding: "jsonParsed" }).send();
-        for (const a of r.value) {
-          const info = (a.account.data as { parsed?: { info?: { mint?: string; tokenAmount?: { amount?: string } } } }).parsed?.info;
-          if (info?.mint) out[info.mint] = (BigInt(out[info.mint] ?? "0") + BigInt(info.tokenAmount?.amount ?? "0")).toString();
-        }
-      }
-      return out;
-    },
-    async flagged(addr) {
-      const r = await rpc.getTokenAccountsByOwner(addr as never, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as never }, { encoding: "jsonParsed" }).send();
-      return r.value.some((a) => BigInt((a.account.data as { parsed?: { info?: { tokenAmount?: { amount?: string } } } }).parsed?.info?.tokenAmount?.amount ?? "0") > 0n);
-    },
-  });
+  return pickFollowChain({ guardProgram: env.FOLLOW_GUARD_PROGRAM, fake: env.FOLLOW_FAKE_CHAIN }, createSolanaRpc(heliusRpcUrl(env)));
 }
 
 /** The desk's outside world in the Worker. */
@@ -110,7 +85,9 @@ export function workerIo(env: AppEnv, chief: ChiefSigner): DeskIo {
       return mintFacts(String(value.owner), toBytes(data[0]));
     },
     async jupiter(p) {
-      return (await jupiter.build(p)).build;
+      // Whatever the caller asked, every desk route is the shared-accounts kind, at most 14 accounts unless the desk
+      // asked for fewer, and never through Manifest (src/core/squads/chain.ts JUPITER_BUILD_HINTS).
+      return (await jupiter.build({ ...p, ...jupiterHints(Math.min(p.maxAccounts ?? JUPITER_BUILD_HINTS.maxAccounts, JUPITER_BUILD_HINTS.maxAccounts), p.excludeDexes ?? []) })).build;
     },
     async simulate(wire) {
       await helius();

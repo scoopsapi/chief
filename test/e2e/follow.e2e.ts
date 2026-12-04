@@ -170,6 +170,14 @@ describe("the desk", () => {
     expect(r.body).toEqual({ accepted: 1, ignored: 0 });
     let s = await waitFor(key, (x) => row(x, "tk:500:opened")?.state === "landed");
     expect(s.positions[0]).toMatchObject({ tradeSeq: 500, heldRaw: "10000000", costUsd: 5, status: "open" });
+    // Every Jupiter request: the vault's shared-accounts route, at most 14 accounts, never Manifest.
+    const asked = world.requests.filter((q) => q.service === "jupiter" && new URL(q.url).searchParams.get("taker") === vault).map((q) => new URL(q.url).searchParams);
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    for (const q of asked) {
+      expect(q.get("maxAccounts")).toBe("14");
+      expect(q.get("useSharedAccounts")).toBe("true");
+      expect(q.get("excludeDexes")!.split(",")).toContain("Manifest");
+    }
     const buy = swapsSent(vault);
     expect(buy).toHaveLength(1);
     expect(buy[0].effect).toMatchObject({ side: "buy", in: USDC_MINT, out: BREAKOUT_MINT, in_amount: "5000000" });
@@ -354,6 +362,12 @@ describe("the desk", () => {
     expect(s.accepted).toBeNull();
     expect(s.status).toBe("stopped");
     expect(s.vaultBalances[0]).toMatchObject({ mint: USDC_MINT, symbol: "USDC", decimals: 6 });
+    // A new Breakout buy while the flag is up: a visible row at once, nothing sent.
+    const before = world.sent.length;
+    await sendPush([pushEvent("opened", 1052)]);
+    s = await waitFor(key, (x) => row(x, "tk:1052") !== undefined);
+    expect(row(s, "tk:1052")).toMatchObject({ state: "skipped", side: "buy", why: "the stop flag is raised: no buys" });
+    expect(world.sent.length).toBe(before);
     const resume = await chief.post<{ actionId: string; transaction: string }>("/api/follow/owner", { kind: "resume" }, cookie);
     expect((await chief.post("/api/follow/owner/submit", { actionId: resume.body.actionId, signedTransaction: await signWire(resume.body.transaction, key) }, cookie)).status).toBe(200);
     expect((await stateOf(key)).status).toBe("paused");
