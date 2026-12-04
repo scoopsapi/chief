@@ -1,0 +1,265 @@
+// The follow desk's Durable Object. One instance per allowlisted owner, named `follow-<owner>`, holds that owner's
+// desk (src/core/follow/desk.ts) in its own SQLite and runs a pass every minute by alarm while the account exists and
+// isn't stopped. One more instance, named `follow-feed`, keeps the signed push's ledger number (the highest accepted)
+// so a push can never be replayed, whichever owner it fans out to.
+//
+// Everything outside goes through `workerIo` below: Solana through Helius, Jupiter's build, CoinGecko (each call
+// counted against the daily Budget, and none made once the CoinGecko cap is reached), and Bumpwise's public site.json.
+import { DurableObject } from "cloudflare:workers";
+import { createSolanaRpc, type Base64EncodedWireTransaction, type Signature } from "@solana/kit";
+import { CallLog, noCache } from "../core/calls";
+import { CoinGecko } from "../core/cg";
+import { Jupiter } from "../core/jupiter";
+import { sendAndWatch } from "../core/solana";
+import { chiefSigner, type ChiefSigner } from "../core/follow/chief";
+import type { FollowChain, FollowEvent } from "../core/follow/contract";
+import { Desk, type DeskStore } from "../core/follow/desk";
+import { FakeFollowChain } from "../core/follow/fakeChain";
+import { siteUrlAt } from "../core/follow/feed";
+import type { DeskIo } from "../core/follow/io";
+import { pushKeyFrom, PUSH_RATE_PER_MIN, verifyPush } from "../core/follow/push";
+import { mintFacts, type MarketFacts } from "../core/follow/rules";
+import { budgetStub, workersCache } from "./agent";
+import { heliusRpcUrl, type AppEnv } from "./env";
+
+const toBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+
+/**
+ * The on-chain part. Until the lead wires in the real one (src/core/squads/), only the tests' stand-in exists, and only
+ * when the test-only variable FOLLOW_FAKE_CHAIN is "1" (never set on Cloudflare); otherwise the desk reports that the
+ * on-chain part is not connected and does nothing.
+ */
+export function chainFor(env: AppEnv): FollowChain | null {
+  if (env.FOLLOW_FAKE_CHAIN !== "1") return null;
+  const rpc = createSolanaRpc(heliusRpcUrl(env));
+  return new FakeFollowChain({
+    async blockhash() {
+      const { value } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+      return { blockhash: value.blockhash, lastValidBlockHeight: value.lastValidBlockHeight };
+    },
+    async balances(owner) {
+      const out: Record<string, string> = {};
+      for (const programId of ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"]) {
+        const r = await rpc.getTokenAccountsByOwner(owner as never, { programId: programId as never }, { encoding: "jsonParsed" }).send();
+        for (const a of r.value) {
+          const info = (a.account.data as { parsed?: { info?: { mint?: string; tokenAmount?: { amount?: string } } } }).parsed?.info;
+          if (info?.mint) out[info.mint] = (BigInt(out[info.mint] ?? "0") + BigInt(info.tokenAmount?.amount ?? "0")).toString();
+        }
+      }
+      return out;
+    },
+    async flagged(addr) {
+      const r = await rpc.getTokenAccountsByOwner(addr as never, { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as never }, { encoding: "jsonParsed" }).send();
+      return r.value.some((a) => BigInt((a.account.data as { parsed?: { info?: { tokenAmount?: { amount?: string } } } }).parsed?.info?.tokenAmount?.amount ?? "0") > 0n);
+    },
+  });
+}
+
+/** The desk's outside world in the Worker. */
+export function workerIo(env: AppEnv, chief: ChiefSigner): DeskIo {
+  const rpc = createSolanaRpc(heliusRpcUrl(env));
+  const budget = budgetStub(env);
+  const jupiter = new Jupiter(new CallLog(2), env.JUPITER_API_KEY);
+  const helius = (n = 1) => budget.record("helius_credits", n).catch(() => {});
+  /** A CoinGecko read, only while the day's cap has room; its credits are recorded after. */
+  async function cg<T>(fn: (c: CoinGecko) => Promise<T>): Promise<{ value: T | null; budgetOut: boolean }> {
+    const usage = await budget.usage();
+    if (usage.coingecko_credits.spent + usage.coingecko_credits.reserved >= usage.coingecko_credits.cap) return { value: null, budgetOut: true };
+    const log = new CallLog(3);
+    try {
+      return { value: await fn(new CoinGecko(env.COINGECKO_API_KEY, log, noCache)), budgetOut: false };
+    } catch {
+      return { value: null, budgetOut: false };
+    } finally {
+      await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
+    }
+  }
+  return {
+    now: () => Date.now(),
+    async fetchSite() {
+      const res = await fetch(siteUrlAt(Date.now()), { headers: { accept: "application/json", "cache-control": "no-cache" }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) throw new Error(`site.json answered ${res.status}`);
+      return res.json();
+    },
+    async prices(mints) {
+      if (!mints.length) return { prices: {}, budgetOut: false };
+      const r = await cg((c) => c.tokenPrices(mints, 1));
+      const prices: Record<string, number> = {};
+      for (const [m, p] of Object.entries(r.value?.prices ?? {})) if (p.priceUsd !== null && p.priceUsd > 0) prices[m] = p.priceUsd;
+      return { prices, budgetOut: r.budgetOut };
+    },
+    async marketFacts(mint) {
+      const r = await cg(async (c) => {
+        const cache = workersCache(env);
+        const shared = new CoinGecko(env.COINGECKO_API_KEY, new CallLog(3), cache);
+        const [markets, info] = await Promise.all([c.tokensMulti([mint], 1), shared.tokenInfo(mint).catch(() => null)]);
+        const m = markets.tokens.find((t) => t.mint === mint) ?? null;
+        const pools = m?.topPool ? await c.poolsMulti([m.topPool]).catch(() => null) : null;
+        return { m, info: info?.info ?? null, pool: pools?.pools[0] ?? null };
+      });
+      if (!r.value || !r.value.m) return { facts: null, priceUsd: null, symbol: null, budgetOut: r.budgetOut };
+      const { m, info, pool } = r.value;
+      const facts: MarketFacts | null = info ? { liquidityUsd: m.reserveUsd, poolCreatedAt: pool?.createdAt ?? null, holders: info.holderCount, top10Pct: info.top10Pct, categories: info.categories ?? [] } : null;
+      return { facts, priceUsd: m.priceUsd, symbol: m.symbol || null, budgetOut: false };
+    },
+    async mintAccount(mint) {
+      await helius();
+      const { value } = await rpc.getAccountInfo(mint as never, { encoding: "base64", commitment: "confirmed" }).send();
+      if (!value) return null;
+      const data = value.data as unknown as [string, string];
+      return mintFacts(String(value.owner), toBytes(data[0]));
+    },
+    async jupiter(p) {
+      return (await jupiter.build(p)).build;
+    },
+    async simulate(wire) {
+      await helius();
+      const { value } = await rpc.simulateTransaction(wire as Base64EncodedWireTransaction, { encoding: "base64", sigVerify: false, replaceRecentBlockhash: true, commitment: "confirmed" }).send();
+      const logs = (value.logs ?? []).filter((l) => /error|failed|insufficient|exceeds|slippage/i.test(l)).slice(-2).join(" / ").slice(0, 200);
+      return { ok: value.err === null, unitsConsumed: value.unitsConsumed == null ? null : Number(value.unitsConsumed), why: value.err === null ? null : logs || JSON.stringify(value.err).slice(0, 120) };
+    },
+    async send(wire, signature) {
+      await helius(3);
+      return sendAndWatch(rpc, wire as Base64EncodedWireTransaction, signature);
+    },
+    async status(signature) {
+      await helius();
+      const { value } = await rpc.getSignatureStatuses([signature as Signature], { searchTransactionHistory: true }).send({ abortSignal: AbortSignal.timeout(5_000) });
+      const s = value[0];
+      if (!s || (s.confirmationStatus !== "confirmed" && s.confirmationStatus !== "finalized")) return { found: false };
+      return { found: true, ok: !s.err };
+    },
+    async blockhashValid(blockhash) {
+      await helius();
+      try {
+        const { value } = await rpc.isBlockhashValid(blockhash as never, { commitment: "confirmed" }).send({ abortSignal: AbortSignal.timeout(5_000) });
+        return value;
+      } catch {
+        return null;
+      }
+    },
+    chiefKey: chief.address,
+    sign: (wire) => chief.sign(wire),
+  };
+}
+
+/** The DO's own SQLite as the desk's key-value store (JSON text, so tests can read and patch it). */
+function sqlStore(sql: SqlStorage): DeskStore {
+  sql.exec("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+  return {
+    get: (k) => {
+      const rows = sql.exec<{ v: string }>("SELECT v FROM kv WHERE k = ?", k).toArray();
+      return rows.length ? rows[0].v : null;
+    },
+    put: (k, v) => void sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)", k, v),
+  };
+}
+
+export class FollowDesk extends DurableObject<AppEnv> {
+  private readonly store: DeskStore;
+  private desk: Desk | null = null;
+  private pushQueue: Promise<unknown> = Promise.resolve();
+  private pushTimes: number[] = [];
+
+  constructor(ctx: DurableObjectState, env: AppEnv) {
+    super(ctx, env);
+    this.store = sqlStore(ctx.storage.sql);
+  }
+
+  /** The owner's desk. The first call names the owner; a later call for anyone else is refused. */
+  private async deskFor(owner: string): Promise<Desk> {
+    const known = this.store.get("owner");
+    if (known && known !== owner) throw new Error("this desk belongs to another wallet");
+    if (!known) this.store.put("owner", owner);
+    if (this.desk) return this.desk;
+    const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);
+    if (!chief) throw new Error("the Chief key is not set up");
+    this.desk = new Desk(this.store, workerIo(this.env, chief), chainFor(this.env), owner);
+    return this.desk;
+  }
+
+  private async wake(desk: Desk, inMs: number) {
+    if (!desk.wantsPasses()) return;
+    const at = await this.ctx.storage.getAlarm();
+    const want = Date.now() + inMs;
+    if (!at || at > want) await this.ctx.storage.setAlarm(want);
+  }
+
+  async state(owner: string) {
+    return (await this.deskFor(owner)).state();
+  }
+  async accept(owner: string, version: unknown, typed: unknown) {
+    return (await this.deskFor(owner)).accept(version, typed);
+  }
+  async settings(owner: string, settings: unknown) {
+    return (await this.deskFor(owner)).setSettings(settings);
+  }
+  async prepareSetup(owner: string, body: { depositUsd: unknown; usdcDailyCapUsd: unknown; perSwapMaxUsd: unknown }) {
+    return (await this.deskFor(owner)).prepareSetup(body);
+  }
+  async submitSetup(owner: string, setupId: unknown, signed: unknown) {
+    const desk = await this.deskFor(owner);
+    const r = await desk.submitSetup(setupId, signed);
+    await this.wake(desk, 1_000);
+    return r;
+  }
+  async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown }) {
+    return (await this.deskFor(owner)).prepareOwnerAction(body);
+  }
+  async submitOwnerAction(owner: string, actionId: unknown, signed: unknown) {
+    const desk = await this.deskFor(owner);
+    const r = await desk.submitOwnerAction(actionId, signed);
+    await this.wake(desk, 1_000);
+    return r;
+  }
+  /** Events from a verified push: the desk takes them on its next pass, which comes at once. */
+  async onEvents(owner: string, events: FollowEvent[]) {
+    const desk = await this.deskFor(owner);
+    const r = await desk.onEvents(events);
+    await this.wake(desk, 500);
+    return r;
+  }
+  /** One pass now (what the alarm runs). */
+  async tick() {
+    const owner = this.store.get("owner");
+    if (!owner) return { next: null };
+    const desk = await this.deskFor(owner);
+    const r = await desk.tick();
+    if (r.next !== null) await this.ctx.storage.setAlarm(r.next);
+    return r;
+  }
+
+  async alarm() {
+    try {
+      await this.tick();
+    } catch (e) {
+      console.error("follow desk pass failed", (e as Error).message);
+      // A failed pass never ends the desk: the next one comes in a minute.
+      await this.ctx.storage.setAlarm(Date.now() + 60_000);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- the push ledger
+
+  /**
+   * On the `follow-feed` instance only: checks a signed push and, when it is good, raises the ledger number. One push
+   * at a time, so two can never both pass with the same numbers. A refused push changes nothing stored.
+   */
+  acceptPush(raw: ArrayBuffer, signature: string | null): Promise<{ ok: true; events: FollowEvent[] } | { ok: false; status: number; why: string }> {
+    const run = this.pushQueue.then(async () => {
+      const now = Date.now();
+      this.pushTimes = this.pushTimes.filter((t) => now - t < 60_000);
+      if (this.pushTimes.length >= PUSH_RATE_PER_MIN) return { ok: false as const, status: 429, why: "too many pushes this minute" };
+      this.pushTimes.push(now);
+      const last = Number(this.store.get("lastLedgerSeq") ?? "0");
+      const v = await verifyPush(new Uint8Array(raw), signature, pushKeyFrom(this.env.FOLLOW_PUSH_KEY_ID, this.env.FOLLOW_PUSH_PUBKEY), last, now);
+      if (!v.ok) return v;
+      // Read again with no await between the read and the write: the queue already keeps pushes apart.
+      if (Number(this.store.get("lastLedgerSeq") ?? "0") !== last) return { ok: false as const, status: 409, why: "another push was accepted meanwhile" };
+      this.store.put("lastLedgerSeq", String(v.lastLedgerSeq));
+      return { ok: true as const, events: v.push.events };
+    });
+    this.pushQueue = run.catch(() => {});
+    return run;
+  }
+}

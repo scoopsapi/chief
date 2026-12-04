@@ -1,7 +1,8 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
+import type { ChiefActions, FollowActions, FollowFail, FollowSent, FollowSetupBuilt, FollowStep, OrderPreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
+import type { FollowSettings, FollowState } from "../core/follow/contract";
 import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
@@ -189,5 +190,107 @@ export function liveActions(wallet: string, getSigner: () => Promise<Signer>): C
     previewOrder,
     createOrder,
     deleteOrder,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------- the Danger Zone
+// The follow routes of src/core/follow/contract.ts. Every one is owner only and allowlisted on the server; the page
+// adds nothing to that, it only shows what the server answers.
+
+/** The Danger Zone's state, or null when it is not available to this session (signed out, not allowed, no route). */
+export async function fetchFollowState(): Promise<FollowState | null> {
+  const r = await fetch("/api/follow/state");
+  if (r.status === 401 || r.status === 403 || r.status === 404) return null;
+  if (!r.ok) throw new Error(`The Danger Zone could not be loaded (HTTP ${r.status}).`);
+  let s: FollowState | null = null;
+  try {
+    s = (await r.json()) as FollowState;
+  } catch {
+    throw new Error("The Danger Zone's answer could not be read.");
+  }
+  return s && s.allowed === true ? s : null;
+}
+
+const fail = (e: unknown, stage: FollowFail["stage"]): FollowFail => Object.assign(e instanceof Error ? e : new Error(String(e)), { stage });
+
+/**
+ * Hands signed transactions to the server, which checks them against what it built and sends them. Same rule as the
+ * cards and trades: only an answer marked notSent means nothing left the wallet; a lost answer or a server error may
+ * come after sending, so it is "unknown" with the transactions' own signatures to look up; any other refusal is
+ * maybeSent.
+ */
+async function submitFollow(path: string, body: Record<string, unknown>, signed: string[]): Promise<FollowSent> {
+  try {
+    const r = await post<{ ok?: boolean; signatures?: string[]; signature?: string }>(path, body);
+    return { signatures: r.signatures ?? (r.signature ? [r.signature] : signed.map(signatureOf)) };
+  } catch (e) {
+    const err = e as Error & { status?: number; notSent?: boolean };
+    if (err.notSent) throw Object.assign(err, { stage: "send" as const });
+    if (err.status === undefined || err.status >= 500) return { signatures: signed.map(signatureOf), unknown: true };
+    throw Object.assign(err, { stage: "send" as const, maybeSent: true });
+  }
+}
+
+/** The connected wallet, checked to be the one that owns the follow account (the signed-in owner). */
+async function ownerSigner(getSigner: () => Promise<Signer>, owner: string): Promise<Signer> {
+  let s: Signer;
+  try {
+    s = await getSigner();
+  } catch (e) {
+    throw fail(e, "wallet");
+  }
+  if (s.account.address !== owner) throw fail(new Error(`Your wallet is on ${s.account.address.slice(0, 4)}…${s.account.address.slice(-4)}, not the wallet that owns this account. Nothing was signed.`), "wallet");
+  return s;
+}
+
+async function signAll(signer: Signer, transactions: string[], onStep: (s: FollowStep) => void): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < transactions.length; i++) {
+    onStep({ kind: "wallet", n: i + 1, of: transactions.length });
+    try {
+      out.push(await signTransaction(signer, transactions[i]!));
+    } catch (e) {
+      throw fail(e, "wallet");
+    }
+  }
+  return out;
+}
+
+export function liveFollowActions(getSigner: () => Promise<Signer>, owner: string): FollowActions {
+  return {
+    state: fetchFollowState,
+    async accept(version, typed) {
+      await post("/api/follow/accept", { version, typed });
+    },
+    async saveSettings(settings: FollowSettings) {
+      const r = await post<{ ok?: boolean; settings?: FollowSettings }>("/api/follow/settings", { settings });
+      return r.settings ?? settings;
+    },
+    async buildSetup(o) {
+      try {
+        return await post<FollowSetupBuilt>("/api/follow/setup", o);
+      } catch (e) {
+        throw fail(e, "build");
+      }
+    },
+    async signSetup(built, onStep) {
+      const signer = await ownerSigner(getSigner, owner);
+      const signedTransactions = await signAll(signer, built.transactions, onStep);
+      onStep({ kind: "send" });
+      return submitFollow("/api/follow/setup/submit", { setupId: built.setupId, signedTransactions }, signedTransactions);
+    },
+    async owner(o, onStep) {
+      onStep({ kind: "build" });
+      let built: { actionId: string; transaction: string };
+      try {
+        built = await post<{ actionId: string; transaction: string }>("/api/follow/owner", o);
+      } catch (e) {
+        throw fail(e, "build");
+      }
+      const signer = await ownerSigner(getSigner, owner);
+      const [signedTransaction] = await signAll(signer, [built.transaction], onStep);
+      onStep({ kind: "send" });
+      return submitFollow("/api/follow/owner/submit", { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
+    },
   };
 }

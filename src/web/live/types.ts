@@ -2,6 +2,7 @@
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
 import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
+import type { FollowAccount, FollowSettings, FollowState } from "../../core/follow/contract";
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
@@ -51,3 +52,32 @@ export type ViewKind = "demo" | "sample" | "pasted" | "own";
 
 /** Claude's own investigation calls (e.g. "Claude asked CoinGecko…"): the decide step notes them "asked by Claude". */
 export const isInvestigation = (c: { source: Source; note?: string }) => c.source !== "claude" && /^claude:|asked by claude/i.test(c.note ?? "");
+
+// ---------------------------------------------------------------------------------------------- the Danger Zone
+// What the Danger Zone page can ask for (src/core/follow/contract.ts has the shapes and routes). One implementation
+// talks to the Worker (api.ts), the other drives the follow mock (mock/follow.ts) under ?mock=1.
+
+/** Where a sign-and-send is: building, the wallet signing transaction n of `of`, or sending and confirming. */
+export type FollowStep = { kind: "build" } | { kind: "wallet"; n: number; of: number } | { kind: "send" };
+/** What came back from a send. unknown: the answer was lost after sending, so it may have gone out (check Solscan). */
+export type FollowSent = { signatures: string[]; unknown?: boolean };
+/** A failure, with where it happened: before anything was signed, in the wallet, or at the send (notSent from the
+ * server is the only proof nothing left the wallet; maybeSent means a refusal that came after it may have gone out). */
+export type FollowFail = Error & { stage?: "build" | "wallet" | "send"; notSent?: boolean; maybeSent?: boolean };
+export type FollowSetupInput = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number };
+export type FollowSetupBuilt = { setupId: string; account: FollowAccount; transactions: string[] };
+export type FollowOwnerKind = "withdraw" | "revoke" | "stop" | "resume";
+
+export interface FollowActions {
+  /** The page's state; null when the Danger Zone is not available to this session (signed out, not allowed). */
+  state(): Promise<FollowState | null>;
+  accept(version: number, typed: string): Promise<void>;
+  /** Saves Chief's own limits; the answer is what the server kept (it clamps). */
+  saveSettings(settings: FollowSettings): Promise<FollowSettings>;
+  /** Builds the setup transactions (nothing is signed yet), so the page can show the addresses before "Are you sure?". */
+  buildSetup(o: FollowSetupInput): Promise<FollowSetupBuilt>;
+  /** Signs each built transaction in order in the wallet, then hands them all to the server to check and send. */
+  signSetup(built: FollowSetupBuilt, onStep: (s: FollowStep) => void): Promise<FollowSent>;
+  /** An owner action (withdraw, revoke, raise or lower the stop flag): built by the server, signed in the wallet, sent. */
+  owner(o: { kind: FollowOwnerKind; mint?: string; amountRaw?: string }, onStep: (s: FollowStep) => void): Promise<FollowSent>;
+}
