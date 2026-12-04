@@ -98,7 +98,7 @@ const BREAKOUT_ROWS = 30;
 const DONE_MAX = 1_000;
 
 type Position = FollowPosition & { tokenProgram: string; cls: TokenClass; boughtRaw: string; underStopChecks: number };
-type BuyOrder = { ticket: FollowTicket; firstTryAt: string | null; tries: number };
+type BuyOrder = { ticket: FollowTicket; firstTryAt: string | null; tries: number; noted?: boolean };
 type Ladder = { step: number; priorityLamports: number; slippageBps: number; quotedOut: string | null };
 type SellOrder = {
   id: string;
@@ -782,11 +782,17 @@ export class Desk {
         if (r === "done") d.buys = d.buys.filter((b) => b !== o);
       } catch (err) {
         const ref = this.refOf(o.ticket);
-        const state = err instanceof Refused ? err.state : "missed";
-        const why = err instanceof Refused ? err.why : `an error while buying (${String((err as Error).message).slice(0, 100)}); not tried again`;
-        this.write(this.row(ref, "buy", state, why));
-        d.buys = d.buys.filter((b) => b !== o);
-        this.finish(d, o.ticket.id);
+        if (err instanceof Refused) {
+          this.write(this.row(ref, "buy", err.state, err.why));
+          d.buys = d.buys.filter((b) => b !== o);
+          this.finish(d, o.ticket.id);
+        } else {
+          // An outside service failed or didn't answer in time (every call has a limit): the buy stays queued and is
+          // tried again on the next pass, until its 5 minutes run out. Each try first looks for a claim of its own in
+          // flight, so nothing is ever bought twice.
+          if (!o.noted) this.write(this.row(ref, "buy", "note", `an outside service failed (${String((err as Error).message).slice(0, 100)}); trying again on the next pass`));
+          o.noted = true;
+        }
       }
       this.save(d);
     }

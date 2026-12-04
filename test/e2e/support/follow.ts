@@ -307,6 +307,10 @@ export type FollowWorld = {
   squads: bigint;
   /** What a wallet's simulation (or Solana's preflight) says about a transaction now: null when it would succeed. */
   simulateNow(wire: string): string | null;
+  /** The next `times` requests that match never get an answer (as an outbound request lost under load). */
+  hangNext(match: (r: { service: string; method: string; params: unknown[] }) => boolean, times?: number): void;
+  /** Requests that were left hanging, in order. */
+  hung: { service: string; method: string }[];
 };
 
 /**
@@ -316,11 +320,28 @@ export type FollowWorld = {
  */
 export function installFollowWorld(world: World, chiefKey: string): FollowWorld {
   const flagged = (addr: string) => (world.wallets.get(addr)?.accounts ?? []).some((a) => (a.amount ?? 0n) > 0n);
-  const fw: FollowWorld = { site: siteBody([]), mint: {}, blockhashValid: true, probeFails: false, squads: 0n, simulateNow: (wire) => fakeSimulation(fakeEffect(wire), { flagged, squadsIndex: fw.squads }) };
+  const hangs: { match: (r: { service: string; method: string; params: unknown[] }) => boolean; left: number }[] = [];
+  const fw: FollowWorld = {
+    site: siteBody([]),
+    mint: {},
+    blockhashValid: true,
+    probeFails: false,
+    squads: 0n,
+    simulateNow: (wire) => fakeSimulation(fakeEffect(wire), { flagged, squadsIndex: fw.squads }),
+    hangNext: (match, times = 1) => void hangs.push({ match, left: times }),
+    hung: [],
+  };
   const json = (id: unknown, result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { headers: { "content-type": "application/json" } });
   let configAddress = "";
   void fakeAddress(FAKE_SQUADS_CONFIG_LABEL).then((a) => (configAddress = a));
   world.overrides.push(({ service, method, url, body }) => {
+    const params = ((body as { params?: unknown[] } | undefined)?.params ?? []) as unknown[];
+    const h = hangs.find((x) => x.left > 0 && x.match({ service, method, params }));
+    if (h) {
+      h.left--;
+      fw.hung.push({ service, method });
+      return new Promise<Response>(() => {}); // never answers
+    }
     if (service === "bumpwise" && url.pathname === "/data/site.json") return new Response(JSON.stringify(fw.site), { headers: { "content-type": "application/json" } });
     if (service !== "helius") return undefined;
     const req = body as { id: unknown; params: unknown[] };

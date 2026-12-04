@@ -6,7 +6,8 @@
 // Everything outside goes through `workerIo` below: Solana through Helius, Jupiter's build, CoinGecko (each call
 // counted against the daily Budget, and none made once the CoinGecko cap is reached), and Bumpwise's public site.json.
 import { DurableObject } from "cloudflare:workers";
-import { createSolanaRpc, type Base64EncodedWireTransaction, type Signature } from "@solana/kit";
+import { type Base64EncodedWireTransaction, type Signature } from "@solana/kit";
+import { createTimedSolanaRpc } from "../core/follow/timedRpc";
 import { CallLog, noCache } from "../core/calls";
 import { CoinGecko } from "../core/cg";
 import { Jupiter } from "../core/jupiter";
@@ -27,12 +28,13 @@ const toBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(
 
 /** The on-chain part for this Worker (see src/core/follow/pickChain.ts). */
 export function chainFor(env: AppEnv): FollowChain | null {
-  return pickFollowChain({ guardProgram: env.FOLLOW_GUARD_PROGRAM, fake: env.FOLLOW_FAKE_CHAIN }, createSolanaRpc(heliusRpcUrl(env)));
+  return pickFollowChain({ guardProgram: env.FOLLOW_GUARD_PROGRAM, fake: env.FOLLOW_FAKE_CHAIN }, createTimedSolanaRpc(heliusRpcUrl(env)));
 }
 
 /** The desk's outside world in the Worker. */
 export function workerIo(env: AppEnv, chief: ChiefSigner): DeskIo {
-  const rpc = createSolanaRpc(heliusRpcUrl(env));
+  // Every RPC request has a time limit (timedRpc.ts); the desk's fetches below have their own.
+  const rpc = createTimedSolanaRpc(heliusRpcUrl(env));
   const budget = budgetStub(env);
   const jupiter = new Jupiter(new CallLog(2), env.JUPITER_API_KEY);
   const helius = (n = 1) => budget.record("helius_credits", n).catch(() => {});
