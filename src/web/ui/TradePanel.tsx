@@ -143,7 +143,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
 
   if (result && result.ok !== false) {
     return (
-      <div className="trade done" role="status">
+      <div className={`trade done${result.unknown ? " unknown" : ""}`} role="status">
         <p className="trade-h">{result.unknown ? "We couldn't confirm it went out" : result.confirmed === false ? "Sent: waiting for Solana to confirm" : "Done: confirmed on Solana"}</p>
         <p className="trade-line">
           {result.unknown ? <>It may have gone through. Check it on Solscan or in your wallet's activity before trading again. </> : <>You {side === "sell" ? "sold" : "spent"} {give} for about {get}. </>}

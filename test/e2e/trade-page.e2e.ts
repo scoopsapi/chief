@@ -5,10 +5,11 @@
 // Same setup as browser.e2e.ts (Chrome on this machine, skipped without it).
 import { findAssociatedTokenPda, TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import type { Address } from "@solana/kit";
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { decodeRouteArgs, USDC_MINT } from "../../src/core/jupiter";
 import { WSOL } from "../../src/core/trade";
+import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { startChief, type Chief } from "./support/harness";
 import { newKey, type TestKey } from "./support/keys";
@@ -16,20 +17,10 @@ import { describeTx } from "./support/tx";
 import { addScaledHolding, addUsdcAndImpostor, JUP_PRICE, standardWallet } from "./support/wallets";
 import { JUP_MINT, jupiterRoute, World } from "./support/world";
 
-async function launch(): Promise<Browser | null> {
-  const opts = { headless: process.env.E2E_HEADED !== "1" };
-  try {
-    return process.env.E2E_BROWSER === "chromium" ? await chromium.launch(opts) : await chromium.launch({ ...opts, channel: process.env.E2E_BROWSER || "chrome" });
-  } catch (e) {
-    console.warn(`trade page suite skipped: no browser could be launched (${(e as Error).message.split("\n")[0]})`);
-    return null;
-  }
-}
-
-const browser = await launch();
+const chrome = await openChrome("trade-page.e2e.ts");
 const SOL_USD = 140; // the fake world's SOL price
 
-describe.skipIf(!browser)("the Trade tab on the page", () => {
+describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
   let chief: Chief;
   const world = new World();
   let context: BrowserContext;
@@ -42,11 +33,10 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
   });
   afterAll(async () => {
     await chief?.close();
-    await browser?.close();
+    await chrome.close();
   });
   beforeEach(async () => {
-    context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
-    page = await context.newPage();
+    ({ context, page } = await chrome.freshPage({ viewport: { width: 1280, height: 900 } }));
     page.on("pageerror", (e) => errors.push(e.message));
     return async () => {
       await context.close();
@@ -74,7 +64,21 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
   const row = (symbol: string) => page.locator(".holdings .holding").filter({ has: page.locator(".h-trade-btn") }).filter({ hasText: new RegExp(`\\b${symbol}\\b`) });
   const panel = () => page.locator(".trade").first();
 
-  it("a scaled holding: typed and shown amounts are what is sold (50 shown is 25 raw), and 100% sells exactly the raw balance", async () => {
+  /** An element's text colour next to the theme's success (--ok) and caution (--med) colours, all as the page computes them. */
+  const colours = (selector: string) =>
+    page.evaluate((sel) => {
+      const probe = (v: string) => {
+        const d = document.createElement("span");
+        d.style.color = `var(${v})`;
+        document.body.appendChild(d);
+        const c = getComputedStyle(d).color;
+        d.remove();
+        return c;
+      };
+      return { color: getComputedStyle(document.querySelector(sel)!).color, ok: probe("--ok"), med: probe("--med") };
+    }, selector);
+
+  it("a scaled holding: typed and shown amounts are what is sold (50 shown is 25 raw), and 100% sells exactly the raw balance", { timeout: 150_000 }, async () => {
     const key = await newKey();
     await standardWallet(world, key.address);
     const { mint } = await addScaledHolding(world, key.address); // 50 raw shown as 100, at $10 a shown token
@@ -122,7 +126,12 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
     await panel().getByRole("button", { name: /^Review/ }).click({ timeout: 20_000 });
     const before = world.sent.length;
     await panel().getByRole("button", { name: "Yes, sell XSTK" }).click();
-    await page.getByText("Done: confirmed on Solana").waitFor({ timeout: 30_000 });
+    // Up to the page's own limits: a lost send answer (15 s), then a status read (5 s) and its 2 s waits.
+    await page.getByText("Done: confirmed on Solana").waitFor({ timeout: 60_000 });
+    expect(await page.locator(".trade.done").count()).toBe(1);
+    expect(await page.locator(".trade.done.unknown").count()).toBe(0);
+    const done = await colours(".trade.done .trade-h");
+    expect(done.color).toBe(done.ok); // confirmed: the success colour
     await page.getByText("You sold 50 XSTK for about 500 USDC.").waitFor();
     expect(world.sent.slice(before).map((t) => t.wire)).toEqual(wallet.signedTransactions);
     const swap = describeTx(wallet.signedTransactions[0], world.lookupTables).ixs.find((i) => i.name === "Jupiter")!;
@@ -178,6 +187,12 @@ describe.skipIf(!browser)("the Trade tab on the page", () => {
     }
     expect(wallet.signedTransactions).toHaveLength(1);
     await page.getByText("It may have gone through. Check it on Solscan or in your wallet's activity before trading again.", { exact: false }).waitFor();
+    // A caution, never the success look: the amber caution class and colour, not the green "done" one.
+    expect(await page.locator(".trade.done.unknown").count()).toBe(1);
+    const c = await colours(".trade.done.unknown .trade-h");
+    expect(c.color).toBe(c.med);
+    expect(c.color).not.toBe(c.ok);
+    expect(await page.getByText("Done: confirmed on Solana").count()).toBe(0);
     expect(await page.getByText(/nothing left your wallet/i).count()).toBe(0);
     expect((await chief.state(key.address)).trades?.[0]).toMatchObject({ side: "sell", mint: JUP_MINT, status: "sent" });
   });

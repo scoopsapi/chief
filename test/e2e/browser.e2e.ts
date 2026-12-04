@@ -1,14 +1,12 @@
 // The real page in Chrome, against the real Worker (Miniflare, serving the built page and the API) with every outside
 // service faked. A Wallet Standard wallet is injected that signs with test keys and can switch accounts or disconnect.
 //
-// Uses the Chrome already installed on this machine (playwright-core, channel "chrome"); Playwright's own Chromium is
-// not downloaded. Without Chrome the suite is skipped. To use Playwright's Chromium instead:
-//   npx playwright-core install chromium && E2E_BROWSER=chromium npm run test:e2e -- browser
-// E2E_HEADED=1 shows the browser.
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+// Chrome comes from support/chrome.ts (the Chrome on this machine; skipped without it; E2E_HEADED=1 shows it).
+import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SAMPLE_WALLETS } from "../../src/web/config";
 import { startChief, type Chief } from "./support/harness";
+import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { newKey, type TestKey } from "./support/keys";
 import { standardWallet } from "./support/wallets";
@@ -16,19 +14,9 @@ import { World } from "./support/world";
 
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 
-async function launch(): Promise<Browser | null> {
-  const opts = { headless: process.env.E2E_HEADED !== "1" };
-  try {
-    return process.env.E2E_BROWSER === "chromium" ? await chromium.launch(opts) : await chromium.launch({ ...opts, channel: process.env.E2E_BROWSER || "chrome" });
-  } catch (e) {
-    console.warn(`browser suite skipped: no browser could be launched (${(e as Error).message.split("\n")[0]})`);
-    return null;
-  }
-}
+const chrome = await openChrome("browser.e2e.ts");
 
-const browser = await launch();
-
-describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
+describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", () => {
   let chief: Chief;
   const world = new World();
   let context: BrowserContext;
@@ -40,16 +28,29 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
   });
   afterAll(async () => {
     await chief?.close();
-    await browser?.close();
+    await chrome.close();
   });
   beforeEach(async () => {
-    context = await browser!.newContext({ viewport: { width: 1280, height: 900 } });
-    page = await context.newPage();
+    ({ context, page } = await chrome.freshPage({ viewport: { width: 1280, height: 900 } }));
     page.on("pageerror", (e) => errors.push(e.message));
     return async () => {
       await context.close();
     };
   });
+
+  /** An element's text colour next to the theme's success (--ok) and caution (--med) colours, all as the page computes them. */
+  const colours = (selector: string) =>
+    page.evaluate((sel) => {
+      const probe = (v: string) => {
+        const d = document.createElement("span");
+        d.style.color = `var(${v})`;
+        document.body.appendChild(d);
+        const c = getComputedStyle(d).color;
+        d.remove();
+        return c;
+      };
+      return { color: getComputedStyle(document.querySelector(sel)!).color, ok: probe("--ok"), med: probe("--med") };
+    }, selector);
 
   const me = () => page.evaluate(async () => ((await (await fetch("/api/me")).json()) as { address: string | null }).address);
   const url = () => new URL(page.url());
@@ -152,6 +153,10 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
     await page.getByRole("button", { name: /^Review \d+ of \d+$/ }).click();
     await page.getByRole("button", { name: /^Yes, burn 1 and close$/ }).click();
     await page.locator('article[aria-label^="Signed:"]').first().waitFor({ timeout: 20_000 });
+    const card = page.locator('article[aria-label^="Signed:"]').first();
+    expect(await card.locator(".stamp").innerText()).toMatch(/^signed$/i);
+    expect(await card.locator(".kicker").first().innerText()).toMatch(/· done$/i);
+    expect(await page.locator(".card-unknown, .stamp-check").count()).toBe(0);
     const state = await chief.state(A.address);
     const signed = state.cards.find((c) => c.kind === "reclaim" && c.status === "signed")!;
     expect(signed.signature).toBeTruthy();
@@ -159,6 +164,36 @@ describe.skipIf(!browser)("the page, in Chrome, with a test wallet", () => {
     await expect.poll(() => page.locator(".counter-n").innerText(), { timeout: 10_000 }).toBe((state.reclaimedLamports / 1e9).toFixed(4));
     expect(state.reclaimedLamports).toBeGreaterThan(0);
     await page.getByRole("link", { name: /Last clean-up on Solscan/ }).waitFor();
+  });
+
+  it("a card whose send can't be confirmed either way: a caution ('Check', 'not confirmed yet'), never a tick or 'Sent'", async () => {
+    const [A] = await keys(1);
+    const wallet = await installWallet(page, [A]);
+    await signInFromLanding(A);
+    await page.getByRole("button", { name: "Review and pick" }).click();
+    await page.getByRole("button", { name: /^Review \d+ of \d+$/ }).click();
+    world.sendFaults = ["http-error"]; // the send answers with an HTTP error: it can't be told whether it went out
+    try {
+      await page.getByRole("button", { name: /^Yes, / }).click();
+      await page.locator("article.card-unknown").waitFor({ timeout: 60_000 }); // about 30 s of watching first
+    } finally {
+      world.sendFaults = [];
+    }
+    expect(wallet.signedTransactions).toHaveLength(1);
+    const card = page.locator("article.card-unknown");
+    expect(await card.locator(".stamp").innerText()).toMatch(/^check$/i);
+    expect(await card.locator(".stamp.stamp-check").count()).toBe(1);
+    expect(await card.locator(".kicker").first().innerText()).toMatch(/· not confirmed yet$/i);
+    await card.getByText("We couldn't confirm whether it went out.", { exact: false }).waitFor();
+    await card.getByRole("link", { name: /View on Solscan/ }).waitFor();
+    expect(await card.getByText(/sent, confirming|Confirmed on Solana/i).count()).toBe(0);
+    // No tick, and the caution colour rather than the success one.
+    expect(await card.locator(".stamp").evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
+    const c = await colours("article.card-unknown .stamp");
+    expect(c.color).toBe(c.med);
+    expect(c.color).not.toBe(c.ok);
+    const k = await colours("article.card-unknown .kicker");
+    expect(k.color).toBe(k.med);
   });
 
   it("follows the wallet to another account: signs out at once, shows the new account read-only, then signs in as it", async () => {
