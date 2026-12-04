@@ -1,0 +1,18 @@
+[package]
+name = "swap-guard"
+version = "0.0.1"
+edition = "2021"
+description = "Swap guard for Squads smart-account permission hooks (Chief Danger Zone). Not audited."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+pinocchio = { version = "=0.11.2", default-features = false, features = ["cpi", "copy"] }
+
+[profile.release]
+overflow-checks = true
+lto = "fat"
+codegen-units = 1
+opt-level = 3

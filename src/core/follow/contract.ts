@@ -123,6 +123,10 @@ export type FollowAccount = {
   guardProgram: string;
   /** The guard's stop flag (a token account that must hold 0; the owner can raise it to freeze both permissions). */
   stopFlag: string;
+  /** The owner-created address lookup table of the account's fixed addresses (vault, its USDC account, both
+   * permissions, the guard's accounts, the stop flag), which every swap through a permission uses to fit in one
+   * transaction. Its authority is the owner wallet, so the Chief key can never change or close it. */
+  lookupTable: string;
   /** On-chain limits chosen at setup. */
   usdcDailyCapUsd: number;
   perSwapMaxUsd: number;
