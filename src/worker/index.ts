@@ -287,6 +287,16 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json(await (await agentFor(env, owner)).deleteOrder(orderDel[1]));
     }
 
+    // "Your trading": turn on a suggested standing order. Owner only. The page sends only the suggestion's id; the rule is
+    // the one the owner's agent stored with its suggestion, and anything else in the request is ignored.
+    const suggestion = path.match(/^\/api\/trading\/suggestions\/([A-Za-z0-9._-]{1,80})\/on$/);
+    if (suggestion && request.method === "POST") {
+      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      if (!owner) return json({ error: "sign in first" }, 401);
+      const r = await (await agentFor(env, agentNameFor(owner, owner))).turnOnSuggestion(suggestion[1]);
+      return r.ok ? json({ order: r.order }) : json({ error: r.reason }, 422);
+    }
+
     if (path === "/api/memory/forget" && request.method === "POST") {
       const owner = await sessionAddress(env.SESSION_SECRET, request);
       if (!owner) return json({ error: "sign in first" }, 401);

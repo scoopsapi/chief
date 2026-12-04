@@ -3416,3 +3416,16 @@ input {
   font-size: 0.7rem;
   color: var(--muted);
 }
+
+/* Your trading: plain for now (it gets restyled later). Each source on its own line under its finding. */
+.trading-sources {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.trading-sources .fact-src {
+  display: block;
+  margin: 0;
+}

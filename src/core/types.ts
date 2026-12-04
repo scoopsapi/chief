@@ -82,6 +82,7 @@ export type StandingOrder = {
   createdAt: string;
   lastTrippedAt?: string;
   lastTrip?: { level: number; mints: string[] }; // how far past its line it was, so it only trips again if worse
+  suggestionId?: string; // set when it came from a "Your trading" suggestion the owner turned on
 };
 
 /** A tokenized stock, ETF or commodity held in the wallet, as CoinGecko's real-world-asset data describes it. */
@@ -238,6 +239,37 @@ export type ChiefState = {
   whys?: Record<string, HoldingWhy>; // by mint: the latest look into why each holding moved
   market?: MarketMood | null; // Bumpwise Traders' market read, when fresh
   trades?: TradeRecord[]; // your trades from the Trade tab, newest first
+  trading?: TradingAnalysis | null; // "Your trading": only ever in the signed-in owner's own agent
+};
+
+/** A standing order "Your trading" suggests. The rule lives here, on the server; the page only ever sends the id. */
+export type TradingSuggestion = { id: string; text: string; understood: string; rule: OrderRule };
+
+/** One habit seen in the owner's own trades, as one line whose numbers code filled in. */
+export type TradingFinding = {
+  id: "win_rate" | "hold_losers" | "sold_early" | "rebuy_after_loss" | "added_to_fallers" | "concentration";
+  line: string;
+  facts: Fact[];
+  suggestion?: TradingSuggestion;
+};
+
+/**
+ * "Your trading": what code found in the owner's own trades (CoinGecko's wallet trades and profit and loss), read at
+ * most once a day. ok: findings (possibly none); too_few: not enough trades yet; bot: the wallet trades like a bot, so
+ * no reading of habits; unavailable: CoinGecko did not answer or the daily limit is used up.
+ */
+export type TradingAnalysis = {
+  v: 1;
+  at: string;
+  status: "ok" | "too_few" | "bot" | "unavailable";
+  reason?: string; // plain words when status is not ok
+  window: { from: string; to: string; days: number; complete: boolean } | null; // complete: every trade in it was read
+  trades: number; // transactions read in the window (several pools in one swap count once)
+  tradesPerDay: number | null;
+  sol: { fromUsd: number; toUsd: number; changePct: number } | null; // SOL over the window, so a falling market is never the trader's fault
+  findings: TradingFinding[];
+  wording: "claude" | "template";
+  calls: CallRecord[]; // the calls behind it, for "Show the sources"
 };
 
 /** One trade from the Trade tab, as the page lists it. */

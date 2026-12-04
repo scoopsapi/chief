@@ -50,7 +50,7 @@ export type MarketSpec = {
 export type PoolSpec = { pool: string; name?: string; reserveUsd: number | null; change24hPct?: number | null };
 export type InfoSpec = { mint: string; gtScore?: number | null; mintAuthority?: "yes" | "no"; freezeAuthority?: "yes" | "no"; top10Pct?: number | null; holders?: number };
 
-export type Recorded = { service: "helius" | "coingecko" | "jupiter" | "claude" | "claude_brief" | "bumpwise" | "unexpected"; method: string; url: string; body?: unknown; at: number };
+export type Recorded = { service: "helius" | "coingecko" | "jupiter" | "claude" | "claude_brief" | "claude_trading" | "bumpwise" | "unexpected"; method: string; url: string; body?: unknown; at: number };
 export type SentTx = { signature: string; wire: string; at: number };
 
 /** A Claude answer (`turn` counts Claude's earlier answers in the same conversation): the content blocks (tool calls, text) and why it stopped, or an HTTP failure. */
@@ -61,6 +61,32 @@ export type ClaudeRequest = { model: string; system?: unknown; tools?: { name: s
 type Override = (r: { service: Recorded["service"]; method: string; url: URL; body: unknown }) => Response | Promise<Response> | undefined;
 
 const isBriefRequest = (body: unknown) => typeof (body as { system?: unknown })?.system === "string" && ((body as { system: string }).system).startsWith("You write a short brief");
+const isTradingRequest = (body: unknown) => typeof (body as { system?: unknown })?.system === "string" && ((body as { system: string }).system).startsWith("You describe one person's own trading");
+
+/** One leg of a swap as CoinGecko's wallet trades endpoint answers it (the `attributes` of one item). */
+export type TradeItem = {
+  tx_hash: string;
+  block_timestamp: string;
+  from_token_address: string;
+  to_token_address: string;
+  from_token_amount: string;
+  to_token_amount: string;
+  price_from_in_usd: string | null;
+  price_to_in_usd: string | null;
+  is_anomalous?: boolean;
+};
+/** One token's all-time line in CoinGecko's wallet profit and loss (`token_stats`). */
+export type PnlStat = { address: string; symbol: string; realized_pnl_usd: string; average_buy_price_usd: string; average_sell_price_usd: string; total_buy_count: number; total_sell_count: number };
+
+/** "Your trading" wording: one line per finding, citing each finding's first fact, as the trading prompt asks. */
+export function compliantTradingClaude(): (req: ClaudeRequest) => ClaudeReply {
+  return (req) => {
+    const text = String((req.messages[0] as { content: string }).content);
+    const data = JSON.parse(text.slice(text.indexOf("<data>") + 6, text.lastIndexOf("</data>"))) as { findings: { facts: { id: string }[] }[] };
+    const lines = data.findings.map((f) => `Something stood out here: {${f.facts[0].id}}.`);
+    return { content: [{ type: "text", text: JSON.stringify({ lines }) }], stop_reason: "end_turn" };
+  };
+}
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const clone = <T>(v: T): T => structuredClone(v);
@@ -102,6 +128,13 @@ export class World {
   /** Brief requests ("since you last looked"), kept apart from the inbox decisions the tests count. */
   briefRequests: ClaudeRequest[] = [];
   briefLines = ["Your wallet is {b1}.", "Nothing else stands out."];
+  /** CoinGecko's wallet trades, per wallet, newest first (any wallet not here has none). */
+  trades = new Map<string, TradeItem[]>();
+  /** CoinGecko's wallet profit and loss per token, per wallet (the recorded answer for PNL_WALLET, none for others). */
+  pnlStats = new Map<string, PnlStat[]>();
+  /** "Your trading" wording requests, kept apart from the inbox and the brief. */
+  tradingRequests: ClaudeRequest[] = [];
+  tradingClaude: (req: ClaudeRequest) => ClaudeReply = compliantTradingClaude();
 
   setWallet(owner: string, accounts: AccountSpec[], lamports = 1_500_000_000) {
     this.wallets.set(owner, { lamports, accounts: accounts.map((a) => ({ ...a, owner: a.owner ?? owner })) });
@@ -147,7 +180,9 @@ export class World {
               : url.host === "api.anthropic.com"
               ? isBriefRequest(body)
                 ? "claude_brief"
-                : "claude"
+                : isTradingRequest(body)
+                  ? "claude_trading"
+                  : "claude"
               : "unexpected";
     const method = service === "helius" ? String((body as { method?: string })?.method) : `${request.method} ${url.pathname}`;
     this.requests.push({ service, method, url: request.url, body, at: Date.now() });
@@ -185,6 +220,14 @@ export class World {
         // "Since you last looked": a fixed answer citing the first fact, so the brief is written by "Claude".
         this.briefRequests.push(body as ClaudeRequest);
         return json({ ...clone(CLAUDE_MESSAGE), id: `msg_e2e_brief_${this.briefRequests.length}`, content: [{ type: "text", text: JSON.stringify({ lines: this.briefLines }) }], stop_reason: "end_turn" });
+      }
+      case "claude_trading": {
+        const auth = request.headers.get("x-api-key") ?? request.headers.get("authorization")?.replace(/^Bearer /, "");
+        if (auth !== KEYS.ANTHROPIC_API_KEY) return json({ type: "error", error: { type: "authentication_error", message: "bad key" } }, 401);
+        this.tradingRequests.push(body as ClaudeRequest);
+        const reply = this.tradingClaude(body as ClaudeRequest);
+        if ("status" in reply) return json({ type: "error", error: { type: "api_error", message: reply.error } }, reply.status);
+        return json({ ...clone(CLAUDE_MESSAGE), id: `msg_e2e_trading_${this.tradingRequests.length}`, content: reply.content, stop_reason: reply.stop_reason ?? "end_turn" });
       }
       default:
         return new Response("the e2e world has no such service", { status: 599 });
@@ -297,9 +340,18 @@ export class World {
       if (m[1] !== PNL_WALLET) {
         body.data.id = m[1];
         body.data.attributes.wallet_address = m[1];
-        body.data.attributes.token_stats = [];
+        body.data.attributes.token_stats = (this.pnlStats.get(m[1]) ?? []).map((t) => ({ network: "solana", unrealized_pnl_usd: null, total_buy_usd: null, total_sell_usd: null, ...t }));
       }
       return json(body);
+    }
+    // A wallet's own trades: newest first, `per_page` at a time, the cursor being where the next page starts.
+    if ((m = path.match(/^\/onchain\/networks\/solana\/wallets\/([^/]+)\/trades$/))) {
+      const all = this.trades.get(m[1]) ?? [];
+      const per = Math.min(300, Number(url.searchParams.get("per_page") ?? "100"));
+      const at = Number(url.searchParams.get("cursor") ?? "0");
+      const page = all.slice(at, at + per);
+      const next = at + per < all.length ? String(at + per) : null;
+      return json({ data: page.map((a, i) => ({ id: `solana_${at + i}`, type: "trade", attributes: { pool_address: "e2e-pool", pool_dex: "e2e", kind: "buy", is_anomalous: false, volume_in_usd: "0", ...a } })), meta: { next_cursor: next } });
     }
     if ((m = path.match(/^\/onchain\/networks\/solana\/tokens\/multi\/(.+)$/))) {
       const mints = decodeURIComponent(m[1]).split(",");

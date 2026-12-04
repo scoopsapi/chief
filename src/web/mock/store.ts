@@ -228,6 +228,14 @@ export function mockActions(wallet: string): ChiefActions {
       await sleep(300);
       patch(wallet, (st) => ({ orders: (st.orders ?? []).filter((o) => o.id !== id) }));
     },
+    async turnOnSuggestion(id) {
+      await sleep(400);
+      const s = (get(wallet).trading?.findings ?? []).map((f) => f.suggestion).find((x) => x?.id === id);
+      if (!s) throw new Error("That suggestion isn't in today's reading of your trading.");
+      const order = { id: `ord-${Date.now().toString(36)}`, text: s.text, understood: s.understood, rule: s.rule, active: true, createdAt: iso(Date.now()), suggestionId: s.id };
+      patch(wallet, (st) => ({ orders: [...(st.orders ?? []), order] }));
+      return order;
+    },
     async forgetRule(key) {
       await sleep(250);
       patch(wallet, (st) => ({ memory: st.memory.filter((r) => r.key !== key) }));

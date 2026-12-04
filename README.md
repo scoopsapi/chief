@@ -35,6 +35,10 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   SOL or USDC, through one Jupiter swap that you sign. The quote is checked before you see it (slippage cap, price
   impact at most 5%, within 10% of CoinGecko's price, no fees), and you confirm before your wallet opens. The agent
   never trades on its own.
+- **Your trading.** Once a day, from your own last 30 days of trades and your all-time profit and loss, it points out a
+  few habits (holding losers longer than winners, selling before a token kept rising, buying back right after a losing
+  sale, adding to positions that kept falling, one token taking most of your buys), each with its numbers and with SOL's
+  own move alongside, and offers a matching standing order you can turn on. Never advice to buy or sell; only you see it.
 - **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
 - **Housekeeping, out of the way.** Getting rent back from empty token accounts waits under Housekeeping until you
   want it.
@@ -63,7 +67,8 @@ CoinGecko is the agent's main data source. Every number on the page links back t
 | `/onchain/networks/solana/tokens/multi/{addresses}` | Price, liquidity and top pool of every token the wallet holds |
 | `/onchain/simple/networks/solana/token_price/{addresses}` | Price and 24-hour change for the holdings view, and the watcher's minute-by-minute checks (up to 100 tokens a call) |
 | WebSocket `stream.coingecko.com/v1` (`OnchainSimpleTokenPrice`) | Live prices while the page is open |
-| `/onchain/wallets/{address}/pnl` | Your average buy price per token ("vs buy"), and standing orders like "tell me if it's down 50% from what I paid" |
+| `/onchain/wallets/{address}/pnl` | Your average buy price per token ("vs buy"), standing orders like "tell me if it's down 50% from what I paid", and your all-time win rate in "Your trading" |
+| `/onchain/networks/solana/wallets/{address}/trades` | "Your trading": your own swaps over the last 30 days (at most 5 pages of 300, once a day), for hold times, sales, buy-backs and where your buys went |
 | `/simple/price` | SOL's price, and the 24-hour change of a tokenized stock's other versions |
 | `/onchain/networks/solana/tokens/{address}/info` | Safety details (mint and freeze authority, top-10 holders, GeckoTerminal score) and categories |
 | `/onchain/networks/solana/pools/multi/{addresses}`, `/pools/{pool}`, `/tokens/{address}/pools` | Pool liquidity and price moves, for the exit warning and the why |

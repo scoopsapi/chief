@@ -37,6 +37,7 @@ export type PnlEntry = {
   sells: number;
   boughtUsd: Num;
   soldUsd: Num;
+  symbol?: string; // as CoinGecko lists it (stranger-written: clean before showing)
 };
 
 /** One token from the batched onchain price call. */
@@ -145,6 +146,7 @@ export function parsePnl(body: JsonApi): { realizedUsd: Num; unrealizedUsd: Num;
         sells: Number(t.total_sell_count ?? 0),
         boughtUsd: num(t.total_buy_usd),
         soldUsd: num(t.total_sell_usd),
+        ...(typeof t.symbol === "string" && t.symbol ? { symbol: t.symbol } : {}),
       })),
   };
 }
@@ -226,6 +228,32 @@ export function parseNews(body: unknown): NewsItem[] {
     }));
 }
 
+/**
+ * One leg of a swap from the wallet trades endpoint. A swap routed through several pools comes back as several legs
+ * with the same transaction hash; `kind` (buy or sell) is relative to the pool, not the wallet, so it is not kept: the
+ * legs are grouped and netted per token instead (see behavior.ts). Native SOL is named by the wrapped SOL mint.
+ */
+export type TradeLeg = { tx: string; at: number; from: string; to: string; fromAmount: number; toAmount: number; fromPriceUsd: Num; toPriceUsd: Num };
+
+const SOL_ALIASES = new Set([NATIVE_SOL, WSOL_MINT]);
+const asMint = (a: unknown) => (SOL_ALIASES.has(String(a)) ? WSOL_MINT : String(a ?? ""));
+
+/** { data: [{ attributes: { tx_hash, block_timestamp, from_token_address, ... } }], meta: { next_cursor } }. Anomalous legs and broken rows are dropped. */
+export function parseWalletTrades(body: unknown): { legs: TradeLeg[]; nextCursor: string | null } {
+  const b = body as { data?: unknown[]; meta?: { next_cursor?: unknown } };
+  const legs: TradeLeg[] = [];
+  for (const item of Array.isArray(b?.data) ? b.data : []) {
+    const a = attrs(item);
+    const at = Date.parse(String(a.block_timestamp ?? ""));
+    const fromAmount = num(a.from_token_amount);
+    const toAmount = num(a.to_token_amount);
+    if (a.is_anomalous === true || !a.tx_hash || !Number.isFinite(at) || fromAmount === null || toAmount === null || fromAmount <= 0 || toAmount <= 0) continue;
+    legs.push({ tx: String(a.tx_hash), at, from: asMint(a.from_token_address), to: asMint(a.to_token_address), fromAmount, toAmount, fromPriceUsd: num(a.price_from_in_usd), toPriceUsd: num(a.price_to_in_usd) });
+  }
+  const next = b?.meta?.next_cursor;
+  return { legs, nextCursor: typeof next === "string" && next ? next : null };
+}
+
 // ----------------------------------------------------------------------------------------------- client
 
 export class CoinGecko {
@@ -271,6 +299,36 @@ export class CoinGecko {
   async walletPnl(wallet: string) {
     const r = await this.get<JsonApi>("your profit and loss per token", `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", { networks: "solana", per_page: 300 }, { timeoutMs: 20_000 });
     return { ...parsePnl(r.data), call: r.call };
+  }
+
+  /**
+   * The wallet's own swaps between two dates (ISO days, at most 30 days apart), newest first, following the cursor for
+   * at most `maxPages` pages of 300 (1 credit each). Not cached: a wallet's trades are read for its owner alone, at most
+   * once a day. `complete` is false when pages were left unread (or a later page failed), so the caller knows the
+   * trades read reach back only to the oldest one returned. A failed first page throws.
+   */
+  async walletTrades(wallet: string, from: string, to: string, maxPages: number): Promise<{ legs: TradeLeg[]; calls: CallRecord[]; complete: boolean }> {
+    const legs: TradeLeg[] = [];
+    const calls: CallRecord[] = [];
+    let cursor: string | null = null;
+    for (let page = 0; page < maxPages; page++) {
+      const params: Record<string, string | number> = { per_page: 300, from, to, ...(cursor ? { cursor } : {}) };
+      let r: { data: unknown; call: CallRecord };
+      try {
+        r = await this.get<unknown>(`your trades, page ${page + 1}`, `/onchain/networks/solana/wallets/${wallet}/trades`, "/onchain/networks/solana/wallets/{address}/trades", params, { timeoutMs: 20_000 });
+      } catch (e) {
+        const rec = (e as { record?: CallRecord }).record;
+        if (rec) calls.push(rec);
+        if (page === 0) throw e;
+        return { legs, calls, complete: false };
+      }
+      calls.push(r.call);
+      const p = parseWalletTrades(r.data);
+      legs.push(...p.legs);
+      cursor = p.nextCursor;
+      if (!cursor) return { legs, calls, complete: true };
+    }
+    return { legs, calls, complete: false };
   }
 
   /** Market data for up to 30 tokens per call; returns what it fetched and which mints it left out. */

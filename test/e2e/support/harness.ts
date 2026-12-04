@@ -229,6 +229,15 @@ export class Chief {
     await (ns.get(ns.idFromName(name)) as unknown as { tick(): Promise<void> }).tick();
     return this.state(name);
   }
+
+  /**
+   * TEST-ONLY: calls one of an agent's own methods through the Durable Object binding, the way its schedule would (to
+   * show a guard inside the method holds even when no route leads to it).
+   */
+  async callAgent<T = unknown>(name: string, method: string, ...args: unknown[]): Promise<T> {
+    const ns = (await this.mf.getDurableObjectNamespace("ChiefAgent")) as unknown as DurableObjectNamespace;
+    return (ns.get(ns.idFromName(name)) as unknown as Record<string, (...a: unknown[]) => Promise<T>>)[method](...args);
+  }
 }
 
 export function cookieFrom(setCookie: string | null): string {
