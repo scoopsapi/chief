@@ -82,12 +82,17 @@ export const SELL_POLICY_SEED = 2n;
  */
 export const SWAP_HEAP_BYTES = 256 * 1024;
 
-/** What a swap through a permission needs from Jupiter: its shared-accounts swap, at most 20 accounts (with 24, a buy
- * on the mainnet copy measured 1,226 of 1,232 bytes), never Manifest (the follow build found it refused through a permission; a Manifest-only sale passed in simulation on
- * the copy on Dec 3, not understood yet, so it stays out). */
-export const JUPITER_BUILD_HINTS = { useSharedAccounts: true, wrapAndUnwrapSol: false, maxAccounts: 20, excludeDexes: ["Manifest"] } as const;
-/** When policySwap says "too large", ask Jupiter again with this many accounts at most. */
-export const JUPITER_RETRY_MAX_ACCOUNTS = 14;
+/**
+ * What a swap through a permission needs from Jupiter: its shared-accounts swap, at most 14 accounts, never Manifest.
+ * 14 because the sell probe (two permission calls in one transaction) fits only with one-hop routes: measured on the
+ * copy with the account's lookup table, one hop each way came to 1,006 to 1,137 bytes and two hops to 1,319 to 1,447
+ * (the limit is 1,232); asked for at most 14 accounts, Jupiter gave one-hop routes. Manifest: the follow build found it
+ * refused through a permission; a Manifest-only sale passed in simulation on the copy on Dec 3, not understood yet, so
+ * it stays out.
+ */
+export const JUPITER_BUILD_HINTS = { useSharedAccounts: true, wrapAndUnwrapSol: false, maxAccounts: 14, excludeDexes: ["Manifest"] } as const;
+/** When policySwap or policyProbe says "too large", ask Jupiter again with this many accounts at most. */
+export const JUPITER_RETRY_MAX_ACCOUNTS = 10;
 
 type Derived = {
   vault: Address;

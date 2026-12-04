@@ -11,7 +11,7 @@ The Squads encoders are written from Squads' public source (`programs/squads_sma
 Nov 13 2026) and adapted from the author's follow build, which tested the same shapes on a copy of mainnet. No Squads
 package is used.
 
-## Setup: three transactions the owner signs
+## Setup: four transactions the owner signs
 
 1. Create the smart account (owner the only signer, threshold 1, no settings authority, no time lock), create its USDC
    account, deposit the owner's USDC, create the guard's scratch account, create the stop flag (a 0-decimal mint at an
@@ -20,6 +20,15 @@ package is used.
    that index first, the whole transaction fails, the deposit included. Then setup is simply built again.
 2. The buy permission (Squads numbers it 1).
 3. The sell permission (numbered 2).
+4. The account's lookup table (`FollowAccount.lookupTable`): the owner creates it (payer and only authority) and fills
+   it with the account's fixed addresses: the vault, its USDC account, both permissions, the guard's scratch account,
+   Squads' hook authority, the stop flag, the guard, USDC, the token and system programs. Every swap and the sell probe
+   take those addresses from it (1 byte each instead of 32). Its address comes from a recent slot, so it must land
+   within a few minutes of being built. The Chief key can never change or close it.
+
+`policySwap` and `policyProbe` use the table only when it is exactly as created and usable (they wait briefly for the
+slot after its last extension); otherwise they build without it, which is safe but may not fit. `read()` reports a
+missing, changed, closing or re-authorised table as a problem.
 
 The owner pays every rent, including both permissions'. Squads returns a removed permission's rent to whoever paid it
 and requires that payer to be the one removing it, and only the smart account's own signer (the owner) can change its
@@ -72,46 +81,36 @@ A swap through a permission also carries a 256 KiB heap request: without it Squa
 permissions; their rent comes back to the owner), `stop` (mint 1 to the stop flag), `resume` (burn it). Each is one
 transaction signed by the owner alone.
 
-## Measured on the mainnet copy (`npm run test:chain`, Dec 3)
+## Measured on the mainnet copy (`npm run test:chain`, Dec 4, two full runs)
 
 | Transaction | Bytes (limit 1,232) |
 |---|---|
 | setup 1 (account, deposit, scratch, stop flag) | 945 |
 | setup 2 (buy permission; its creation data is 591 bytes) | 985 |
 | setup 3 (sell permission; 626 bytes) | 1,020 |
-| buy through the permission (`policySwap`, 1 to 3.5 USDC into JUP), 4 runs at 24 accounts | 1,026 to 1,226 |
-| sell through the permission (`policySwap`, JUP into USDC), 4 runs at 24 accounts | 871 to 1,106 |
-| buy through the permission at 20 accounts, with a 33-byte memo (final runs) | 983 to 1,058 |
-| sell through the permission at 20 accounts, with a 33-byte memo (final runs) | 973 to 1,176 |
+| setup 4 (the account's lookup table) | 676 |
+| buy through the permission (`policySwap`, 14 accounts, the account's table) | 800 to 850 |
+| sell through the permission (`policySwap`, 14 accounts, the account's table) | 790 to 804 |
+| the sell probe (`policyProbe`, one hop each way, the account's table) | 1,129 |
 | owner withdraw | 531 |
 | owner revoke | 438 |
 
-A buy used about 105,000 to 233,000 compute units, a sell about 37,000 (refused early) to 208,000 (route dependent).
-With Jupiter asked for at most 24 accounts a buy measured 1,226 of 1,232 bytes, so `JUPITER_BUILD_HINTS` asks for at
-most 20 and the memo is capped at 40 bytes. To save more, `policySwap` creates the output token account only when it
-does not exist yet, and leaves the memo out (returning `memoIncluded: false`) when the memo alone is what does not fit.
-It throws rather than return a transaction over 1,232 bytes: then ask Jupiter again with at most
-`JUPITER_RETRY_MAX_ACCOUNTS` (14).
+Without the account's table (Dec 3, 20 to 24 accounts) a buy measured up to 1,226 bytes and the probe up to 1,692. A buy
+used about 98,000 to 148,000 compute units and a sale about 114,000 to 130,000 (route dependent); the probe about
+262,000. A swap through a permission carries a 256 KiB heap request; the memo goes in exactly once, as given.
 
 ## The sell probe (`policyProbe`)
 
-One transaction, for simulation only: the buy through the buy permission, then the sale of the buy's guaranteed
-minimum through the sell permission, each inside the guard, paid by the Chief key with no priority fee. It refuses to
-build a probe whose sale sells another token or more than the buy is sure to get, and throws "too large" when the two
-calls do not fit in 1,232 bytes.
+One transaction, for simulation only: the buy through the buy permission, then the sale of (at most) what the buy
+quotes through the sell permission, each inside the guard, paid by the Chief key with no priority fee. It refuses to
+build a probe whose sale sells another token or more than the buy quotes (not the swap's own minimum: Jupiter's
+`otherAmountThreshold`, which the desk sells, is rounded up and can be one unit over it), and throws "too large" over
+1,232 bytes.
 
-**They mostly do not fit as the contract stands.** Measured on the copy (JUP, real routes): one hop each way came to
-1,302 bytes; with a two-hop sale, 1,564. With a lookup table of the account's own fixed addresses (vault, its USDC
-account, both permissions, the scratch account, the hook authority, the stop flag, the guard, USDC, the token and system
-programs; `accountTableAddresses`) the same probes came to 1,102 (fits; simulated, the guard ran four times) and 1,319
-(too large; with Jupiter asked for 14 accounts, it fits). The table also takes a single buy from 1,027 to 813 bytes.
-
-PROPOSED (needs a contract change, the lead's call): `FollowAccount.lookupTable`, made by a fourth setup transaction
-signed by the owner (create and extend; the owner is its authority, so the Chief key cannot change or close it), and
-passed by policySwap and policyProbe. Until then `policySwap` and `policyProbe` take it as an optional
-`accountTables` argument. Alternatives considered: a version 1 transaction (4,096 bytes) for the probe alone, which
-would only work where the RPC simulates version 1 transactions (not checked for mainnet); simulating the sale alone with
-the vault's balance replaced, which standard Solana RPCs do not offer (Surfpool can, mainnet RPCs cannot).
+Measured on the copy (JUP, real routes): one hop each way came to 1,006 to 1,137 bytes with the account's lookup table
+(1,278 to 1,382 without it); two hops each way came to 1,319 to 1,447 even with it. So `JUPITER_BUILD_HINTS` asks
+Jupiter for at most 14 accounts, at which it gave one-hop routes, and `JUPITER_RETRY_MAX_ACCOUNTS` (10) is what to ask
+for after "too large". A probe whose two routes still do not fit cannot be built, and the desk then refuses the buy.
 
 ## Known limits
 

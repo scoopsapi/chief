@@ -116,7 +116,7 @@ describe("the sell probe", () => {
   });
 
   it("records what a Manifest-only sale does through the sell permission (the follow build found it refused)", async () => {
-    const r = await routes(WSOL, JUPITER_RETRY_MAX_ACCOUNTS, ["Manifest"]);
+    const r = await routes(WSOL, JUPITER_BUILD_HINTS.maxAccounts, ["Manifest"]);
     expect(r.sell.routeLabels.every((l) => l === "Manifest")).toBe(true);
     const p = await probe(r, true, "wSOL probe, Manifest-only sale");
     const sim = await simulate(p!.transaction);
