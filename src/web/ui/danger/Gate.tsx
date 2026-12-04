@@ -29,7 +29,7 @@ export const WARNING: { head: string; text: string }[] = [
   },
 ];
 
-export function Gate({ actions, again, onAccepted }: { actions: FollowActions; again: boolean; onAccepted: () => void }) {
+export function Gate({ actions, again, hasAccount = false, onAccepted }: { actions: FollowActions; again: boolean; hasAccount?: boolean; onAccepted: () => void }) {
   const [read, setRead] = useState(false);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,11 @@ export function Gate({ actions, again, onAccepted }: { actions: FollowActions; a
       <h1 id="dz-gate-h" className="dz-h">
         Beyond this point, Chief trades real money for you without asking each time.
       </h1>
-      {again && <p className="dz-again">The wording below changed since you last accepted it. Please read it again.</p>}
+      {again && (
+        <p className="dz-again">
+          The wording below changed since you last accepted it. Please read it again{hasAccount ? ": setting up and following wait until you accept. Your money controls are below this warning and stay open either way" : ""}.
+        </p>
+      )}
       <ol className="dz-warn">
         {WARNING.map((w) => (
           <li key={w.head}>

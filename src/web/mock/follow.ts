@@ -48,17 +48,19 @@ function account(now: number, deposit = 50): FollowAccount {
   };
 }
 
-type Trade = { seq: number; sym: string; opened: number; closed: number | null; bIn: number; bPnl: number | null; mine: { cost: number; pnl: number | null } | { missed: string } };
+/** A copy: what went in, the USDC that came back from its sales so far (proceeds, not profit), and whether it is closed. */
+type Copy = { cost: number; back: number | null; closed: boolean; sells: string[] };
+type Trade = { seq: number; sym: string; opened: number; closed: number | null; bIn: number; bPnl: number | null; mine: Copy | { missed: string } };
 
-/** Breakout's trades over the last week and the copies (P&L in dollars; percent is P&L over what went in). */
+/** Breakout's trades over the last week (its P&L in dollars) and the copies (MOSSY half sold so far). */
 function trades(now: number): Trade[] {
   return [
-    { seq: 412, sym: "GLINT", opened: now - 6.6 * D, closed: now - 5.9 * D, bIn: 250, bPnl: 41, mine: { cost: 5, pnl: 0.71 } },
-    { seq: 415, sym: "ZAPR", opened: now - 5.2 * D, closed: now - 4.6 * D, bIn: 300, bPnl: -63, mine: { cost: 5, pnl: -1.18 } },
+    { seq: 412, sym: "GLINT", opened: now - 6.6 * D, closed: now - 5.9 * D, bIn: 250, bPnl: 41, mine: { cost: 5, back: 5.71, closed: true, sells: ["sell-412"] } },
+    { seq: 415, sym: "ZAPR", opened: now - 5.2 * D, closed: now - 4.6 * D, bIn: 300, bPnl: -63, mine: { cost: 5, back: 3.82, closed: true, sells: ["sell-415"] } },
     { seq: 418, sym: "KELPY", opened: now - 3.9 * D, closed: now - 3.1 * D, bIn: 200, bPnl: 12, mine: { missed: "Skipped: the $15 daily limit was already used by the two buys before it." } },
-    { seq: 421, sym: "PIXL", opened: now - 2.8 * D, closed: now - 1.7 * D, bIn: 250, bPnl: -30, mine: { cost: 5, pnl: -0.74 } },
-    { seq: 424, sym: "MOSSY", opened: now - 20 * H, closed: null, bIn: 250, bPnl: null, mine: { cost: 5, pnl: null } },
-    { seq: 426, sym: "TUNDR", opened: now - 3 * H, closed: null, bIn: 210, bPnl: null, mine: { cost: 4.2, pnl: null } },
+    { seq: 421, sym: "PIXL", opened: now - 2.8 * D, closed: now - 1.7 * D, bIn: 250, bPnl: -30, mine: { cost: 5, back: 4.26, closed: true, sells: ["sell-421"] } },
+    { seq: 424, sym: "MOSSY", opened: now - 20 * H, closed: null, bIn: 250, bPnl: null, mine: { cost: 5, back: 2.4, closed: false, sells: ["sell-part-424"] } },
+    { seq: 426, sym: "TUNDR", opened: now - 3 * H, closed: null, bIn: 210, bPnl: null, mine: { cost: 4.2, back: null, closed: false, sells: [] } },
   ];
 }
 
@@ -75,11 +77,11 @@ function results(now: number): FollowResultRow[] {
         ? { costUsd: 0, realizedUsd: null, pnlPct: null, missed: true, why: t.mine.missed, signatures: [] }
         : {
             costUsd: t.mine.cost,
-            realizedUsd: t.mine.pnl,
-            pnlPct: t.mine.pnl === null ? null : (t.mine.pnl / t.mine.cost) * 100,
+            realizedUsd: t.mine.back,
+            pnlPct: t.mine.closed && t.mine.back !== null ? ((t.mine.back - t.mine.cost) / t.mine.cost) * 100 : null,
             missed: false,
             why: null,
-            signatures: t.closed === null ? [sig(`buy-${t.seq}`)] : [sig(`buy-${t.seq}`), sig(`sell-${t.seq}`)],
+            signatures: [sig(`buy-${t.seq}`), ...t.mine.sells.map(sig)],
           },
   }));
 }
@@ -105,14 +107,14 @@ function positions(now: number): FollowPosition[] {
       mint: mint("MOSSY"),
       symbol: "MOSSY",
       decimals: 6,
-      heldRaw: "1201772004",
+      heldRaw: "600886002",
       costUsd: 5,
       openedAt: iso(now - 20 * H),
       traderEntryUsd: 0.00412,
       plan: { stopUsd: 0.0036, targetUsd: 0.0055, exitBy: iso(now + 28 * H), trailBps: 800 },
       status: "open",
-      realizedUsd: null,
-      signatures: [sig("buy-424")],
+      realizedUsd: 2.4,
+      signatures: [sig("buy-424"), sig("sell-part-424")],
     },
   ];
 }
@@ -132,7 +134,9 @@ function journal(now: number): JournalEntry[] {
     why,
   });
   return [
+    j(426, "BUY", null, "note", now - 3 * H + 41_000, "TUNDR", null, "Today's $15 of buys is used up; Breakout's next buys today will be skipped."),
     j(426, "BUY", "buy", "landed", now - 3 * H + 40_000, "TUNDR", 4.2, "$5 asked; $4.20 was what was left of today's $15 limit.", sig("buy-426")),
+    j(424, "SELL_PART", "sell", "landed", now - 6 * H + 30_000, "MOSSY", 2.4, "Breakout sold half; so did the copy.", sig("sell-part-424")),
     j(424, "BUY", "buy", "landed", now - 20 * H + 35_000, "MOSSY", 5, null, sig("buy-424")),
     j(421, "SELL_ALL", "sell", "landed", now - 1.7 * D + 50_000, "PIXL", 4.26, null, sig("sell-421")),
     j(421, "SELL_ALL", "sell", "failed", now - 1.7 * D + 20_000, "PIXL", null, "Solana refused the first try: the price moved past the slippage limit, so nothing changed hands. Tried again 30 s later.", sig("sell-421-try1")),
@@ -144,6 +148,21 @@ function journal(now: number): JournalEntry[] {
     j(412, "BUY", "buy", "landed", now - 6.6 * D + 30_000, "GLINT", 5, null, sig("buy-412")),
   ];
 }
+
+/** The problem sample's latest entry: a sale whose answer was lost after sending. */
+const j0 = (now: number): JournalEntry => ({
+  ticketId: "site:426:SELL_PART:lost",
+  tradeSeq: 426,
+  action: "SELL_PART",
+  side: "sell",
+  state: "unknown",
+  at: iso(now - 38 * 60_000),
+  mint: mint("TUNDR"),
+  symbol: "TUNDR",
+  usd: null,
+  signature: sig("sell-part-426-lost"),
+  why: "Sent, then Solana's answer was lost.",
+});
 
 function vaultValue(now: number): FollowState["vaultValue"] {
   const pts = [50, 50, 50.3, 50.71, 50.62, 49.4, 49.53, 49.53, 49.1, 48.79, 48.84, 49.05, 48.96, 49.12];
@@ -165,9 +184,25 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
     journal: [],
     results: [],
     vaultValue: [],
+    vaultBalances: [],
   };
   if (s === "gate" || s === "setup") return base;
-  const running: FollowState = { ...base, status: "watching", account: account(now), positions: positions(now), journal: journal(now), results: results(now), vaultValue: vaultValue(now) };
+  const running: FollowState = {
+    ...base,
+    status: "watching",
+    account: account(now),
+    positions: positions(now),
+    journal: journal(now),
+    results: results(now),
+    vaultValue: vaultValue(now),
+    vaultBalances: [
+      { mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: "40310000", usd: 40.31 },
+      { mint: mint("TUNDR"), symbol: "TUNDR", decimals: 6, amountRaw: "1873420113", usd: 4.61 },
+      { mint: mint("MOSSY"), symbol: "MOSSY", decimals: 6, amountRaw: "600886002", usd: 4.2 },
+    ],
+  };
+  // A new wording since the owner last accepted: setup and following wait, the money controls don't.
+  if (s === "reaccept") return { ...running, accepted: { at: iso(now - 8 * D), version: ACCEPT_VERSION - 1 } };
   if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
   if (s === "stopped") return { ...running, status: "stopped" };
   if (s === "problem")
@@ -176,6 +211,7 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
       status: "problem",
       problem: "Chief couldn't read the account from Solana for the last 40 minutes, so it makes no new buys until it can. Open copies are still watched for their exits.",
       feed: { ...running.feed, lastCheckedAt: iso(now - 41 * 60_000) },
+      journal: [j0(now), ...running.journal],
     };
   return running;
 }
@@ -248,6 +284,7 @@ export function mockFollowActions(): FollowActions {
         status: "watching",
         account: { ...built.account, createdAt: iso(now), createdSignatures: sent.signatures },
         vaultValue: [{ at: iso(now), usd: lastDeposit }],
+        vaultBalances: [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: String(Math.round(lastDeposit * 1e6)), usd: lastDeposit }],
       }));
       return sent;
     },
@@ -260,8 +297,14 @@ export function mockFollowActions(): FollowActions {
           if (o.kind === "stop") return { ...s, status: "stopped" };
           if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "watching" };
           if (o.kind === "revoke") return { ...s, status: "stopped", problem: null };
-          if (o.kind === "withdraw" && o.mint && o.mint !== USDC_MINT && o.amountRaw)
-            return { ...s, positions: s.positions.map((p) => (p.mint === o.mint ? { ...p, heldRaw: (BigInt(p.heldRaw) - BigInt(o.amountRaw!) > 0n ? BigInt(p.heldRaw) - BigInt(o.amountRaw!) : 0n).toString() } : p)) };
+          if (o.kind === "withdraw" && o.mint && o.amountRaw) {
+            const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
+            return {
+              ...s,
+              vaultBalances: s.vaultBalances.map((b) => (b.mint === o.mint ? { ...b, amountRaw: less(b.amountRaw), usd: b.usd === null ? null : (b.usd * Number(less(b.amountRaw))) / Number(b.amountRaw) } : b)),
+              positions: s.positions.map((p) => (p.mint === o.mint ? { ...p, heldRaw: less(p.heldRaw) } : p)),
+            };
+          }
           return s;
         });
       return sent;
