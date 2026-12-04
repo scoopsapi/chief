@@ -14,7 +14,7 @@ import { Jupiter } from "../core/jupiter";
 import { sendAndWatch } from "../core/solana";
 import { chiefSigner, type ChiefSigner } from "../core/follow/chief";
 import type { FollowChain, FollowEvent } from "../core/follow/contract";
-import { Desk, jupiterHints, type DeskStore } from "../core/follow/desk";
+import { jupiterHints, type DeskStore } from "../core/follow/desk";
 import { JUPITER_BUILD_HINTS } from "../core/squads/chain";
 import { pickFollowChain } from "../core/follow/pickChain";
 import { siteUrlAt } from "../core/follow/feed";
@@ -24,6 +24,9 @@ import { mintFacts, type MarketFacts } from "../core/follow/rules";
 import { RULE_WALLET_CLAUDE_CAP_USD } from "../core/follow/ownerRules";
 import Anthropic from "@anthropic-ai/sdk";
 import { budgetStub, workersCache } from "./agent";
+import type { PriceWatch } from "./priceWatch";
+import { Desk, PLANS_NOT_CONFIGURED, type DeskKind } from "../core/follow/desk";
+import { planKeyRing, wrapKeyFrom } from "../core/follow/planKey";
 import { heliusRpcUrl, type AppEnv } from "./env";
 
 const toBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -34,7 +37,7 @@ export function chainFor(env: AppEnv): FollowChain | null {
 }
 
 /** The desk's outside world in the Worker. */
-export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent(): number; add(usd: number): void }): DeskIo {
+export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent(): number; add(usd: number): void }, deskName = "desk"): DeskIo {
   // Every RPC request has a time limit (timedRpc.ts); the desk's fetches below have their own.
   const rpc = createTimedSolanaRpc(heliusRpcUrl(env));
   const budget = budgetStub(env);
@@ -60,12 +63,19 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       if (!res.ok) throw new Error(`site.json answered ${res.status}`);
       return res.json();
     },
+    // Prices come from the one shared watcher (src/worker/priceWatch.ts): one CoinGecko call a minute for every desk.
     async prices(mints) {
-      if (!mints.length) return { prices: {}, budgetOut: false };
-      const r = await cg((c) => c.tokenPrices(mints, 1));
-      const prices: Record<string, number> = {};
-      for (const [m, p] of Object.entries(r.value?.prices ?? {})) if (p.priceUsd !== null && p.priceUsd > 0) prices[m] = p.priceUsd;
-      return { prices, budgetOut: r.budgetOut };
+      const ns = env.PriceWatch as unknown as DurableObjectNamespace<PriceWatch>;
+      return ns.get(ns.idFromName("global")).read(deskName, mints);
+    },
+    async solBalance(address) {
+      await helius();
+      try {
+        const { value } = await rpc.getBalance(address as never, { commitment: "confirmed" }).send();
+        return BigInt(value);
+      } catch {
+        return null;
+      }
     },
     async marketFacts(mint) {
       const r = await cg(async (c) => {
@@ -164,17 +174,29 @@ export class FollowDesk extends DurableObject<AppEnv> {
     this.store = sqlStore(ctx.storage.sql);
   }
 
-  /** The owner's desk. The first call names the owner; a later call for anyone else is refused. */
-  private async deskFor(owner: string): Promise<Desk> {
+  /**
+   * The owner's desk. The first call names the owner and the feature (a `follow-<owner>` instance is a Breakout desk, a
+   * `plan-<owner>` one a plan desk); a later call for another owner or the other feature is refused.
+   */
+  private async deskFor(owner: string, kind: DeskKind = "breakout"): Promise<Desk> {
     const known = this.store.get("owner");
     if (known && known !== owner) throw new Error("this desk belongs to another wallet");
     if (!known) this.store.put("owner", owner);
+    const knownKind = this.store.get("kind") as DeskKind | null;
+    if (knownKind && knownKind !== kind) throw new Error("this desk is for another feature");
+    if (!knownKind) this.store.put("kind", kind);
     if (this.desk) return this.desk;
-    const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);
-    if (!chief) throw new Error("the Chief key is not set up");
     const day = () => new Date().toISOString().slice(0, 10);
     const walletClaude = { spent: () => Number(this.store.get(`claude:${day()}`) ?? "0"), add: (usd: number) => this.store.put(`claude:${day()}`, String(Number(this.store.get(`claude:${day()}`) ?? "0") + usd)) };
-    this.desk = new Desk(this.store, workerIo(this.env, chief, walletClaude), chainFor(this.env), owner);
+    if (kind === "plan") {
+      // A plan trades with its own key, never Chief's: the io's own signer is never used.
+      const none = { address: "", sign: async () => Promise.reject(new Error("a plan signs only with its own trading key")) };
+      this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => this.env.PLAN_OPEN === "1" });
+      return this.desk;
+    }
+    const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);
+    if (!chief) throw new Error("the Chief key is not set up");
+    this.desk = new Desk(this.store, workerIo(this.env, chief, undefined, `follow-${owner}`), chainFor(this.env), owner, { kind: "breakout" });
     return this.desk;
   }
 
@@ -188,35 +210,54 @@ export class FollowDesk extends DurableObject<AppEnv> {
   async state(owner: string) {
     return (await this.deskFor(owner)).state();
   }
-  async accept(owner: string, version: unknown, typed: unknown) {
-    return (await this.deskFor(owner)).accept(version, typed);
+  /** The plan page's state; `open` and the problem come from the Worker's own settings. */
+  async planState(owner: string) {
+    const desk = await this.deskFor(owner, "plan");
+    const configured = (await wrapKeyFrom(this.env.PLAN_KEY_WRAP)) !== null;
+    return desk.planState(configured && this.env.PLAN_OPEN === "1", configured ? null : PLANS_NOT_CONFIGURED);
   }
-  async settings(owner: string, settings: unknown) {
-    return (await this.deskFor(owner)).setSettings(settings);
+  async accept(owner: string, version: unknown, typed: unknown, kind: DeskKind = "breakout") {
+    return (await this.deskFor(owner, kind)).accept(version, typed);
   }
-  async startSetup(owner: string, body: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }) {
-    return (await this.deskFor(owner)).startSetup(body);
+  async settings(owner: string, settings: unknown, kind: DeskKind = "breakout") {
+    return (await this.deskFor(owner, kind)).setSettings(settings);
   }
-  async submitSetupStep(owner: string, setupId: unknown, index: unknown, signed: unknown) {
-    const desk = await this.deskFor(owner);
+  async startSetup(owner: string, body: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; buyMints?: unknown }, kind: DeskKind = "breakout") {
+    const desk = await this.deskFor(owner, kind);
+    if (kind === "plan") {
+      // The plan's key is made here, before its first step is built, and only when plans are configured and open.
+      const configured = (await wrapKeyFrom(this.env.PLAN_KEY_WRAP)) !== null;
+      if (!configured) return { status: 503, body: { error: PLANS_NOT_CONFIGURED } };
+    }
+    return desk.startSetup(body);
+  }
+  async submitSetupStep(owner: string, setupId: unknown, index: unknown, signed: unknown, kind: DeskKind = "breakout") {
+    const desk = await this.deskFor(owner, kind);
     const r = await desk.submitSetupStep(setupId, index, signed);
     await this.wake(desk, 1_000);
     return r;
   }
+  // Rules live on plan desks only.
   async previewRule(owner: string, body: { text?: unknown; rule?: unknown }) {
-    return (await this.deskFor(owner)).previewRule(body);
+    return (await this.deskFor(owner, "plan")).previewRule(body);
   }
   async saveRule(owner: string, previewId: unknown) {
-    return (await this.deskFor(owner)).saveRule(previewId);
+    const desk = await this.deskFor(owner, "plan");
+    const r = await desk.saveRule(previewId);
+    await this.wake(desk, 1_000);
+    return r;
   }
-  async changeRule(owner: string, id: unknown, kind: "pause" | "resume" | "delete") {
-    return (await this.deskFor(owner)).changeRule(id, kind);
+  async changeRule(owner: string, id: unknown, change: "pause" | "resume" | "delete") {
+    const desk = await this.deskFor(owner, "plan");
+    const r = await desk.changeRule(id, change);
+    await this.wake(desk, 1_000);
+    return r;
   }
-  async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown }) {
-    return (await this.deskFor(owner)).prepareOwnerAction(body);
+  async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown }, kind: DeskKind = "breakout") {
+    return (await this.deskFor(owner, kind)).prepareOwnerAction(body);
   }
-  async submitOwnerAction(owner: string, actionId: unknown, signed: unknown) {
-    const desk = await this.deskFor(owner);
+  async submitOwnerAction(owner: string, actionId: unknown, signed: unknown, kind: DeskKind = "breakout") {
+    const desk = await this.deskFor(owner, kind);
     const r = await desk.submitOwnerAction(actionId, signed);
     await this.wake(desk, 1_000);
     return r;
@@ -232,7 +273,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
   async tick() {
     const owner = this.store.get("owner");
     if (!owner) return { next: null };
-    const desk = await this.deskFor(owner);
+    const desk = await this.deskFor(owner, (this.store.get("kind") as DeskKind | null) ?? "breakout");
     const r = await desk.tick();
     if (r.next !== null) await this.ctx.storage.setAlarm(r.next);
     return r;

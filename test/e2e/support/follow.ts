@@ -53,6 +53,8 @@ export type PushKey = Awaited<ReturnType<typeof newPushKey>>;
 // ------------------------------------------------------------------------------------------------ events and cards
 
 export const BREAKOUT_MINT = addr("mint:BRK");
+/** A second token, for plans: one the plan does not list. */
+export const OTHER_MINT = addr("mint:OTH");
 export const BREAKOUT_PRICE = 0.5; // dollars per whole token; 6 decimals
 
 let nextLedger = 1_000;
@@ -222,10 +224,19 @@ export class FakeDeskWorld implements DeskIo {
       if (e.marker) this.flags.add(e.marker);
       if (e.index) this.squads = BigInt(e.index);
       if (e.deposit) this.setBal(e.vault, USDC_MINT, this.bal(e.vault, USDC_MINT) + BigInt(e.deposit));
+      if (e.gas && e.trader) this.lamports.set(e.trader, (this.lamports.get(e.trader) ?? 0n) + BigInt(e.gas));
+    } else if (e.kind === "owner" && e.action === "gas") {
+      this.lamports.set(e.to, (this.lamports.get(e.to) ?? 0n) + BigInt(e.amount));
     } else if (e.kind === "owner" && e.flag) {
       if (e.action === "resume") this.flags.delete(e.flag);
       else this.flags.add(e.flag);
     }
+  }
+
+  /** SOL by address (a plan's trading key's gas); unknown addresses have none. */
+  lamports = new Map<string, bigint>();
+  async solBalance(address: string) {
+    return this.lamports.get(address) ?? 0n;
   }
 
   now() {
@@ -395,6 +406,13 @@ function applyToWorld(world: World, e: Record<string, string> | null, fw: Follow
     if (e.marker) world.setWallet(e.marker, [{ label: `${e.marker}:on-chain`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.marker }]);
     if (e.index) fw.squads = BigInt(e.index);
     if (e.deposit) add(e.vault, USDC_MINT, BigInt(e.deposit));
+    if (e.gas && e.trader) {
+      const t = holding(e.trader);
+      world.setWallet(e.trader, t.accounts, (world.wallets.has(e.trader) ? t.lamports : 0) + Number(e.gas));
+    }
+  } else if (e.kind === "owner" && e.action === "gas") {
+    const t = holding(e.to);
+    world.setWallet(e.to, t.accounts, (world.wallets.has(e.to) ? t.lamports : 0) + Number(e.amount));
   } else if (e.kind === "owner" && e.flag) {
     if (e.action === "resume") world.setWallet(e.flag, []);
     else world.setWallet(e.flag, [{ label: `${e.flag}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.flag }]);
@@ -416,7 +434,7 @@ export async function setUpOneByOne(
   owner: { address: string },
   sign: (wire: string) => Promise<string>,
   simulate: (wire: string) => string | null | Promise<string | null>,
-  amounts: { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number } = { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 },
+  amounts: { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number; buyMints?: string[] } = { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 },
   stopAfter = Infinity,
 ) {
   let r = await desk.startSetup(amounts);
@@ -460,3 +478,9 @@ export function fakeRuleReader(answer: (text: string) => Record<string, unknown>
   };
   return { reader, asked };
 }
+
+// ------------------------------------------------------------------------------------------------ plans
+
+/** A fresh PLAN_KEY_WRAP for a test (base64 of 32 random bytes), never a real one. */
+export const testWrapSecret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+

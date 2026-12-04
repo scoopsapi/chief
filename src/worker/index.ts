@@ -9,12 +9,14 @@ import { MEMO_PROGRAM } from "../core/solana";
 import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySignIn, type ClaimNonce } from "./session";
 import type { SharedCache } from "./sharedCache";
 import { handleFollow } from "./follow";
+import { handlePlan } from "./plan";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
 export { Watcher } from "./watcher";
 export { SharedCache } from "./sharedCache";
 export { FollowDesk } from "./followDesk";
+export { PriceWatch } from "./priceWatch";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)), {
@@ -266,6 +268,9 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     // The Danger Zone: owner only and allowlisted, except the signed push (src/worker/follow.ts).
     const follow = await handleFollow(request, env, url, json);
     if (follow) return follow;
+    // "Set your plan": any signed-in wallet, owner only (src/worker/plan.ts).
+    const plan = await handlePlan(request, env, url, json);
+    if (plan) return plan;
 
     // Standing orders: preview (understand the words, save nothing), save, delete. Owner only.
     if (path === "/api/orders/preview" && request.method === "POST") {

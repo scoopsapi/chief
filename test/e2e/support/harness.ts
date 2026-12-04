@@ -201,7 +201,19 @@ export class Chief {
     const ns = (await this.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
     const stub = ns.get(ns.idFromName("global")) as unknown as { clear(): Promise<void> };
     await stub.clear();
+    await (await this.priceWatch()).forget();
     return this.mf.purgeCache();
+  }
+
+  /** TEST-ONLY: the one shared price watcher (src/worker/priceWatch.ts), through its own RPC methods. */
+  async priceWatch() {
+    const ns = (await this.mf.getDurableObjectNamespace("PriceWatch")) as unknown as DurableObjectNamespace;
+    return ns.get(ns.idFromName("global")) as unknown as {
+      read(desk: string, mints: string[]): Promise<{ prices: Record<string, number>; budgetOut: boolean }>;
+      stats(): Promise<{ calls: number; desks: number; tokens: number }>;
+      forget(): Promise<void>;
+      age(ms: number): Promise<void>;
+    };
   }
 
   /** Stops the runtime. Fails the suite if the Worker tried to reach any host the fake world does not stand in for. */
