@@ -27,7 +27,7 @@ const DIRTY_MINT = addr("mint:DIRTY");
 const jupPrice: Record<string, number> = {};
 
 beforeAll(async () => {
-  for (let i = 0; i < 6; i++) owners.push(await newKey());
+  for (let i = 0; i < 7; i++) owners.push(await newKey());
   outsider = await newKey();
   pushKey = await newPushKey();
   const ck = await newChiefKey();
@@ -306,6 +306,57 @@ describe("the desk", () => {
     } finally {
       fw.blockhashValid = true;
     }
+  });
+
+  it("the money controls stay open when the warning must be accepted again; setup and new buys wait", async () => {
+    const key = owners[6];
+    const { cookie } = await setUp(key);
+    await sendPush([pushEvent("opened", 1050)]);
+    await waitFor(key, (x) => row(x, "tk:1050:opened")?.state === "landed");
+    const name = `follow-${key.address}`;
+    /** TEST-ONLY: what a new wording version looks like to this owner: an old acceptance, or none. */
+    async function setAccepted(accepted: unknown) {
+      await chief.mf.unsafeEvictDurableObject("chief", "FollowDesk", { name }).catch(() => {});
+      const st = await chief.mf.unsafeGetDurableObjectStorage("chief", "FollowDesk", { name });
+      const desk = JSON.parse((await st.exec<{ v: string }>("SELECT v FROM kv WHERE k = 'desk'"))[0].v);
+      desk.accepted = accepted;
+      await st.exec("UPDATE kv SET v = ? WHERE k = 'desk'", JSON.stringify(desk));
+      await chief.mf.unsafeEvictDurableObject("chief", "FollowDesk", { name }).catch(() => {});
+    }
+    await setAccepted({ at: new Date().toISOString(), version: ACCEPT_VERSION - 1 });
+    expect((await stateOf(key)).accepted).toMatchObject({ version: ACCEPT_VERSION - 1 });
+    // Waits: setup and new buys.
+    const setup = await chief.post<{ error: string }>("/api/follow/setup", { depositUsd: 10, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 }, cookie);
+    expect(setup.status).toBe(409);
+    expect(setup.body.error).toMatch(/accept/);
+    await sendPush([pushEvent("opened", 1051)]);
+    let s = await waitFor(key, (x) => row(x, "tk:1051") !== undefined);
+    expect(row(s, "tk:1051")).toMatchObject({ state: "skipped" });
+    expect(row(s, "tk:1051")!.why).toMatch(/new wording to accept/);
+    // Open: sells, pausing, withdrawing, the stop flag; with no acceptance at all too.
+    await sendPush([pushEvent("closed", 1050)]);
+    s = await waitFor(key, (x) => row(x, "tk:1050:closed")?.state === "landed");
+    const paused = await chief.post<{ settings: { paused: boolean; perTradeUsd: number } }>("/api/follow/settings", { settings: { ...s.settings, paused: true } }, cookie);
+    expect(paused.status).toBe(200);
+    expect(paused.body.settings).toMatchObject({ paused: true, perTradeUsd: 5 });
+    expect((await chief.post("/api/follow/owner", { kind: "withdraw", mint: USDC_MINT, amountRaw: 1_000_000 }, cookie)).status).toBe(400); // a decimal string only
+    const w = await chief.post<{ actionId: string; transaction: string }>("/api/follow/owner", { kind: "withdraw", mint: USDC_MINT, amountRaw: "1000000" }, cookie);
+    expect(w.status, JSON.stringify(w.body)).toBe(200);
+    const ws = await chief.post<{ ok: boolean; signature: string }>("/api/follow/owner/submit", { actionId: w.body.actionId, signedTransaction: await signWire(w.body.transaction, key) }, cookie);
+    expect(ws.status, JSON.stringify(ws.body)).toBe(200);
+    expect(ws.body.ok).toBe(true);
+    await setAccepted(null);
+    const stop = await chief.post<{ actionId: string; transaction: string }>("/api/follow/owner", { kind: "stop" }, cookie);
+    expect(stop.status).toBe(200);
+    const ss = await chief.post("/api/follow/owner/submit", { actionId: stop.body.actionId, signedTransaction: await signWire(stop.body.transaction, key) }, cookie);
+    expect(ss.status, JSON.stringify(ss.body)).toBe(200);
+    s = await stateOf(key);
+    expect(s.accepted).toBeNull();
+    expect(s.status).toBe("stopped");
+    expect(s.vaultBalances[0]).toMatchObject({ mint: USDC_MINT, symbol: "USDC", decimals: 6 });
+    const resume = await chief.post<{ actionId: string; transaction: string }>("/api/follow/owner", { kind: "resume" }, cookie);
+    expect((await chief.post("/api/follow/owner/submit", { actionId: resume.body.actionId, signedTransaction: await signWire(resume.body.transaction, key) }, cookie)).status).toBe(200);
+    expect((await stateOf(key)).status).toBe("paused");
   });
 
   it("budget caps: once the day's CoinGecko credits are used, the desk makes no CoinGecko call and buys nothing", async () => {

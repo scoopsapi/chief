@@ -3807,3 +3807,17 @@ input {
     padding: 5px 8px;
   }
 }
+.dz-log-note .dz-log-what {
+  color: var(--ink-2);
+}
+.dz-note-k {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.dz-reaccept-controls {
+  display: grid;
+  gap: 12px;
+}

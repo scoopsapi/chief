@@ -16,7 +16,7 @@ const STATUS: Record<Exclude<FollowState["status"], "not_set_up">, { label: stri
   problem: { label: "Problem", text: "Something needs a look." },
 };
 
-export function StatusPanel({ state }: { state: FollowState }) {
+export function StatusPanel({ state, waiting = false }: { state: FollowState; waiting?: boolean }) {
   const now = useNow(30_000);
   const s = state.status === "not_set_up" ? null : STATUS[state.status];
   if (!s) return null;
@@ -27,6 +27,7 @@ export function StatusPanel({ state }: { state: FollowState }) {
         <span className="dz-dot" aria-hidden="true" /> {s.label}
       </h2>
       <p className="dz-text">{state.status === "problem" && state.problem ? state.problem : s.text}</p>
+      {waiting && <p className="dz-again">No new copies until you accept the new wording above.</p>}
       <dl className="dz-facts">
         <div>
           <dt>Feed</dt>
@@ -204,10 +205,12 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
 
   const paused = state.settings.paused;
   const stopped = state.status === "stopped";
-  const tokens = [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, heldRaw: null as string | null }, ...state.positions.filter((p) => p.heldRaw !== "0").map((p) => ({ mint: p.mint, symbol: p.symbol ?? shortAddr(p.mint), decimals: p.decimals, heldRaw: p.heldRaw as string | null }))];
-  const tok = tokens.find((t) => t.mint === token) ?? tokens[0]!;
-  const raw = exactRaw ?? toRaw(amount, tok.decimals);
-  const over = tok.heldRaw !== null && raw !== null && BigInt(raw) > BigInt(tok.heldRaw);
+  // What the vault holds now, from the chain (USDC first): the only tokens offered, and the most that can be asked for.
+  const tokens = (state.vaultBalances ?? []).filter((b) => b.amountRaw !== "0").map((b) => ({ ...b, symbol: b.symbol ?? shortAddr(b.mint) }));
+  const tok = tokens.find((t) => t.mint === token) ?? tokens[0];
+  const raw = tok ? (exactRaw ?? toRaw(amount, tok.decimals)) : null;
+  const over = tok !== undefined && raw !== null && BigInt(raw) > BigInt(tok.amountRaw);
+  const inCopy = tok !== undefined && tok.mint !== USDC_MINT && state.positions.some((p) => p.mint === tok.mint && p.status !== "closed");
 
   const reset = () => {
     setOpen(null);
@@ -308,7 +311,17 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
           </p>,
         )}
 
-      {open?.id === "withdraw" && !withdrawReady && (
+      {open?.id === "withdraw" && !withdrawReady && !tok && (
+        <div className="pick dz-withdraw" aria-label="Withdraw">
+          <p className="pick-q">The vault holds nothing to withdraw.</p>
+          <div className="card-actions">
+            <button className="btn btn-ghost" onClick={reset}>
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+      {open?.id === "withdraw" && !withdrawReady && tok && (
         <div className="pick dz-withdraw" aria-label="Withdraw">
           <p className="pick-q">Withdraw to your wallet</p>
           <div className="chips" role="radiogroup" aria-label="Token to withdraw">
@@ -323,14 +336,14 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
             <input inputMode="decimal" placeholder={`Amount of ${tok.symbol}`} value={amount} onChange={(e) => (setAmount(e.target.value.replace(",", ".")), setExactRaw(null))} />
             <span>{tok.symbol}</span>
           </label>
-          {tok.heldRaw !== null && (
-            <p className="trade-avail">
-              The vault holds {uiAmount(tok.heldRaw, tok.decimals)} {tok.symbol} for an open copy.{" "}
-              <button className="btn-link linklike" onClick={() => (setAmount(rawToText(tok.heldRaw!, tok.decimals)), setExactRaw(tok.heldRaw))}>
-                All of it
-              </button>
-            </p>
-          )}
+          <p className="trade-avail">
+            The vault holds {uiAmount(tok.amountRaw, tok.decimals)} {tok.symbol}
+            {tok.usd !== null ? ` (about ${money(tok.usd)})` : ""}
+            {inCopy ? " for an open copy" : ""}.{" "}
+            <button className="btn-link linklike" onClick={() => (setAmount(rawToText(tok.amountRaw, tok.decimals)), setExactRaw(tok.amountRaw))}>
+              Max
+            </button>
+          </p>
           {over && <p className="err">That's more than the vault holds.</p>}
           <div className="card-actions">
             <button className="btn btn-primary" disabled={!raw || over} onClick={() => setWithdrawReady(true)}>
@@ -344,6 +357,7 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
       )}
       {open?.id === "withdraw" &&
         withdrawReady &&
+        tok &&
         raw &&
         confirmBox(
           "Withdraw",
@@ -354,7 +368,7 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
               {amount} {tok.symbol}
             </strong>{" "}
             moves from the vault to your wallet.
-            {tok.heldRaw !== null ? " Chief can't sell what you withdraw: that copy becomes yours to sell or keep." : " Less USDC in the vault means smaller or skipped copies."} Your wallet signs one
+            {inCopy ? " Chief can't sell what you withdraw: that copy becomes yours to sell or keep." : tok.mint === USDC_MINT ? " Less USDC in the vault means smaller or skipped copies." : ""} Your wallet signs one
             transaction.
           </p>,
         )}
@@ -421,7 +435,10 @@ export function Positions({ state }: { state: FollowState }) {
                     <div className="muted dz-small">since {when(p.openedAt)}</div>
                   </td>
                   <td>{uiAmount(p.heldRaw, p.decimals)}</td>
-                  <td>{money(p.costUsd)}</td>
+                  <td>
+                    {money(p.costUsd)}
+                    {p.realizedUsd !== null && <div className="muted dz-small">{money(p.realizedUsd)} back so far</div>}
+                  </td>
                   <td>{p.traderEntryUsd !== null ? `$${p.traderEntryUsd}` : "—"}</td>
                   <td className="dz-small">{p.plan ? planText(p.plan) || "—" : "—"}</td>
                   <td>
@@ -455,10 +472,11 @@ const STATE: Record<JournalEntry["state"], string> = {
   sent: "sent",
   landed: "landed",
   failed: "failed",
-  unknown: "unknown: check Solscan",
+  unknown: "we couldn't confirm it went out, check Solscan",
   missed: "missed",
   refused: "refused",
   skipped: "skipped",
+  note: "note",
 };
 
 export function Journal({ state }: { state: FollowState }) {
@@ -476,19 +494,30 @@ export function Journal({ state }: { state: FollowState }) {
         <p className="empty">Nothing yet. The first entry appears when Breakout trades.</p>
       ) : (
         <ol className="dz-log">
-          {shown.map((j) => (
+          {shown.map((j) =>
+            j.state === "note" ? (
+              // The desk telling the owner something: never shown as a transaction outcome.
+              <li key={`${j.ticketId}-${j.at}-note`} className="dz-log-row dz-log-note">
+                <span className="dz-log-when">{when(j.at)}</span>
+                <span className="dz-log-what">
+                  <span className="dz-note-k">Note</span> {j.why ?? `About ${j.symbol ?? shortAddr(j.mint)}.`}
+                </span>
+                <span className="dz-log-tx" />
+              </li>
+            ) : (
             <li key={`${j.ticketId}-${j.at}-${j.state}`} className={`dz-log-row dz-state-${j.state}`}>
               <span className="dz-log-when">{when(j.at)}</span>
               <span className="dz-log-what">
                 <strong>
                   {ACTION[j.action]} {j.symbol ?? shortAddr(j.mint)}
                 </strong>
-                {j.usd !== null && <> · {money(j.usd)}</>} <span className={`pill dz-pill dz-pill-${j.state}`}>{STATE[j.state]}</span>
+                {j.usd !== null && <> · {money(j.usd)}{j.side === "sell" ? " back" : ""}</>} <span className={`pill dz-pill dz-pill-${j.state}`}>{STATE[j.state]}</span>
                 {j.why && <span className="dz-log-why">{j.why}</span>}
               </span>
               <span className="dz-log-tx">{j.signature ? <Tx sig={j.signature} /> : <span className="muted">no transaction</span>}</span>
             </li>
-          ))}
+            ),
+          )}
         </ol>
       )}
       {rows.length > shown.length && (

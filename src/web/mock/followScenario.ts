@@ -4,7 +4,7 @@
 // at the gate.
 import { useSyncExternalStore } from "react";
 
-export const FOLLOW_SCENARIOS = ["denied", "gate", "setup", "running", "paused", "stopped", "problem"] as const;
+export const FOLLOW_SCENARIOS = ["denied", "gate", "setup", "running", "paused", "stopped", "problem", "reaccept"] as const;
 export type FollowScenario = (typeof FOLLOW_SCENARIOS)[number];
 
 export const SCENARIO_LABEL: Record<FollowScenario, string> = {
@@ -15,6 +15,7 @@ export const SCENARIO_LABEL: Record<FollowScenario, string> = {
   paused: "Paused",
   stopped: "Stopped",
   problem: "Problem",
+  reaccept: "New wording",
 };
 
 const listeners = new Set<() => void>();

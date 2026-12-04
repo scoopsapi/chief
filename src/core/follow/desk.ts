@@ -134,6 +134,9 @@ type Data = {
   setups: Record<string, Built & { account: FollowAccount }>;
   actions: Record<string, Built & { kind: string }>;
   done: string[];
+  /** What the desk knows of each mint the vault holds (decimals from the mint account), and the latest prices. */
+  known?: Record<string, { decimals: number; symbol: string | null }>;
+  lastPrices?: Record<string, number>;
 };
 
 export type RouteResult = { status: number; body: Record<string, unknown> };
@@ -252,7 +255,23 @@ export class Desk {
       journal: journal.slice(0, 200).map(strip),
       results: this.results(d, journal),
       vaultValue: JSON.parse(this.store.get("value") ?? "[]"),
+      vaultBalances: this.vaultBalances(d),
     };
+  }
+
+  /** What the vault holds now (as last read from the chain), USDC first, each priced when a price is known. */
+  private vaultBalances(d: Data): FollowState["vaultBalances"] {
+    if (!d.account) return [];
+    const known = d.known ?? {};
+    const out: FollowState["vaultBalances"] = [];
+    for (const [mint, raw] of Object.entries(d.chain.balances)) {
+      if (mint !== USDC_MINT && big(raw) <= 0n) continue;
+      const k = mint === USDC_MINT ? { decimals: 6, symbol: "USDC" } : (known[mint] ?? null);
+      if (!k) continue; // its decimals aren't known yet: the next pass reads the mint
+      const price = mint === USDC_MINT ? 1 : (d.lastPrices?.[mint] ?? null);
+      out.push({ mint, symbol: k.symbol, decimals: k.decimals, amountRaw: big(raw).toString(), usd: price === null ? null : Math.round((Number(big(raw)) / 10 ** k.decimals) * price * 100) / 100 });
+    }
+    return out.sort((a, b) => (a.mint === USDC_MINT ? -1 : b.mint === USDC_MINT ? 1 : (b.usd ?? -1) - (a.usd ?? -1)));
   }
 
   private results(d: Data, journal: Entry[]): FollowResultRow[] {
@@ -290,7 +309,9 @@ export class Desk {
   setSettings(input: unknown): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
-      d.settings = clampSettings(input, { perSwapMaxUsd: d.account?.perSwapMaxUsd ?? null, usdcDailyCapUsd: d.account?.usdcDailyCapUsd ?? null });
+      // A partial object (only `paused`, say) changes only what it names.
+      const given = input && typeof input === "object" && !Array.isArray(input) ? (input as Partial<FollowSettings>) : {};
+      d.settings = clampSettings({ ...d.settings, ...given }, { perSwapMaxUsd: d.account?.perSwapMaxUsd ?? null, usdcDailyCapUsd: d.account?.usdcDailyCapUsd ?? null });
       this.save(d);
       return { status: 200, body: { ok: true, settings: d.settings } };
     });
@@ -538,7 +559,7 @@ export class Desk {
       case "PAUSE":
       case "RESUME":
         d.traderPaused = t.action === "PAUSE";
-        this.write(this.row(ref, null, "skipped", t.action === "PAUSE" ? "Breakout's desk paused: no new buys; sells and backstops go on" : "Breakout's desk resumed"));
+        this.write(this.row(ref, null, "note", t.action === "PAUSE" ? "Breakout's desk paused: no new buys; sells and backstops go on" : "Breakout's desk resumed"));
         this.finish(d, t.id);
         return;
       case "BUY":
@@ -700,6 +721,7 @@ export class Desk {
     o.tries = Math.max(o.tries, failedTries);
     // Why not to go on, looked at before every try.
     if (d.tickets.trades[String(e.tradeSeq)]?.exitTicket) throw new Refused("missed", "Breakout's exit had already started");
+    if (d.accepted?.version !== ACCEPT_VERSION) throw new Refused("skipped", "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
     if (d.settings.paused) throw new Refused("skipped", "you paused following: no new buys; sells and backstops go on");
     if (d.traderPaused) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
     if (now - Date.parse(e.at) > BUY_MAX_AGE_MS) throw new Refused("missed", `over 5 minutes old (${Math.round((now - Date.parse(e.at)) / 1000)} s); never chased`);
@@ -834,7 +856,7 @@ export class Desk {
           // An error while building, asking or sending is another try, never the end of a sell.
           o.tries += 1;
           const why = err instanceof SimFail ? `the sale would fail right now (${err.message.slice(0, 100)}); a fresh route next try` : `an error while selling (${String((err as Error).message).slice(0, 100)}); trying again`;
-          if (o.tries === 1) this.write({ ...this.row(this.sellRef(o), "sell", "unknown", why) });
+          if (o.tries === 1) this.write({ ...this.row(this.sellRef(o), "sell", "note", why) });
           r = "again";
         }
         this.save(d);
@@ -860,7 +882,7 @@ export class Desk {
     }
     if (!o.urgentNoted && now - Date.parse(o.startedAt) > SELL_URGENT_MS) {
       o.urgentNoted = true;
-      this.write(this.row(this.sellRef(o), "sell", "unknown", `URGENT: this sale has not landed in ${Math.round((now - Date.parse(o.startedAt)) / 60_000)} minutes; still trying`));
+      this.write(this.row(this.sellRef(o), "sell", "note", `URGENT: this sale has not landed in ${Math.round((now - Date.parse(o.startedAt)) / 60_000)} minutes; still trying`));
     }
     const bal = await this.balances(d);
     if (!bal) throw new Error("the account's balances could not be read");
@@ -890,7 +912,7 @@ export class Desk {
     if (odd.strange && o.holds < STRANGE_SELL_HOLDS) {
       o.holds += 1;
       o.avoid = [];
-      if (o.holds === 1) this.write(this.row(this.sellRef(o), "sell", "unknown", `held: the quote is ${Math.round(odd.underOursPct!)}% under our buy price and the stop; held for at most two tries, then sold anyway`));
+      if (o.holds === 1) this.write(this.row(this.sellRef(o), "sell", "note", `held: the quote is ${Math.round(odd.underOursPct!)}% under our buy price and the stop; held for at most two tries, then sold anyway`));
       return "again";
     }
     let tx;
@@ -938,10 +960,11 @@ export class Desk {
     if (mints.length || Object.keys(bal).length) {
       const r = await this.io.prices([...new Set([...mints, ...Object.keys(bal).filter((m) => m !== USDC_MINT && big(bal[m]) > 0n)])]).catch(() => ({ prices: {}, budgetOut: false }));
       prices = r.prices;
+      d.lastPrices = { ...(d.lastPrices ?? {}), ...r.prices };
       const day = iso(now).slice(0, 10);
       if (r.budgetOut && d.feed.budgetNotedDay !== day) {
         d.feed.budgetNotedDay = day;
-        this.write({ ticketId: `note:budget:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "unknown", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Note: the day's CoinGecko budget is used up: the price backstop and the vault's value wait; sells and the time backstop go on." });
+        this.write({ ticketId: `note:budget:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Note: the day's CoinGecko budget is used up: the price backstop and the vault's value wait; sells and the time backstop go on." });
       }
     }
     for (const p of open) {
@@ -959,17 +982,25 @@ export class Desk {
       }
       if (why) {
         const id = `bs:${p.tradeSeq}:${kind}`;
-        this.write(this.row({ id, action: "SELL_ALL", tradeSeq: p.tradeSeq, mint: p.mint, symbol: p.symbol }, "sell", "unknown", `${why}: selling everything`));
+        this.write(this.row({ id, action: "SELL_ALL", tradeSeq: p.tradeSeq, mint: p.mint, symbol: p.symbol }, "sell", "note", `${why}: selling everything`));
         this.openSell(d, { id, action: "SELL_ALL", tradeSeq: p.tradeSeq, mint: p.mint, symbol: p.symbol, all: true, amountRaw: null, why });
         await this.runSells(d);
       }
+    }
+    // Decimals of anything the vault holds that the desk didn't buy itself (sent in by the owner, say), from its mint.
+    const known = (d.known ??= {});
+    for (const p of d.positions) known[p.mint] ??= { decimals: p.decimals, symbol: p.symbol };
+    for (const mint of Object.keys(bal)) {
+      if (mint === USDC_MINT || known[mint] || big(bal[mint]) <= 0n) continue;
+      const facts = await this.io.mintAccount(mint).catch(() => null);
+      if (facts) known[mint] = { decimals: facts.decimals, symbol: null };
     }
     // The feed's silence is a note only.
     const last = Math.max(d.feed.lastEventAt ? Date.parse(d.feed.lastEventAt) : 0, d.feed.lastPushAt ? Date.parse(d.feed.lastPushAt) : 0);
     const quiet = last > 0 && now - last > BACKSTOP.silenceMs;
     if (quiet && open.length && !d.feed.quietNoted) {
       d.feed.quietNoted = true;
-      this.write({ ticketId: `note:quiet:${iso(now)}`, tradeSeq: open[0].tradeSeq, action: "STORE", side: null, state: "unknown", at: iso(now), mint: open[0].mint, symbol: open[0].symbol, usd: null, signature: null, why: "Note: no word from Breakout's feed for 90 minutes; the backstops keep watching. Nothing was sold." });
+      this.write({ ticketId: `note:quiet:${iso(now)}`, tradeSeq: open[0].tradeSeq, action: "STORE", side: null, state: "note", at: iso(now), mint: open[0].mint, symbol: open[0].symbol, usd: null, signature: null, why: "Note: no word from Breakout's feed for 90 minutes; the backstops keep watching. Nothing was sold." });
     } else if (!quiet) d.feed.quietNoted = false;
     // The vault's value: USDC plus each token at CoinGecko's price.
     if (Object.keys(bal).length) {

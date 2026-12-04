@@ -5,14 +5,19 @@ import type { FollowResultRow, FollowState } from "../../../core/follow/contract
 import { shortAddr } from "../format";
 import { Addr, money, signedMoney, signedPct, tone, Tx, when } from "./parts";
 
+type Mine = NonNullable<FollowResultRow["mine"]>;
+/** A copy is closed once the desk gives its percent; its profit is the USDC back (realizedUsd, proceeds) less its cost. */
+const closedCopy = (m: Mine) => m.pnlPct !== null && m.realizedUsd !== null;
+const profitOf = (m: Mine) => (closedCopy(m) ? m.realizedUsd! - m.costUsd : null);
+
 function totals(rows: FollowResultRow[]) {
   const bClosed = rows.filter((r) => r.closedAt !== null && r.breakout.pnlUsd !== null);
   const bIn = bClosed.reduce((n, r) => n + (r.breakout.inUsd ?? 0), 0);
   const bPnl = bClosed.reduce((n, r) => n + (r.breakout.pnlUsd ?? 0), 0);
   const copies = rows.filter((r) => r.mine && !r.mine.missed);
-  const mClosed = copies.filter((r) => r.mine!.realizedUsd !== null);
+  const mClosed = copies.filter((r) => closedCopy(r.mine!));
   const mIn = mClosed.reduce((n, r) => n + r.mine!.costUsd, 0);
-  const mPnl = mClosed.reduce((n, r) => n + (r.mine!.realizedUsd ?? 0), 0);
+  const mPnl = mClosed.reduce((n, r) => n + profitOf(r.mine!)!, 0); // profit: proceeds less cost
   return {
     trades: rows.length,
     bClosed: bClosed.length,
@@ -49,7 +54,8 @@ export function Results({ state }: { state: FollowState }) {
       </h2>
       <p className="panel-sub">
         <span className="dz-key dz-key-paper">Breakout</span> is its paper record as Bumpwise Traders publishes it: not on chain, no fees or slippage. <span className="dz-key dz-key-real">Yours</span> is what
-        this account really paid and got back on chain, after fees and slippage; every one of those numbers links to its transaction on Solscan.
+        this account really paid and got back on chain, after fees and slippage; every one of those numbers links to its transaction on Solscan. A copy's result is the USDC that came back less what
+        it cost, shown once it is closed.
       </p>
 
       <div className="dz-totals">
@@ -129,17 +135,22 @@ export function Results({ state }: { state: FollowState }) {
                       <>
                         <td className="dz-col-real">{buy ? <Tx sig={buy}>{`${money(m.costUsd)} ↗`}</Tx> : money(m.costUsd)}</td>
                         <td className="dz-col-real">
-                          {m.realizedUsd !== null && sell ? (
+                          {closedCopy(m) && sell ? (
                             <Tx sig={sell}>
-                              <Result pnl={m.realizedUsd} pct={m.pnlPct} /> ↗
+                              <Result pnl={profitOf(m)} pct={m.pnlPct} /> ↗
                             </Tx>
                           ) : (
-                            <Result pnl={m.realizedUsd} pct={m.pnlPct} />
+                            <Result pnl={profitOf(m)} pct={m.pnlPct} />
                           )}
-                          {m.signatures.length > 2 && (
-                            <div className="dz-small">
-                              {m.signatures.slice(1, -1).map((s) => (
-                                <Tx key={s} sig={s} />
+                          {m.realizedUsd !== null && (
+                            <div className="dz-small muted dz-back">
+                              {money(m.realizedUsd)} back{closedCopy(m) ? "" : " so far"}
+                              {m.signatures.length > 1 && ": "}
+                              {m.signatures.slice(1).map((s, i) => (
+                                <span key={s}>
+                                  {i > 0 && ", "}
+                                  <Tx sig={s} />
+                                </span>
                               ))}
                             </div>
                           )}
