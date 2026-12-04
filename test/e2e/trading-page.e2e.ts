@@ -53,6 +53,7 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     const lines = panel.locator(".trading-finding .trading-line");
     expect(await lines.count()).toBe(2);
     expect(await lines.first().textContent()).toBe("Something stood out here: 2.");
+    // "30 days" at any hour of the day (the read starts at midnight UTC 30 days back; the whole window was read).
     expect(await panel.locator(".panel-sub").textContent()).toMatch(/last 30 days \(10 transactions\)/);
     // The sources: each number with its call.
     expect(await panel.locator(".trading-sources").count()).toBe(0);

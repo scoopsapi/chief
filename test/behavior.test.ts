@@ -473,3 +473,33 @@ describe("the trades reader follows the cursor, at most five pages", () => {
     await expect(new CoinGecko("k", new CallLog(), noCache, first).walletTrades(W, "a", "b", 5)).rejects.toThrow();
   });
 });
+
+describe("the window shown is 30 days at any hour (the read starts at midnight UTC 30 days back)", () => {
+  // Ten buys, all read (no cursor left): the whole window.
+  const legs = Array.from({ length: 10 }, (_, i) => buy(tok(`h${i}`), Date.parse("2026-11-20T00:00:00Z") + i * H, 10, 1));
+  const cg = {
+    walletPnl: async () => ({ realizedUsd: 0, unrealizedUsd: 0, tokens: [], call: { id: "cg-1", source: "coingecko" as const, label: "pnl", path: "pnl", status: 200, ms: 1, at: "", cached: false, credits: 1 } }),
+    walletTrades: async () => ({ legs, calls: [], complete: true }),
+    tokenPrices: async () => ({ prices: {}, calls: [] }),
+  };
+  const read = (iso: string) => readYourTrading(addr("made-up wallet"), { cg: cg as never, anthropic: claude([new Error("none")]), budget: budget(), log: new CallLog(), now: new Date(iso) });
+
+  for (const [when, iso, spanDays] of [
+    ["a morning", "2026-12-03T08:00:00Z", 30 + 8 / 24],
+    ["an afternoon", "2026-12-03T14:30:00Z", 30 + 14.5 / 24],
+    ["just before midnight", "2026-12-03T23:59:00Z", 30 + (23 + 59 / 60) / 24],
+  ] as const) {
+    it(`in ${when} UTC: 30 days shown; the daily rate still over the real span`, async () => {
+      const { analysis } = await read(iso);
+      expect(analysis.window).toMatchObject({ days: 30, complete: true, from: "2026-11-03T00:00:00.000Z" });
+      expect(analysis.tradesPerDay).toBeCloseTo(10 / spanDays, 1);
+    });
+  }
+
+  it("when not every page was read, the window is still from the oldest trade read", () => {
+    const now = new Date("2026-12-03T14:30:00Z");
+    const p = prepare([buy(tok("a"), now.getTime() - 2 * 86400_000, 1, 1), buy(tok("b"), now.getTime() - H, 1, 1)], { complete: false, from: new Date("2026-11-03T00:00:00Z"), now });
+    expect(p.window.days).toBe(2);
+    expect(p.tradesPerDay).toBeCloseTo(1, 5);
+  });
+});

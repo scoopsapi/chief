@@ -208,8 +208,10 @@ export type Prepared = {
 };
 
 /**
- * The trades read, grouped and matched. When every page was read the window is the full 30 days; otherwise it reaches
- * back only to the oldest trade read, and the daily rate is measured over that.
+ * The trades read, grouped and matched. When every page was read the window is the full TRADES_WINDOW_DAYS, shown as
+ * that (the read starts at midnight UTC, so the real span is 30 days plus today so far, and would read "31 days" each
+ * afternoon); otherwise it reaches back only to the oldest trade read. The daily rate is always measured over the real
+ * span, so a busy wallet is never made to look busier than it is.
  */
 export function prepare(legs: readonly TradeLeg[], o: { complete: boolean; from: Date; now: Date }): Prepared {
   const trades = groupTrades(legs);
@@ -226,7 +228,7 @@ export function prepare(legs: readonly TradeLeg[], o: { complete: boolean; from:
     events,
     sales,
     adds,
-    window: { from: new Date(start).toISOString(), to: o.now.toISOString(), days: Math.round(days * 10) / 10, complete: o.complete },
+    window: { from: new Date(start).toISOString(), to: o.now.toISOString(), days: o.complete ? TRADES_WINDOW_DAYS : Math.round(days * 10) / 10, complete: o.complete },
     tradesPerDay,
     bot: tradesPerDay > BOT_TRADES_PER_DAY,
     mintsToPrice,
