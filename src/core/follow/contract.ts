@@ -1,0 +1,224 @@
+// The Danger Zone contract: the shapes shared by its three parts, so each can be built on its own.
+//
+//   on chain ... programs/swap-guard/ (the swap guard) and src/core/squads/ (the Squads smart account, its two
+//                permissions and the stop flag). Implements `FollowChain` below.
+//   the desk ... src/core/follow/ and src/worker/followDesk.ts: Breakout's trade events in (public site.json now, a
+//                signed push from Bumpwise later), tickets, sizing, buy rules, sells, backstops, the journal.
+//   the page ... src/web/ui/danger/: the gate, setup, controls and results. Talks only to the routes below.
+//
+// What it does: a wallet on the owner's allowlist owns a Squads smart account it funded with USDC. It grants one Chief
+// key two narrow permissions (buy: Jupiter's shared-accounts swap only, USDC in, everything lands in the account,
+// a daily cap; sell: the same swap back into the account's USDC, never capped). A swap guard checks each swap on chain
+// before and after. Chief copies Breakout's trades with that key. The owner can pause, stop, withdraw or revoke at any
+// time from the same wallet. Nothing here is advice; the page says so before anything else.
+
+/** The one trader followed: Bumpwise Traders' "Breakout" (profile "momentum" in Bumpwise's own data). */
+export const FOLLOW_TRADER = "breakout" as const;
+export const FOLLOW_TRADER_PROFILE = "momentum" as const;
+
+/** The wording version of the Danger Zone warning. Raising it asks the owner to accept again. */
+export const ACCEPT_VERSION = 1;
+
+// ------------------------------------------------------------------------------------------------ events in
+
+export type FollowEventKind = "opened" | "entry_added" | "plan_changed" | "exit_started" | "exit_partial" | "closed" | "paused" | "resumed";
+
+export type FollowPlan = { stopUsd: number | null; targetUsd: number | null; exitBy: string | null; trailBps: number | null };
+
+/** One of Breakout's trade events, from the signed push or worked out from the public site.json. */
+export type FollowEvent = {
+  v: 1;
+  /** Unique and stable. Push: `push:<ledgerSeq>`. Site: `site:<tradeSeq>:<kind>:<n>` (n counts partials and plan changes). */
+  id: string;
+  source: "push" | "site";
+  /** Push only: Bumpwise's ledger number, strictly increasing. Null from the site. */
+  ledgerSeq: number | null;
+  trader: typeof FOLLOW_TRADER;
+  /** The trade's own id: the buy's ledger number (site.json `seq`). */
+  tradeSeq: number;
+  kind: FollowEventKind;
+  /** When it happened on the desk (ISO). */
+  at: string;
+  mint: string;
+  symbol: string | null;
+  /** The trader's fill for this event: entry on opened / entry_added, exit on exit_partial / closed. */
+  priceUsd: number | null;
+  /** opened / entry_added: what the trader has paid in total so far, in dollars. */
+  traderPaidUsd: number | null;
+  /** exit_partial: the share of the position sold, 0 to 100. */
+  sharePct: number | null;
+  /** The plan as of this event (stop, target, time limit, trailing stop), when known. */
+  plan: FollowPlan | null;
+  exitReason: string | null;
+};
+
+/**
+ * A push from Bumpwise: `POST /api/follow/events`, body exactly this JSON, header `x-chief-signature` = base64 of an
+ * Ed25519 signature by Bumpwise's publishing key over the UTF-8 bytes of `PUSH_DOMAIN` followed by the raw body.
+ * Only the public key lives in Chief (Worker variable FOLLOW_PUSH_PUBKEY, keyed by `keyId`).
+ * Accepted only when: the signature verifies; `sentAt` is within PUSH_MAX_AGE_S of now; every event is Breakout's and
+ * has a `ledgerSeq` above the last one accepted; the body is at most PUSH_MAX_BYTES and holds at most PUSH_MAX_EVENTS.
+ * Anything else is refused and changes nothing. A valid push is still only a trade idea: every buy passes all of
+ * Chief's own checks before any swap.
+ */
+export type SignedPush = { v: 1; keyId: string; sentAt: string; events: FollowEvent[] };
+export const PUSH_DOMAIN = "chief-follow/v1\n";
+export const PUSH_MAX_AGE_S = 120;
+export const PUSH_MAX_BYTES = 64 * 1024;
+export const PUSH_MAX_EVENTS = 50;
+
+// ------------------------------------------------------------------------------------------------ tickets
+
+/** What the desk does about an event (the follow build's mapping). */
+export type FollowAction = "BUY" | "BUY_MORE" | "STORE" | "SELL_ALL" | "SELL_PART" | "PAUSE" | "RESUME";
+
+/** opened → BUY, entry_added → BUY_MORE, plan_changed → STORE, exit_started / closed → SELL_ALL (closed continues an
+ * exit already started, or starts one), exit_partial → SELL_PART, paused → PAUSE, resumed → RESUME. */
+export const ACTION_FOR: Record<FollowEventKind, FollowAction> = {
+  opened: "BUY",
+  entry_added: "BUY_MORE",
+  plan_changed: "STORE",
+  exit_started: "SELL_ALL",
+  closed: "SELL_ALL",
+  exit_partial: "SELL_PART",
+  paused: "PAUSE",
+  resumed: "RESUME",
+};
+
+export type FollowTicket = { id: string; action: FollowAction; event: FollowEvent; continues: string | null };
+
+// ------------------------------------------------------------------------------------------------ the owner's choices
+
+/** Sizing and limits, all in dollars. Chief's own limits; the account's on-chain caps are set at setup and bound them. */
+export type FollowSettings = {
+  /** Each copied buy, in dollars, when `sharePct` is null. */
+  perTradeUsd: number;
+  /** Or: this share (0 to 100) of what Breakout paid, capped by perTradeUsd. Null: always perTradeUsd. */
+  sharePct: number | null;
+  /** A buy smaller than this is skipped, never rounded up. */
+  minUsd: number;
+  /** The most held across open copies at once. */
+  maxOpenUsd: number;
+  /** The most bought in any 24 hours. */
+  perDayUsd: number;
+  /** The owner paused following: no new buys; sells and backstops still run. */
+  paused: boolean;
+};
+
+export const FOLLOW_DEFAULTS: FollowSettings = { perTradeUsd: 5, sharePct: null, minUsd: 1, maxOpenUsd: 15, perDayUsd: 15, paused: false };
+
+// ------------------------------------------------------------------------------------------------ on chain
+
+/** The owner's follow account and what was granted, as created at setup. All addresses base58. */
+export type FollowAccount = {
+  /** The wallet that owns it (an allowlisted address; the signed-in owner). */
+  owner: string;
+  /** Squads smart account settings address, and its vault (the address that holds the funds; track it on Solscan). */
+  settings: string;
+  vault: string;
+  /** The Chief key the permissions name (its public address only). */
+  chiefKey: string;
+  buyPolicy: string;
+  sellPolicy: string;
+  guardProgram: string;
+  /** The guard's stop flag (a token account that must hold 0; the owner can raise it to freeze both permissions). */
+  stopFlag: string;
+  /** On-chain limits chosen at setup. */
+  usdcDailyCapUsd: number;
+  perSwapMaxUsd: number;
+  createdAt: string;
+  createdSignatures: string[];
+};
+
+/** What the on-chain part offers the desk and the routes. Implemented in src/core/squads/; faked in tests. */
+export interface FollowChain {
+  /** The unsigned transactions (base64 wire, in order) the owner signs to create the account, its permissions, the
+   * guard's scratch account, the stop flag, and deposit `depositUsdcRaw`. The addresses come back with them. */
+  setup(o: { owner: string; chiefKey: string; depositUsdcRaw: bigint; usdcDailyCapUsd: number; perSwapMaxUsd: number }): Promise<{ account: FollowAccount; transactions: string[] }>;
+  /** A swap for the Chief key to sign: Jupiter's shared-accounts swap with the vault as taker, called through the buy
+   * or sell permission with the guard before and after, plus a memo naming the copied trade. Unsigned base64 wire. */
+  policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number }): Promise<{ transaction: string; lookupTables: Record<string, readonly string[]> }>;
+  /** Owner-signed actions: withdraw a token to the owner's wallet, revoke both permissions, raise or lower the stop flag. */
+  ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }): Promise<{ transaction: string }>;
+  /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances. */
+  read(account: FollowAccount): Promise<{ ok: boolean; stopped: boolean; balancesRaw: Record<string, string>; problems: string[] }>;
+}
+
+// ------------------------------------------------------------------------------------------------ the desk's record
+
+export type JournalState = "claimed" | "sent" | "landed" | "failed" | "unknown" | "missed" | "refused" | "skipped";
+
+/** One thing the desk did or chose not to do, newest first on the page. Claimed before anything is sent. */
+export type JournalEntry = {
+  ticketId: string;
+  tradeSeq: number;
+  action: FollowAction;
+  side: "buy" | "sell" | null;
+  state: JournalState;
+  at: string;
+  mint: string;
+  symbol: string | null;
+  usd: number | null;
+  signature: string | null;
+  /** Plain words: why skipped, refused, missed or failed. */
+  why: string | null;
+};
+
+export type FollowPosition = {
+  tradeSeq: number;
+  mint: string;
+  symbol: string | null;
+  decimals: number;
+  heldRaw: string;
+  costUsd: number;
+  openedAt: string;
+  traderEntryUsd: number | null;
+  plan: FollowPlan | null;
+  status: "open" | "exiting" | "closed";
+  realizedUsd: number | null;
+  signatures: string[];
+};
+
+/** Breakout's published result for one trade, and the owner's copy of it, side by side. */
+export type FollowResultRow = {
+  tradeSeq: number;
+  mint: string;
+  symbol: string | null;
+  openedAt: string;
+  closedAt: string | null;
+  breakout: { inUsd: number | null; pnlUsd: number | null; pnlPct: number | null };
+  mine: { costUsd: number; realizedUsd: number | null; pnlPct: number | null; missed: boolean; why: string | null; signatures: string[] } | null;
+};
+
+// ------------------------------------------------------------------------------------------------ the page
+
+/** Everything the Danger Zone page shows. `GET /api/follow/state`, owner only. */
+export type FollowState = {
+  /** The signed-in wallet is on the allowlist. False: the page shows nothing else. */
+  allowed: boolean;
+  accepted: { at: string; version: number } | null;
+  status: "not_set_up" | "watching" | "paused" | "stopped" | "problem";
+  problem: string | null;
+  account: FollowAccount | null;
+  settings: FollowSettings;
+  feed: { source: "push" | "site"; lastEventAt: string | null; lastCheckedAt: string | null };
+  positions: FollowPosition[];
+  journal: JournalEntry[];
+  results: FollowResultRow[];
+  /** The vault's value over time (snapshots), for the chart. */
+  vaultValue: { at: string; usd: number }[];
+};
+
+/**
+ * Routes (all POST unless noted; every one owner only, allowlisted, and under the existing cross-site check, except
+ * the signed push which carries its own proof):
+ *   GET  /api/follow/state                      → FollowState
+ *   POST /api/follow/accept       { version, typed }                     → { ok }  (typed must equal ACCEPT_PHRASE)
+ *   POST /api/follow/settings     { settings: FollowSettings }           → { ok, settings }  (clamped server-side)
+ *   POST /api/follow/setup        { depositUsd, usdcDailyCapUsd, perSwapMaxUsd } → { setupId, account, transactions }
+ *   POST /api/follow/setup/submit { setupId, signedTransactions }       → { ok, signatures }  (checked against what was built)
+ *   POST /api/follow/owner        { kind, mint?, amountRaw? }            → { actionId, transaction }
+ *   POST /api/follow/owner/submit { actionId, signedTransaction }       → { ok, signature }
+ *   POST /api/follow/events       SignedPush + x-chief-signature          → { accepted, ignored }
+ */
+export const ACCEPT_PHRASE = "I understand this is not financial advice and I may lose everything in this account";
