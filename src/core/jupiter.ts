@@ -17,11 +17,13 @@ export const USDC_DECIMALS = 6;
 export const JUPITER_BASE = "https://api.jup.ag/swap/v2";
 
 /**
- * The two swap instructions we accept, both exact-in with no token ledger, by Anchor discriminator (the first 8 bytes
+ * The two exact-in swap instructions with no token ledger that we decode, by Anchor discriminator (the first 8 bytes
  * of sha256("global:<name>")). Their data after the discriminator: (shared only: id u8), in_amount u64,
  * quoted_out_amount u64, slippage_bps u16, platform_fee_bps u16, positive_slippage_bps u16, then the route plan.
  * Account layouts below were matched against live /build answers on Dec 3 (the source and destination were the
- * taker's own associated token accounts); Jupiter picks either per route.
+ * taker's own associated token accounts). Only shared_accounts_route_v2 is accepted: there the route's steps run on
+ * Jupiter's own accounts and your wallet only authorises the swap. In route_v2 your wallet signs for the route's pool
+ * steps directly, through programs we don't list, so the policy refuses it; we ask Jupiter for shared accounts.
  */
 export const SHARED_ACCOUNTS_ROUTE_V2 = Uint8Array.from([0xd1, 0x98, 0x53, 0x93, 0x7c, 0xfe, 0xd8, 0xe9]);
 export const ROUTE_V2 = Uint8Array.from([0xbb, 0x64, 0xfa, 0xcc, 0x31, 0xc4, 0xaf, 0x14]);
@@ -149,9 +151,19 @@ export type RouteArgs = {
   positiveSlippageBps: number;
 };
 
+/**
+ * The least the swap can pay out, as Jupiter's program enforces it from the swap instruction itself: the quoted output
+ * less the instruction's slippage, rounded down. This, not the answer's `otherAmountThreshold`, is the "at least" we
+ * show, since it is the figure in the bytes you sign.
+ */
+export function chainMinOut(args: Pick<RouteArgs, "quotedOutAmount" | "slippageBps">): bigint {
+  if (args.slippageBps >= 10_000) return 0n; // never shown: the quote checks cap slippage far below this
+  return (args.quotedOutAmount * BigInt(10_000 - args.slippageBps)) / 10_000n;
+}
+
 const startsWith = (d: Uint8Array, prefix: Uint8Array) => d.length >= prefix.length && prefix.every((b, i) => d[i] === b);
 
-/** The fixed head of an accepted swap instruction's data, or null when it is any other instruction. */
+/** The fixed head of either swap instruction's data (only the shared kind is accepted), or null for any other. */
 export function decodeRouteArgs(data: Uint8Array | ArrayLike<number>): RouteArgs | null {
   const d = Uint8Array.from(data as ArrayLike<number>);
   const shared = startsWith(d, SHARED_ACCOUNTS_ROUTE_V2);
@@ -198,7 +210,8 @@ export class Jupiter {
       wrapAndUnwrapSol: "false", // never Jupiter's own SOL wrapping: trades with SOL wrap and unwrap with instructions we build
       ...(p.maxAccounts ? { maxAccounts: String(p.maxAccounts) } : {}),
       ...(p.maxBytes ? { maxBytes: String(p.maxBytes) } : {}),
-      // Trades ask for Jupiter's shared-accounts route: hops stay in Jupiter's own accounts, never your wrapped SOL account.
+      // Exit cards and trades both ask for Jupiter's shared-accounts route, the only swap the policy accepts: hops stay in
+      // Jupiter's own accounts, and your wallet (or your wrapped SOL account) is never a pool step's authority.
       ...(p.sharedAccounts ? { useSharedAccounts: "true" } : {}),
       ...(p.excludeDexes?.length ? { excludeDexes: p.excludeDexes.join(",") } : {}),
     });

@@ -167,7 +167,7 @@ describe("cards appear, and each kind signs end to end", () => {
     expect(tx.ixs.map((i) => i.name)).toEqual(["ComputeBudget", "ComputeBudget", "CreateATA", "Jupiter", "Memo"]);
     const jup = world.since(0, "jupiter").at(-1)!;
     const q = new URL(jup.url).searchParams;
-    expect(Object.fromEntries(q)).toMatchObject({ inputMint: JUP_MINT, amount: JUP_HELD.toString(), taker: key.address, slippageBps: "100", wrapAndUnwrapSol: "false", maxBytes: "900" });
+    expect(Object.fromEntries(q)).toMatchObject({ inputMint: JUP_MINT, amount: JUP_HELD.toString(), taker: key.address, slippageBps: "100", wrapAndUnwrapSol: "false", maxBytes: "900", useSharedAccounts: "true" });
     const res = await chief.post<Submitted>(`/api/cards/${card.id}/submit`, { signedTransaction: await signWire(built.body.transaction, key) }, cookie);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ confirmed: true, ok: true });

@@ -15,8 +15,8 @@ import {
 } from "@solana/kit";
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction } from "@solana-program/memo";
-import { JUPITER_PROGRAM, ROUTE_V2, USDC_MINT } from "../src/core/jupiter";
-import { checkTradeProposal, checkTradeTransaction, solWrapping, tradeContextFrom, WSOL, type TradeAction, type TradeContext } from "../src/core/trade";
+import { chainMinOut, decodeRouteArgs, JUPITER_PROGRAM, ROUTE_V2, SHARED_ACCOUNTS_ROUTE_V2, USDC_MINT, type JupBuild } from "../src/core/jupiter";
+import { checkTradeProposal, checkTradeQuote, checkTradeTransaction, solWrapping, tradeContextFrom, WSOL, type TradeAction, type TradeContext } from "../src/core/trade";
 import type { WalletSnapshot } from "../src/core/types";
 import { addr, JUP, market, OWNER, snapshot } from "./support/wallet";
 
@@ -37,31 +37,57 @@ function wallet(): WalletSnapshot {
 const sell = (quote: "SOL" | "USDC", amountRaw = "10000000"): TradeAction => ({ type: "trade", side: "sell", mint: JUP.mint, quote, amountRaw, maxSlippageBps: 300 });
 const buy = (quote: "SOL" | "USDC", amountRaw: string): TradeAction => ({ type: "trade", side: "buy", mint: JUP.mint, quote, amountRaw, maxSlippageBps: 300 });
 
-/** A route_v2 swap instruction with the accounts and amounts given. */
-function route(o: { source: string; destination: string; sourceMint: string; destinationMint: string; inAmount: bigint; out: bigint; slippage?: number; fee?: number }): Instruction {
-  const data = new Uint8Array(8 + 8 + 8 + 2 + 2 + 2);
-  data.set(ROUTE_V2, 0);
+type RouteOpts = { source: string; destination: string; sourceMint: string; destinationMint: string; inAmount: bigint; out: bigint; slippage?: number; fee?: number; positive?: number; kind?: "shared" | "route_v2"; extra?: string[] };
+
+/**
+ * A Jupiter swap instruction with the accounts and amounts given: shared_accounts_route_v2 (the only kind the policy
+ * accepts: 0 Jupiter's program authority, 1 you, 3 and 4 Jupiter's own accounts) unless `kind` asks for route_v2.
+ */
+function route(o: RouteOpts): Instruction {
+  const shared = (o.kind ?? "shared") === "shared";
+  const at = shared ? 9 : 8; // the shared variant carries an id byte after the discriminator
+  const data = new Uint8Array(at + 8 + 8 + 2 + 2 + 2);
+  data.set(shared ? SHARED_ACCOUNTS_ROUTE_V2 : ROUTE_V2, 0);
   const v = new DataView(data.buffer);
-  v.setBigUint64(8, o.inAmount, true);
-  v.setBigUint64(16, o.out, true);
-  v.setUint16(24, o.slippage ?? 50, true);
-  v.setUint16(26, o.fee ?? 0, true);
-  v.setUint16(28, 0, true);
+  v.setBigUint64(at, o.inAmount, true);
+  v.setBigUint64(at + 8, o.out, true);
+  v.setUint16(at + 16, o.slippage ?? 50, true);
+  v.setUint16(at + 18, o.fee ?? 0, true);
+  v.setUint16(at + 20, o.positive ?? 0, true);
   const acct = (a: string, role = AccountRole.READONLY) => ({ address: address(a), role });
+  const me = { address: owner, role: AccountRole.READONLY_SIGNER };
+  const extra = (o.extra ?? []).map((x) => acct(x));
   return {
     programAddress: address(JUPITER_PROGRAM),
-    accounts: [
-      { address: owner, role: AccountRole.READONLY_SIGNER },
-      acct(o.source, AccountRole.WRITABLE),
-      acct(o.destination, AccountRole.WRITABLE),
-      acct(o.sourceMint),
-      acct(o.destinationMint),
-      acct(TOKEN),
-      acct(TOKEN),
-      acct(JUPITER_PROGRAM),
-      acct(addr("event-authority")),
-      acct(JUPITER_PROGRAM),
-    ],
+    accounts: shared
+      ? [
+          acct(addr("jupiter-program-authority")),
+          me,
+          acct(o.source, AccountRole.WRITABLE),
+          acct(addr("jupiter-source"), AccountRole.WRITABLE),
+          acct(addr("jupiter-destination"), AccountRole.WRITABLE),
+          acct(o.destination, AccountRole.WRITABLE),
+          acct(o.sourceMint),
+          acct(o.destinationMint),
+          acct(TOKEN),
+          acct(TOKEN),
+          acct(addr("event-authority")),
+          acct(JUPITER_PROGRAM),
+          ...extra,
+        ]
+      : [
+          me,
+          acct(o.source, AccountRole.WRITABLE),
+          acct(o.destination, AccountRole.WRITABLE),
+          acct(o.sourceMint),
+          acct(o.destinationMint),
+          acct(TOKEN),
+          acct(TOKEN),
+          acct(JUPITER_PROGRAM),
+          acct(addr("event-authority")),
+          acct(JUPITER_PROGRAM),
+          ...extra,
+        ],
     data,
   };
 }
@@ -168,6 +194,80 @@ describe("what a trade may never do", () => {
     refused(a, c, wire([route(base), route(base)]), /more than one Jupiter/);
     refused(a, c, wire([route(base), getAddMemoInstruction({ memo: "hi" })]), /memo/);
     refused(a, c, wire([route(base)], { price: 50_000_000 }), /priority fee/);
+  });
+  it("keep part of a better price than quoted (positive slippage)", async () => {
+    const a = sell("USDC");
+    const { c } = await honest(a, 10_000_000n);
+    const base = { source: c.inputAccounts[0], destination: c.outputAccount, sourceMint: JUP.mint, destinationMint: USDC_MINT, inAmount: 10_000_000n, out: 10_000_000n };
+    refused(a, c, wire([route({ ...base, positive: 50 })]), /better price/);
+  });
+  it("use Jupiter's plain route_v2, or put your wallet in the route beyond authorising the swap", async () => {
+    const a = sell("USDC");
+    const { c } = await honest(a, 10_000_000n);
+    const base = { source: c.inputAccounts[0], destination: c.outputAccount, sourceMint: JUP.mint, destinationMint: USDC_MINT, inAmount: 10_000_000n, out: 10_000_000n };
+    refused(a, c, wire([route({ ...base, kind: "route_v2" })]), /not Jupiter's shared-accounts route/);
+    // route_v2's pool steps name your wallet as their authority: refused, not exempted.
+    refused(a, c, wire([route({ ...base, kind: "route_v2", extra: [OWNER] })]), /your wallet beyond authorising the swap/);
+    refused(a, c, wire([route({ ...base, extra: [OWNER] })]), /your wallet beyond authorising the swap/);
+  });
+});
+
+describe("checkTradeQuote: Jupiter's answer for a trade", () => {
+  /** Jupiter's answer for selling 10 JUP for 10 USDC, carrying the given swap instruction. */
+  const answer = (r: Instruction, o: Partial<JupBuild> = {}): JupBuild => ({
+    inputMint: JUP.mint,
+    outputMint: USDC_MINT,
+    inAmount: "10000000",
+    outAmount: "10000000",
+    otherAmountThreshold: "9950000",
+    swapMode: "ExactIn",
+    slippageBps: 50,
+    priceImpactPct: 0.001,
+    routeLabels: ["Whirlpool"],
+    computeBudgetInstructions: [],
+    setupInstructions: [],
+    swapInstruction: { programId: JUPITER_PROGRAM, accounts: [], data: Buffer.from(r.data!).toString("base64") },
+    cleanupInstruction: null,
+    otherInstructions: [],
+    tipInstruction: null,
+    lookupTables: [],
+    transactionVersion: 0,
+    ...o,
+  });
+  const setup = async () => {
+    const a = sell("USDC");
+    const { c } = await honest(a, 10_000_000n);
+    const base = { source: c.inputAccounts[0], destination: c.outputAccount, sourceMint: JUP.mint, destinationMint: USDC_MINT, inAmount: 10_000_000n, out: 10_000_000n };
+    return { a, c, base };
+  };
+
+  it("accepts the shared-accounts route with matching slippage and no positive slippage", async () => {
+    const { a, c, base } = await setup();
+    expect(checkTradeQuote(answer(route(base)), a, c)).toEqual([]);
+  });
+  it("refuses route_v2", async () => {
+    const { a, c, base } = await setup();
+    expect(checkTradeQuote(answer(route({ ...base, kind: "route_v2" })), a, c).join(" ")).toMatch(/not its shared-accounts route/);
+  });
+  it("refuses an instruction whose slippage differs from the answer's, even under the cap", async () => {
+    const { a, c, base } = await setup();
+    expect(c.slippageCapBps).toBeGreaterThan(50);
+    expect(checkTradeQuote(answer(route({ ...base, slippage: 40 })), a, c).join(" ")).toMatch(/different slippage than its answer/);
+    expect(checkTradeQuote(answer(route(base), { slippageBps: 40 }), a, c).join(" ")).toMatch(/different slippage than its answer/);
+  });
+  it("refuses positive slippage", async () => {
+    const { a, c, base } = await setup();
+    expect(checkTradeQuote(answer(route({ ...base, positive: 10 })), a, c).join(" ")).toMatch(/better price/);
+  });
+});
+
+describe("chainMinOut: the minimum Jupiter's program enforces", () => {
+  it("is the quoted output less the instruction's slippage, rounded down", () => {
+    const base = { source: addr("s"), destination: addr("d"), sourceMint: JUP.mint, destinationMint: USDC_MINT, inAmount: 1n };
+    const args = (out: bigint, slippage: number) => decodeRouteArgs(route({ ...base, out, slippage }).data!)!;
+    expect(chainMinOut(args(223_250n, 100))).toBe(221_017n); // 221,017.5 rounded down
+    expect(chainMinOut(args(10_000_000n, 50))).toBe(9_950_000n);
+    expect(chainMinOut(args(10_000_000n, 0))).toBe(10_000_000n);
   });
 });
 

@@ -391,9 +391,12 @@ export function checkSwapQuote(b: JupBuild, action: Extract<CandidateAction, { t
   const args = decodeRouteArgs(getBase64Encoder().encode(b.swapInstruction.data));
   if (!args) reasons.push("Jupiter's swap instruction is not the exact-in swap we accept.");
   else {
+    if (args.kind !== "shared_accounts_route_v2") reasons.push("Jupiter's swap is not its shared-accounts route, the only kind we accept (in the other your wallet signs for each pool step).");
     if (args.inAmount !== BigInt(action.amountRaw)) reasons.push("Jupiter's swap instruction sells a different amount than its quote.");
     if (args.quotedOutAmount !== quoted) reasons.push("Jupiter's swap instruction quotes a different output than its answer.");
     if (args.slippageBps > cap) reasons.push("Jupiter's swap instruction allows more slippage than our cap.");
+    if (args.slippageBps !== b.slippageBps) reasons.push("Jupiter's swap instruction allows different slippage than its answer says.");
+    if (args.positiveSlippageBps !== 0) reasons.push("Jupiter's swap instruction would keep part of any better price than quoted; we take none of it.");
     if (args.platformFeeBps !== 0) reasons.push("Jupiter's swap instruction pays a platform fee.");
   }
   return reasons;
@@ -674,6 +677,7 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
       refuse("It has a Jupiter instruction other than the exact-in swap we accept.");
       return;
     }
+    if (args.kind !== "shared_accounts_route_v2") refuse("Its swap is not Jupiter's shared-accounts route, the only kind we accept.");
     const L = args.layout;
     if (ix.accounts.length <= L.program) {
       refuse("Its Jupiter instruction is missing accounts.");
@@ -693,17 +697,18 @@ export function checkTransaction(wireBase64: string, owner: string, action: Cand
     }
     if (at(L.program) !== JUPITER_PROGRAM) refuse("Its Jupiter instruction names another program as Jupiter.");
     // Your other token accounts have no place in the route, nor does the System program (without it no step can move
-    // your SOL). Your wallet may appear again only in route_v2, whose pool steps it authorises directly; the shared
-    // variant routes through Jupiter's own accounts and needs it only once.
+    // your SOL), nor does your wallet beyond authorising the swap: the shared route runs its steps on Jupiter's own
+    // accounts, so a step your wallet signs for (as in route_v2) is refused.
     const allowedYours = new Set([at(L.source), at(L.destination)]);
     ix.accounts.forEach((a, i) => {
-      if (a.address === owner && i !== L.authority && args.kind !== "route_v2") refuse("Its swap route uses your wallet beyond authorising the swap.");
+      if (a.address === owner && i !== L.authority) refuse("Its swap route uses your wallet beyond authorising the swap.");
       if (a.address === SYSTEM) refuse("Its swap route names the System program, which could move your SOL.");
       if (swap.ownerTokenAccounts.includes(a.address) && !allowedYours.has(a.address)) refuse(`Its swap route touches another of your token accounts (${shortAddress(a.address)}).`);
     });
     if (args.inAmount !== BigInt(action.amountRaw)) refuse("Its swap sells a different amount than the card lists.");
     const cap = Math.min(swap.slippageCapBps, action.maxSlippageBps);
     if (args.slippageBps > cap) refuse(`Its swap allows ${args.slippageBps / 100}% slippage, above our ${cap / 100}% cap.`);
+    if (args.positiveSlippageBps !== 0) refuse("Its swap keeps part of any better price than quoted; our cards take none of it.");
     if (args.platformFeeBps !== 0) refuse("Its swap pays a platform fee; our cards take no fees.");
     const gap = priceGap((Number(args.inAmount) / 10 ** action.decimals) * swap.uiScale, Number(args.quotedOutAmount) / 10 ** USDC_DECIMALS, swap.priceUsd);
     if (gap === null || gap > MAX_PRICE_GAP) refuse("Its swap's quoted price is more than 10% away from CoinGecko's price.");
