@@ -47,6 +47,10 @@ import {
   stopFlagRaiseIx,
   stopFlagSeed,
   transferCheckedIx,
+  createLookupTableIx,
+  extendLookupTableIx,
+  lookupTablePda,
+  LOOKUP_TABLE_PROGRAM,
   vaultExecIx,
   vaultPda,
 } from "./instructions";
@@ -84,8 +88,6 @@ export const SWAP_HEAP_BYTES = 256 * 1024;
 export const JUPITER_BUILD_HINTS = { useSharedAccounts: true, wrapAndUnwrapSol: false, maxAccounts: 20, excludeDexes: ["Manifest"] } as const;
 /** When policySwap says "too large", ask Jupiter again with this many accounts at most. */
 export const JUPITER_RETRY_MAX_ACCOUNTS = 14;
-/** The memo naming the copied trade, at most this many bytes (every byte counts against the 1,232-byte limit). */
-export const MEMO_MAX_BYTES = 40;
 
 type Derived = {
   vault: Address;
@@ -178,10 +180,19 @@ export class SquadsFollowChain implements FollowChain {
 
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
     const unitsFirst = 140_000 + (255 - settingsBump) * 1_600;
+    // 4. The account's lookup table of its fixed addresses, the owner its payer and only authority. Its address comes
+    //    from a recent slot, so it must land within a few minutes (the blockhash expires sooner anyway).
+    const recentSlot = await this.rpc.getSlot({ commitment: "finalized" }).send();
+    const [lookupTable, tableBump] = await lookupTablePda(owner, recentSlot);
+    const tableAddrs = this.tableAddresses(d, buyPolicyAddr, sellPolicyAddr);
     const transactions = [
       this.wire(owner, blockhash, first, unitsFirst, this.ownerMicroLamports),
       this.wire(owner, blockhash, [grant(BUY_POLICY_SEED, d.buy, buyPolicyAddr)], 60_000, this.ownerMicroLamports),
       this.wire(owner, blockhash, [grant(SELL_POLICY_SEED, d.sell, sellPolicyAddr)], 60_000, this.ownerMicroLamports),
+      this.wire(owner, blockhash, [
+        createLookupTableIx({ table: lookupTable, bump: tableBump, recentSlot, authority: owner, payer: owner }),
+        extendLookupTableIx({ table: lookupTable, authority: owner, payer: owner, addresses: tableAddrs }),
+      ], 40_000, this.ownerMicroLamports),
     ];
     const account: FollowAccount = {
       owner,
@@ -192,6 +203,7 @@ export class SquadsFollowChain implements FollowChain {
       sellPolicy: sellPolicyAddr,
       guardProgram: this.guardProgram,
       stopFlag: d.guard.stopFlag,
+      lookupTable,
       usdcDailyCapUsd: o.usdcDailyCapUsd,
       perSwapMaxUsd: o.perSwapMaxUsd,
       createdAt: this.now().toISOString(),
@@ -232,57 +244,66 @@ export class SquadsFollowChain implements FollowChain {
   }
 
   /** The lookup tables of the given swaps, read from the chain, with the account's own addresses kept out of them. */
-  private async tablesFor(builds: JupBuild[], keep: string[], accountTables: readonly string[] = []) {
-    const tableAddrs = [...new Set(builds.flatMap((b) => b.lookupTables))].filter((t) => !accountTables.includes(t)).map((t) => address(t));
+  /** The lookup tables for a swap: Jupiter's, read from the chain, and the account's own table when it is as created
+   * and usable (else the swap is built without it, which is safe but may not fit). */
+  private async tablesFor(builds: JupBuild[], keep: string[], a: FollowAccount, d: Derived) {
+    const own = address(a.lookupTable);
+    const tableAddrs = [...new Set(builds.flatMap((b) => b.lookupTables))].filter((t) => t !== own).map((t) => address(t));
     const tables = tableAddrs.length ? await fetchAddressesForLookupTables(tableAddrs, this.rpc) : {};
-    const own = accountTables.length ? await fetchAddressesForLookupTables(accountTables.map((t) => address(t)), this.rpc) : {};
-    // The account's own addresses never come from Jupiter's tables: they are written out in the transaction, or taken
-    // from the account's own table when one is given. A kept-out entry is replaced by the table's own address
-    // (positions never shift).
+    const mine = await this.usableAccountTable(a, d);
+    // The account's own addresses never come from Jupiter's tables: they come from the account's table, or are written
+    // out. A kept-out entry is replaced by the table's own address (positions never shift).
     const keepOut = new Set(keep);
-    const forCompression = {
+    const forCompression: Record<string, Address[]> = {
       ...Object.fromEntries(Object.entries(tables).map(([k, list]) => [k, list.map((x) => (keepOut.has(x) ? address(k) : x))])),
-      ...own,
+      ...(mine ? { [own]: mine } : {}),
     };
-    const contents = Object.fromEntries(Object.entries({ ...tables, ...own }).map(([k, v]) => [k, [...v] as readonly string[]]));
+    const all: Record<string, readonly Address[]> = { ...tables, ...(mine ? { [own]: mine } : {}) };
+    const contents = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, [...v] as readonly string[]]));
     return { forCompression, contents };
   }
 
-  /**
-   * PROPOSED, not in the contract yet: what a lookup table of the account's own fixed addresses would hold. Passed as
-   * `accountTables` to policySwap / policyProbe, it turns each of these from 32 bytes into 1 in every swap.
-   */
-  async accountTableAddresses(a: FollowAccount): Promise<Address[]> {
-    const d = await this.derive(a);
-    return [d.vault, d.vaultUsdc, address(a.buyPolicy), address(a.sellPolicy), d.guard.scratch, HOOK_AUTHORITY, d.guard.stopFlag, this.guardProgram, USDC, TOKEN_PROGRAM, SYSTEM_PROGRAM];
+  /** The account's table contents when it is exactly as created and can be used now; waits briefly for the slot after
+   * its last extension (a table can't be used in the slot it was extended in). Null otherwise. */
+  private async usableAccountTable(a: FollowAccount, d: Derived): Promise<Address[] | null> {
+    const want = this.tableAddresses(d, address(a.buyPolicy), address(a.sellPolicy));
+    for (let i = 0; i < 10; i++) {
+      const info = (await this.rpc.getAccountInfo(address(a.lookupTable), { encoding: "base64" }).send()).value;
+      if (!info) return null;
+      const t = lookupTableState(info.owner, getBase64Encoder().encode(info.data[0]) as Uint8Array);
+      if (lookupTableProblems(t, a.owner, want).length) return null;
+      const slot = await this.rpc.getSlot({ commitment: "confirmed" }).send();
+      if (t!.lastExtendedSlot < slot) return want;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    return null;
   }
 
-  /** With the memo when it fits; without it (memoIncluded false) when the memo alone is what does not fit. */
+  /** What the account's lookup table holds: the account's fixed addresses, in this order. */
+  tableAddresses(d: { vault: Address; vaultUsdc: Address; guard: GuardContext }, buyPolicy: Address, sellPolicy: Address): Address[] {
+    return [d.vault, d.vaultUsdc, buyPolicy, sellPolicy, d.guard.scratch, HOOK_AUTHORITY, d.guard.stopFlag, this.guardProgram, USDC, TOKEN_PROGRAM, SYSTEM_PROGRAM];
+  }
+
+  /** The memo goes in exactly once, as given (the desk checks it); a transaction that does not fit is refused. */
   private wireWithMemo(payer: Address, blockhash: { blockhash: string; lastValidBlockHeight: bigint }, body: Instruction[], memoText: string, units: number, microLamports: number, tables: Record<string, Address[]>) {
-    // The memo costs about 70 bytes (its program's address is always written out).
-    const memo = getAddMemoInstruction({ memo: clip(memoText, MEMO_MAX_BYTES) });
+    const memo = getAddMemoInstruction({ memo: memoText });
     const heap = getRequestHeapFrameInstruction({ bytes: SWAP_HEAP_BYTES });
-    try {
-      return { transaction: this.wire(payer, blockhash, [heap, ...body, memo], units, microLamports, tables), memoIncluded: true };
-    } catch (e) {
-      if (!/too large/.test((e as Error).message)) throw e;
-      return { transaction: this.wire(payer, blockhash, [heap, ...body], units, microLamports, tables), memoIncluded: false };
-    }
+    return this.wire(payer, blockhash, [heap, ...body, memo], units, microLamports, tables);
   }
 
   private ownAddresses(a: FollowAccount, d: Derived): string[] {
     return [d.vault, d.vaultUsdc, a.buyPolicy, a.sellPolicy, d.guard.scratch, d.guard.stopFlag, this.guardProgram, a.chiefKey];
   }
 
-  async policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number; accountTables?: readonly string[] }) {
+  async policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number }) {
     const a = o.account;
     const d = await this.derive(a);
     const build: JupBuild = isParsed(o.swap) ? o.swap : parseBuild(o.swap);
     const s = await this.swapCall(a, d, o.side, build);
-    const t = await this.tablesFor([build], [...this.ownAddresses(a, d), ...s.keepOut], o.accountTables);
+    const t = await this.tablesFor([build], [...this.ownAddresses(a, d), ...s.keepOut], a, d);
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
-    const w = this.wireWithMemo(address(a.chiefKey), blockhash, [...s.pre, s.call], o.memo, o.computeUnits, o.microLamports, t.forCompression);
-    return { transaction: w.transaction, memoIncluded: w.memoIncluded, lookupTables: t.contents };
+    const transaction = this.wireWithMemo(address(a.chiefKey), blockhash, [...s.pre, s.call], o.memo, o.computeUnits, o.microLamports, t.forCompression);
+    return { transaction, lookupTables: t.contents };
   }
 
   /**
@@ -290,7 +311,7 @@ export class SquadsFollowChain implements FollowChain {
    * most the buy's guaranteed minimum back to USDC) through the sell permission, each inside the guard, in one version 0
    * transaction paid by the Chief key, with no priority fee. Throws "too large" when the two do not fit in 1,232 bytes.
    */
-  async policyProbe(o: { account: FollowAccount; buy: unknown; sell: unknown; memo: string; computeUnits: number; accountTables?: readonly string[] }) {
+  async policyProbe(o: { account: FollowAccount; buy: unknown; sell: unknown; memo: string; computeUnits: number }) {
     const a = o.account;
     const d = await this.derive(a);
     const buy: JupBuild = isParsed(o.buy) ? o.buy : parseBuild(o.buy);
@@ -303,11 +324,13 @@ export class SquadsFollowChain implements FollowChain {
       throw new Error("refused: the probe's sale does not sell what its buy bought");
     const bought = decodeRouteArgs(b.swap.data!)!;
     const sold = decodeRouteArgs(s.swap.data!)!;
-    if (sold.inAmount > chainMinOut(bought)) throw new Error("refused: the probe's sale sells more than its buy is sure to receive");
-    const t = await this.tablesFor([buy, sell], [...this.ownAddresses(a, d), ...b.keepOut, ...s.keepOut], o.accountTables);
+    // At most what the buy quotes. (Jupiter's otherAmountThreshold, which the desk sells, is rounded up and can be one
+    // unit over the swap's own minimum, so checking against the minimum would refuse a sound probe.)
+    if (sold.inAmount > bought.quotedOutAmount) throw new Error("refused: the probe's sale sells more than its buy quotes");
+    const t = await this.tablesFor([buy, sell], [...this.ownAddresses(a, d), ...b.keepOut, ...s.keepOut], a, d);
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
-    const w = this.wireWithMemo(address(a.chiefKey), blockhash, [...b.pre, b.call, ...s.pre, s.call], o.memo, o.computeUnits, 0, t.forCompression);
-    return { transaction: w.transaction, memoIncluded: w.memoIncluded, lookupTables: t.contents };
+    const transaction = this.wireWithMemo(address(a.chiefKey), blockhash, [...b.pre, b.call, ...s.pre, s.call], o.memo, o.computeUnits, 0, t.forCompression);
+    return { transaction, lookupTables: t.contents };
   }
 
   async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }) {
@@ -383,6 +406,9 @@ export class SquadsFollowChain implements FollowChain {
       stopped = r.u64() > 0n;
     }
     if (!scratch || scratch.owner !== this.guardProgram) problems.push("the guard's scratch account is missing");
+    const tableInfo = (await this.rpc.getAccountInfo(address(a.lookupTable), { encoding: "base64" }).send()).value;
+    const table = tableInfo ? lookupTableState(tableInfo.owner, getBase64Encoder().encode(tableInfo.data[0]) as Uint8Array) : null;
+    problems.push(...lookupTableProblems(table, a.owner, this.tableAddresses(d, address(a.buyPolicy), address(a.sellPolicy))));
 
     const balancesRaw: Record<string, string> = {};
     for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
@@ -421,14 +447,30 @@ export class SquadsFollowChain implements FollowChain {
   }
 }
 
-/** At most `max` UTF-8 bytes, never cutting a character in half. */
-export function clip(text: string, max: number): string {
-  let out = "";
-  for (const ch of text) {
-    if (new TextEncoder().encode(out + ch).length > max) break;
-    out += ch;
-  }
-  return out;
+/** An address lookup table account (LookupTableMeta, 56 bytes, then the addresses), or null if it is not one. */
+export type LookupTableState = { deactivationSlot: bigint; lastExtendedSlot: bigint; authority: Address | null; addresses: Address[] };
+export function lookupTableState(ownerProgram: string, data: Uint8Array): LookupTableState | null {
+  if (ownerProgram !== LOOKUP_TABLE_PROGRAM || data.length < 56 || (data.length - 56) % 32 !== 0) return null;
+  const r = new Reader(data);
+  if (r.u32() !== 1) return null;
+  const deactivationSlot = r.u64();
+  const lastExtendedSlot = r.u64();
+  r.u8();
+  const hasAuthority = r.u8() === 1;
+  const authority = r.pubkey();
+  r.at = 56;
+  const addresses: Address[] = [];
+  while (r.left) addresses.push(r.pubkey());
+  return { deactivationSlot, lastExtendedSlot, authority: hasAuthority ? authority : null, addresses };
+}
+/** The account's table must be the owner's, still active, holding exactly the account's fixed addresses. */
+export function lookupTableProblems(t: LookupTableState | null, owner: string, want: readonly string[]): string[] {
+  if (!t) return ["the account's lookup table is missing"];
+  const p: string[] = [];
+  if (t.authority !== owner) p.push("the account's lookup table is no longer the owner's alone");
+  if (t.deactivationSlot !== 0xffff_ffff_ffff_ffffn) p.push("the account's lookup table is being closed");
+  if (t.addresses.length !== want.length || t.addresses.some((x, i) => x !== want[i])) p.push("the account's lookup table holds other addresses than it was created with");
+  return p;
 }
 
 const isParsed = (s: unknown): s is JupBuild => !!s && typeof s === "object" && Array.isArray((s as JupBuild).lookupTables) && !!(s as JupBuild).swapInstruction;

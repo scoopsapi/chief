@@ -55,7 +55,8 @@ import {
   TOKEN_2022_PROGRAM,
   TOKEN_PROGRAM,
   usdToRaw,
-  clip,
+  lookupTableProblems,
+  lookupTableState,
   createLookupTableIx,
   extendLookupTableIx,
   lookupTablePda,
@@ -411,10 +412,25 @@ describe("Squads instructions", () => {
     const e = extendLookupTableIx({ table, authority: OWNER, payer: CHIEF, addresses: [VAULT, FLAG] });
     expect(hex(e.data!)).toBe(u32(2) + u64(2) + pk(VAULT) + pk(FLAG));
   });
-  it("clips the memo to whole UTF-8 characters", () => {
-    expect(clip("abcdef", 4)).toBe("abcd");
-    expect(clip("ab€", 4)).toBe("ab"); // € is 3 bytes
-    expect(clip("ok", 40)).toBe("ok");
+  it("reads a lookup table account and finds every way it differs from the account's", () => {
+    const table = (o: { type?: number; deactivation?: bigint; authority?: Address | null; addresses?: Address[] } = {}) => {
+      const w = new Writer().u32(o.type ?? 1).u64(o.deactivation ?? 0xffff_ffff_ffff_ffffn).u64(77n).u8(0);
+      if (o.authority === null) w.u8(0).bytes(new Uint8Array(32));
+      else w.u8(1).pubkey(o.authority ?? OWNER);
+      w.u16(0);
+      for (const a of o.addresses ?? [VAULT, FLAG]) w.pubkey(a);
+      return w.done();
+    };
+    const t = lookupTableState(LOOKUP_TABLE_PROGRAM, table())!;
+    expect(t).toEqual({ deactivationSlot: 0xffff_ffff_ffff_ffffn, lastExtendedSlot: 77n, authority: OWNER, addresses: [VAULT, FLAG] });
+    expect(lookupTableProblems(t, OWNER, [VAULT, FLAG])).toEqual([]);
+    expect(lookupTableState(TOKEN_PROGRAM, table())).toBe(null);
+    expect(lookupTableProblems(null, OWNER, [])).toEqual(["the account's lookup table is missing"]);
+    expect(lookupTableProblems(lookupTableState(LOOKUP_TABLE_PROGRAM, table({ authority: CHIEF })), OWNER, [VAULT, FLAG])).toEqual(["the account's lookup table is no longer the owner's alone"]);
+    expect(lookupTableProblems(lookupTableState(LOOKUP_TABLE_PROGRAM, table({ authority: null })), OWNER, [VAULT, FLAG])).toEqual(["the account's lookup table is no longer the owner's alone"]);
+    expect(lookupTableProblems(lookupTableState(LOOKUP_TABLE_PROGRAM, table({ deactivation: 5n })), OWNER, [VAULT, FLAG])).toEqual(["the account's lookup table is being closed"]);
+    expect(lookupTableProblems(lookupTableState(LOOKUP_TABLE_PROGRAM, table({ addresses: [VAULT, FLAG, CHIEF] })), OWNER, [VAULT, FLAG])).toEqual(["the account's lookup table holds other addresses than it was created with"]);
+    expect(lookupTableProblems(lookupTableState(LOOKUP_TABLE_PROGRAM, table({ addresses: [FLAG, VAULT] })), OWNER, [VAULT, FLAG])).toEqual(["the account's lookup table holds other addresses than it was created with"]);
   });
   it("dollars to raw USDC", () => {
     expect(usdToRaw(5)).toBe(5_000_000n);
@@ -482,15 +498,17 @@ describe("SquadsFollowChain.setup (with a stand-in chain)", () => {
   const rpc = {
     getAccountInfo: () => ({ send: async () => ({ value: { data: [b64(config), "base64"], owner: SQUADS_PROGRAM } }) }),
     getMinimumBalanceForRentExemption: () => ({ send: async () => 1_461_600n }),
+    getSlot: () => ({ send: async () => 400_000_000n }),
     getLatestBlockhash: () => ({ send: async () => ({ value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1n } }) }),
   };
   const chain = new SquadsFollowChain({ rpc: rpc as never, guardProgram: GUARD_PROGRAM, now: () => new Date("2026-12-03T00:00:00Z") });
 
-  it("returns three unsigned transactions the owner pays for and signs, each within the size limit", async () => {
+  it("returns four unsigned transactions the owner pays for and signs, each within the size limit; the fourth makes the account's lookup table", async () => {
     const chief = (await generateKeyPairSigner()).address;
     const { account, transactions } = await chain.setup({ owner: OWNER, chiefKey: chief, depositUsdcRaw: 20_000_000n, usdcDailyCapUsd: 15, perSwapMaxUsd: 5 });
-    expect(transactions).toHaveLength(3);
+    expect(transactions).toHaveLength(4);
     expect(account.vault).toBe(await vaultPda(address(account.settings)));
+    expect(account.lookupTable).toBe((await lookupTablePda(OWNER, 400_000_000n))[0]);
     expect(account.guardProgram).toBe(GUARD_PROGRAM);
     for (const t of transactions) {
       const bytes = getBase64Encoder().encode(t);

@@ -1,13 +1,13 @@
 // The sell probe (FollowChain.policyProbe) on the Surfpool copy of mainnet: one transaction, simulated only, that buys
 // through the buy permission and sells the buy's guaranteed minimum through the sell permission, both inside the guard.
 // A liquid token probes fine; a sale whose only route cannot go through a permission (Manifest) fails the probe.
-// Sizes are measured: two permission calls in one version 0 transaction are close to the 1,232-byte limit.
+// Sizes are measured: two permission calls fit in one version 0 transaction only with the account's lookup table.
 import { beforeAll, describe, expect, inject, it } from "vitest";
 import { address, generateKeyPairSigner, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder, type KeyPairSigner } from "@solana/kit";
 import { chainMinOut, decodeRouteArgs, parseBuild, type JupBuild } from "../../src/core/jupiter";
 import type { FollowAccount } from "../../src/core/follow/contract";
-import { ataOf, createLookupTableIx, extendLookupTableIx, JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS, lookupTablePda, SquadsFollowChain, USDC } from "../../src/core/squads";
-import { errName, jupBuild, newKey, rpc, sendIxs, setToken, signAndSend, tokenAmount, writeProgram } from "./support/fork";
+import { ataOf, JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS, SquadsFollowChain, USDC } from "../../src/core/squads";
+import { errName, jupBuild, newKey, rpc, setToken, signAndSend, tokenAmount, writeProgram } from "./support/fork";
 
 const JUP = address("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN");
 const WSOL = address("So11111111111111111111111111111111111111112");
@@ -19,7 +19,8 @@ const measured: Record<string, unknown>[] = [];
 
 const minOut = (b: JupBuild) => chainMinOut(decodeRouteArgs(getBase64Encoder().encode(b.swapInstruction.data) as Uint8Array)!);
 
-let accountTable = "";
+/** The same account with a table that does not exist: swaps are then built without it (for comparison only). */
+let noTable: FollowAccount;
 
 /** Real routes for the probe: 1 USDC into `mint`, and the sale of the buy's guaranteed minimum back to USDC. */
 async function routes(mint: string, n: number, sellDexes?: string[]) {
@@ -30,9 +31,9 @@ async function routes(mint: string, n: number, sellDexes?: string[]) {
 /** The probe as built, its size, or the size it would have been ("too large: N bytes"). */
 async function probe(r: { buy: JupBuild; sell: JupBuild }, withTable: boolean, label: string) {
   try {
-    const p = await chain.policyProbe({ account, ...r, memo: "probe 1234", computeUnits: 1_400_000, accountTables: withTable ? [accountTable] : undefined });
+    const p = await chain.policyProbe({ account: withTable ? account : noTable, ...r, memo: "chief-follow:v1 trade=1234 t=abcdef12", computeUnits: 1_400_000 });
     const size = getBase64Encoder().encode(p.transaction).length;
-    measured.push({ label, accountTable: withTable, size, memoIncluded: p.memoIncluded, routes: [r.buy.routeLabels, r.sell.routeLabels] });
+    measured.push({ label, accountTable: withTable, size, routes: [r.buy.routeLabels, r.sell.routeLabels] });
     return p;
   } catch (e) {
     if (!/too large/.test((e as Error).message)) throw e;
@@ -55,20 +56,13 @@ beforeAll(async () => {
   const r = await chain.setup({ owner: owner.address, chiefKey: chief.address, depositUsdcRaw: 20_000_000n, usdcDailyCapUsd: 15, perSwapMaxUsd: 5 });
   account = r.account;
   for (const t of r.transactions) expect((await signAndSend(t, [owner])).error).toBe(null);
-  // The proposed per-account lookup table, made here by the Chief key on the copy (on mainnet: at setup).
-  const slot = await rpc().getSlot({ commitment: "finalized" }).send();
-  const [table, bump] = await lookupTablePda(chief.address, slot);
-  accountTable = table;
-  const made = await sendIxs(chief, [
-    createLookupTableIx({ table, bump, recentSlot: slot, authority: chief.address, payer: chief.address }),
-    extendLookupTableIx({ table, authority: chief.address, payer: chief.address, addresses: await chain.accountTableAddresses(account) }),
-  ]);
-  expect(made.error).toBe(null);
-  await new Promise((r) => setTimeout(r, 2_000)); // a table is usable from the next slot
+  noTable = { ...account, lookupTable: (await generateKeyPairSigner()).address };
+  const read = await chain.read(account);
+  expect(read.problems).toEqual([]); // the table is as created, the owner its authority
 });
 
 describe("the sell probe", () => {
-  it("a liquid token (JUP) probes fine with the account's lookup table; sizes with and without it are recorded", async () => {
+  it("a liquid token (JUP) probes fine with the account's lookup table (made at setup); sizes without it are recorded", async () => {
     const vaultUsdc = await ataOf(address(account.vault), USDC);
     const before = await tokenAmount(vaultUsdc);
     let p = null;
@@ -78,8 +72,13 @@ describe("the sell probe", () => {
       p = await probe(r, true, `JUP probe, ${n} accounts`);
       // one swap, for comparison: the buy alone through policySwap, with and without the table
       for (const withTable of [false, true]) {
-        const one = await chain.policySwap({ account, side: "buy", swap: r.buy, memo: "copy 1234", computeUnits: 1_400_000, microLamports: 1, accountTables: withTable ? [accountTable] : undefined });
-        measured.push({ label: `JUP buy alone, ${n} accounts`, accountTable: withTable, size: getBase64Encoder().encode(one.transaction).length });
+        try {
+          const one = await chain.policySwap({ account: withTable ? account : noTable, side: "buy", swap: r.buy, memo: "chief-follow:v1 trade=1234 t=abcdef12", computeUnits: 1_400_000, microLamports: 1 });
+          measured.push({ label: `JUP buy alone, ${n} accounts`, accountTable: withTable, size: getBase64Encoder().encode(one.transaction).length });
+        } catch (e) {
+          if (!/too large/.test((e as Error).message) || withTable) throw e;
+          measured.push({ label: `JUP buy alone, ${n} accounts`, accountTable: withTable, tooLarge: /(\d+) bytes/.exec((e as Error).message)![1] });
+        }
       }
       if (p) break;
     }
@@ -124,10 +123,15 @@ describe("the sell probe", () => {
     measured.push({ label: "Manifest-only sale simulated", result: sim.err === null ? "ok" : sim.error });
   });
 
-  it("refuses to build a probe whose sale sells more than the buy is sure to get, or another token", async () => {
+  it("refuses to build a probe whose sale sells more than the buy quotes, or another token", async () => {
     const buy = parseBuild(await jupBuild({ inputMint: USDC, outputMint: JUP, amount: 1_000_000n, taker: account.vault, maxAccounts: 14 }));
-    const tooMuch = parseBuild(await jupBuild({ inputMint: JUP, outputMint: USDC, amount: minOut(buy) + 1n, taker: account.vault, maxAccounts: 14 }));
-    await expect(chain.policyProbe({ account, buy, sell: tooMuch, memo: "x", computeUnits: 1_400_000 })).rejects.toThrow(/more than its buy is sure to receive/);
+    const quoted = BigInt(buy.outAmount);
+    const tooMuch = parseBuild(await jupBuild({ inputMint: JUP, outputMint: USDC, amount: quoted + 1n, taker: account.vault, maxAccounts: 14 }));
+    await expect(chain.policyProbe({ account, buy, sell: tooMuch, memo: "x", computeUnits: 1_400_000 })).rejects.toThrow(/more than its buy quotes/);
+    // Jupiter's otherAmountThreshold (what the desk sells in its probe) is rounded up: one unit over the swap's own
+    // minimum must still build
+    const atThreshold = parseBuild(await jupBuild({ inputMint: JUP, outputMint: USDC, amount: minOut(buy) + 1n, taker: account.vault, maxAccounts: 14 }));
+    await expect(chain.policyProbe({ account, buy, sell: atThreshold, memo: "x", computeUnits: 1_400_000 })).resolves.toBeTruthy();
     await setToken(account.vault, WSOL, 0n);
     const other = parseBuild(await jupBuild({ inputMint: WSOL, outputMint: USDC, amount: 1_000_000n, taker: account.vault, maxAccounts: 14 }));
     await expect(chain.policyProbe({ account, buy, sell: other, memo: "x", computeUnits: 1_400_000 })).rejects.toThrow(/does not sell what its buy bought/);

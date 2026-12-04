@@ -10,6 +10,7 @@ import type { FollowAccount } from "../../src/core/follow/contract";
 import {
   ataOf,
   createAtaIx,
+  extendLookupTableIx,
   decodePolicy,
   guardHookAccounts,
   guardInitIx,
@@ -40,7 +41,6 @@ let account: FollowAccount;
 let vaultUsdc: Address;
 const sizes: Record<string, number> = {};
 const tooLarge: string[] = [];
-const noMemo: string[] = [];
 /** Every outcome, in order, for the report at the end. */
 const seen: { what: string; status: string; error: string | null; size: number }[] = [];
 const note = (what: string, r: Outcome) => (seen.push({ what, status: r.status, error: r.error, size: r.size }), r);
@@ -68,8 +68,7 @@ async function swap(side: "buy" | "sell", inputMint: string, outputMint: string,
       maxAccounts = JUPITER_RETRY_MAX_ACCOUNTS;
       continue;
     }
-    const { transaction, memoIncluded } = built;
-    if (!memoIncluded) noMemo.push(label);
+    const { transaction } = built;
     last = note(`${side} ${label}`, await signAndSend(transaction, [chief]));
     sizes[label] = last.size;
     if (last.units !== null) units[label] = String(last.units);
@@ -125,7 +124,7 @@ describe("setup by the owner", () => {
     const r = await chain.setup({ owner: owner.address, chiefKey: chief.address, depositUsdcRaw: usdc(20), usdcDailyCapUsd: 5, perSwapMaxUsd: 3 });
     account = r.account;
     vaultUsdc = await ataOf(address(account.vault), USDC);
-    expect(r.transactions).toHaveLength(3);
+    expect(r.transactions).toHaveLength(4);
     for (const [i, t] of r.transactions.entries()) {
       const out = await signAndSend(t, [owner]);
       sizes[`setup ${i + 1}`] = out.size;
@@ -333,6 +332,21 @@ describe("only the owner controls the account", () => {
     expect(r.error).toBe(null);
     expect(await tokenAmount(mine)).toBe(before + usdc(1));
   });
+  it("a lookup table changed after setup is a problem in read(); swaps are then built without it", async () => {
+    const extra = (await generateKeyPairSigner()).address;
+    const changed = await sendIxs(owner, [extendLookupTableIx({ table: address(account.lookupTable), authority: owner.address, payer: owner.address, addresses: [extra] })]);
+    expect(changed.error).toBe(null);
+    const read = await chain.read(account);
+    expect(read.ok).toBe(false);
+    expect(read.problems).toEqual(["the account's lookup table holds other addresses than it was created with"]);
+    const r = parseBuild(await jupBuild({ inputMint: USDC, outputMint: JUP, amount: usdc(0.5), taker: account.vault, maxAccounts: 14 }));
+    try {
+      const built = await chain.policySwap({ account, side: "buy", swap: r, memo: "chief-follow:v1 trade=1 t=abcdef12", computeUnits: 1_400_000, microLamports: 1 });
+      expect(Object.keys(built.lookupTables)).not.toContain(account.lookupTable);
+    } catch (e) {
+      expect((e as Error).message).toMatch(/too large/); // without the table it may not fit: then nothing is built
+    }
+  });
   it("the owner revokes both permissions alone; the Chief key can no longer swap", async () => {
     const before = (await rpc().getBalance(owner.address).send()).value;
     const t = await chain.ownerAction({ account, kind: "revoke" });
@@ -350,7 +364,7 @@ describe("only the owner controls the account", () => {
     expect(after.error).toBe("AccountNotInitialized");
   });
   it("reports the measured transaction sizes", () => {
-    console.log(JSON.stringify({ sizes, units, jupiterCalls, tooLarge, noMemo, seen, account: { settings: account.settings, vault: account.vault } }, null, 2));
+    console.log(JSON.stringify({ sizes, units, jupiterCalls, tooLarge, seen, account: { settings: account.settings, vault: account.vault } }, null, 2));
     for (const v of Object.values(sizes)) expect(v).toBeLessThanOrEqual(1232);
   });
 });
