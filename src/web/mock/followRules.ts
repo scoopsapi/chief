@@ -1,9 +1,12 @@
-// "Your rules" in the follow mock (?mock=1): sample rules in several states, and a stand-in for the server's preview:
+// "Your rules" in the plan mock (?mock=1): sample rules in several states, and a stand-in for the server's preview:
 // the valid combinations and limits as src/core/follow/contract.ts states them, a small reader for a few ways of saying
 // a rule, and Chief's restatement. The real reading (and the real checks) are the server's; this only drives the page.
-import { MAX_RULES, type FollowRule, type FollowState, type RuleScope } from "../../core/follow/contract";
+import { MAX_RULES, type FollowRule, type PlanState, type RuleScope } from "../../core/follow/contract";
 import type { RuleDraft, RulePreview } from "../live/types";
-import type { FollowScenario } from "./followScenario";
+import type { PlanScenario } from "./followScenario";
+
+/** What the mock server's checks read from the plan. */
+type Plan = Pick<PlanState, "rules" | "settings" | "vaultBalances" | "account">;
 
 const H = 3600_000;
 const D = 24 * H;
@@ -11,8 +14,8 @@ const iso = (t: number) => new Date(t).toISOString();
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** What the mock types into "in your own words" for the two rule samples. */
-export const MOCK_RULE_WORDS: Partial<Record<FollowScenario, string>> = {
-  "rule-preview": "Take a third off MOSSY if it's up 30% from what I paid",
+export const MOCK_RULE_WORDS: Partial<Record<PlanScenario, string>> = {
+  "rule-preview": "Take a third off LUMEN if it's up 30% from what I paid",
   "rule-refused": "Buy the next hot memecoin before everyone else",
 };
 
@@ -34,7 +37,7 @@ export function lastWeekday(now: number, weekday: number, hourUtc: number): numb
 
 /** Chief's plain restatement of a rule (the server writes its own; this is the mock's). */
 export function restate(d: RuleDraft): string {
-  const what = d.scope.kind === "any_token" ? "any token in the account (Breakout's copies included)" : (d.scope.symbol ?? "this token");
+  const what = d.scope.kind === "any_token" ? "any token in the plan" : (d.scope.symbol ?? "this token");
   const t = d.trigger;
   const when =
     t.kind === "drawdown_from_cost"
@@ -62,19 +65,29 @@ function rule(id: string, now: number, created: number, d: RuleDraft, text: stri
 
 const tok = (mint: string, symbol: string): RuleScope => ({ kind: "token", mint, symbol });
 
-/** The sample rules, newest first: a stop-loss that sold a Breakout copy, a weekly buy that fired, a paused dip buy,
- * a take-profit and a sell-by date that never fired yet. */
+/** The plan's sample rules, newest first: a sell-by date not fired yet, a take-profit, a paused dip buy that bought
+ * LUMEN once, a weekly buy that fired twice, a once-only buy that switched itself off, and a stop-loss that sold PEBL. */
 export function sampleRules(now: number, mint: (sym: string) => string): FollowRule[] {
+  const monday = lastWeekday(now, 1, 14);
   return [
-    rule("rule-5", now, 2 * H, { scope: tok(mint("TUNDR"), "TUNDR"), trigger: { kind: "at_time", at: nextWeekday(now, 5, 20) }, action: { kind: "sell", sharePct: 100 }, once: true }, "Sell TUNDR by Friday evening"),
-    rule("rule-4", now, 4 * D, { scope: { kind: "any_token" }, trigger: { kind: "gain_from_cost", pct: 40 }, action: { kind: "sell", sharePct: 50 }, once: false }, "Take half off anything that's up 40%"),
-    rule("rule-3", now, 2 * D, { scope: tok(mint("MOSSY"), "MOSSY"), trigger: { kind: "price_below", usd: 0.0035 }, action: { kind: "buy", usd: 3 }, once: false }, "If MOSSY dips under $0.0035, buy $3 more", { active: false }),
-    rule("rule-2", now, now - lastWeekday(now, 1, 14) + D, { scope: tok(mint("ORBIT"), "ORBIT"), trigger: { kind: "weekly", weekday: 1, hourUtc: 14 }, action: { kind: "buy", usd: 3 }, once: false }, "Buy $3 of ORBIT every Monday", {
-      lastFiredAt: iso(lastWeekday(now, 1, 14) + 20_000),
+    rule("rule-6", now, 2 * H, { scope: tok(mint("FERN"), "FERN"), trigger: { kind: "at_time", at: nextWeekday(now, 5, 20) }, action: { kind: "sell", sharePct: 100 }, once: true }, "Sell FERN by Friday evening"),
+    rule("rule-5", now, 4 * D, { scope: { kind: "any_token" }, trigger: { kind: "gain_from_cost", pct: 40 }, action: { kind: "sell", sharePct: 50 }, once: false }, "Take half off anything that's up 40%"),
+    rule("rule-4", now, 9 * D, { scope: tok(mint("LUMEN"), "LUMEN"), trigger: { kind: "price_below", usd: 0.42 }, action: { kind: "buy", usd: 5 }, once: false }, "If LUMEN dips under 42 cents, buy $5", {
+      active: false,
+      lastFiredAt: iso(now - 6 * D),
       firedCount: 1,
     }),
-    rule("rule-1", now, 7 * D, { scope: { kind: "any_token" }, trigger: { kind: "drawdown_from_cost", pct: 20 }, action: { kind: "sell", sharePct: 100 }, once: false }, "Sell anything that's down 20% from what I paid", {
-      lastFiredAt: iso(now - 4.8 * D),
+    rule("rule-3", now, now - monday + 8 * D, { scope: tok(mint("ORBIT"), "ORBIT"), trigger: { kind: "weekly", weekday: 1, hourUtc: 14 }, action: { kind: "buy", usd: 3 }, once: false }, "Buy $3 of ORBIT every Monday", {
+      lastFiredAt: iso(monday + 20_000),
+      firedCount: 2,
+    }),
+    rule("rule-2", now, 10 * D, { scope: tok(mint("FERN"), "FERN"), trigger: { kind: "price_below", usd: 1.1 }, action: { kind: "buy", usd: 5 }, once: true }, "Buy $5 of FERN under $1.10, just once", {
+      active: false,
+      lastFiredAt: iso(now - 7.5 * D),
+      firedCount: 1,
+    }),
+    rule("rule-1", now, 11 * D, { scope: { kind: "any_token" }, trigger: { kind: "drawdown_from_cost", pct: 20 }, action: { kind: "sell", sharePct: 100 }, once: false }, "Sell anything that's down 20% from what I paid", {
+      lastFiredAt: iso(now - 3.2 * D),
       firedCount: 1,
     }),
   ];
@@ -83,7 +96,7 @@ export function sampleRules(now: number, mint: (sym: string) => string): FollowR
 // ---------------------------------------------------------------------------------------------- the server's checks
 
 /** The valid combinations and limits from the contract; the reason in plain words when a rule can't be taken. */
-export function refusal(d: RuleDraft, s: FollowState): string | null {
+export function refusal(d: RuleDraft, s: Plan): string | null {
   const t = d.trigger;
   const a = d.action;
   if (s.rules.length >= MAX_RULES) return `You already have ${MAX_RULES} rules, the most an account can have. Delete one first.`;
@@ -94,6 +107,11 @@ export function refusal(d: RuleDraft, s: FollowState): string | null {
     if (!(a.usd > 0)) return "A buy needs an amount in dollars.";
     if (a.usd > s.settings.perTradeUsd) return `A rule's buy can't be more than your $${s.settings.perTradeUsd} limit per trade (Chief's limits, on this page).`;
     if (a.usd > s.settings.perDayUsd) return `A rule's buy can't be more than your $${s.settings.perDayUsd} limit per day.`;
+    const allowed = s.account?.buyMints ?? [];
+    if (d.scope.kind === "token" && !allowed.includes(d.scope.mint)) {
+      const names = allowed.map((m) => s.vaultBalances.find((b) => b.mint === m)?.symbol ?? `${m.slice(0, 4)}…`).join(", ");
+      return `This plan may only buy the tokens you listed for it (${names}); its buy permission allows nothing else on chain. Change the plan's tokens first.`;
+    }
   } else {
     if (t.kind === "weekly") return "A weekly rule can only buy.";
     if ((t.kind === "price_below" || t.kind === "price_above") && !oneToken) return "A price rule has to name one token: prices differ token by token.";
@@ -111,7 +129,7 @@ export function refusal(d: RuleDraft, s: FollowState): string | null {
 }
 
 /** A few ways of saying a rule, read into one shape; null when the words don't make one rule. */
-export function readWords(text: string, s: FollowState): RuleDraft | null {
+export function readWords(text: string, s: Plan): RuleDraft | null {
   const t = text.toLowerCase();
   const held = s.vaultBalances.filter((b) => b.symbol && b.symbol !== "USDC");
   const named = held.find((b) => new RegExp(`\\b${b.symbol!.toLowerCase()}\\b`).test(t));
@@ -143,7 +161,7 @@ export function readWords(text: string, s: FollowState): RuleDraft | null {
 let previews = new Map<string, FollowRule>();
 
 /** The mock server's preview: words or a form's shape, read, checked and restated; nothing is saved. */
-export function previewMock(input: { text: string } | { rule: RuleDraft }, s: FollowState): RulePreview {
+export function previewMock(input: { text: string } | { rule: RuleDraft }, s: Plan): RulePreview {
   const draft = "text" in input ? readWords(input.text, s) : input.rule;
   if (!draft)
     return {

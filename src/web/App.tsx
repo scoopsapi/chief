@@ -5,12 +5,12 @@ import { Landing } from "./ui/Landing";
 import { WalletView } from "./ui/WalletView";
 // The receipt page loads only when a /r/ link is opened.
 const Receipt = lazy(() => import("./ui/Receipt").then((m) => ({ default: m.Receipt })));
-// The Danger Zone loads only when /danger is opened (and shows anything only to an allowed, signed-in wallet).
+// The Danger Zone loads only when a /danger page is opened (and shows anything only to a signed-in wallet).
 const DangerZone = lazy(() => import("./ui/danger/DangerZone").then((m) => ({ default: m.DangerZone })));
 import { PhoneQR } from "./ui/PhoneQR";
 import { CgAttribution, PoweredByCoinGecko, useView, ViewProvider } from "./ui/shared";
-import { fetchFollowState, fetchMe, logout } from "./api";
-import { followScenario, followScenarioChanged, useFollowScenario } from "./mock/followScenario";
+import { fetchMe, logout } from "./api";
+import { followScenarioChanged, useMockDangerOn } from "./mock/followScenario";
 import { useAccountWatch, type Mismatch } from "./live/accountWatch";
 import { connect, errorText, onWalletsChange, rememberWallet, sharedAddresses, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "./config";
@@ -36,27 +36,22 @@ function readReceipt(): ReceiptRoute {
   return m ? { agentName: m[1]!, runId: m[2]!, tx: params().get("tx") } : null;
 }
 
-/** /danger: the Danger Zone page. */
-const readDanger = () => /^\/danger\/?$/.test(location.pathname);
+/** The Danger Zone's pages: /danger (its home), /danger/breakout and /danger/plan. */
+type DangerSub = "home" | "breakout" | "plan";
+const DANGER_PATHS: Record<DangerSub, string> = { home: "/danger", breakout: "/danger/breakout", plan: "/danger/plan" };
+function readDanger(): DangerSub | null {
+  const m = location.pathname.match(/^\/danger(?:\/(breakout|plan))?\/?$/);
+  return m ? ((m[1] as DangerSub | undefined) ?? "home") : null;
+}
 
 /**
- * Whether the header shows the Danger Zone link: only for a signed-in wallet the server allows (GET /api/follow/state).
- * Under ?mock=1 the follow mock decides (dz=<sample> in the address; none on the plain mock pages).
+ * Whether the header shows the Danger Zone link: for every signed-in wallet (a plan is open to anyone; the home shows
+ * Breakout only to allowlisted wallets). Under ?mock=1, only when a sample was asked for (dz= or plan=) or on /danger,
+ * so the plain mock pages stay as they were.
  */
-function useFollowAllowed(me: string | null): boolean {
-  const scenario = useFollowScenario();
-  const [allowed, setAllowed] = useState(false);
-  useEffect(() => {
-    if (FORCE_MOCK || !me) return setAllowed(false);
-    let off = false;
-    fetchFollowState()
-      .then((s) => !off && setAllowed(Boolean(s?.allowed)))
-      .catch(() => !off && setAllowed(false));
-    return () => {
-      off = true;
-    };
-  }, [me]);
-  return FORCE_MOCK ? scenario !== "denied" : allowed;
+function useDangerLink(me: string | null): boolean {
+  const mockOn = useMockDangerOn();
+  return FORCE_MOCK ? mockOn : me !== null;
 }
 
 function readRoute(me: string | null): Route {
@@ -176,7 +171,7 @@ export function App() {
   const [me, setMe] = useState<string | null>(null);
   const [route, setRoute] = useState<Route>(() => readRoute(null));
   const [receipt, setReceipt] = useState<ReceiptRoute>(() => readReceipt());
-  const [danger, setDanger] = useState(readDanger);
+  const [danger, setDanger] = useState<DangerSub | null>(readDanger);
   const [wallets, setWallets] = useState<Wallet[]>(() => solanaWallets());
   const [, cycleTheme] = useTheme();
   const signer = useRef<Signer | null>(null);
@@ -218,8 +213,11 @@ export function App() {
   const go = useCallback((r: Route) => {
     const p = new URLSearchParams();
     if (FORCE_MOCK) p.set("mock", "1");
-    const dz = params().get("dz"); // the follow mock's sample stays with the sample-data switch
-    if (FORCE_MOCK && dz) p.set("dz", dz);
+    // The Danger Zone mocks' samples stay with the sample-data switch.
+    for (const k of ["dz", "plan"]) {
+      const v = params().get(k);
+      if (FORCE_MOCK && v) p.set(k, v);
+    }
     if (r) {
       p.set("w", r.wallet);
       if (r.kind === "own") p.set("k", "own");
@@ -228,26 +226,30 @@ export function App() {
     history.pushState(null, "", `/${qs ? `?${qs}` : ""}`);
     setRoute(r);
     setReceipt(null);
-    setDanger(false);
+    setDanger(null);
     followScenarioChanged();
     scrollTo(0, 0);
   }, []);
 
-  // To /danger, keeping the sample-data switch and its sample when they are on.
-  const goDanger = useCallback(() => {
+  // To a Danger Zone page, keeping the sample-data switch and its samples when they are on.
+  const goDanger = useCallback((sub: DangerSub = "home") => {
     const p = new URLSearchParams();
     if (FORCE_MOCK) {
       p.set("mock", "1");
-      p.set("dz", followScenario());
+      for (const k of ["dz", "plan"]) {
+        const v = params().get(k);
+        if (v) p.set(k, v);
+      }
     }
     const qs = p.toString();
-    history.pushState(null, "", `/danger${qs ? `?${qs}` : ""}`);
+    history.pushState(null, "", `${DANGER_PATHS[sub]}${qs ? `?${qs}` : ""}`);
     setRoute(null);
     setReceipt(null);
-    setDanger(true);
+    setDanger(sub);
+    followScenarioChanged();
     scrollTo(0, 0);
   }, []);
-  const followAllowed = useFollowAllowed(me);
+  const dangerLink = useDangerLink(me);
 
   // The wallet is on another account than the session: end the session (no silent sign-in, that needs a tap), forget
   // the signer, and show the account the wallet is on now, with a "Sign in as …" prompt.
@@ -323,7 +325,7 @@ export function App() {
 
   return (
     <ViewProvider>
-      <Header route={route} onHome={() => go(null)} onTheme={cycleTheme} onDanger={followAllowed ? goDanger : null} />
+      <Header route={route} onHome={() => go(null)} onTheme={cycleTheme} onDanger={dangerLink ? () => goDanger("home") : null} />
       <AccountPrompt
         prompt={!route ? null : (prompt ?? (connected && route.wallet === connected.address && me !== connected.address ? { wallet: connected.wallet, address: connected.address } : null))}
         signingIn={signingIn}
@@ -334,7 +336,7 @@ export function App() {
       />
       {danger ? (
         <Suspense fallback={<main id="main" className="danger" aria-busy="true" />}>
-          <DangerZone me={me} meKnown={meKnown} mock={FORCE_MOCK} getSigner={getSigner} />
+          <DangerZone sub={danger} me={me} meKnown={meKnown} mock={FORCE_MOCK} getSigner={getSigner} onOpen={goDanger} />
         </Suspense>
       ) : receipt ? (
         <Suspense fallback={<main id="main" className="receipt" aria-busy="true" />}>

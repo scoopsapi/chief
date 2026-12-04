@@ -1,13 +1,17 @@
-// "Your rules": the owner's own rules, carried out automatically from the same Danger Zone account as the Breakout
-// follow. Added from a form or in the owner's own words; either way the server reads it into one fixed shape, Chief
+// "Your rules" on a plan ("Set your plan"): the owner's own rules, carried out automatically from the plan's own account
+// (never the Breakout one). Added from a form or in the owner's own words; either way the server reads it into one fixed
+// shape, Chief
 // restates it, the page shows the exact rule field by field, and only after "Are you sure?" is it saved (from the stored
 // preview, never from the page). Pausing and deleting only stop things, so they never wait for the warning.
 import { useEffect, useRef, useState } from "react";
-import { MAX_RULES, type FollowRule, type FollowState, type RuleScope } from "../../../core/follow/contract";
+import { MAX_RULES, type FollowRule, type PlanState, type RuleScope } from "../../../core/follow/contract";
 import { USDC_MINT } from "../../../core/jupiter";
-import type { FollowActions, RuleDraft, RulePreview } from "../../live/types";
+import type { RuleActions, RuleDraft, RulePreview } from "../../live/types";
+
+/** What the rules section reads from the plan. */
+type RulesState = Pick<PlanState, "rules" | "vaultBalances" | "settings" | "account">;
 import { errorText } from "../../wallet";
-import { ago, isAddress, shortAddr } from "../format";
+import { ago, shortAddr } from "../format";
 import { useNow } from "../shared";
 import { AreYouSure } from "./parts";
 import { describeRule, WEEKDAYS } from "./ruleText";
@@ -25,7 +29,6 @@ const KINDS: { id: Kind; label: string; buy?: boolean; oneToken?: boolean }[] = 
   { id: "weekly_buy", label: "Weekly buy", buy: true, oneToken: true },
 ];
 
-const OTHER = "__other__";
 const ANY = "__any__";
 const num = (s: string) => (/^\d*\.?\d+$/.test(s.trim()) ? Number(s.trim()) : NaN);
 
@@ -36,9 +39,6 @@ function draftOf(f: Form, tokens: { mint: string; symbol: string | null }[]): { 
   if (f.token === ANY) {
     if (k.oneToken) return { draft: null, problem: "Pick one token for this kind of rule." };
     scope = { kind: "any_token" };
-  } else if (f.token === OTHER) {
-    if (!isAddress(f.address)) return { draft: null, problem: "Paste the token's address (its mint), 32 to 44 letters and digits." };
-    scope = { kind: "token", mint: f.address.trim(), symbol: null };
   } else {
     const t = tokens.find((x) => x.mint === f.token);
     if (!t) return { draft: null, problem: "Pick a token." };
@@ -85,18 +85,23 @@ function draftOf(f: Form, tokens: { mint: string; symbol: string | null }[]): { 
   return { draft: problem ? null : d, problem };
 }
 
-type Form = { kind: Kind; token: string; address: string; pct: string; share: string; price: string; trimTo: string; date: string; weekday: string; hour: string; usd: string; once: boolean };
-const EMPTY: Form = { kind: "stop_loss", token: ANY, address: "", pct: "", share: "100", price: "", trimTo: "", date: "", weekday: "1", hour: "14", usd: "", once: false };
+type Form = { kind: Kind; token: string; pct: string; share: string; price: string; trimTo: string; date: string; weekday: string; hour: string; usd: string; once: boolean };
+const EMPTY: Form = { kind: "stop_loss", token: ANY, pct: "", share: "100", price: "", trimTo: "", date: "", weekday: "1", hour: "14", usd: "", once: false };
 
-function RuleForm({ state, busy, onPreview }: { state: FollowState; busy: boolean; onPreview: (d: RuleDraft) => void }) {
+function RuleForm({ state, busy, onPreview }: { state: RulesState; busy: boolean; onPreview: (d: RuleDraft) => void }) {
   const [f, setF] = useState<Form>(EMPTY);
   const [shown, setShown] = useState<string | null>(null);
   const k = KINDS.find((x) => x.id === f.kind)!;
-  const tokens = (state.vaultBalances ?? []).filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0");
+  // Sells watch what the plan holds; buys only the tokens listed for the plan (its buy permission allows nothing else).
+  const held = (state.vaultBalances ?? []).filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0");
+  const listed = (state.account?.buyMints ?? []).map((m) => ({ mint: m, symbol: state.vaultBalances.find((b) => b.mint === m)?.symbol ?? null }));
+  const tokensFor = (buy: boolean | undefined) => (buy ? listed : held);
+  const tokens = tokensFor(k.buy);
   const set = (p: Partial<Form>) => (setF((x) => ({ ...x, ...p })), setShown(null));
   const pick = (kind: Kind) => {
     const next = KINDS.find((x) => x.id === kind)!;
-    setF((x) => ({ ...x, kind, token: next.oneToken && x.token === ANY ? (tokens[0]?.mint ?? OTHER) : !next.buy && x.token === OTHER ? ANY : x.token }));
+    const list = tokensFor(next.buy);
+    setF((x) => ({ ...x, kind, token: list.some((t) => t.mint === x.token) ? x.token : next.oneToken ? (list[0]?.mint ?? "") : ANY }));
     setShown(null);
   };
   const { draft, problem } = draftOf(f, tokens);
@@ -120,21 +125,15 @@ function RuleForm({ state, busy, onPreview }: { state: FollowState; busy: boolea
         <label className="dz-field">
           <span>Token</span>
           <select value={f.token} onChange={(e) => set({ token: e.target.value })} aria-label="Token">
-            {!k.oneToken && <option value={ANY}>Every token the account holds</option>}
+            {!k.oneToken && <option value={ANY}>Every token the plan holds</option>}
             {tokens.map((t) => (
               <option key={t.mint} value={t.mint}>
                 {t.symbol ?? shortAddr(t.mint)}
               </option>
             ))}
-            {k.buy && <option value={OTHER}>Another token (paste its address)</option>}
           </select>
+          {k.buy && <small>Only the tokens listed for this plan: its buy permission allows nothing else on chain.</small>}
         </label>
-        {f.token === OTHER && (
-          <label className="dz-field">
-            <span>Token address</span>
-            <input value={f.address} onChange={(e) => set({ address: e.target.value })} aria-label="Token address" spellCheck={false} autoComplete="off" />
-          </label>
-        )}
         {(f.kind === "stop_loss" || f.kind === "take_profit") && field(f.kind === "stop_loss" ? "Down at least (%) from cost" : "Up at least (%) from cost", f.pct, "pct")}
         {(f.kind === "price_below" || f.kind === "price_above" || f.kind === "dip_buy") && field(f.kind === "price_above" ? "Price at or over ($)" : "Price at or under ($)", f.price, "price")}
         {f.kind === "trim" && field("More than (%) of the account", f.pct, "pct")}
@@ -191,7 +190,7 @@ function ExactRule({ rule }: { rule: RuleDraft }) {
   );
 }
 
-function AddRule({ state, actions, onAdded, demoWords }: { state: FollowState; actions: FollowActions; onAdded: (r: FollowRule) => void; demoWords?: string }) {
+function AddRule({ state, actions, onAdded, demoWords }: { state: RulesState; actions: RuleActions; onAdded: (r: FollowRule) => void; demoWords?: string }) {
   const [how, setHow] = useState<"form" | "words">(demoWords ? "words" : "form");
   const [words, setWords] = useState(demoWords ?? "");
   const [busy, setBusy] = useState(false);
@@ -289,7 +288,7 @@ function AddRule({ state, actions, onAdded, demoWords }: { state: FollowState; a
           ) : (
             <AreYouSure label="Turn this rule on" yes="Yes, turn it on" busy={busy} onYes={() => void save()} onBack={() => setConfirming(false)}>
               <p className="confirm-sum">
-                From now on Chief carries this out automatically from the account, without asking you each time, within your limits. It can sell Breakout's copies too. You can pause or delete it
+                From now on Chief carries this out automatically from the account, without asking you each time, within the plan's limits. You can pause or delete it
                 at any time.
               </p>
             </AreYouSure>
@@ -301,7 +300,7 @@ function AddRule({ state, actions, onAdded, demoWords }: { state: FollowState; a
   );
 }
 
-function RuleRow({ rule, actions, canResume, onChanged }: { rule: FollowRule; actions: FollowActions; canResume: boolean; onChanged: () => void }) {
+function RuleRow({ rule, actions, canResume, onChanged }: { rule: FollowRule; actions: RuleActions; canResume: boolean; onChanged: () => void }) {
   const now = useNow(60_000);
   const [asking, setAsking] = useState<"pause" | "resume" | "delete" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -371,7 +370,7 @@ function RuleRow({ rule, actions, canResume, onChanged }: { rule: FollowRule; ac
 }
 
 /** The section: the plain line, the list, and adding (only with the current acceptance). */
-export function RulesPanel({ state, actions, canAdd, onChanged, demoWords }: { state: FollowState; actions: FollowActions; canAdd: boolean; onChanged: () => void; demoWords?: string }) {
+export function RulesPanel({ state, actions, canAdd, onChanged, demoWords }: { state: RulesState; actions: RuleActions; canAdd: boolean; onChanged: () => void; demoWords?: string }) {
   const [adding, setAdding] = useState(Boolean(demoWords));
   const [added, setAdded] = useState<string | null>(null);
   const rules = state.rules ?? [];
@@ -380,11 +379,11 @@ export function RulesPanel({ state, actions, canAdd, onChanged, demoWords }: { s
     <section className="panel dz-rules" aria-labelledby="dz-rules-h">
       <p className="section-h">Your rules</p>
       <h2 id="dz-rules-h" className="panel-h">
-        Your own rules, carried out from this account
+        Your own rules, carried out from your plan's account
       </h2>
       <p className="dz-text dz-rules-line">
-        Rules act on everything the account holds, Breakout's copies included: a stop-loss can sell a copy before Breakout's own exit. They trade within the same limits and through the same swap guard,
-        and pausing, the stop flag, withdrawing and revoking stop them too.
+        Rules act only on what this plan's account holds, inside the limits its contract enforces on chain: the daily cap, the most per swap, and the tokens it may buy. Pausing the plan, the stop flag,
+        withdrawing and revoking stop them too.
       </p>
       {rules.length === 0 ? (
         <p className="empty">No rules yet.</p>

@@ -1,7 +1,7 @@
-// The Danger Zone page (/danger) in Chrome, against the real Worker serving the built page. Most of it runs on the
-// follow mock (?mock=1&dz=<sample>), since the follow routes are built elsewhere; the visibility checks also run live:
-// signed out, or signed in on a Worker that answers no follow state, there is no link and /danger says only that it
-// isn't available. Same Chrome setup as the other browser files (support/chrome.ts; skipped without Chrome).
+// The Breakout page (/danger/breakout) in Chrome, against the real Worker serving the built page. Most of it runs on
+// the follow mock (?mock=1&dz=<sample>); the visibility checks also run live: signed out there is no link and no page;
+// signed in, every wallet gets the Danger Zone link, but only an allowlisted one gets Breakout's card and page.
+// Same Chrome setup as the other browser files (support/chrome.ts; skipped without Chrome).
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ACCEPT_PHRASE } from "../../src/core/follow/contract";
@@ -40,32 +40,46 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
 
   const dz = () => dangerPage(page, chief);
 
-  it("shows the link only when allowed; anyone else gets one line at /danger and nothing more", async () => {
+  it("Breakout only for an allowlisted wallet: its card on the home, its page; anyone else gets one line there and nothing more", async () => {
     const d = dz();
-    // The plain mock pages and a wallet that is not allowed: no link.
-    for (const q of ["/?mock=1", "/?mock=1&dz=denied"]) {
-      await page.goto(`${chief.url.origin}${q}`);
-      await page.locator(".landing, .wallet-view").first().waitFor();
-      expect(await d.link().count()).toBe(0);
-    }
-    // Not allowed, straight to /danger: one line, no warning, no forms, no tables.
+    // The plain mock pages: no Danger Zone link (the public demo stays as it was).
+    await page.goto(`${chief.url.origin}/?mock=1`);
+    await page.locator(".landing").waitFor();
+    expect(await d.link().count()).toBe(0);
+    // Not allowlisted: the link (every signed-in wallet has it) leads to a home with the plan's card only.
+    await page.goto(`${chief.url.origin}/?mock=1&dz=denied&plan=setup`);
+    await d.link().click();
+    await page.waitForURL((u) => u.pathname === "/danger" && u.searchParams.get("dz") === "denied");
+    await d.card("Set your plan").waitFor();
+    expect(await d.card("Follow Breakout").count()).toBe(0);
+    // ...and straight to /danger/breakout: one line, no warning, no forms, no tables.
     await d.open("denied");
     await page.getByText(NOT_AVAILABLE).waitFor();
     await d.nothingElse();
 
-    // Allowed: the link appears and leads to the page (the sample travels with it).
-    await page.goto(`${chief.url.origin}/?mock=1&dz=running`);
-    await d.link().waitFor();
+    // Allowlisted: Breakout's card leads to its page (the samples travel with it); no rules on it anywhere.
+    await page.goto(`${chief.url.origin}/?mock=1&dz=running&plan=running`);
     await d.link().click();
-    await page.waitForURL((u) => u.pathname === "/danger" && u.searchParams.get("dz") === "running");
+    await d.card("Follow Breakout").click();
+    await page.waitForURL((u) => u.pathname === "/danger/breakout" && u.searchParams.get("dz") === "running");
     await page.getByRole("heading", { name: "Watching Breakout" }).waitFor();
+    expect(await page.locator(".dz-rules").count()).toBe(0);
+    expect(await page.getByText("Your rules").count()).toBe(0);
+    expect(await page.locator(".dz-log-rule, .dz-src").count()).toBe(0);
+    // Back to the home.
+    await page.getByRole("link", { name: "‹ Danger Zone" }).click();
+    await page.waitForURL((u) => u.pathname === "/danger");
+    await d.card("Follow Breakout").waitFor();
   });
 
-  it("live: signed out, or signed in on a wallet off the allowlist, there is no link and /danger is one line", { timeout: 120_000 }, async () => {
+  it("live: signed out there is no link and no Danger Zone; signed in off the allowlist, the link and the plan's card, no Breakout", { timeout: 120_000 }, async () => {
     const d = dz();
     await page.goto(`${chief.url.origin}/danger`);
-    await page.getByText(NOT_AVAILABLE).waitFor();
+    await page.getByText("Sign in with your wallet to use the Danger Zone.").waitFor();
     expect(await d.link().count()).toBe(0);
+    await d.nothingElse();
+    await page.goto(`${chief.url.origin}/danger/breakout`);
+    await page.getByText(NOT_AVAILABLE).waitFor();
     await d.nothingElse();
 
     const key = await newKey();
@@ -79,15 +93,20 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await page.goto(chief.url.href);
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address);
-    await expect.poll(() => asked.length, { timeout: 15_000 }).toBeGreaterThan(0); // signed in: the header asked
+    await d.link().waitFor({ timeout: 15_000 }); // every signed-in wallet
+    await d.link().click();
+    await page.waitForURL((u) => u.pathname === "/danger");
+    await d.card("Set your plan").waitFor();
+    // Until the plan routes are on this Worker its card says so; after, it says where the plan stands.
+    expect(await d.card("Set your plan").locator(".dz-card-status").textContent()).toMatch(/^(Not available right now|Not set up|Closed during the beta)$/);
     expect(asked).toContainEqual({ status: 200, allowed: false }); // the desk's answer for a wallet off the allowlist
-    expect(await d.link().count()).toBe(0);
-    await page.goto(`${chief.url.origin}/danger`);
+    expect(await d.card("Follow Breakout").count()).toBe(0);
+    await page.goto(`${chief.url.origin}/danger/breakout`);
     await page.getByText(NOT_AVAILABLE).waitFor();
     await d.nothingElse();
   });
 
-  it("live: a wallet on the allowlist gets the link, and /danger opens on the warning from the real desk", { timeout: 120_000 }, async () => {
+  it("live: a wallet on the allowlist gets Breakout's card, and its page opens on the warning from the real desk", { timeout: 120_000 }, async () => {
     const key = await newKey();
     // The desk's own test setup (support/follow.ts): a throwaway Chief key and the fake chain; no follow account yet.
     const listed = await startChief(world, { secrets: { FOLLOW_WALLETS: key.address, FOLLOW_CHIEF_KEY: (await newChiefKey()).secret, FOLLOW_FAKE_CHAIN: "1" } });
@@ -97,10 +116,13 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
       await page.goto(listed.url.href);
       await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
       await page.waitForURL((u) => u.searchParams.get("w") === key.address);
-      const link = dangerPage(page, listed).link();
-      await link.waitFor({ timeout: 15_000 });
-      await link.click();
+      const d = dangerPage(page, listed);
+      await d.link().waitFor({ timeout: 15_000 });
+      await d.link().click();
       await page.waitForURL((u) => u.pathname === "/danger");
+      expect(await d.card("Follow Breakout").locator(".dz-card-status").textContent()).toBe("Not set up");
+      await d.card("Follow Breakout").click();
+      await page.waitForURL((u) => u.pathname === "/danger/breakout");
       await page.locator(".dz-gate").waitFor();
       expect(await page.getByText("Sample data.").count()).toBe(0);
       expect(await page.locator(".dz-setup, .dz-controls").count()).toBe(0);
@@ -239,13 +261,13 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
 
     // Withdraw: only what the vault holds (vaultBalances), Max is exactly that, and more is refused before review.
     await controls.getByRole("button", { name: "Withdraw" }).click();
-    expect(await controls.getByRole("radiogroup", { name: "Token to withdraw" }).getByRole("radio").allTextContents()).toEqual(["USDC", "TUNDR", "MOSSY", "ORBIT"]);
-    await controls.getByText("The vault holds 37.21 USDC (about $37.21).").waitFor();
-    await controls.getByPlaceholder("Amount of USDC").fill("37.22");
+    expect(await controls.getByRole("radiogroup", { name: "Token to withdraw" }).getByRole("radio").allTextContents()).toEqual(["USDC", "TUNDR", "MOSSY"]);
+    await controls.getByText("The vault holds 40.31 USDC (about $40.31).").waitFor();
+    await controls.getByPlaceholder("Amount of USDC").fill("40.32");
     await controls.getByText("That's more than the vault holds.").waitFor();
     expect(await controls.getByRole("button", { name: "Review" }).isEnabled()).toBe(false);
     await controls.getByRole("button", { name: "Max" }).click();
-    expect(await controls.getByPlaceholder("Amount of USDC").inputValue()).toBe("37.21");
+    expect(await controls.getByPlaceholder("Amount of USDC").inputValue()).toBe("40.31");
     expect(await controls.getByText("That's more than the vault holds.").count()).toBe(0);
     await controls.getByRole("radio", { name: "MOSSY" }).click();
     await controls.getByText("The vault holds 600.886 MOSSY (about $4.20) for an open copy.", { exact: false }).waitFor();
@@ -314,7 +336,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.open("problem");
     await page.getByRole("heading", { name: "Problem" }).waitFor();
     await page.getByText("Chief couldn't read the account from Solana", { exact: false }).waitFor();
-    expect(await page.locator(".dz-log-row").count()).toBe(15); // the running sample's 14 and the lost sale on top
+    expect(await page.locator(".dz-log-row").count()).toBe(13); // the running sample's 12 and the lost sale on top
     const first = page.locator(".dz-log-row").first();
     expect(await first.textContent()).toContain("Sell part TUNDR");
     await first.locator(".dz-pill-unknown").getByText("we couldn't confirm it went out, check Solscan").waitFor();
@@ -329,7 +351,6 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     // The sample switch in the banner moves between states.
     await page.getByRole("group", { name: "Sample state" }).getByRole("button", { name: "Not allowed" }).click();
     await page.getByText(NOT_AVAILABLE).waitFor();
-    expect(await d.link().count()).toBe(0);
   });
 
   it("a new wording brings the warning back, but the money controls stay reachable", async () => {
@@ -352,8 +373,8 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await controls.getByRole("button", { name: "Withdraw" }).click();
     await controls.getByRole("button", { name: "Max" }).click();
     await controls.getByRole("button", { name: "Review" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, withdraw 37.21 USDC" }).click();
-    await controls.getByText("Done: 37.21 USDC withdrawn to your wallet").waitFor();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, withdraw 40.31 USDC" }).click();
+    await controls.getByText("Done: 40.31 USDC withdrawn to your wallet").waitFor();
   });
 
   it("raised no page errors", () => {

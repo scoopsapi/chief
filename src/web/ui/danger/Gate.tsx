@@ -1,12 +1,12 @@
-// The Danger Zone's warning: nothing else on the page shows until the owner ticks the box and types the phrase exactly.
-// Raising ACCEPT_VERSION (new wording) brings it back for everyone.
+// A Danger Zone feature's warning: nothing past it shows until the owner ticks the box and types the phrase exactly.
+// Each feature has its own (Breakout: WARNING with ACCEPT_*; a plan: PLAN_WARNING with PLAN_ACCEPT_*). Raising a version
+// (new wording) brings it back; the money controls stay reachable below it.
 import { useState } from "react";
-import { ACCEPT_PHRASE, ACCEPT_VERSION } from "../../../core/follow/contract";
-import type { FollowActions } from "../../live/types";
+import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD } from "../../../core/follow/contract";
 import { errorText } from "../../wallet";
 import { homeHref } from "./parts";
 
-/** The warning, point by point. Changing these words means raising ACCEPT_VERSION in the contract. */
+/** Breakout's warning, point by point. Changing these words means raising ACCEPT_VERSION in the contract. */
 export const WARNING: { head: string; text: string }[] = [
   { head: "Not financial advice.", text: "Nothing here is financial advice. Anything beyond this page is at your own risk." },
   { head: "You can lose everything you put in.", text: "Tokens like the ones Breakout trades can fall to nothing in minutes, and a copy can do worse than Breakout's own trade did." },
@@ -29,19 +29,49 @@ export const WARNING: { head: string; text: string }[] = [
   },
 ];
 
-export function Gate({ actions, again, hasAccount = false, onAccepted }: { actions: FollowActions; again: boolean; hasAccount?: boolean; onAccepted: () => void }) {
+/** The plan's own warning (no Breakout in it). Changing these words means raising PLAN_ACCEPT_VERSION in the contract. */
+export const PLAN_WARNING: { head: string; text: string }[] = [
+  { head: "Not financial advice.", text: "Nothing here is financial advice. A plan carries out your own rules, at your own risk." },
+  { head: "You can lose everything you put in.", text: "Tokens can fall to nothing in minutes, and a rule can buy or sell at a bad moment. Chief doesn't judge your rules; it carries them out." },
+  {
+    head: "Chief carries out your rules without asking each time.",
+    text: "Once the plan is set up, Chief buys and sells automatically from its account, following your rules, inside the limits its contract enforces on chain: the daily cap, the most per swap, and the tokens it may buy.",
+  },
+  { head: "This is a beta.", text: `During the beta a plan takes at most $${PLAN_MAX_DEPOSIT_USD}, and new plans may close at any time.` },
+  {
+    head: "Parts of this are unaudited.",
+    text: "The swap guard that checks every swap on chain is published in this app's code repository but has not been audited, and neither has Squads' permission feature it relies on (version 0.1).",
+  },
+  {
+    head: "The plan has its own trading key.",
+    text: "Chief makes a trading key for this plan alone; you pay its fees by sending it about 0.02 SOL at setup. It may make only Jupiter swaps whose output stays in the plan's account, and buy only the tokens you list. Its buys are capped per day and per swap; sells back into USDC are not, so a holding can always be sold. It can never withdraw.",
+  },
+  {
+    head: "You can stop at any time.",
+    text: "From the wallet that owns the plan you can pause it, raise the stop flag (it freezes the trading key on chain), withdraw your funds, or revoke the key's permissions.",
+  },
+];
+
+/** What differs between the two features' warnings. */
+export const GATES = {
+  breakout: { warning: WARNING, phrase: ACCEPT_PHRASE, version: ACCEPT_VERSION, title: "Beyond this point, Chief trades real money for you without asking each time.", waits: "setting up and following wait" },
+  plan: { warning: PLAN_WARNING, phrase: PLAN_ACCEPT_PHRASE, version: PLAN_ACCEPT_VERSION, title: "A plan trades real money by your rules, without asking each time.", waits: "setting up, adding rules and resuming them wait" },
+} as const;
+
+export function Gate({ accept: send, feature = "breakout", again, hasAccount = false, onAccepted }: { accept: (version: number, typed: string) => Promise<void>; feature?: keyof typeof GATES; again: boolean; hasAccount?: boolean; onAccepted: () => void }) {
+  const g = GATES[feature];
   const [read, setRead] = useState(false);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const exact = typed === ACCEPT_PHRASE;
+  const exact = typed === g.phrase;
 
   async function accept() {
     if (!read || !exact) return;
     setBusy(true);
     setError(null);
     try {
-      await actions.accept(ACCEPT_VERSION, typed);
+      await send(g.version, typed);
       onAccepted();
     } catch (e) {
       setError(errorText(e));
@@ -54,15 +84,15 @@ export function Gate({ actions, again, hasAccount = false, onAccepted }: { actio
     <section className="panel dz-gate" aria-labelledby="dz-gate-h">
       <p className="kicker kicker-caution">Danger Zone · read this first</p>
       <h1 id="dz-gate-h" className="dz-h">
-        Beyond this point, Chief trades real money for you without asking each time.
+        {g.title}
       </h1>
       {again && (
         <p className="dz-again">
-          The wording below changed since you last accepted it. Please read it again{hasAccount ? ": setting up and following wait until you accept. Your money controls are below this warning and stay open either way" : ""}.
+          The wording below changed since you last accepted it. Please read it again{hasAccount ? `: ${g.waits} until you accept. Your money controls are below this warning and stay open either way` : ""}.
         </p>
       )}
       <ol className="dz-warn">
-        {WARNING.map((w) => (
+        {g.warning.map((w) => (
           <li key={w.head}>
             <strong>{w.head}</strong> {w.text}
           </li>
@@ -75,7 +105,7 @@ export function Gate({ actions, again, hasAccount = false, onAccepted }: { actio
         </label>
         <label className="dz-type">
           <span>
-            To continue, type this sentence exactly: <q className="dz-phrase">{ACCEPT_PHRASE}</q>
+            To continue, type this sentence exactly: <q className="dz-phrase">{g.phrase}</q>
           </span>
           <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} aria-label="Type the sentence exactly" />
         </label>

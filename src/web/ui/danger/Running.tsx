@@ -1,9 +1,9 @@
 // The follow account once it is set up: its status, the vault to track on Solscan, the feed, Chief's own limits, the
 // owner's controls (each with an "Are you sure?" step), open copies and the journal of everything the desk did.
 import { useEffect, useState, type ReactNode } from "react";
-import type { FollowAccount, FollowSettings, FollowState, JournalEntry } from "../../../core/follow/contract";
+import type { FollowAccount, FollowPosition, FollowRule, FollowSettings, FollowState, JournalEntry } from "../../../core/follow/contract";
 import { USDC_MINT } from "../../../core/jupiter";
-import type { FollowActions, FollowOwnerKind, FollowSent, FollowStep } from "../../live/types";
+import type { DangerActions, FollowActions, FollowOwnerKind, FollowSent, FollowStep } from "../../live/types";
 import { ago, shortAddr } from "../format";
 import { useNow } from "../shared";
 import { errorText } from "../../wallet";
@@ -65,7 +65,7 @@ export function VaultPanel({ account }: { account: FollowAccount }) {
             [
               ["Owner (your wallet)", account.owner],
               ["Smart account", account.settings],
-              ["Chief key", account.chiefKey],
+              [account.feature === "plan" ? "Trading key" : "Chief key", account.chiefKey],
               ["Buy permission", account.buyPolicy],
               ["Sell permission", account.sellPolicy],
               ["Swap guard", account.guardProgram],
@@ -192,7 +192,47 @@ export function SettingsPanel({ state, actions, onSaved }: { state: FollowState;
 
 type Open = { id: "pause" | "stop" | "withdraw" | "revoke" } | null;
 
-export function Controls({ state, actions, onChanged }: { state: FollowState; actions: FollowActions; onChanged: () => void }) {
+/** The words that differ between the two features' controls (Breakout copies trades; a plan carries out rules). */
+const WORDS = {
+  breakout: {
+    pause: "Pause following",
+    resume: "Resume following",
+    pausedNote: "Following paused: no new buys. Sells and backstops still run.",
+    resumedNote: "Following resumed: Chief copies Breakout's new trades again.",
+    pauseBody: "Chief stops buying. Open copies are still sold when Breakout sells or a backstop is hit. This is Chief's own switch, not on chain: to freeze the key on chain, raise the stop flag.",
+    resumeBody: "Chief starts copying Breakout's new trades again, automatically, within your limits. Trades Breakout opened while you were paused are not bought late.",
+    stopOn: "Both permissions freeze on chain: the Chief key can't buy or sell anything, including selling the copies it holds, until you lower the flag. Your wallet signs one transaction.",
+    stopOff: "Both permissions work again on chain: Chief can buy within your limits and sell open copies. Your wallet signs one transaction.",
+    inCopy: " Chief can't sell what you withdraw: that copy becomes yours to sell or keep.",
+    usdc: " Less USDC in the vault means smaller or skipped copies.",
+    revoke: "Revoke Chief's key",
+    revokeDone: "Chief's key no longer has any permission on the account",
+    revokeBody:
+      "The Chief key loses both permissions for good: following stops, and Chief can't sell the copies it holds, so sell or withdraw them yourself. Your money stays in the account until you withdraw it. To follow again you would set up new permissions. Your wallet signs one transaction.",
+  },
+  plan: {
+    pause: "Pause the plan",
+    resume: "Resume the plan",
+    pausedNote: "Plan paused: no rule buys anything. Rules that sell still run.",
+    resumedNote: "Plan resumed: Chief carries out your rules again.",
+    pauseBody: "No rule buys anything while the plan is paused. Rules that sell still run, so a stop-loss still protects you. This is Chief's own switch, not on chain: to freeze the trading key on chain, raise the stop flag.",
+    resumeBody: "Chief carries out your rules again, automatically, within the plan's limits. A buy rule that would have fired while paused doesn't fire late.",
+    stopOn: "Both permissions freeze on chain: the plan's trading key can't buy or sell anything, until you lower the flag. Your rules wait. Your wallet signs one transaction.",
+    stopOff: "Both permissions work again on chain: your rules can buy within the plan's limits and sell. Your wallet signs one transaction.",
+    inCopy: " Chief can't sell what you withdraw: rules on that token stop acting on it.",
+    usdc: " Less USDC in the plan means rule buys may be skipped.",
+    revoke: "Revoke the trading key",
+    revokeDone: "the plan's trading key no longer has any permission on the account",
+    revokeBody:
+      "The plan's trading key loses both permissions for good: your rules stop, and Chief can't sell what the plan holds, so sell or withdraw it yourself. Your money stays in the account until you withdraw it. Your wallet signs one transaction.",
+  },
+} as const;
+
+/** What the controls read: Breakout's state or a plan's. */
+export type Controlled = { status: string; settings: FollowSettings; positions: FollowPosition[]; vaultBalances: FollowState["vaultBalances"] };
+
+export function Controls({ state, actions, onChanged, feature = "breakout" }: { state: Controlled; actions: DangerActions<unknown>; onChanged: () => void; feature?: keyof typeof WORDS }) {
+  const w = WORDS[feature];
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<FollowStep | null>(null);
@@ -248,7 +288,7 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
     setError(null);
     try {
       await actions.saveSettings({ ...state.settings, paused: !paused });
-      setSaved(paused ? "Following resumed: Chief copies Breakout's new trades again." : "Following paused: no new buys. Sells and backstops still run.");
+      setSaved(paused ? w.resumedNote : w.pausedNote);
       setOpen(null);
       onChanged();
     } catch (e) {
@@ -274,7 +314,7 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
       {!open && (
         <div className="dz-buttons">
           <button className="btn" onClick={() => begin("pause")}>
-            {paused ? "Resume following" : "Pause following"}
+            {paused ? w.resume : w.pause}
           </button>
           <button className="btn" onClick={() => begin("stop")}>
             {stopped ? "Lower the stop flag" : "Raise the stop flag"}
@@ -283,21 +323,17 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
             Withdraw
           </button>
           <button className="btn dz-btn-danger" onClick={() => begin("revoke")}>
-            Revoke Chief's key
+            {w.revoke}
           </button>
         </div>
       )}
 
       {open?.id === "pause" &&
         confirmBox(
-          paused ? "Resume following" : "Pause following",
-          paused ? "Yes, resume following" : "Yes, pause following",
+          paused ? w.resume : w.pause,
+          `Yes, ${(paused ? w.resume : w.pause).toLowerCase()}`,
           togglePause,
-          <p className="confirm-sum">
-            {paused
-              ? "Chief starts copying Breakout's new trades again, automatically, within your limits. Trades Breakout opened while you were paused are not bought late."
-              : "Chief stops buying. Open copies are still sold when Breakout sells or a backstop is hit. This is Chief's own switch, not on chain: to freeze the key on chain, raise the stop flag."}
-          </p>,
+          <p className="confirm-sum">{paused ? w.resumeBody : w.pauseBody}</p>,
         )}
 
       {open?.id === "stop" &&
@@ -306,9 +342,7 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
           stopped ? "Yes, lower it and sign" : "Yes, raise it and sign",
           () => runOwner(stopped ? "resume" : "stop", stopped ? "the stop flag is lowered" : "the stop flag is raised"),
           <p className="confirm-sum">
-            {stopped
-              ? "Both permissions work again on chain: Chief can buy within your limits and sell open copies. Your wallet signs one transaction."
-              : "Both permissions freeze on chain: the Chief key can't buy or sell anything, including selling the copies it holds, until you lower the flag. Your wallet signs one transaction."}
+            {stopped ? w.stopOff : w.stopOn}
           </p>,
         )}
 
@@ -369,20 +403,17 @@ export function Controls({ state, actions, onChanged }: { state: FollowState; ac
               {amount} {tok.symbol}
             </strong>{" "}
             moves from the vault to your wallet.
-            {inCopy ? " Chief can't sell what you withdraw: that copy becomes yours to sell or keep." : tok.mint === USDC_MINT ? " Less USDC in the vault means smaller or skipped copies." : ""} Your wallet signs one
+            {inCopy ? w.inCopy : tok.mint === USDC_MINT ? w.usdc : ""} Your wallet signs one
             transaction.
           </p>,
         )}
 
       {open?.id === "revoke" &&
         confirmBox(
-          "Revoke Chief's key",
+          w.revoke,
           "Yes, revoke and sign",
-          () => runOwner("revoke", "Chief's key no longer has any permission on the account"),
-          <p className="confirm-sum">
-            The Chief key loses both permissions for good: following stops, and Chief can't sell the copies it holds, so sell or withdraw them yourself. Your money stays in the account until you withdraw
-            it. To follow again you would set up new permissions. Your wallet signs one transaction.
-          </p>,
+          () => runOwner("revoke", w.revokeDone),
+          <p className="confirm-sum">{w.revokeBody}</p>,
         )}
 
       {saved && (
@@ -480,21 +511,12 @@ const STATE: Record<JournalEntry["state"], string> = {
   note: "note",
 };
 
-export function Journal({ state }: { state: FollowState }) {
+export function Journal({ state, empty = "Nothing yet. The first entry appears when Breakout trades." }: { state: { journal: JournalEntry[]; rules?: FollowRule[] }; empty?: string }) {
   const rows = [...state.journal].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [state.journal.length]);
   const shown = all ? rows : rows.slice(0, 20);
   const rules = state.rules ?? [];
-  /** Whose the entry is: Breakout's trade or one of your rules (with that rule's restatement). */
-  const whose = (j: JournalEntry) => {
-    const s = sourceOf(j, rules);
-    return s.kind === "breakout" ? (
-      <span className="dz-src dz-src-breakout">Breakout</span>
-    ) : (
-      <span className="dz-src dz-src-rule">Your rule</span>
-    );
-  };
   const ruleLine = (j: JournalEntry) => {
     const s = sourceOf(j, rules);
     if (s.kind !== "rule") return null;
@@ -507,7 +529,7 @@ export function Journal({ state }: { state: FollowState }) {
         Everything Chief did or chose not to do, newest first
       </h2>
       {rows.length === 0 ? (
-        <p className="empty">Nothing yet. The first entry appears when Breakout trades or one of your rules fires.</p>
+        <p className="empty">{empty}</p>
       ) : (
         <ol className="dz-log">
           {shown.map((j) =>
@@ -525,7 +547,6 @@ export function Journal({ state }: { state: FollowState }) {
             <li key={`${j.ticketId}-${j.at}-${j.state}`} className={`dz-log-row dz-state-${j.state}`}>
               <span className="dz-log-when">{when(j.at)}</span>
               <span className="dz-log-what">
-                {whose(j)}{" "}
                 <strong>
                   {ACTION[j.action]} {j.symbol ?? shortAddr(j.mint)}
                 </strong>
