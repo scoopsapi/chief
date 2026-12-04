@@ -176,6 +176,7 @@ export type HoldingRow = {
   native?: boolean;
   decimals?: number; // for the Trade tab: raw amounts
   maxSellRaw?: string; // the largest single account's raw balance (a sale comes from one account)
+  uiScale?: number; // that account's raw-to-shown multiplier, only when above 1 (scaled or interest-bearing Token-2022)
 };
 
 /** The wallet at the end of a run: what it holds and what that is worth. */

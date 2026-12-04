@@ -17,7 +17,9 @@ import { workersCache, type ChiefAgent } from "./agent";
 import { heliusRpcUrl, type AppEnv } from "./env";
 
 type AgentStub = DurableObjectStub<ChiefAgent>;
+// inUi, outUi and minOutUi are amounts as wallets show them: the token side times its UI scale (scaled Token-2022).
 type Stored = { action: TradeAction; wire: string; context: TradeContext; symbol: string | null; inUi: number; outUi: number; minOutUi: number };
+const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /** A small, fresh snapshot for one trade: your token accounts and SOL, the token's market, SOL's price, its top pool. */
 async function tradeSnapshot(env: AppEnv, owner: string, mint: string): Promise<WalletSnapshot> {
@@ -46,7 +48,7 @@ async function tradeSnapshot(env: AppEnv, owner: string, mint: string): Promise<
 export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, body: { mint?: unknown; side?: unknown; quote?: unknown; amountRaw?: unknown }) {
   const side = body.side as TradeSide;
   const quote = body.quote as TradeQuote;
-  if ((side !== "sell" && side !== "buy") || (quote !== "SOL" && quote !== "USDC") || typeof body.mint !== "string" || typeof body.amountRaw !== "string" || !/^\d{1,20}$/.test(body.amountRaw)) {
+  if ((side !== "sell" && side !== "buy") || (quote !== "SOL" && quote !== "USDC") || typeof body.mint !== "string" || !ADDRESS.test(body.mint) || typeof body.amountRaw !== "string" || !/^\d{1,20}$/.test(body.amountRaw)) {
     return { status: 400, body: { error: "a trade needs a token, a side (sell or buy), SOL or USDC, and a whole-number amount" } };
   }
   const action: TradeAction = { type: "trade", side, mint: body.mint, quote, amountRaw: body.amountRaw, maxSlippageBps: SWAP_SLIPPAGE_THIN_BPS };
@@ -56,17 +58,24 @@ export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, b
     const built = await buildTradeForUser({ jupiter: new Jupiter(new CallLog(2), env.JUPITER_API_KEY), rpc: createSolanaRpc(rpcUrl), rpcUrl }, action, owner, snapshot);
     const id = crypto.randomUUID();
     const q = built.quote;
+    // The token is the input on a sale and the output on a buy; only its side is scaled.
+    const k = built.context.tokenUiScale > 0 ? built.context.tokenUiScale : 1;
+    const inScale = side === "sell" ? k : 1;
+    const outScale = side === "buy" ? k : 1;
     const stored: Stored = {
       action,
       wire: built.wire,
       context: built.context,
       symbol: snapshot.markets[action.mint]?.symbol ?? null,
-      inUi: Number(q.inAmount) / 10 ** q.inputDecimals,
-      outUi: Number(q.outAmount) / 10 ** q.outputDecimals,
-      minOutUi: Number(q.minOut) / 10 ** q.outputDecimals,
+      inUi: (Number(q.inAmount) / 10 ** q.inputDecimals) * inScale,
+      outUi: (Number(q.outAmount) / 10 ** q.outputDecimals) * outScale,
+      minOutUi: (Number(q.minOut) / 10 ** q.outputDecimals) * outScale,
     };
     await agent.rememberTrade(id, JSON.stringify(stored));
-    return { status: 200, body: { tradeId: id, transaction: built.wire, quote: { ...q, inUi: stored.inUi, outUi: stored.outUi, minOutUi: stored.minOutUi, symbol: stored.symbol } } };
+    // A SOL trade closes your wrapped SOL account, so any wrapped SOL already in it comes back as SOL too: say so.
+    const wsolHeld = quote === "SOL" ? BigInt(built.context.wsolHeldRaw ?? "0") : 0n;
+    const alsoUnwraps = wsolHeld > 0n ? { alsoUnwrapsUi: Number(wsolHeld) / 1e9 } : {};
+    return { status: 200, body: { tradeId: id, transaction: built.wire, quote: { ...q, inUi: stored.inUi, outUi: stored.outUi, minOutUi: stored.minOutUi, symbol: stored.symbol, ...alsoUnwraps } } };
   } catch (e) {
     if (e instanceof SwapRefused) return { status: 422, body: { error: e.reasons.join(" ") } };
     throw e;

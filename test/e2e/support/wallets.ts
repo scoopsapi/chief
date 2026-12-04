@@ -4,6 +4,7 @@
 // lookup tables).
 import { addr, RENT, WSOL } from "../../support/wallet";
 import type { AccountSpec } from "../../support/wallet";
+import { USDC_MINT } from "../../../src/core/jupiter";
 import { ata, JUP_MINT, jupiterAnswerFor, type World } from "./world";
 
 export const JUP_PRICE = 0.2232;
@@ -62,4 +63,38 @@ export async function standardWallet(world: World, owner: string, o: { empties?:
   const before = world.jupiter;
   world.jupiter = (q) => (q.get("inputMint") === JUP_MINT && q.get("taker") === owner ? answer : before(q));
   return { owner, accounts, mints, emptyLamports: RENT * empties };
+}
+
+export const XSTK_PRICE = 10;
+/** A scaled Token-2022 token (interest-bearing or scaled-UI, like a tokenized stock): 50 raw shown as 100. */
+export const XSTK_RAW = 50_000_000n;
+export const XSTK_SHOWN = 100;
+
+/**
+ * Adds a scaled Token-2022 holding to `owner`'s wallet: 50 XSTK raw (6 decimals) that the chain shows as 100, at $10 a
+ * shown token ($1,000), with a deep pool. The account sits at the owner's classic associated address for the mint, the
+ * address the recorded Jupiter route is moved onto; the trade's checks take the input account from the wallet itself.
+ */
+export async function addScaledHolding(world: World, owner: string): Promise<{ mint: string; account: string }> {
+  const mint = mintOf("XSTK");
+  const account = await ata(owner, mint);
+  const w = world.wallets.get(owner)!;
+  w.accounts.push({ label: "xstk", address: account, owner, mint, program: "token-2022", amount: XSTK_RAW, decimals: 6, uiAmount: XSTK_SHOWN });
+  world.addMarket({ mint, symbol: "XSTK", priceUsd: XSTK_PRICE, reserveUsd: 5_000_000, topPool: poolOfMint("XSTK") });
+  world.addPool({ pool: poolOfMint("XSTK"), reserveUsd: 5_000_000 });
+  world.addInfo({ mint, mintAuthority: "no", top10Pct: 20, gtScore: 80 });
+  return { mint, account };
+}
+
+/** Adds 20 real USDC and 1,000,000 of a token that only calls itself USDC (priced at $1, so it is listed). */
+export async function addUsdcAndImpostor(world: World, owner: string): Promise<{ fake: string }> {
+  const fake = mintOf("FAKE-USDC");
+  const w = world.wallets.get(owner)!;
+  w.accounts.push(
+    { label: "usdc", address: await ata(owner, USDC_MINT), owner, mint: USDC_MINT, amount: 20_000_000n, decimals: 6 },
+    { label: "fake-usdc", address: addr(`${owner}:fake-usdc`), owner, mint: fake, amount: 1_000_000_000_000n, decimals: 6 },
+  );
+  world.addMarket({ mint: USDC_MINT, symbol: "USDC", priceUsd: 1, reserveUsd: 50_000_000 }, { mint: fake, symbol: "USDC", priceUsd: 1, reserveUsd: 2_000_000, topPool: poolOfMint("FAKE-USDC") });
+  world.addPool({ pool: poolOfMint("FAKE-USDC"), reserveUsd: 2_000_000 });
+  return { fake };
 }

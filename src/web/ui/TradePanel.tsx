@@ -2,6 +2,7 @@
 // The server quotes and checks the trade (caps on slippage, price impact and the gap to CoinGecko's price) and keeps
 // the transaction; the page shows the quote, asks "Are you sure?", and your wallet signs.
 import { useEffect, useMemo, useState } from "react";
+import { USDC_MINT } from "../../core/jupiter";
 import type { HoldingRow } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import type { SignResult, SignStep, TradeQuoteView } from "../live/types";
@@ -12,6 +13,20 @@ const KEEP_SOL = 0.012; // a buy leaves this much SOL for fees and the wrapped a
 const STEP_TEXT: Partial<Record<SignStep, string>> = { connect: "Connecting your wallet…", wallet: "Check your wallet to sign…", confirm: "Sending and waiting for Solana to confirm…" };
 
 const fmt = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString("en-US") : n >= 1 ? n.toLocaleString("en-US", { maximumFractionDigits: 4 }) : n.toPrecision(4));
+
+/** What the server's quote may also say: the wrapped SOL you already hold that a SOL trade unwraps along the way. */
+type Quoted = TradeQuoteView["quote"] & { alsoUnwrapsUi?: number };
+
+/**
+ * A typed token amount in raw units. Scaled Token-2022 tokens (interest-bearing or scaled-UI, e.g. tokenized stocks)
+ * show raw × scale, so the typed amount is divided by the scale, rounding down: never more than was typed.
+ */
+function tokenRaw(text: string, decimals: number, scale: number): string | null {
+  const shown = toRaw(text, decimals);
+  if (!shown || scale === 1) return shown;
+  const raw = BigInt(Math.floor(Number(shown) / scale));
+  return raw > 0n ? raw.toString() : null;
+}
 
 /** A typed amount in raw units, never more precise than the token allows. */
 function toRaw(text: string, decimals: number): string | null {
@@ -27,6 +42,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
   const [side, setSide] = useState<"sell" | "buy">("sell");
   const [quote, setQuote] = useState<"SOL" | "USDC">("USDC");
   const [amount, setAmount] = useState("");
+  const [exact, setExact] = useState<{ text: string; raw: string } | null>(null); // the 100% preset: the raw balance itself
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState<TradeQuoteView | null>(null);
   const [gotAt, setGotAt] = useState(0);
@@ -46,12 +62,16 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
   const sym = h.symbol ?? "tokens";
   const holdings = state?.portfolio?.holdings ?? [];
   const solHeld = holdings.find((x) => x.native)?.amount ?? 0;
-  const usdcHeld = holdings.find((x) => x.symbol === "USDC")?.amount ?? 0;
+  const usdcHeld = holdings.find((x) => x.mint === USDC_MINT)?.amount ?? 0; // by mint: anyone can name a token USDC
   const spendable = quote === "SOL" ? Math.max(0, solHeld - KEEP_SOL) : usdcHeld;
-  const maxSell = h.maxSellRaw ? Number(h.maxSellRaw) / 10 ** decimals : h.amount;
+  const scale = h.uiScale && h.uiScale > 1 ? h.uiScale : 1; // the token's raw-to-shown multiplier
+  const maxSell = h.maxSellRaw ? (Number(h.maxSellRaw) / 10 ** decimals) * scale : h.amount;
   const inDecimals = side === "sell" ? decimals : quote === "SOL" ? 9 : 6;
-  const raw = useMemo(() => toRaw(amount, inDecimals), [amount, inDecimals]);
-  const typed = raw ? Number(raw) / 10 ** inDecimals : 0;
+  const raw = useMemo(
+    () => (side === "sell" ? (exact && exact.text === amount ? exact.raw : tokenRaw(amount, decimals, scale)) : toRaw(amount, inDecimals)),
+    [amount, side, decimals, scale, inDecimals, exact],
+  );
+  const typed = raw ? (Number(raw) / 10 ** inDecimals) * (side === "sell" ? scale : 1) : 0;
   const tooMuch = side === "sell" ? typed > maxSell + 1e-12 : typed > spendable + 1e-12;
   const left = q ? Math.max(0, QUOTE_LIFE_S - Math.floor((now - gotAt) / 1000)) : 0;
 
@@ -63,7 +83,13 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
   };
   const preset = (pct: number) => {
     reset();
-    if (pct === 100 && h.maxSellRaw) {
+    setExact(null);
+    if (pct === 100 && h.maxSellRaw && scale !== 1) {
+      // A scaled token: show the scaled balance, but sell exactly the raw balance (no rounding back and forth).
+      const text = String(Math.floor(maxSell * 10 ** Math.min(decimals, 6)) / 10 ** Math.min(decimals, 6));
+      setExact({ text, raw: h.maxSellRaw });
+      setAmount(text);
+    } else if (pct === 100 && h.maxSellRaw) {
       const r = BigInt(h.maxSellRaw);
       const whole = r / 10n ** BigInt(decimals);
       const frac = (r % 10n ** BigInt(decimals)).toString().padStart(decimals, "0").replace(/0+$/, "");
@@ -110,6 +136,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
     }
   }
 
+  const alsoUnwraps = (q?.quote as Quoted | undefined)?.alsoUnwrapsUi;
   const give = q ? `${fmt(q.quote.inUi)} ${side === "sell" ? sym : quote}` : "";
   const get = q ? `${fmt(q.quote.outUi)} ${side === "sell" ? quote : sym}` : "";
   const atLeast = q ? `${fmt(q.quote.minOutUi)} ${side === "sell" ? quote : sym}` : "";
@@ -213,6 +240,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
           <p className="trade-line">
             You {side === "sell" ? "sell" : "spend"} <strong>{give}</strong> and get at least <strong>{atLeast}</strong>. A trade can't be undone once it lands. Your wallet shows the transaction before anything is sent.
           </p>
+          {quote === "SOL" && alsoUnwraps !== undefined && alsoUnwraps > 0 && <p className="trade-line trade-unwrap">This also unwraps the {alsoUnwraps.toLocaleString("en-US", { maximumSignificantDigits: 4 })} wrapped SOL you hold into SOL.</p>}
           {step && <p className="sign-step" role="status">{STEP_TEXT[step] ?? "Working…"}</p>}
           <div className="card-actions">
             <button className="btn btn-primary" disabled={busy || left === 0} onClick={sign}>
