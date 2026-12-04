@@ -41,7 +41,7 @@ async function owner() {
 }
 
 async function submit(cookie: string, card: Card, signedTransaction: string) {
-  return chief.post<{ error?: string; signature?: string; ok?: boolean }>(`/api/cards/${card.id}/submit`, { signedTransaction }, cookie);
+  return chief.post<{ error?: string; signature?: string; ok?: boolean; notSent?: boolean }>(`/api/cards/${card.id}/submit`, { signedTransaction }, cookie);
 }
 
 /** Every refusal leaves the card open and sends nothing; then the honest signed transaction goes through. */
@@ -95,14 +95,18 @@ describe("a reclaim card's signed transaction must be the one we built", () => {
     expect((await submit(cookie, card, built)).body.error).toBe("the transaction is not signed");
     expect((await submit(cookie, card, "bm90IGEgdHJhbnNhY3Rpb24=")).body.error).toBe("not a transaction");
     expect((await chief.post(`/api/cards/${card.id}/submit`, {}, cookie)).status).toBe(400);
-    // The right bytes with a signature by someone else in the owner's slot: the server relays it, Solana refuses it,
-    // and the card stays open. (The server does not verify signatures itself; Solana does.)
+    // The right bytes with a signature by someone else in the owner's slot: the server relays it, Solana refuses it
+    // (a definite refusal, so the page may say nothing left the wallet), and the card stays open and can be signed
+    // again. (The server does not verify signatures itself; Solana does.)
     const other = await newKey();
     const signed = await signWire(built, key);
     const forgedTx = getTransactionDecoder().decode(getBase64Encoder().encode(signed));
     const forged = getBase64Decoder().decode(getTransactionEncoder().encode({ ...forgedTx, signatures: { [key.address]: await signBytes(other.keyPair.privateKey, forgedTx.messageBytes) } as never }));
+    const sent = world.sent.length;
     const r = await submit(cookie, card, forged);
-    expect(r.status).toBe(502);
+    expect(r.status).toBe(422);
+    expect(r.body.notSent).toBe(true);
+    expect(world.sent.length).toBe(sent);
     expect((await chief.state(key.address)).cards.find((c) => c.id === card.id)?.status).toBe("open");
   });
 
