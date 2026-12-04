@@ -4,6 +4,7 @@
 // squads.breakout-golden.test.ts.
 import { describe, expect, it } from "vitest";
 import { address, generateKeyPairSigner, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder, type Address } from "@solana/kit";
+import { PLAN_MAX_BUY_MINTS } from "../src/core/follow/contract";
 import {
   buyConstraint,
   buyPolicy,
@@ -57,12 +58,15 @@ describe("the plan's buy permission", () => {
     expect(policy.preHook).toEqual(same.preHook);
     expect(() => buyPolicy({ vault: VAULT, vaultUsdc: VAULT_USDC, guard: GUARD, perSwapMaxRaw: 5n, dailyCapRaw: 10n, buyMints: [] })).toThrow(/at least one token/);
   });
-  it("token lists: 1 to 8 distinct tokens, never USDC", async () => {
-    const nine = await mints(9);
+  it("token lists: 1 to 7 distinct tokens (PLAN_MAX_BUY_MINTS), never USDC", async () => {
+    const seven = await mints(7);
+    const eight = await mints(8);
+    expect(PLAN_MAX_BUY_MINTS).toBe(7);
     expect(checkBuyMints([JUP])).toEqual([JUP]);
-    expect(() => checkBuyMints([])).toThrow(/1 to 8/);
-    expect(() => checkBuyMints(undefined)).toThrow(/1 to 8/);
-    expect(() => checkBuyMints(nine)).toThrow(/1 to 8/);
+    expect(checkBuyMints(seven)).toEqual(seven);
+    expect(() => checkBuyMints([])).toThrow(/1 to 7/);
+    expect(() => checkBuyMints(undefined)).toThrow(/1 to 7/);
+    expect(() => checkBuyMints(eight)).toThrow(/1 to 7/);
     expect(() => checkBuyMints([JUP, JUP])).toThrow(/repeat/);
     expect(() => checkBuyMints([USDC])).toThrow(/USDC/);
     expect(() => checkBuyMints(["not an address"])).toThrow();
@@ -86,12 +90,17 @@ describe("a plan's setup", () => {
     expect(gas!.accountIndices!.map((i) => keys[i])).toEqual([OWNER, TRADER]);
     for (const t of transactions) expect(getBase64Encoder().encode(t).length).toBeLessThanOrEqual(1232);
   });
-  it("fits 7 tokens; refuses 8 before anything is built, since the buy permission's step would not fit", async () => {
+  it("fits 7 tokens; refuses 8 by the list check before anything is built (8 would not fit the buy permission's step)", async () => {
     const chain = await standInChain();
+    const six = await chain.setup(plan(await mints(6)));
     const seven = await chain.setup(plan(await mints(7)));
-    expect(getBase64Encoder().encode(seven.transactions[1]).length).toBe(1216);
-    await expect(chain.setup(plan(await mints(8)))).rejects.toThrow(/with 8 tokens does not fit one transaction/);
-    await expect(chain.setupStep({ ...plan(await mints(8)), step: 1, account: null })).rejects.toThrow(/does not fit/);
+    const size = (t: string) => getBase64Encoder().encode(t).length;
+    expect(size(seven.transactions[1])).toBe(1216);
+    // each token adds 32 bytes to the buy permission's step, so 8 would be 1,248: over the 1,232-byte limit
+    expect(size(seven.transactions[1]) - size(six.transactions[1])).toBe(32);
+    expect(size(seven.transactions[1]) + 32).toBeGreaterThan(1232);
+    await expect(chain.setup(plan(await mints(8)))).rejects.toThrow(/1 to 7 tokens/);
+    await expect(chain.setupStep({ ...plan(await mints(8)), step: 1, account: null })).rejects.toThrow(/1 to 7 tokens/);
   });
   it("refuses a plan without enough gas, and token lists or gas on a Breakout setup", async () => {
     const chain = await standInChain();
