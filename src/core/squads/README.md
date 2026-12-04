@@ -112,6 +112,29 @@ Measured on the copy (JUP, real routes): one hop each way came to 1,006 to 1,137
 Jupiter for at most 14 accounts, at which it gave one-hop routes, and `JUPITER_RETRY_MAX_ACCOUNTS` (10) is what to ask
 for after "too large". A probe whose two routes still do not fit cannot be built, and the desk then refuses the buy.
 
+## Plans ("Set your plan", `feature: "plan"`)
+
+A plan account is built the same way, with three differences, and Breakout accounts are unchanged byte for byte
+(`test/squads.breakout-golden.test.ts` compares a Breakout setup and both permissions with the bytes main c93b786
+built):
+
+- **The buy permission** is the Breakout one plus one rule: the route's destination mint (account 7) must be one of the
+  plan's `buyMints` (1 to 8 distinct tokens, never USDC). The sell permission is the same as Breakout's.
+- **The trading key** the permissions name is the plan's own key; setup step 1 also sends it `gasLamports` (at least
+  0.001 SOL) from the owner, in the same transaction as the account, so "step 1 on chain" means the gas landed.
+- **Owner actions** `gas` (SOL to the trading key) and `tokens` (a new token list). A new buy permission gets the next
+  policy number, so a new address: `tokens` returns the account as it is once it lands. The old permission's removal
+  and the new one go as two settings changes in one transaction when they fit (Squads refuses both in one change: "sum
+  of account balances before and after instruction do not match"); otherwise the removal first (`more: true`, no buy
+  permission meanwhile, the safe side) and the new one on the next call. The lookup table keeps the first buy
+  permission's address; a later one is written out in full (about 31 bytes more per buy).
+
+Sizes measured on the copy: setup steps 994 (with gas), 1,024 (buy permission, 1 token), 1,020, 676; a plan buy 763 to
+835 bytes and a sale 689 to 792; a token change to 1 token 1,112 (one transaction), to 7 tokens 372 + 1,216 (two);
+gas 269. The buy permission's step grows 32 bytes a token: 7 tokens fit (1,216), **8 do not (1,248)**, so setup refuses
+8 before step 1 (computed with the stand-in chain in `test/squads.plan.test.ts`). By the same arithmetic a token change
+fits one transaction up to 4 tokens (computed, not measured).
+
 ## Known limits
 
 - **Manifest**: the follow build found Manifest routes refused through a permission ("unauthorized signer or writable

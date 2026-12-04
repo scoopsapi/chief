@@ -185,8 +185,13 @@ export interface FollowChain {
    * simulates this before every buy of a token the account doesn't hold: no working sell, no buy. Both are `JupBuild`s.
    * May throw when the two swaps don't fit one transaction (the desk then refuses the buy). */
   policyProbe(o: { account: FollowAccount; buy: unknown; sell: unknown; memo: string; computeUnits: number }): Promise<{ transaction: string; lookupTables: Record<string, readonly string[]> }>;
-  /** Owner-signed actions: withdraw a token to the owner's wallet, revoke both permissions, raise or lower the stop flag. */
-  ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }): Promise<{ transaction: string }>;
+  /** Owner-signed actions: withdraw a token to the owner's wallet, revoke both permissions, raise or lower the stop flag.
+   * Plans only: "gas" sends `amountRaw` lamports of SOL from the owner to the plan's trading key; "tokens" replaces the
+   * buy permission with one allowing `buyMints` (1 to PLAN_MAX_BUY_MINTS). A new buy permission has a new address, so
+   * "tokens" returns `account`, the account as it is once that transaction lands (the desk stores it then). When the
+   * removal and the new permission don't fit one transaction, the first call returns the removal with `more: true`;
+   * once it lands, the same call (same buyMints) returns the new permission with `account`. */
+  ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
   /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances
    * (`balancesRaw`: mint address → raw amount as a decimal string, USDC included, a mint the vault has no account for
    * left out). */

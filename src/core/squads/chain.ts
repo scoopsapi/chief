@@ -22,7 +22,7 @@ import {
 } from "@solana/kit";
 import { getRequestHeapFrameInstruction, getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction } from "@solana-program/memo";
-import { SETUP_STEPS, type FollowAccount, type FollowChain, type SetupParams } from "../follow/contract";
+import { PLAN_MAX_BUY_MINTS, SETUP_STEPS, type FollowAccount, type FollowChain, type SetupParams } from "../follow/contract";
 import { chainMinOut, decodeRouteArgs, parseBuild, SHARED_ACCOUNTS_ROUTE_V2, toKitInstruction, USDC_DECIMALS, type JupBuild } from "../jupiter";
 import { Reader, sameBytes } from "./bytes";
 import { DISC, GUARD, HOOK_AUTHORITY, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
@@ -47,6 +47,7 @@ import {
   stopFlagRaiseIx,
   stopFlagSeed,
   transferCheckedIx,
+  transferSolIx,
   createLookupTableIx,
   extendLookupTableIx,
   lookupTablePda,
@@ -71,6 +72,11 @@ export type SquadsChainOptions = {
 
 /** Dollars to raw USDC (6 decimals), rounded to the cent. */
 export const usdToRaw = (usd: number) => BigInt(Math.round(usd * 100)) * 10n ** BigInt(USDC_DECIMALS - 2);
+
+const PLACEHOLDER_BLOCKHASH = { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
+
+/** The least SOL a plan's trading key may be sent at setup: 0.001 SOL (a new account must hold about 0.00089). */
+export const MIN_GAS_LAMPORTS = 1_000_000n;
 
 /** The permissions' seeds: Squads numbers a smart account's policies 1, 2, ...; setup creates buy first, then sell. */
 export const BUY_POLICY_SEED = 1n;
@@ -101,7 +107,24 @@ type Derived = {
   stopMint: Address;
   buy: PolicyCreation;
   sell: PolicyCreation;
+  /** The buy permission setup made (policy 1): the address the lookup table holds, even after a plan's tokens change. */
+  firstBuyPolicy: Address;
+  /** Plans only: the tokens the buy permission allows. */
+  buyMints: Address[] | null;
 };
+
+/** The features' account inputs (absent `feature` is "breakout"). */
+type FeatureInputs = { feature?: "breakout" | "plan"; buyMints?: readonly string[] };
+const isPlan = (a: FeatureInputs) => a.feature === "plan";
+
+/** A plan's tokens, checked: 1 to PLAN_MAX_BUY_MINTS distinct token addresses, never USDC (what buys are paid in). */
+export function checkBuyMints(list: readonly string[] | undefined): Address[] {
+  if (!Array.isArray(list) || list.length < 1 || list.length > PLAN_MAX_BUY_MINTS) throw new Error(`a plan needs 1 to ${PLAN_MAX_BUY_MINTS} tokens to buy`);
+  const out = list.map((m) => address(m));
+  if (new Set(out).size !== out.length) throw new Error("a plan's tokens must not repeat");
+  if (out.includes(USDC)) throw new Error("a plan cannot buy USDC with USDC");
+  return out;
+}
 
 export class SquadsFollowChain implements FollowChain {
   private readonly rpc: ChainRpc;
@@ -119,7 +142,7 @@ export class SquadsFollowChain implements FollowChain {
   }
 
   /** Everything that follows from the account's addresses and limits: the guard's accounts and both permissions. */
-  async derive(a: { owner: string; settings: string; usdcDailyCapUsd: number; perSwapMaxUsd: number }): Promise<Derived> {
+  async derive(a: { owner: string; settings: string; usdcDailyCapUsd: number; perSwapMaxUsd: number } & FeatureInputs): Promise<Derived> {
     const vault = await vaultPda(address(a.settings));
     const vaultUsdc = await ataOf(vault, USDC);
     const [scratch, bump] = await guardScratchPda(this.guardProgram, vault);
@@ -127,13 +150,16 @@ export class SquadsFollowChain implements FollowChain {
     const stopFlag = await ataOf(address(a.owner), stopMint);
     const guard = { program: this.guardProgram, scratch, bump, stopFlag };
     const common = { vault, vaultUsdc, guard, maxSlippageBps: this.maxSlippageBps };
+    const buyMints = isPlan(a) ? checkBuyMints(a.buyMints) : null;
     return {
       vault,
       vaultUsdc,
       guard,
       stopMint,
-      buy: buyPolicy({ ...common, perSwapMaxRaw: usdToRaw(a.perSwapMaxUsd), dailyCapRaw: usdToRaw(a.usdcDailyCapUsd) }),
+      buy: buyPolicy({ ...common, perSwapMaxRaw: usdToRaw(a.perSwapMaxUsd), dailyCapRaw: usdToRaw(a.usdcDailyCapUsd), ...(buyMints ? { buyMints } : {}) }),
       sell: sellPolicy(common),
+      firstBuyPolicy: await policyPda(address(a.settings), BUY_POLICY_SEED),
+      buyMints,
     };
   }
 
@@ -146,6 +172,12 @@ export class SquadsFollowChain implements FollowChain {
     for (const [k, v] of [["usdcDailyCapUsd", o.usdcDailyCapUsd], ["perSwapMaxUsd", o.perSwapMaxUsd]] as const)
       if (!Number.isFinite(v) || v < 0.01) throw new Error(`${k} must be at least $0.01`);
     if (o.perSwapMaxUsd > o.usdcDailyCapUsd) throw new Error("the per-swap maximum cannot be above the daily cap");
+    if (o.feature !== undefined && o.feature !== "breakout" && o.feature !== "plan") throw new Error(`unknown feature ${String(o.feature)}`);
+    if (isPlan(o)) {
+      checkBuyMints(o.buyMints);
+      // Enough for the trading key to exist on its own (rent) and pay its fees; the contract's default is 0.02 SOL.
+      if (typeof o.gasLamports !== "bigint" || o.gasLamports < MIN_GAS_LAMPORTS) throw new Error(`a plan's trading key needs at least ${MIN_GAS_LAMPORTS} lamports of SOL`);
+    } else if (o.buyMints !== undefined || o.gasLamports !== undefined) throw new Error("token lists and gas are for plans only");
     return { owner, chiefKey };
   }
 
@@ -172,7 +204,7 @@ export class SquadsFollowChain implements FollowChain {
    */
   private async setupPlan(o: SetupParams, settings: Address, next: Awaited<ReturnType<SquadsFollowChain["nextSettings"]>> | null) {
     const { owner, chiefKey } = this.checkSetup(o);
-    const d = await this.derive({ owner, settings, usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd });
+    const d = await this.derive({ owner, settings, usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd, feature: o.feature, buyMints: o.buyMints });
     const ownerUsdc = await ataOf(owner, USDC);
     const buyPolicyAddr = await policyPda(settings, BUY_POLICY_SEED);
     const sellPolicyAddr = await policyPda(settings, SELL_POLICY_SEED);
@@ -192,6 +224,8 @@ export class SquadsFollowChain implements FollowChain {
         transferCheckedIx({ source: ownerUsdc, mint: USDC, destination: d.vaultUsdc, authority: owner, amount: o.depositUsdcRaw, decimals: USDC_DECIMALS }),
         ...(scratchReady ? [] : [guardInitIx({ guardProgram: this.guardProgram, payer: owner, scratch: d.guard.scratch, bump: d.guard.bump, vault: d.vault })]),
         ...stopFlagCreateIxs({ owner, mint: d.stopMint, flag: d.guard.stopFlag, seed: stopFlagSeed(d.vault), rentLamports: mintRent }),
+        // Plans: the trading key's SOL for its fees, in the same transaction (step 1 on chain means it was sent).
+        ...(isPlan(o) ? [transferSolIx({ from: owner, to: chiefKey, lamports: o.gasLamports! })] : []),
       ];
     };
     // 2 and 3. The two permissions, each naming the Chief key alone; the owner pays their rent, so only the owner can
@@ -200,7 +234,7 @@ export class SquadsFollowChain implements FollowChain {
       settingsSyncIx({ settings, rentPayer: owner, signers: [owner], actions: [policyCreateAction({ seed, creation, signers: [chiefKey] })], extra: [policy] });
     // 4. The account's lookup table of its fixed addresses, the owner its payer and only authority. Its address comes
     //    from a recent slot, so it must land within a few minutes of being built.
-    const tableAddrs = this.tableAddresses(d, buyPolicyAddr, sellPolicyAddr);
+    const tableAddrs = this.tableAddresses(d, d.firstBuyPolicy, sellPolicyAddr);
     const table = async (recentSlot: bigint) => {
       const [lookupTable, tableBump] = await lookupTablePda(owner, recentSlot);
       return {
@@ -212,6 +246,7 @@ export class SquadsFollowChain implements FollowChain {
       };
     };
     const account = (lookupTable: Address): FollowAccount => ({
+      ...(isPlan(o) ? { feature: "plan" as const, buyMints: [...d.buyMints!] } : {}),
       owner,
       settings,
       vault: d.vault,
@@ -226,6 +261,16 @@ export class SquadsFollowChain implements FollowChain {
       createdAt: this.now().toISOString(),
       createdSignatures: [],
     });
+    // A plan's buy permission grows 32 bytes with each token: make sure its step fits before anything is on chain
+    // (else step 1 would take the deposit and step 2 could never be built).
+    if (isPlan(o)) {
+      try {
+        this.wire(owner, PLACEHOLDER_BLOCKHASH, [grant(BUY_POLICY_SEED, d.buy, buyPolicyAddr)], 60_000, this.ownerMicroLamports);
+      } catch (e) {
+        if (/too large/.test((e as Error).message)) throw new Error(`a plan's buy permission with ${d.buyMints!.length} tokens does not fit one transaction: choose fewer tokens`);
+        throw e;
+      }
+    }
     const unitsFirst = next ? 140_000 + (255 - next.settingsBump) * 1_600 : 0;
     return { d, first, grantBuy: () => [grant(BUY_POLICY_SEED, d.buy, buyPolicyAddr)], grantSell: () => [grant(SELL_POLICY_SEED, d.sell, sellPolicyAddr)], table, account, unitsFirst };
   }
@@ -270,6 +315,8 @@ export class SquadsFollowChain implements FollowChain {
     const same = plan.account(address(a.lookupTable));
     for (const k of ["owner", "settings", "vault", "chiefKey", "buyPolicy", "sellPolicy", "guardProgram", "stopFlag", "usdcDailyCapUsd", "perSwapMaxUsd"] as const)
       if (same[k] !== a[k]) throw new Error(`the account does not match these setup inputs (${k})`);
+    if ((same.feature ?? "breakout") !== (a.feature ?? "breakout") || JSON.stringify(same.buyMints ?? null) !== JSON.stringify(a.buyMints ?? null))
+      throw new Error("the account does not match these setup inputs (feature or tokens)");
     if (o.step === 2) return { account: a, transaction: this.wire(owner, blockhash, plan.grantBuy(), 60_000, this.ownerMicroLamports) };
     if (o.step === 3) return { account: a, transaction: this.wire(owner, blockhash, plan.grantSell(), 60_000, this.ownerMicroLamports) };
     const recentSlot = await this.rpc.getSlot({ commitment: "finalized" }).send();
@@ -303,7 +350,7 @@ export class SquadsFollowChain implements FollowChain {
       }
     };
     const tableState = table ? lookupTableState(table.owner, bytes(table)!) : null;
-    const step4 = lookupTableProblems(tableState, a.owner, this.tableAddresses(d, address(a.buyPolicy), address(a.sellPolicy))).length === 0;
+    const step4 = lookupTableProblems(tableState, a.owner, this.tableAddresses(d, d.firstBuyPolicy, address(a.sellPolicy))).length === 0;
     return { done: [step1, granted(buy, d.buy), granted(sell, d.sell), step4] };
   }
 
@@ -313,6 +360,7 @@ export class SquadsFollowChain implements FollowChain {
     const chief = address(a.chiefKey);
     const swap = toKitInstruction(build.swapInstruction);
     const problems = checkSwap(swap, side, d);
+    if (side === "buy" && d.buyMints && !d.buyMints.includes(swap.accounts?.[SHARED_ROUTE.destinationMint]?.address as Address)) problems.push("the plan does not buy this token");
     if (problems.length) throw new Error(`refused before signing: ${problems.join("; ")}`);
     const acc = (i: number) => swap.accounts![i].address;
     const pre: Instruction[] = [];
@@ -361,7 +409,7 @@ export class SquadsFollowChain implements FollowChain {
   /** The account's table contents when it is exactly as created and can be used now; waits briefly for the slot after
    * its last extension (a table can't be used in the slot it was extended in). Null otherwise. */
   private async usableAccountTable(a: FollowAccount, d: Derived): Promise<Address[] | null> {
-    const want = this.tableAddresses(d, address(a.buyPolicy), address(a.sellPolicy));
+    const want = this.tableAddresses(d, d.firstBuyPolicy, address(a.sellPolicy));
     for (let i = 0; i < 10; i++) {
       const info = (await this.rpc.getAccountInfo(address(a.lookupTable), { encoding: "base64" }).send()).value;
       if (!info) return null;
@@ -428,12 +476,17 @@ export class SquadsFollowChain implements FollowChain {
     return { transaction, lookupTables: t.contents };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }) {
+  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
     const a = o.account;
     const owner = address(a.owner);
     const d = await this.derive(a);
+    if (o.kind === "tokens") return this.replaceTokens(a, d, o.buyMints);
     let ixs: Instruction[];
-    if (o.kind === "withdraw") {
+    if (o.kind === "gas") {
+      if (!isPlan(a)) throw new Error("gas is for a plan's trading key only");
+      if (typeof o.amountRaw !== "bigint" || o.amountRaw <= 0n) throw new Error("say how much SOL to send (lamports)");
+      ixs = [transferSolIx({ from: owner, to: address(a.chiefKey), lamports: o.amountRaw })];
+    } else if (o.kind === "withdraw") {
       const mint = address(o.mint ?? USDC);
       const info = await this.rpc.getAccountInfo(mint, { encoding: "base64" }).send();
       if (!info.value) throw new Error("that token does not exist");
@@ -465,6 +518,43 @@ export class SquadsFollowChain implements FollowChain {
     }
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
     return { transaction: this.wire(owner, blockhash, ixs, 80_000, this.ownerMicroLamports) };
+  }
+
+  /**
+   * "tokens" for a plan: the buy permission replaced by one allowing `list`. Squads gives every new policy the next
+   * number, so the new one has a new address (returned in `account`). The removal of the old one and the new one go in
+   * one transaction when they fit; otherwise the removal first (`more: true`: no buy permission until the new one
+   * lands, which is the safe side), and the same call once it landed gives the new one.
+   */
+  private async replaceTokens(a: FollowAccount, d: Derived, list: readonly string[] | undefined): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
+    if (!isPlan(a)) throw new Error("only a plan's tokens can be changed");
+    const buyMints = checkBuyMints(list);
+    const owner = address(a.owner);
+    const settingsAddr = address(a.settings);
+    const [settingsAcc, oldAcc, sellAcc] = (await this.rpc.getMultipleAccounts([settingsAddr, address(a.buyPolicy), address(a.sellPolicy)], { encoding: "base64" }).send()).value;
+    if (!settingsAcc || settingsAcc.owner !== SQUADS_PROGRAM) throw new Error("the plan's account is missing");
+    if (!sellAcc) throw new Error("the plan's permissions were revoked: set up a new plan");
+    const seed = settingsPolicySeed(getBase64Encoder().encode(settingsAcc.data[0]) as Uint8Array) + 1n;
+    const newPolicy = await policyPda(settingsAddr, seed);
+    const nd = await this.derive({ ...a, buyMints });
+    const create = policyCreateAction({ seed, creation: nd.buy, signers: [address(a.chiefKey)] });
+    const oldExists = oldAcc !== null && oldAcc.owner === SQUADS_PROGRAM;
+    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+    const next: FollowAccount = { ...a, buyMints: [...buyMints], buyPolicy: newPolicy };
+    const ix = (actions: Uint8Array[], extra: Address[]) => settingsSyncIx({ settings: settingsAddr, rentPayer: owner, signers: [owner], actions, extra });
+    const removeIx = ix([policyRemoveAction(address(a.buyPolicy))], [address(a.buyPolicy)]);
+    const createIx = ix([create], [newPolicy]);
+    const wire = (ixs: Instruction[]) => this.wire(owner, blockhash, ixs, 120_000, this.ownerMicroLamports);
+    if (!oldExists) return { transaction: wire([createIx]), account: next };
+    // Two settings changes, not one with two actions: Squads refuses a removal and a creation in the same change ("sum
+    // of account balances before and after instruction do not match": the removal pays the owner back directly, then
+    // the creation charges the owner by a call to the system program).
+    try {
+      return { transaction: wire([removeIx, createIx]), account: next };
+    } catch (e) {
+      if (!/too large/.test((e as Error).message)) throw e;
+      return { transaction: wire([removeIx]), more: true };
+    }
   }
 
   async read(a: FollowAccount) {
@@ -503,7 +593,7 @@ export class SquadsFollowChain implements FollowChain {
     if (!scratch || scratch.owner !== this.guardProgram) problems.push("the guard's scratch account is missing");
     const tableInfo = (await this.rpc.getAccountInfo(address(a.lookupTable), { encoding: "base64" }).send()).value;
     const table = tableInfo ? lookupTableState(tableInfo.owner, getBase64Encoder().encode(tableInfo.data[0]) as Uint8Array) : null;
-    problems.push(...lookupTableProblems(table, a.owner, this.tableAddresses(d, address(a.buyPolicy), address(a.sellPolicy))));
+    problems.push(...lookupTableProblems(table, a.owner, this.tableAddresses(d, d.firstBuyPolicy, address(a.sellPolicy))));
 
     const balancesRaw: Record<string, string> = {};
     for (const programId of [TOKEN_PROGRAM, TOKEN_2022_PROGRAM]) {
@@ -617,4 +707,22 @@ export function settingsProblems(data: Uint8Array, owner: string): string[] {
     p.push("the smart account could not be read");
   }
   return p;
+}
+
+/** The number Squads gave the settings' last policy (0 before any). */
+export function settingsPolicySeed(data: Uint8Array): bigint {
+  if (!sameBytes(data.subarray(0, 8), DISC.settings)) throw new Error("not a Squads settings account");
+  const r = new Reader(data, 8);
+  r.u128();
+  r.pubkey();
+  r.u16();
+  r.u32();
+  r.u64();
+  r.u64();
+  r.opt((r) => r.pubkey());
+  r.u64();
+  r.u8();
+  r.vec((r) => ({ key: r.pubkey(), mask: r.u8() }));
+  r.u8(); // account_utilization
+  return r.opt((r) => r.u64()) ?? 0n;
 }
