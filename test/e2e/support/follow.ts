@@ -9,6 +9,7 @@ import { chiefSigner } from "../../../src/core/follow/chief";
 import { FAKE_SQUADS_CONFIG_LABEL, fakeAddress, fakeEffect, FakeFollowChain, fakeSimulation } from "../../../src/core/follow/fakeChain";
 import type { DeskIo, SigStatus } from "../../../src/core/follow/io";
 import { mintFacts, type MarketFacts } from "../../../src/core/follow/rules";
+import type { RuleReader } from "../../../src/core/follow/ownerRules";
 import type { SendOutcome } from "../../../src/core/solana";
 import { addr } from "../../support/wallet";
 import { jupiterRoute, type World } from "./world";
@@ -247,6 +248,8 @@ export class FakeDeskWorld implements DeskIo {
   async mintAccount() {
     return this.mint ? mintFacts(TOKEN_PROGRAM, this.mint) : null;
   }
+  /** Reads rules written in words (a fake Claude); unset: words can't be read. */
+  ruleReader?: RuleReader<unknown>;
   /** Every Jupiter request the desk made, as asked. */
   asked: BuildParams[] = [];
   async jupiter(p: BuildParams): Promise<JupBuild> {
@@ -429,4 +432,31 @@ export async function setUpOneByOne(
   }
   void owner;
   return { last: r, answers };
+}
+
+/** A fake Claude for the rule reader: answers each rule-reading request with `answer` (the structured JSON), and counts. */
+export function fakeRuleReader(answer: (text: string) => Record<string, unknown>, o: { capUsd?: number } = {}) {
+  let spent = 0;
+  const asked: string[] = [];
+  const reader: RuleReader<string> = {
+    anthropic: {
+      messages: {
+        async create(body) {
+          const msg = String((body.messages[0] as { content: string }).content);
+          const words = JSON.parse(msg.slice(msg.indexOf("<rule>") + 6, msg.indexOf("</rule>"))) as string;
+          asked.push(msg);
+          return { id: "msg_rule", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(answer(words)), citations: null }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 400, output_tokens: 60, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } as never;
+        },
+      },
+    },
+    budget: {
+      async reserve(usd) {
+        return spent + usd > (o.capUsd ?? 1) ? null : "ticket";
+      },
+      async settle(_t, usd) {
+        spent += usd;
+      },
+    },
+  };
+  return { reader, asked };
 }

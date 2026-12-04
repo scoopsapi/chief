@@ -21,6 +21,8 @@ import { siteUrlAt } from "../core/follow/feed";
 import type { DeskIo } from "../core/follow/io";
 import { pushKeyFrom, PUSH_RATE_PER_MIN, verifyPush } from "../core/follow/push";
 import { mintFacts, type MarketFacts } from "../core/follow/rules";
+import { RULE_WALLET_CLAUDE_CAP_USD } from "../core/follow/ownerRules";
+import Anthropic from "@anthropic-ai/sdk";
 import { budgetStub, workersCache } from "./agent";
 import { heliusRpcUrl, type AppEnv } from "./env";
 
@@ -32,7 +34,7 @@ export function chainFor(env: AppEnv): FollowChain | null {
 }
 
 /** The desk's outside world in the Worker. */
-export function workerIo(env: AppEnv, chief: ChiefSigner): DeskIo {
+export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent(): number; add(usd: number): void }): DeskIo {
   // Every RPC request has a time limit (timedRpc.ts); the desk's fetches below have their own.
   const rpc = createTimedSolanaRpc(heliusRpcUrl(env));
   const budget = budgetStub(env);
@@ -117,6 +119,23 @@ export function workerIo(env: AppEnv, chief: ChiefSigner): DeskIo {
         return null;
       }
     },
+    // Reading a rule written in words: Claude (Haiku), within this wallet's daily Claude cap and the global Budget.
+    ruleReader: walletClaude
+      ? {
+          anthropic: new Anthropic({ apiKey: env.ANTHROPIC_API_KEY }),
+          budget: {
+            async reserve(usd: number) {
+              if (walletClaude.spent() + usd > RULE_WALLET_CLAUDE_CAP_USD) return null;
+              const r = await budget.reserve("claude_usd", usd);
+              return r.ok ? r.ticket : null;
+            },
+            async settle(ticket: unknown, usd: number) {
+              await budget.settle(ticket as string, usd);
+              walletClaude.add(usd);
+            },
+          },
+        }
+      : undefined,
     chiefKey: chief.address,
     sign: (wire) => chief.sign(wire),
   };
@@ -153,7 +172,9 @@ export class FollowDesk extends DurableObject<AppEnv> {
     if (this.desk) return this.desk;
     const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);
     if (!chief) throw new Error("the Chief key is not set up");
-    this.desk = new Desk(this.store, workerIo(this.env, chief), chainFor(this.env), owner);
+    const day = () => new Date().toISOString().slice(0, 10);
+    const walletClaude = { spent: () => Number(this.store.get(`claude:${day()}`) ?? "0"), add: (usd: number) => this.store.put(`claude:${day()}`, String(Number(this.store.get(`claude:${day()}`) ?? "0") + usd)) };
+    this.desk = new Desk(this.store, workerIo(this.env, chief, walletClaude), chainFor(this.env), owner);
     return this.desk;
   }
 
@@ -181,6 +202,15 @@ export class FollowDesk extends DurableObject<AppEnv> {
     const r = await desk.submitSetupStep(setupId, index, signed);
     await this.wake(desk, 1_000);
     return r;
+  }
+  async previewRule(owner: string, body: { text?: unknown; rule?: unknown }) {
+    return (await this.deskFor(owner)).previewRule(body);
+  }
+  async saveRule(owner: string, previewId: unknown) {
+    return (await this.deskFor(owner)).saveRule(previewId);
+  }
+  async changeRule(owner: string, id: unknown, kind: "pause" | "resume" | "delete") {
+    return (await this.deskFor(owner)).changeRule(id, kind);
   }
   async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown }) {
     return (await this.deskFor(owner)).prepareOwnerAction(body);

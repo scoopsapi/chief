@@ -29,7 +29,13 @@ export function shortTicketId(id: string): string {
   return h.toString(36).padStart(7, "0").slice(-7);
 }
 
-export const memoFor = (t: Pick<FollowTicket, "id" | "event">) => `chief-follow:v1 trade=${t.event.tradeSeq} t=${shortTicketId(t.id)}`;
+/** A rule's ticket id: `rule:<ruleId>:<firing>:...`; its memo names the rule instead of a Breakout trade. */
+export const ruleIdOf = (ticketId: string): string | null => (ticketId.startsWith("rule:") ? ticketId.split(":")[1] || null : null);
+
+export const memoFor = (t: Pick<FollowTicket, "id" | "event">) => {
+  const rule = ruleIdOf(t.id);
+  return rule ? `chief-follow:v1 rule=${rule.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)} t=${shortTicketId(t.id)}` : `chief-follow:v1 trade=${t.event.tradeSeq} t=${shortTicketId(t.id)}`;
+};
 
 /** Turns new events into tickets. Duplicates make nothing. Returns the tickets and the updated memory. */
 export function ticketsFor(memory: TicketMemory, events: FollowEvent[]): { tickets: FollowTicket[]; memory: TicketMemory; duplicates: number } {

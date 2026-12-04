@@ -187,6 +187,7 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
     vaultValue: [],
     vaultBalances: [],
     setup: null,
+    rules: [],
   };
   if (s === "gate" || s === "setup") return base;
   const running: FollowState = {
