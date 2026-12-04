@@ -52,6 +52,7 @@ export type TradeContext = {
   outputPriceUsd: number;
   tokenUiScale: number; // above 1 only for scaled Token-2022 tokens
   slippageCapBps: number;
+  wsolHeldRaw?: string; // wrapped SOL already in your wrapped SOL account, which a SOL trade's close unwraps too (lamports)
 };
 
 const toBig = (v: string | bigint | number) => {
@@ -131,6 +132,7 @@ export async function tradeContextFrom(lookupTables: Record<string, readonly str
   const outputAccount = outputMint === WSOL ? wsolAccount : await ata(outputMint, outputTokenProgram);
   const inputMint = inputMintOf(a);
   const inputAccounts = inputMint === WSOL ? [wsolAccount] : accountsOf(snapshot, inputMint).map((x) => x.account);
+  const wsolHeld = snapshot.accounts.filter((x) => x.account === wsolAccount && x.owner === owner && x.mint === WSOL).reduce((n, x) => n + (toBig(x.amountRaw) > 0n ? toBig(x.amountRaw) : 0n), 0n);
   return {
     lookupTables,
     inputAccounts,
@@ -140,6 +142,7 @@ export async function tradeContextFrom(lookupTables: Record<string, readonly str
     ownerTokenAccounts: [...new Set([...snapshot.accounts.filter((x) => x.owner === owner).map((x) => x.account), wsolAccount, outputAccount])],
     ...sides(a, snapshot),
     slippageCapBps: Math.min(swapSlippageCapBps(a.mint, snapshot), a.maxSlippageBps),
+    wsolHeldRaw: wsolHeld.toString(),
   };
 }
 

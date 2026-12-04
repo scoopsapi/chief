@@ -1,6 +1,6 @@
 // What the wallet holds and what it is worth, from one run's snapshot: the rows the page lists, the total, and the
 // 24-hour change. Also the compact record each run stores, so a later visit can say what changed since.
-import { heldUi } from "./policy";
+import { heldUi, uiScale } from "./policy";
 import { cleanSymbol } from "./sanitize";
 import type { HoldingRow, Portfolio, WalletSnapshot } from "./types";
 
@@ -16,6 +16,13 @@ const finite = (n: number | null | undefined): n is number => typeof n === "numb
 const symbolOf = (s: string | undefined | null) => cleanSymbol(s) || null;
 // Full names are left out: the page shows symbols, and a name is the longest stranger-written text a token carries.
 const nameOf = (_s: string | undefined | null): string | null => null;
+
+/** The Trade tab sells from the account behind maxSellRaw: its scale turns raw units into the amounts shown. */
+function setScale(r: HoldingRow, a: WalletSnapshot["accounts"][number]) {
+  const k = uiScale(a);
+  if (k > 1) r.uiScale = k;
+  else delete r.uiScale;
+}
 
 /** Every holding with an amount, priced where CoinGecko could. Native SOL and wrapped SOL count as one SOL row. */
 export function holdingRows(s: WalletSnapshot): HoldingRow[] {
@@ -49,7 +56,10 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
     const prior = rows.get(a.mint);
     if (prior) {
       prior.amount += amount;
-      if (BigInt(a.amountRaw) > BigInt(prior.maxSellRaw ?? "0")) prior.maxSellRaw = String(a.amountRaw);
+      if (BigInt(a.amountRaw) > BigInt(prior.maxSellRaw ?? "0")) {
+        prior.maxSellRaw = String(a.amountRaw);
+        setScale(prior, a);
+      }
       continue;
     }
     const priceUsd = m?.priceUsd ?? price24(a.mint)?.priceUsd ?? null;
@@ -67,6 +77,7 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
       decimals: a.decimals,
       maxSellRaw: String(a.amountRaw),
     });
+    setScale(rows.get(a.mint)!, a);
   }
   for (const r of rows.values()) if (!r.native && finite(r.priceUsd)) r.valueUsd = round2(r.amount * r.priceUsd);
   return [...rows.values()];
