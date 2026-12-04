@@ -12,9 +12,10 @@
       { "name": "Budget", "class_name": "Budget" },
       { "name": "Watcher", "class_name": "Watcher" },
       { "name": "SharedCache", "class_name": "SharedCache" },
-      { "name": "FollowDesk", "class_name": "FollowDesk" }
+      { "name": "FollowDesk", "class_name": "FollowDesk" },
+      { "name": "PriceWatch", "class_name": "PriceWatch" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChiefAgent", "Budget"] }, { "tag": "v2", "new_sqlite_classes": ["Watcher"] }, { "tag": "v3", "new_sqlite_classes": ["SharedCache"] }, { "tag": "v4", "new_sqlite_classes": ["FollowDesk"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChiefAgent", "Budget"] }, { "tag": "v2", "new_sqlite_classes": ["Watcher"] }, { "tag": "v3", "new_sqlite_classes": ["SharedCache"] }, { "tag": "v4", "new_sqlite_classes": ["FollowDesk"] }, { "tag": "v5", "new_sqlite_classes": ["PriceWatch"] }],
   "observability": { "enabled": true }
 }

@@ -76,6 +76,7 @@ export class FakeFollowChain implements FollowChain {
       perSwapMaxUsd: o.perSwapMaxUsd,
       createdAt: new Date().toISOString(),
       createdSignatures: [],
+      ...(o.feature === "plan" ? { feature: "plan" as const, buyMints: [...(o.buyMints ?? [])] } : {}),
     };
   }
 
@@ -101,7 +102,7 @@ export class FakeFollowChain implements FollowChain {
       if (o.account && (await this.setupProgress(o.account)).done[0]) throw new Error("step 1 is already on chain: the account is fixed");
       const index = (await this.deps.squadsIndex()) + 1n;
       const a = await this.accountAt(o, index, o.account?.lookupTable ?? null);
-      return { account: a, transaction: await this.tx(o.owner, [tag(1, a, ` index=${index} marker=${a.settings} deposit=${o.depositUsdcRaw}`)]) };
+      return { account: a, transaction: await this.tx(o.owner, [tag(1, a, ` index=${index} marker=${a.settings} deposit=${o.depositUsdcRaw}${o.gasLamports ? ` gas=${o.gasLamports} trader=${o.chiefKey}` : ""}`)]) };
     }
     const a = o.account;
     if (!a || o.step < 2 || o.step > SETUP_STEPS) throw new Error(`setup step ${o.step} can't be built here`);
@@ -118,6 +119,8 @@ export class FakeFollowChain implements FollowChain {
 
   async policySwap(o: { account: FollowAccount; side: "buy" | "sell"; swap: unknown; memo: string; computeUnits: number; microLamports: number }) {
     const b = o.swap as JupBuild;
+    // A plan's buy permission names its tokens on chain: a buy of any other is refused there (the fake refuses to build it).
+    if (o.account.feature === "plan" && o.side === "buy" && !(o.account.buyMints ?? []).includes(b.outputMint)) throw new Error("the plan's buy permission does not list this token");
     const ixs = [
       getSetComputeUnitLimitInstruction({ units: o.computeUnits }),
       getSetComputeUnitPriceInstruction({ microLamports: o.microLamports }),
@@ -138,7 +141,10 @@ export class FakeFollowChain implements FollowChain {
     return { transaction: await this.tx(o.account.chiefKey, ixs), lookupTables: {} };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume"; mint?: string; amountRaw?: bigint }) {
+  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens"; mint?: string; amountRaw?: bigint; buyMints?: string[] }) {
+    // A plan's own actions: "gas" sends the owner's SOL to the plan's trading key; "tokens" replaces the buy list.
+    if (o.kind === "gas") return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=gas vault=${o.account.vault} to=${o.account.chiefKey} amount=${o.amountRaw ?? 0n}` })]) };
+    if (o.kind === "tokens") return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=tokens vault=${o.account.vault} mints=${(o.buyMints ?? []).join(",")}` })]) };
     // stop and resume move the stop flag; revoke raises a flag on the buy permission's address (the fake's way to say
     // both permissions are gone).
     const flag = o.kind === "revoke" ? ` flag=${await fakeAddress(`${o.account.settings}:revoked`)}` : o.kind === "stop" || o.kind === "resume" ? ` flag=${o.account.stopFlag}` : "";

@@ -24,6 +24,12 @@ import {
   ACCEPT_VERSION,
   FOLLOW_DEFAULTS,
   SETUP_STEPS,
+  PLAN_ACCEPT_PHRASE,
+  PLAN_ACCEPT_VERSION,
+  PLAN_GAS_LAMPORTS,
+  PLAN_MAX_BUY_MINTS,
+  PLAN_MAX_DEPOSIT_USD,
+  type PlanState,
   type FollowSetupProgress,
   type FollowRule,
   type FollowAccount,
@@ -67,6 +73,7 @@ import {
 import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from "./swap";
 import { JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS } from "../squads/chain";
 import { emptyTicketMemory, memoFor, ruleIdOf, ticketsFor, type TicketMemory } from "./tickets";
+import type { ChiefSigner } from "./chief";
 import { evaluateRule, freshMemory, isPriceBased, MAX_RULES, readRuleWords, RULE_HOLD_CHECKS, RULE_PREVIEW_TTL_MS, understoodRule, validateRule, type RuleHolding, type RuleMemory, type RuleShape } from "./ownerRules";
 
 /** Synchronous key-value storage (the Durable Object's SQLite; a Map in tests). Values are JSON text. */
@@ -78,6 +85,16 @@ export interface DeskStore {
 /** A pass every minute while an account exists; every 5 minutes while its stop flag is raised (a push still wakes it). */
 export const DESK_PASS_MS = 60_000;
 export const STOPPED_PASS_MS = 5 * 60_000;
+/** "Set your plan": a buy needs at least this much SOL on the plan's trading key (fees and a new token account). */
+export const PLAN_GAS_MIN_BUY_LAMPORTS = 5_000_000n;
+/** A sale needs at least this much for its fee; under it the sale still tries, and a note says why it may not land. */
+export const PLAN_GAS_MIN_SELL_LAMPORTS = 20_000n;
+/** New plan setups a wallet may start in an hour. */
+export const PLAN_SETUP_STARTS_PER_HOUR = 5;
+/** The most SOL the owner can send the trading key in one "gas" action. */
+export const PLAN_MAX_GAS_TOPUP_LAMPORTS = 1_000_000_000n;
+export const PLANS_NOT_CONFIGURED = "Plans aren't configured on this server yet.";
+
 /** What the desk says when the Worker has no on-chain part (FOLLOW_GUARD_PROGRAM unset). */
 export const NO_CHAIN = "the on-chain part isn't configured on this server (FOLLOW_GUARD_PROGRAM is not set), so nothing can be set up or traded";
 
@@ -134,7 +151,13 @@ type Entry = JournalEntry & {
   buy?: { decimals: number; tokenProgram: string; cls: TokenClass; traderEntryUsd: number | null; plan: FollowPlan | null };
 };
 type Built = { at: string; used: boolean; transactions: string[] };
-type SetupAmounts = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number };
+type SetupAmounts = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number; buyMints?: string[] };
+
+/** Which Danger Zone feature a desk carries out: Breakout copies (no owner rules) or the owner's plan (rules only). */
+export type DeskKind = "breakout" | "plan";
+/** The key a desk trades with: Chief's for Breakout; for a plan, its own (made at setup start, kept encrypted). */
+export type KeyRing = { current(): Promise<ChiefSigner | null>; ensure(): Promise<ChiefSigner> };
+export type DeskOptions = { kind?: DeskKind; keys?: KeyRing; planOpen?: () => boolean };
 type SetupRun = {
   id: string;
   startedAt: string;
@@ -168,7 +191,7 @@ type Data = {
   sells: SellOrder[];
   positions: Position[];
   breakout: SiteTrade[];
-  actions: Record<string, Built & { kind: string }>;
+  actions: Record<string, Built & { kind: string; buyMints?: string[] }>;
   done: string[];
   /** What the desk knows of each mint the vault holds (decimals from the mint account), and the latest prices. */
   known?: Record<string, { decimals: number; symbol: string | null }>;
@@ -179,6 +202,10 @@ type Data = {
   ruleMem?: Record<string, RuleMemory>;
   rulePreviews?: Record<string, { shape: RuleShape; text: string; understood: string; at: string }>;
   ruleSeq?: number;
+  /** Plans: the trading key's SOL (read each pass), whether the owner was told it's low, and recent setup starts. */
+  trader?: { address: string; lamports: string; at: string } | null;
+  gasNoted?: { buy?: boolean; sell?: boolean };
+  planStarts?: number[];
 };
 
 export type RouteResult = { status: number; body: Record<string, unknown> };
@@ -212,12 +239,35 @@ class Refused extends Error {
 export class Desk {
   private queue: Promise<unknown> = Promise.resolve();
 
+  readonly kind: DeskKind;
+  private readonly keys: KeyRing;
+  private readonly planOpen: () => boolean;
+
   constructor(
     private readonly store: DeskStore,
     private readonly io: DeskIo,
     private readonly chain: FollowChain | null,
     readonly owner: string,
-  ) {}
+    opts: DeskOptions = {},
+  ) {
+    this.kind = opts.kind ?? "breakout";
+    const chief: ChiefSigner = { address: io.chiefKey, sign: (w) => io.sign(w) };
+    this.keys = opts.keys ?? { current: async () => chief, ensure: async () => chief };
+    this.planOpen = opts.planOpen ?? (() => false);
+  }
+
+  private get isPlan() {
+    return this.kind === "plan";
+  }
+  private get acceptVersion() {
+    return this.isPlan ? PLAN_ACCEPT_VERSION : ACCEPT_VERSION;
+  }
+  /** The key this desk trades with; a plan has none until its setup starts. */
+  private async signer(): Promise<ChiefSigner> {
+    const k = await this.keys.current();
+    if (!k) throw new Error("this plan has no trading key yet");
+    return k;
+  }
 
   /** One thing at a time: a pass, a push, a route. Nothing interleaves across the awaits inside. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -230,7 +280,18 @@ export class Desk {
 
   private load(): Data {
     const raw = this.store.get("desk");
-    if (raw) return JSON.parse(raw) as Data;
+    if (raw) {
+      const d = JSON.parse(raw) as Data;
+      // Owner rules belong to plans only: a Breakout desk drops any it kept (rule buys still waiting go too; a sale
+      // already under way finishes, since a sale is never left half done).
+      if (this.kind === "breakout" && (d.rules?.length || d.rulePreviews || d.buys.some((b) => b.rule))) {
+        d.rules = [];
+        d.ruleMem = {};
+        delete d.rulePreviews;
+        d.buys = d.buys.filter((b) => !b.rule);
+      }
+      return d;
+    }
     return {
       v: 1,
       owner: this.owner,
@@ -342,9 +403,10 @@ export class Desk {
 
   accept(version: unknown, typed: unknown): Promise<RouteResult> {
     return this.serial(async () => {
-      if (version !== ACCEPT_VERSION || typed !== ACCEPT_PHRASE) return { status: 400, body: { ok: false, error: "type the sentence exactly as shown to go on" } };
+      const phrase = this.isPlan ? PLAN_ACCEPT_PHRASE : ACCEPT_PHRASE;
+      if (version !== this.acceptVersion || typed !== phrase) return { status: 400, body: { ok: false, error: "type the sentence exactly as shown to go on" } };
       const d = this.load();
-      d.accepted = { at: iso(this.io.now()), version: ACCEPT_VERSION };
+      d.accepted = { at: iso(this.io.now()), version: this.acceptVersion };
       this.save(d);
       return { status: 200, body: { ok: true } };
     });
@@ -367,6 +429,7 @@ export class Desk {
    */
   onEvents(events: FollowEvent[]): Promise<{ accepted: number }> {
     return this.serial(async () => {
+      if (this.isPlan) return { accepted: 0 }; // a plan never follows Breakout
       const d = this.load();
       const now = iso(this.io.now());
       d.feed.lastPushAt = now;
@@ -380,8 +443,20 @@ export class Desk {
   // ---------------------------------------------------------------------------------------------- setup and owner actions
 
   /** The setup's amounts from a request, checked; null when none were given (a resume). */
-  private setupAmounts(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): SetupAmounts | string | null {
-    if (o.depositUsd === undefined && o.usdcDailyCapUsd === undefined && o.perSwapMaxUsd === undefined) return null;
+  private setupAmounts(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; buyMints?: unknown }): SetupAmounts | string | null {
+    if (o.depositUsd === undefined && o.usdcDailyCapUsd === undefined && o.perSwapMaxUsd === undefined && o.buyMints === undefined) return null;
+    if (this.isPlan) {
+      const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
+      const depositUsd = n(o.depositUsd);
+      const usdcDailyCapUsd = n(o.usdcDailyCapUsd);
+      const perSwapMaxUsd = n(o.perSwapMaxUsd);
+      if (!(depositUsd >= 1 && depositUsd <= PLAN_MAX_DEPOSIT_USD)) return `the deposit must be between $1 and $${PLAN_MAX_DEPOSIT_USD} while plans are in beta`;
+      if (!(usdcDailyCapUsd >= 1 && usdcDailyCapUsd <= depositUsd)) return "the daily cap must be at least $1 and no more than the deposit";
+      if (!(perSwapMaxUsd >= 1 && perSwapMaxUsd <= usdcDailyCapUsd)) return "the most per swap must be at least $1 and no more than the daily cap";
+      const mints = Array.isArray(o.buyMints) ? [...new Set(o.buyMints.filter((m): m is string => typeof m === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m) && m !== USDC_MINT))] : [];
+      if (!Array.isArray(o.buyMints) || mints.length !== o.buyMints.length || mints.length < 1 || mints.length > PLAN_MAX_BUY_MINTS) return `name 1 to ${PLAN_MAX_BUY_MINTS} tokens the plan may buy, by address (not USDC, no repeats)`;
+      return { depositUsd, usdcDailyCapUsd, perSwapMaxUsd, buyMints: mints };
+    }
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : NaN);
     const depositUsd = n(o.depositUsd);
     const usdcDailyCapUsd = n(o.usdcDailyCapUsd);
@@ -392,8 +467,22 @@ export class Desk {
     return { depositUsd, usdcDailyCapUsd, perSwapMaxUsd };
   }
 
-  private setupParams(run: SetupRun) {
-    return { owner: this.owner, chiefKey: this.io.chiefKey, depositUsdcRaw: BigInt(Math.floor(run.amounts.depositUsd * 100)) * 10_000n, usdcDailyCapUsd: run.amounts.usdcDailyCapUsd, perSwapMaxUsd: run.amounts.perSwapMaxUsd };
+  private async setupParams(run: SetupRun) {
+    const key = await this.signer();
+    const plan = this.isPlan ? { feature: "plan" as const, buyMints: run.amounts.buyMints ?? [], gasLamports: PLAN_GAS_LAMPORTS } : {};
+    return { owner: this.owner, chiefKey: key.address, depositUsdcRaw: BigInt(Math.floor(run.amounts.depositUsd * 100)) * 10_000n, usdcDailyCapUsd: run.amounts.usdcDailyCapUsd, perSwapMaxUsd: run.amounts.perSwapMaxUsd, ...plan };
+  }
+
+  /** Each token a plan may buy must pass the same token rules as any buy, now. A string says which and why not. */
+  private async checkBuyMints(mints: string[]): Promise<string | null> {
+    for (const mint of mints) {
+      const chainFacts = await this.io.mintAccount(mint);
+      const market = await this.io.marketFacts(mint);
+      if (market.budgetOut) return "the day's CoinGecko budget is used up, so the tokens can't be checked; try again tomorrow";
+      const v = judgeToken(mint, chainFacts, market.facts, this.io.now());
+      if (!v.ok) return `${market.symbol ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`} can't be bought by a plan: ${v.refusals.join("; ")}`;
+    }
+    return null;
   }
 
   private progress(run: SetupRun): FollowSetupProgress {
@@ -420,8 +509,9 @@ export class Desk {
       this.save(d);
       return { ...this.progress(run), next: null };
     }
-    const built = await this.chain!.setupStep({ ...this.setupParams(run), step: next, account: run.account });
-    if (built.account.owner !== this.owner || built.account.chiefKey !== this.io.chiefKey) throw new Error("the on-chain part built a setup for someone else");
+    const params = await this.setupParams(run);
+    const built = await this.chain!.setupStep({ ...params, step: next, account: run.account });
+    if (built.account.owner !== this.owner || built.account.chiefKey !== params.chiefKey) throw new Error("the on-chain part built a setup for someone else");
     if (run.done.includes(1) && run.account && built.account.settings !== run.account.settings) throw new Error("the on-chain part moved an account whose first step is on chain");
     run.account = built.account;
     run.built = { index: next, transaction: built.transaction, at: iso(this.io.now()), used: false };
@@ -434,18 +524,32 @@ export class Desk {
    * Starts a setup, or resumes one under way: reads the chain for the steps already on it and builds the first one
    * that isn't. New amounts replace the old only while nothing is on chain; after step 1 the account is fixed.
    */
-  startSetup(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): Promise<RouteResult> {
+  startSetup(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; buyMints?: unknown }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
-      if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
-      if (d.account) return { status: 409, body: { error: "the follow account is already set up" } };
+      if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: this.isPlan ? "accept the plan's warning first" : "accept the Danger Zone warning first" } };
+      if (d.account) return { status: 409, body: { error: this.isPlan ? "the plan account is already set up" : "the follow account is already set up" } };
       if (!this.chain) return { status: 503, body: { error: NO_CHAIN } };
       const given = this.setupAmounts(o);
       if (typeof given === "string") return { status: 400, body: { error: given } };
       let run = d.setupRun ?? null;
       if (run) await this.readProgress(run);
-      if (given && !(run && run.done.length)) {
-        run = { id: crypto.randomUUID(), startedAt: iso(this.io.now()), amounts: given, account: run?.account ?? null, done: [], signatures: {}, built: null, unknownAt: null };
+      const fresh = given && !(run && run.done.length);
+      if (this.isPlan && fresh) {
+        // A new plan: only while plans are open, a few starts an hour per wallet, every token passing the token rules.
+        if (!this.planOpen()) return { status: 403, body: { error: "New plans are closed for now. Plans already set up keep working." } };
+        const now = this.io.now();
+        d.planStarts = (d.planStarts ?? []).filter((t) => now - t < 3_600_000);
+        if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
+        d.planStarts.push(now);
+        this.save(d);
+        const bad = await this.checkBuyMints(given.buyMints ?? []);
+        if (bad) return { status: 400, body: { error: bad } };
+        const key = await this.keys.ensure();
+        if (!d.trader || d.trader.address !== key.address) d.trader = { address: key.address, lamports: "0", at: iso(this.io.now()) };
+      }
+      if (fresh) {
+        run = { id: crypto.randomUUID(), startedAt: iso(this.io.now()), amounts: given!, account: run?.account ?? null, done: [], signatures: {}, built: null, unknownAt: null };
       }
       if (!run) return { status: 400, body: { error: "give the deposit and the limits to start" } };
       return { status: 200, body: await this.advance(d, run) };
@@ -502,8 +606,9 @@ export class Desk {
   previewRule(o: { text?: unknown; rule?: unknown }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
+      if (!this.isPlan) return { status: 404, body: { ok: false, error: "rules belong to plans", why: "Rules belong to plans." } };
       if (!d.account) return { status: 409, body: { ok: false, why: "Set up the follow account first: rules trade from it." } };
-      if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { ok: false, why: "Accept the Danger Zone's warning first." } };
+      if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { ok: false, why: "Accept the Danger Zone's warning first." } };
       if ((d.rules ?? []).length >= MAX_RULES) return { status: 409, body: { ok: false, why: `You can keep up to ${MAX_RULES} rules.` } };
       const limits = this.ruleLimits(d);
       let shape: RuleShape;
@@ -522,6 +627,8 @@ export class Desk {
         shape = r.shape;
         text = typeof o.text === "string" ? o.text.slice(0, 300) : "";
       }
+      const notListed = this.notListed(d, shape);
+      if (notListed) return { status: 200, body: { ok: false, why: notListed } };
       const previewId = crypto.randomUUID();
       const now = this.io.now();
       const understood = understoodRule(shape);
@@ -532,6 +639,13 @@ export class Desk {
     });
   }
 
+  /** A plan buys only the tokens its account lists (on chain too): a buy rule for any other token is refused. */
+  private notListed(d: Data, shape: RuleShape): string | null {
+    if (shape.action.kind !== "buy" || shape.scope.kind !== "token") return null;
+    const listed = d.account?.buyMints ?? [];
+    return listed.includes(shape.scope.mint) ? null : "Your plan can only buy the tokens it lists. Add this token to the plan's list first.";
+  }
+
   private ruleOf(id: string, shape: RuleShape, text: string, understood: string, now: number): FollowRule {
     return { id, text, understood, scope: shape.scope, trigger: shape.trigger, action: shape.action, active: true, once: shape.once, createdAt: iso(now), lastFiredAt: null, firedCount: 0 };
   }
@@ -540,13 +654,16 @@ export class Desk {
   saveRule(previewId: unknown): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
+      if (!this.isPlan) return { status: 404, body: { ok: false, error: "rules belong to plans", why: "Rules belong to plans." } };
       if (!d.account) return { status: 409, body: { error: "Set up the follow account first: rules trade from it." } };
-      if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
+      if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
       const p = typeof previewId === "string" ? d.rulePreviews?.[previewId] : undefined;
       if (!p || this.io.now() - Date.parse(p.at) > RULE_PREVIEW_TTL_MS) return { status: 409, body: { error: "this preview has expired or was already saved: read the rule again" } };
       if ((d.rules ?? []).length >= MAX_RULES) return { status: 409, body: { error: `You can keep up to ${MAX_RULES} rules.` } };
       const v = validateRule(p.shape, this.ruleLimits(d), this.io.now());
       if ("why" in v) return { status: 409, body: { error: v.why } };
+      const notListed = this.notListed(d, v.shape);
+      if (notListed) return { status: 409, body: { error: notListed } };
       const rule = this.ruleOf(crypto.randomUUID().slice(0, 12), v.shape, p.text, p.understood, this.io.now());
       d.rules = [...(d.rules ?? []), rule];
       d.ruleMem = { ...(d.ruleMem ?? {}), [rule.id]: freshMemory() };
@@ -561,6 +678,7 @@ export class Desk {
   changeRule(id: unknown, kind: "pause" | "resume" | "delete"): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
+      if (!this.isPlan) return { status: 404, body: { ok: false, error: "rules belong to plans", why: "Rules belong to plans." } };
       const rule = (d.rules ?? []).find((r) => r.id === id);
       if (!rule) return { status: 404, body: { error: "no such rule" } };
       if (kind === "delete") {
@@ -568,9 +686,11 @@ export class Desk {
         delete d.ruleMem?.[rule.id];
       } else if (kind === "pause") rule.active = false;
       else {
-        if (d.accepted?.version !== ACCEPT_VERSION) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
+        if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: "accept the Danger Zone warning first" } };
         const v = validateRule({ scope: rule.scope, trigger: rule.trigger, action: rule.action, once: rule.once }, this.ruleLimits(d), this.io.now());
         if ("why" in v) return { status: 409, body: { error: v.why } };
+        const notListed = this.notListed(d, v.shape);
+        if (notListed) return { status: 409, body: { error: notListed } };
         rule.active = true;
         d.ruleMem = { ...(d.ruleMem ?? {}), [rule.id]: { ...freshMemory(), fired: d.ruleMem?.[rule.id]?.fired ?? {}, week: d.ruleMem?.[rule.id]?.week ?? null } };
       }
@@ -579,25 +699,40 @@ export class Desk {
     });
   }
 
-  prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown }): Promise<RouteResult> {
+  prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
-      if (!d.account) return { status: 409, body: { error: "there is no follow account yet" } };
+      if (!d.account) return { status: 409, body: { error: this.isPlan ? "there is no plan account yet" : "there is no follow account yet" } };
       if (!this.chain) return { status: 503, body: { error: NO_CHAIN } };
       const kind = o.kind;
-      if (kind !== "withdraw" && kind !== "revoke" && kind !== "stop" && kind !== "resume") return { status: 400, body: { error: "unknown action" } };
+      const planOnly = kind === "gas" || kind === "tokens";
+      if ((kind !== "withdraw" && kind !== "revoke" && kind !== "stop" && kind !== "resume" && !planOnly) || (planOnly && !this.isPlan)) return { status: 400, body: { error: "unknown action" } };
       let mint: string | undefined;
       let amountRaw: bigint | undefined;
-      if (kind === "withdraw") {
-        if (typeof o.mint !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(o.mint) || typeof o.amountRaw !== "string" || !/^\d{1,20}$/.test(o.amountRaw) || big(o.amountRaw) <= 0n) return { status: 400, body: { error: "a withdrawal needs a token and a whole-number amount" } };
-        mint = o.mint;
+      let buyMints: string[] | undefined;
+      if (kind === "withdraw" || kind === "gas") {
+        if (typeof o.amountRaw !== "string" || !/^\d{1,20}$/.test(o.amountRaw) || big(o.amountRaw) <= 0n) return { status: 400, body: { error: "give a whole-number amount (a decimal string)" } };
         amountRaw = big(o.amountRaw);
       }
-      const built = await this.chain.ownerAction({ account: d.account, kind, mint, amountRaw });
+      if (kind === "withdraw") {
+        if (typeof o.mint !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(o.mint)) return { status: 400, body: { error: "a withdrawal needs a token and a whole-number amount" } };
+        mint = o.mint;
+      }
+      if (kind === "gas" && amountRaw! > PLAN_MAX_GAS_TOPUP_LAMPORTS) return { status: 400, body: { error: "send at most 1 SOL to the trading key at a time" } };
+      if (kind === "tokens") {
+        // A new list of tokens the plan may buy (a new buy permission, owner-signed): the same checks as at setup.
+        const v = this.setupAmounts({ depositUsd: PLAN_MAX_DEPOSIT_USD, usdcDailyCapUsd: d.account.usdcDailyCapUsd, perSwapMaxUsd: d.account.perSwapMaxUsd, buyMints: o.buyMints });
+        if (typeof v === "string" || !v) return { status: 400, body: { error: typeof v === "string" ? v : "name the tokens" } };
+        const bad = await this.checkBuyMints(v.buyMints ?? []);
+        if (bad) return { status: 400, body: { error: bad } };
+        buyMints = v.buyMints;
+      }
+      // "gas" and "tokens" are the plan's owner actions (the on-chain part builds them; see the contract's plan routes).
+      const built = await this.chain.ownerAction({ account: d.account, kind, mint, amountRaw, ...(buyMints ? { buyMints } : {}) } as Parameters<FollowChain["ownerAction"]>[0]);
       const id = crypto.randomUUID();
       const now = this.io.now();
       d.actions = Object.fromEntries(Object.entries(d.actions).filter(([, a]) => now - Date.parse(a.at) < BUILT_TTL_MS));
-      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind };
+      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}) };
       this.save(d);
       return { status: 200, body: { actionId: id, transaction: built.transaction } };
     });
@@ -616,7 +751,17 @@ export class Desk {
       const out = await this.io.send(tx.wire, tx.signature!);
       if (out.kind === "refused") return { status: 422, body: { error: `Solana refused it before sending (${out.why})`, notSent: true } };
       if (out.kind === "landed") {
+        if (out.ok && a.kind === "tokens" && a.buyMints) {
+          const dd = this.load();
+          if (dd.account) dd.account = { ...dd.account, buyMints: a.buyMints };
+          this.save(dd);
+        }
         await this.refreshChain();
+        if (this.isPlan) {
+          const dd = this.load();
+          await this.readTrader(dd);
+          this.save(dd);
+        }
         return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true } };
       }
       return { status: 202, body: { ok: false, signature: tx.signature, confirmed: false } };
@@ -640,19 +785,69 @@ export class Desk {
 
   // ---------------------------------------------------------------------------------------------- a pass
 
+  /** A plan's trading key and its SOL for fees, read from the chain. Topped up enough, the low-gas notes may come again. */
+  private async readTrader(d: Data) {
+    const key = await this.keys.current();
+    if (!key) return;
+    const lamports = (await this.io.solBalance?.(key.address).catch(() => null)) ?? null;
+    if (lamports === null) {
+      d.trader ??= { address: key.address, lamports: "0", at: iso(this.io.now()) };
+      return;
+    }
+    d.trader = { address: key.address, lamports: lamports.toString(), at: iso(this.io.now()) };
+    d.gasNoted ??= {};
+    if (lamports >= PLAN_GAS_MIN_BUY_LAMPORTS) d.gasNoted.buy = false;
+    if (lamports >= PLAN_GAS_MIN_SELL_LAMPORTS) d.gasNoted.sell = false;
+  }
+
+  /** The low-gas note, once until the key is topped up: buys stop; a sale still tries. */
+  private gasNote(d: Data, kind: "buy" | "sell") {
+    d.gasNoted ??= {};
+    if (d.gasNoted[kind]) return;
+    d.gasNoted[kind] = true;
+    const sol = (Number(big(d.trader?.lamports)) / 1e9).toFixed(4);
+    const why =
+      kind === "buy"
+        ? `Note: your plan's trading key has ${sol} SOL, too little for fees: no buys until you top it up from your wallet (the "gas" control). Sales still try.`
+        : `Note: your plan's trading key has ${sol} SOL, maybe too little to pay a sale's fee: sales keep trying, but one may be blocked by gas until you top it up from your wallet (the "gas" control).`;
+    this.write({ ticketId: `note:gas:${kind}:${iso(this.io.now())}`, tradeSeq: 0, action: "STORE", side: kind, state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: null, why });
+  }
+
+  /** Everything the plan page shows (contract PlanState). `open`: new plan setups are open. */
+  planState(open: boolean, problem: string | null = null): PlanState {
+    const s = this.state();
+    return {
+      open,
+      accepted: s.accepted,
+      status: s.status === "watching" ? "running" : s.status,
+      problem: problem ?? s.problem,
+      account: s.account,
+      settings: s.settings,
+      setup: s.setup,
+      rules: s.rules,
+      positions: s.positions,
+      journal: s.journal,
+      vaultValue: s.vaultValue,
+      vaultBalances: s.vaultBalances,
+      trader: this.load().trader ? { address: this.load().trader!.address, solLamports: this.load().trader!.lamports } : null,
+    };
+  }
+
   /** One pass: settle claims, read the account, read the feed, carry out tickets, run the backstops, value the vault. */
   tick(): Promise<{ next: number | null }> {
     return this.serial(async () => {
       const d = this.load();
       await this.recover(d);
       await this.readChain(d);
-      await this.readFeed(d);
+      // A plan has no Breakout feed: only the owner's rules act on it.
+      if (!this.isPlan) await this.readFeed(d);
+      else await this.readTrader(d);
       if (d.account && !d.chain.stopped) {
         await this.runSells(d);
         await this.runBuys(d);
         // One price read for the minute: the owner's rules, the backstops and the vault's value share it.
         const prices = await this.readPrices(d);
-        await this.runRules(d, prices);
+        if (this.isPlan) await this.runRules(d, prices);
         await this.backstops(d, prices);
       } else if (d.account) {
         // The stop flag freezes both permissions: no buy is tried, and each is told so at once rather than missed later.
@@ -920,9 +1115,17 @@ export class Desk {
     o.tries = Math.max(o.tries, failedTries);
     // Why not to go on, looked at before every try.
     if (d.tickets.trades[String(e.tradeSeq)]?.exitTicket) throw new Refused("missed", "Breakout's exit had already started");
-    if (d.accepted?.version !== ACCEPT_VERSION) throw new Refused("skipped", "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
+    if (d.accepted?.version !== this.acceptVersion) throw new Refused("skipped", this.isPlan ? "the plan's warning has new wording to accept: no new buys until you accept it; sells go on" : "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
     if (d.settings.paused) throw new Refused("skipped", "you paused following: no new buys; sells and backstops go on");
     if (d.traderPaused && !o.rule) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
+    if (this.isPlan) {
+      if (!(d.account?.buyMints ?? []).includes(e.mint)) throw new Refused("refused", "this plan can only buy the tokens it lists");
+      const lamports = big(d.trader?.lamports);
+      if (lamports < PLAN_GAS_MIN_BUY_LAMPORTS) {
+        this.gasNote(d, "buy");
+        throw new Refused("skipped", "the plan's trading key has too little SOL for fees: no buys until you top it up");
+      }
+    }
     if (now - Date.parse(e.at) > BUY_MAX_AGE_MS) throw new Refused("missed", `over 5 minutes old (${Math.round((now - Date.parse(e.at)) / 1000)} s); never chased`);
     if (o.tries >= BUY_TRIES || (o.firstTryAt && now - Date.parse(o.firstTryAt) > BUY_MAX_AGE_MS)) throw new Refused("missed", "did not land, and one more try inside 5 minutes did not land either; never chased");
     const held = d.positions.find((p) => p.tradeSeq === e.tradeSeq && p.status !== "closed");
@@ -1040,15 +1243,16 @@ export class Desk {
   /** Builds through the permission, simulates for the compute, rebuilds with the fee, checks it, and signs with the Chief key. */
   private async buildSigned(account: FollowAccount, side: "buy" | "sell", swap: JupBuild, memo: string, priorityLamports: number) {
     const draft = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: SIM_UNITS, microLamports: 0 }).catch(tooLarge);
-    const draftCheck = checkChainTx(draft.transaction, this.io.chiefKey, memo);
+    const key = await this.signer();
+    const draftCheck = checkChainTx(draft.transaction, key.address, memo);
     if (draftCheck.length) throw new Refused("refused", `the on-chain part's transaction failed our checks: ${draftCheck.join(" ")}`);
     const sim = await this.io.simulate(draft.transaction);
     if (!sim.ok) throw new SimFail(sim.why ?? "simulation refused");
     const units = Math.min(SIM_UNITS, Math.ceil((sim.unitsConsumed ?? 200_000) * 1.2) + 20_000);
     const built = await this.chain!.policySwap({ account, side, swap, memo, computeUnits: units, microLamports: microLamportsFor(priorityLamports, units) }).catch(tooLarge);
-    const check = checkChainTx(built.transaction, this.io.chiefKey, memo);
+    const check = checkChainTx(built.transaction, key.address, memo);
     if (check.length) throw new Refused("refused", `the on-chain part's transaction failed our checks: ${check.join(" ")}`);
-    return this.io.sign(built.transaction);
+    return key.sign(built.transaction);
   }
 
   // ---------------------------------------------------------------------------------------------- sells
@@ -1096,6 +1300,7 @@ export class Desk {
       o.urgentNoted = true;
       this.write(this.row(this.sellRef(o), "sell", "note", `URGENT: this sale has not landed in ${Math.round((now - Date.parse(o.startedAt)) / 60_000)} minutes; still trying`));
     }
+    if (this.isPlan && big(d.trader?.lamports) < PLAN_GAS_MIN_SELL_LAMPORTS) this.gasNote(d, "sell");
     const bal = await this.balances(d);
     if (!bal) throw new Error("the account's balances could not be read");
     const onChain = big(bal[pos.mint]);

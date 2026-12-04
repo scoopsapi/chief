@@ -19,6 +19,11 @@ export interface AppEnv extends Env {
   /** Tests only, never set on Cloudflare: "1" plugs in the stand-in for the on-chain part. */
   FOLLOW_FAKE_CHAIN?: string;
   FollowDesk: DurableObjectNamespace<import("./followDesk").FollowDesk>;
+  PriceWatch: DurableObjectNamespace<import("./priceWatch").PriceWatch>;
+  /** "Set your plan": "1" opens new plan setups (existing plans always keep working). */
+  PLAN_OPEN?: string;
+  /** Secret: base64 of 32 bytes, the AES-GCM key each plan's trading key is stored encrypted under. Unset: no plans. */
+  PLAN_KEY_WRAP?: string;
 }
 
 export function heliusRpcUrl(env: AppEnv): string {

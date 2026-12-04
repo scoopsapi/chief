@@ -1,13 +1,14 @@
 // "Your rules": checking a rule (the valid combinations, the limits), the restatement, reading words, the evaluation
-// (each trigger, hold checks, re-arming, once), and the desk carrying rules out in the fake world, Breakout's copies
-// included: a rule that sells part of a copy leaves only the rest for Breakout's exit.
+// (each trigger, hold checks, re-arming, once), and a plan desk carrying rules out in the fake world, on the plan
+// account's own holdings (rules exist only on plans: a Breakout desk has none).
 import { describe, expect, it } from "vitest";
-import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, MAX_RULES, RULE_HOLD_CHECKS, RULE_REARM_PCT, type FollowRule, type FollowState } from "../src/core/follow/contract";
+import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, MAX_RULES, RULE_HOLD_CHECKS, RULE_REARM_PCT, type FollowRule, type FollowState } from "../src/core/follow/contract";
 import { Desk, type DeskStore } from "../src/core/follow/desk";
 import { fakeEffect } from "../src/core/follow/fakeChain";
 import { evaluateRule, freshMemory, isoWeek, readRuleWords, understoodRule, validateRule, type RuleHolding } from "../src/core/follow/ownerRules";
 import { USDC_MINT } from "../src/core/jupiter";
-import { BREAKOUT_MINT, FakeDeskWorld, fakeRuleReader, mintData, pushEvent, setUpOneByOne } from "./e2e/support/follow";
+import { BREAKOUT_MINT, FakeDeskWorld, fakeRuleReader, mintData, pushEvent, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
+import { planKeyRing } from "../src/core/follow/planKey";
 import { newKey, signWire, type TestKey } from "./e2e/support/keys";
 import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { MEMO_PROGRAM_ADDRESS } from "@solana-program/memo";
@@ -201,9 +202,9 @@ async function rig(): Promise<Rig> {
   const w = await FakeDeskWorld.create();
   const owner = await newKey();
   const store = new MapStore();
-  const desk = new Desk(store, w, w.chain(), owner.address);
-  await desk.accept(ACCEPT_VERSION, ACCEPT_PHRASE);
-  await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
+  const desk = new Desk(store, w, w.chain(), owner.address, { kind: "plan", keys: planKeyRing(store, testWrapSecret(), owner.address), planOpen: () => true });
+  await desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
+  await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25, buyMints: [BREAKOUT_MINT] });
   await desk.setSettings({ perTradeUsd: 10, sharePct: null, minUsd: 1, maxOpenUsd: 50, perDayUsd: 30, paused: false });
   await desk.tick();
   return { w, desk, store, owner, vault: desk.state().account!.vault };
@@ -217,76 +218,79 @@ async function addRule(r: Rig, shape: unknown) {
 }
 const ruleRows = (s: FollowState, id: string) => s.journal.filter((e) => e.ruleId === id);
 const swaps = (w: FakeDeskWorld) => w.sent.map((x) => x.effect).filter((e) => e?.kind === "swap");
-async function copy(r: Rig, seq: number) {
-  await r.desk.onEvents([pushEvent("opened", seq)]);
+/** A $10 holding the plan bought (by a one-time buy rule, then deleted): 20 tokens at $0.50. Returns its position's number. */
+async function own(r: Rig): Promise<number> {
+  const id = await addRule(r, { scope: TOKEN, trigger: { kind: "price_below", usd: 0.55 }, action: { kind: "buy", usd: 10 }, once: true });
   await r.desk.tick();
-  // $10 (the most per trade) at $0.50: 20 tokens.
-  expect(r.desk.state().positions.find((p) => p.tradeSeq === seq)).toMatchObject({ status: "open", heldRaw: "20000000", costUsd: 10 });
+  await r.desk.tick();
+  const pos = r.desk.state().positions.find((p) => p.status === "open" && p.costUsd === 10)!;
+  expect(pos).toMatchObject({ status: "open", heldRaw: "20000000", costUsd: 10 });
+  expect((await r.desk.changeRule(id, "delete")).status).toBe(200);
+  return pos.tradeSeq;
 }
 
-describe("the desk carrying out rules", () => {
-  it("a stop-loss rule sells a Breakout copy after two checks; journaled as the rule's, with the rule's memo", async () => {
+describe("a plan desk carrying out rules", () => {
+  it("a stop-loss rule sells the plan's holding after two checks; journaled as the rule's, with the rule's memo", async () => {
     const r = await rig();
-    await copy(r, 300);
+    const seq = await own(r);
     const id = await addRule(r, { scope: { kind: "any_token" }, trigger: { kind: "drawdown_from_cost", pct: 20 }, action: { kind: "sell", sharePct: 100 }, once: false });
     r.w.prices_[BREAKOUT_MINT] = 0.38; // down 24%
     await r.desk.tick();
     let s = r.desk.state();
     expect(ruleRows(s, id).map((e) => [e.state, e.why])).toEqual([["note", "rule waiting: the price must hold one more minute"]]);
-    expect(swaps(r.w)).toHaveLength(1); // only the copy's buy
+    expect(swaps(r.w)).toHaveLength(1); // only the buy
     await r.desk.tick();
     s = r.desk.state();
     const sale = ruleRows(s, id).find((e) => e.side === "sell")!;
-    expect(sale).toMatchObject({ state: "landed", source: "rule", ruleId: id, tradeSeq: 300, action: "SELL_ALL" });
-    expect(s.positions.find((p) => p.tradeSeq === 300)!.status).toBe("closed");
+    expect(sale).toMatchObject({ state: "landed", source: "rule", ruleId: id, tradeSeq: seq, action: "SELL_ALL" });
+    expect(s.positions.find((p) => p.tradeSeq === seq)!.status).toBe("closed");
     expect(memosOf(r.w.sent.at(-1)!.wire)).toContain(`chief-follow:v1 rule=${id.replace(/[^A-Za-z0-9]/g, "").slice(0, 8)} t=${shortTicketId(sale.ticketId)}`);
     expect(s.rules[0]).toMatchObject({ id, firedCount: 1, active: true });
-    // Breakout's exit later finds nothing left to sell.
-    await r.desk.onEvents([pushEvent("closed", 300)]);
-    await r.desk.tick();
-    expect(swaps(r.w)).toHaveLength(2);
-    expect(r.desk.state().journal.find((e) => e.ticketId.startsWith("tk:300:closed"))).toMatchObject({ state: "skipped" });
   });
 
-  it("a rule selling part of a Breakout copy: Breakout's exit then sells only the rest, and the proceeds stay split by source", async () => {
+  it("a rule selling part of a holding leaves the rest for the next rule, never more than held", async () => {
     const r = await rig();
-    await copy(r, 301);
-    const id = await addRule(r, { scope: { kind: "token", mint: BREAKOUT_MINT, symbol: "BRK" }, trigger: { kind: "price_above", usd: 0.6 }, action: { kind: "sell", sharePct: 40 }, once: true });
+    const seq = await own(r);
+    const id = await addRule(r, { scope: TOKEN, trigger: { kind: "price_above", usd: 0.6 }, action: { kind: "sell", sharePct: 40 }, once: true });
     r.w.prices_[BREAKOUT_MINT] = 0.6;
     await r.desk.tick();
     await r.desk.tick();
     let s = r.desk.state();
-    expect(s.positions.find((p) => p.tradeSeq === 301)).toMatchObject({ heldRaw: "12000000", status: "open" });
-    expect(s.rules[0]).toMatchObject({ active: false, firedCount: 1 }); // once
-    await r.desk.onEvents([pushEvent("closed", 301)]);
+    expect(s.positions.find((p) => p.tradeSeq === seq)).toMatchObject({ heldRaw: "12000000", status: "open" });
+    expect(s.rules.find((x) => x.id === id)).toMatchObject({ active: false, firedCount: 1 }); // once
+    await addRule(r, { scope: { kind: "any_token" }, trigger: { kind: "at_time", at: new Date(r.w.clock + 60_000).toISOString() }, action: { kind: "sell", sharePct: 100 }, once: false });
+    r.w.clock += 60_000;
     await r.desk.tick();
     s = r.desk.state();
     const sold = swaps(r.w).filter((e) => e!.side === "sell").map((e) => e!.in_amount);
-    expect(sold).toEqual(["8000000", "12000000"]); // never more than held
+    expect(sold).toEqual(["8000000", "12000000"]);
     expect(r.w.bal(r.vault, BREAKOUT_MINT)).toBe(0n);
-    const ruleSale = ruleRows(s, id).find((e) => e.side === "sell")!;
-    const exit = s.journal.find((e) => e.ticketId.startsWith("tk:301:closed") && e.side === "sell")!;
-    expect(ruleSale).toMatchObject({ source: "rule", tradeSeq: 301, usd: 4.8 });
-    expect(exit.source).toBeUndefined(); // Breakout's own
-    expect(exit.usd).toBe(7.2);
-    expect(s.positions.find((p) => p.tradeSeq === 301)).toMatchObject({ status: "closed", realizedUsd: 12 });
+    expect(s.positions.find((p) => p.tradeSeq === seq)).toMatchObject({ status: "closed", realizedUsd: 12 });
+  });
+
+  it("a plan never acts on Breakout's pushes", async () => {
+    const r = await rig();
+    expect(await r.desk.onEvents([pushEvent("opened", 300)])).toEqual({ accepted: 0 });
+    await r.desk.tick();
+    expect(swaps(r.w)).toHaveLength(0);
+    expect(r.desk.state().positions).toEqual([]);
   });
 
   it("a trim rule sells down to its share of the account", async () => {
     const r = await rig();
-    await copy(r, 302); // $10 of BRK in a $100 account
+    const seq = await own(r); // $10 of BRK in a $100 account
     const id = await addRule(r, { scope: { kind: "any_token" }, trigger: { kind: "max_share", pct: 8 }, action: { kind: "trim_to", pct: 5 }, once: false });
     await r.desk.tick();
     await r.desk.tick();
     const s = r.desk.state();
     expect(ruleRows(s, id).find((e) => e.side === "sell")).toMatchObject({ state: "landed", action: "SELL_PART" });
     // 10 of 100 down to 5 of 100: half the holding sold.
-    expect(s.positions.find((p) => p.tradeSeq === 302)!.heldRaw).toBe("10000000");
+    expect(s.positions.find((p) => p.tradeSeq === seq)!.heldRaw).toBe("10000000");
   });
 
   it("an at_time rule sells everything once, then switches off", async () => {
     const r = await rig();
-    await copy(r, 303);
+    await own(r);
     const id = await addRule(r, { scope: { kind: "any_token" }, trigger: { kind: "at_time", at: new Date(r.w.clock + 3_600_000).toISOString() }, action: { kind: "sell", sharePct: 100 }, once: false });
     await r.desk.tick();
     expect(ruleRows(r.desk.state(), id)).toEqual([]);
@@ -328,7 +332,7 @@ describe("the desk carrying out rules", () => {
   it("a buy rule stays within the limits: the room left under the most held decides", async () => {
     const r = await rig();
     await r.desk.setSettings({ perTradeUsd: 10, sharePct: null, minUsd: 1, maxOpenUsd: 12, perDayUsd: 30, paused: false });
-    await copy(r, 304); // $10 held (most per trade 10)
+    await own(r); // $10 held
     const id = await addRule(r, { scope: { kind: "token", mint: BREAKOUT_MINT, symbol: "BRK" }, trigger: { kind: "price_below", usd: 0.55 }, action: { kind: "buy", usd: 6 }, once: false });
     await r.desk.tick();
     await r.desk.tick();
@@ -350,7 +354,7 @@ describe("the desk carrying out rules", () => {
 
   it("a price-based sale waits when Jupiter's price is more than 10% from CoinGecko's", async () => {
     const r = await rig();
-    await copy(r, 305);
+    await own(r);
     const id = await addRule(r, { scope: { kind: "token", mint: BREAKOUT_MINT, symbol: "BRK" }, trigger: { kind: "price_below", usd: 0.45 }, action: { kind: "sell", sharePct: 100 }, once: false });
     r.w.prices_[BREAKOUT_MINT] = 0.44;
     r.w.route = (p) => ({ price: p.inputMint === USDC_MINT ? 0.44 : 0.3 });
@@ -365,7 +369,7 @@ describe("the desk carrying out rules", () => {
 
   it("when the day's CoinGecko budget is used up, price-based rules don't fire", async () => {
     const r = await rig();
-    await copy(r, 306);
+    await own(r);
     await addRule(r, { scope: { kind: "token", mint: BREAKOUT_MINT, symbol: "BRK" }, trigger: { kind: "price_below", usd: 0.6 }, action: { kind: "sell", sharePct: 100 }, once: false });
     r.w.budgetOut = true;
     for (let i = 0; i < 3; i++) await r.desk.tick();
@@ -399,7 +403,7 @@ describe("the desk carrying out rules", () => {
 
   it("reads a rule written in words through the desk", async () => {
     const r = await rig();
-    await copy(r, 307);
+    await own(r);
     r.w.ruleReader = fakeRuleReader(() => ({ decision: "rule", trigger: "gain_from_cost", number: 30, at: "", weekday: -1, hour: -1, action: "sell", action_number: 50, scope: "token", token: "t1", once: true, refusal: "" })).reader;
     const p = await r.desk.previewRule({ text: "sell half my BRK if it's up 30%, just once" });
     expect(p.body).toMatchObject({ ok: true, rule: { scope: { kind: "token", mint: BREAKOUT_MINT }, trigger: { kind: "gain_from_cost", pct: 30 }, action: { kind: "sell", sharePct: 50 }, once: true } });
