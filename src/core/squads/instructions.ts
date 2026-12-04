@@ -206,6 +206,13 @@ export const stopFlagRaiseIx = (o: { owner: Address; mint: Address; flag: Addres
 export const stopFlagLowerIx = (o: { owner: Address; mint: Address; flag: Address; amount: bigint }) =>
   plain(getBurnCheckedInstruction({ account: o.flag, mint: o.mint, authority: signerLike(o.owner), amount: o.amount, decimals: 0 }));
 
+// ------------------------------------------------------------------------------------------------ SOL
+
+/** System program Transfer (tag 2): lamports from `from` (signer) to `to`. */
+export function transferSolIx(o: { from: Address; to: Address; lamports: bigint }): Instruction {
+  return { programAddress: SYSTEM_PROGRAM, accounts: [ws(o.from), w(o.to)], data: new Writer().u32(2).u64(o.lamports).done() };
+}
+
 // ------------------------------------------------------------------------------------------------ tokens
 
 export function createAtaIx(o: { payer: Address; owner: Address; mint: Address; ata: Address; tokenProgram?: Address }): Instruction {

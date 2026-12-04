@@ -134,7 +134,7 @@ function routeDataChecks(maxSlippageBps: number): DataConstraint[] {
  * account; the output account's owner field (offset 32) is the vault, and its token program is the token program or
  * Token-2022 (so Jupiter can only pay into a real token account the vault owns).
  */
-export function buyConstraint(o: { vault: Address; vaultUsdc: Address; maxSlippageBps?: number }): InstructionConstraint {
+export function buyConstraint(o: { vault: Address; vaultUsdc: Address; maxSlippageBps?: number; buyMints?: readonly Address[] }): InstructionConstraint {
   const r = SHARED_ROUTE;
   return {
     programId: JUPITER,
@@ -144,6 +144,8 @@ export function buyConstraint(o: { vault: Address; vaultUsdc: Address; maxSlippa
       keys(r.sourceMint, USDC),
       { index: r.destination, data: [bytesEq(TOKEN_ACCOUNT_OWNER_OFFSET, addrBytes(o.vault))] },
       keys(r.destinationTokenProgram, TOKEN_PROGRAM, TOKEN_2022_PROGRAM),
+      // Plans only: the bought token must be one of the plan's tokens (absent for Breakout, whose buys are any token).
+      ...(o.buyMints ? [keys(r.destinationMint, ...o.buyMints)] : []),
     ],
     data: routeDataChecks(o.maxSlippageBps ?? DEFAULT_MAX_SLIPPAGE_BPS),
   };
@@ -197,11 +199,14 @@ export type PermissionArgs = {
   /** Buy only: the most USDC (raw) all buys may spend per day, Squads' own spending limit. */
   dailyCapRaw?: bigint;
   maxSlippageBps?: number;
+  /** Plans only: the tokens a buy may buy (the route's destination mint must be one of them). */
+  buyMints?: readonly Address[];
 };
 
 export function buyPolicy(a: PermissionArgs): PolicyCreation {
   if (!a.perSwapMaxRaw || a.perSwapMaxRaw <= 0n) throw new Error("the buy permission needs a per-swap maximum");
   if (!a.dailyCapRaw || a.dailyCapRaw <= 0n) throw new Error("the buy permission needs a daily cap");
+  if (a.buyMints && a.buyMints.length === 0) throw new Error("a plan's buy permission needs at least one token");
   return {
     accountIndex: 0,
     constraints: [buyConstraint(a)],
