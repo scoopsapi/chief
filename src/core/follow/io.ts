@@ -16,7 +16,7 @@ export interface DeskIo {
   /** Dollar prices for tokens (CoinGecko). `budgetOut` when the day's CoinGecko budget is used up (then no call). */
   prices(mints: string[]): Promise<{ prices: Record<string, number>; budgetOut: boolean }>;
   /** CoinGecko's facts about one token, and its price. Null facts when CoinGecko has none. */
-  marketFacts(mint: string): Promise<{ facts: MarketFacts | null; priceUsd: number | null; symbol: string | null; budgetOut: boolean }>;
+  marketFacts(mint: string): Promise<{ facts: MarketFacts | null; priceUsd: number | null; symbol: string | null; name?: string | null; budgetOut: boolean }>;
   /** The mint account from Solana: authorities, decimals, token program, Token-2022 features. */
   mintAccount(mint: string): Promise<MintFacts | null>;
   /** Jupiter's /swap/v2/build. Throws when there is no route. */

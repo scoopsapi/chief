@@ -91,6 +91,8 @@ export const PLAN_GAS_MIN_BUY_LAMPORTS = 5_000_000n;
 export const PLAN_GAS_MIN_SELL_LAMPORTS = 20_000n;
 /** New plan setups a wallet may start in an hour. */
 export const PLAN_SETUP_STARTS_PER_HOUR = 5;
+/** How many token checks (POST /api/plan/tokens/preview) a wallet may ask for in an hour; each costs CoinGecko credits. */
+export const PLAN_TOKEN_PREVIEWS_PER_HOUR = 20;
 /** The most SOL the owner can send the trading key in one "gas" action. */
 export const PLAN_MAX_GAS_TOPUP_LAMPORTS = 1_000_000_000n;
 export const PLANS_NOT_CONFIGURED = "Plans aren't configured on this server yet.";
@@ -191,7 +193,7 @@ type Data = {
   sells: SellOrder[];
   positions: Position[];
   breakout: SiteTrade[];
-  actions: Record<string, Built & { kind: string; buyMints?: string[] }>;
+  actions: Record<string, Built & { kind: string; buyMints?: string[]; account?: FollowAccount; more?: boolean }>;
   done: string[];
   /** What the desk knows of each mint the vault holds (decimals from the mint account), and the latest prices. */
   known?: Record<string, { decimals: number; symbol: string | null }>;
@@ -206,6 +208,13 @@ type Data = {
   trader?: { address: string; lamports: string; at: string } | null;
   gasNoted?: { buy?: boolean; sell?: boolean };
   planStarts?: number[];
+  /** Plans: a token change whose first step (the old buy permission's removal) landed and whose second (the new one)
+   * hasn't: no buys meanwhile, and only the same list may finish it. */
+  tokenChange?: { buyMints: string[]; removedAt: string } | null;
+  /** Plans: a token change sent whose end wasn't known; each pass asks Solana until it is. */
+  tokensPending?: { signature: string; buyMints: string[]; account: FollowAccount | null; more: boolean; at: string } | null;
+  /** Plans: recent token-check previews (rate limit). */
+  tokenPreviews?: number[];
 };
 
 export type RouteResult = { status: number; body: Record<string, unknown> };
@@ -485,6 +494,48 @@ export class Desk {
     return null;
   }
 
+  /**
+   * Names each token and runs the same token rules a buy would, before a setup or a token change; saves nothing.
+   * Plans only; a few an hour per wallet (each costs CoinGecko credits, counted against the Budget by the io).
+   */
+  previewTokens(mints: unknown): Promise<RouteResult> {
+    return this.serial(async () => {
+      if (!this.isPlan) return { status: 404, body: { error: "not found" } };
+      if (!Array.isArray(mints) || mints.length < 1 || mints.length > PLAN_MAX_BUY_MINTS) return { status: 400, body: { error: `name 1 to ${PLAN_MAX_BUY_MINTS} tokens` } };
+      const d = this.load();
+      const now = this.io.now();
+      d.tokenPreviews = (d.tokenPreviews ?? []).filter((t) => now - t < 3_600_000);
+      if (d.tokenPreviews.length >= PLAN_TOKEN_PREVIEWS_PER_HOUR) return { status: 429, body: { error: "Too many token checks this hour; try again later." } };
+      d.tokenPreviews.push(now);
+      this.save(d);
+      const tokens: { mint: string; ok: boolean; symbol: string | null; name: string | null; why: string | null }[] = [];
+      for (const raw of mints) {
+        const mint = typeof raw === "string" ? raw.trim() : "";
+        if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) {
+          tokens.push({ mint: String(raw).slice(0, 64), ok: false, symbol: null, name: null, why: "not a token address" });
+          continue;
+        }
+        if (mint === USDC_MINT) {
+          tokens.push({ mint, ok: false, symbol: "USDC", name: "USD Coin", why: "USDC is what the plan pays with, not a token it buys" });
+          continue;
+        }
+        if (tokens.some((t) => t.mint === mint)) {
+          tokens.push({ mint, ok: false, symbol: null, name: null, why: "named twice" });
+          continue;
+        }
+        const chainFacts = await this.io.mintAccount(mint).catch(() => null);
+        const market = await this.io.marketFacts(mint);
+        if (market.budgetOut) {
+          tokens.push({ mint, ok: false, symbol: market.symbol, name: market.name ?? null, why: "the day's CoinGecko budget is used up, so it can't be checked; try again tomorrow" });
+          continue;
+        }
+        const v = judgeToken(mint, chainFacts, market.facts, now);
+        tokens.push({ mint, ok: v.ok, symbol: market.symbol, name: market.name ?? null, why: v.ok ? null : v.refusals.join("; ") });
+      }
+      return { status: 200, body: { tokens } };
+    });
+  }
+
   private progress(run: SetupRun): FollowSetupProgress {
     const fresh = run.built && !run.built.used && this.io.now() - Date.parse(run.built.at) < BUILT_TTL_MS;
     return { setupId: run.id, steps: SETUP_STEPS, done: [...run.done].sort((a, b) => a - b), account: run.account, amounts: run.amounts, next: fresh ? { index: run.built!.index, transaction: run.built!.transaction } : null };
@@ -723,18 +774,24 @@ export class Desk {
         // A new list of tokens the plan may buy (a new buy permission, owner-signed): the same checks as at setup.
         const v = this.setupAmounts({ depositUsd: PLAN_MAX_DEPOSIT_USD, usdcDailyCapUsd: d.account.usdcDailyCapUsd, perSwapMaxUsd: d.account.perSwapMaxUsd, buyMints: o.buyMints });
         if (typeof v === "string" || !v) return { status: 400, body: { error: typeof v === "string" ? v : "name the tokens" } };
-        const bad = await this.checkBuyMints(v.buyMints ?? []);
-        if (bad) return { status: 400, body: { error: bad } };
+        // Half done (the old permission removed, the new one not yet in place): only the same list may finish it.
+        if (d.tokenChange && !sameList(d.tokenChange.buyMints, v.buyMints ?? [])) return { status: 409, body: { error: `a token change is half done: finish it first with the same tokens (${d.tokenChange.buyMints.join(", ")}); no buys until it is` } };
+        if (d.tokensPending) return { status: 409, body: { error: "the last token change was sent and its end isn't known yet: try again in a minute" } };
+        if (!d.tokenChange) {
+          const bad = await this.checkBuyMints(v.buyMints ?? []);
+          if (bad) return { status: 400, body: { error: bad } };
+        }
         buyMints = v.buyMints;
       }
-      // "gas" and "tokens" are the plan's owner actions (the on-chain part builds them; see the contract's plan routes).
-      const built = await this.chain.ownerAction({ account: d.account, kind, mint, amountRaw, ...(buyMints ? { buyMints } : {}) } as Parameters<FollowChain["ownerAction"]>[0]);
+      // "gas" and "tokens" are the plan's owner actions. "tokens" comes with the account as it will be once it lands,
+      // or, when the removal and the new permission don't fit one transaction, `more` (the removal alone first).
+      const built = await this.chain.ownerAction({ account: d.account, kind, mint, amountRaw, ...(buyMints ? { buyMints } : {}) });
       const id = crypto.randomUUID();
       const now = this.io.now();
       d.actions = Object.fromEntries(Object.entries(d.actions).filter(([, a]) => now - Date.parse(a.at) < BUILT_TTL_MS));
-      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}) };
+      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}), ...(built.account ? { account: built.account } : {}), ...(built.more ? { more: true } : {}) };
       this.save(d);
-      return { status: 200, body: { actionId: id, transaction: built.transaction } };
+      return { status: 200, body: { actionId: id, transaction: built.transaction, ...(built.more ? { more: true } : {}) } };
     });
   }
 
@@ -750,10 +807,11 @@ export class Desk {
       this.save(d);
       const out = await this.io.send(tx.wire, tx.signature!);
       if (out.kind === "refused") return { status: 422, body: { error: `Solana refused it before sending (${out.why})`, notSent: true } };
+      const tokens = a.kind === "tokens" && a.buyMints ? { signature: tx.signature!, buyMints: a.buyMints, account: a.account ?? null, more: a.more === true, at: iso(this.io.now()) } : null;
       if (out.kind === "landed") {
-        if (out.ok && a.kind === "tokens" && a.buyMints) {
+        if (out.ok && tokens) {
           const dd = this.load();
-          if (dd.account) dd.account = { ...dd.account, buyMints: a.buyMints };
+          this.tokensLanded(dd, tokens);
           this.save(dd);
         }
         await this.refreshChain();
@@ -762,10 +820,33 @@ export class Desk {
           await this.readTrader(dd);
           this.save(dd);
         }
-        return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true } };
+        return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true, ...(out.ok && tokens?.more ? { more: true } : {}) } };
+      }
+      if (tokens) {
+        // Sent, end unknown: no buys until each pass has asked Solana and the end is known.
+        const dd = this.load();
+        dd.tokensPending = tokens;
+        this.save(dd);
       }
       return { status: 202, body: { ok: false, signature: tx.signature, confirmed: false } };
     });
+  }
+
+  /**
+   * A token change landed. With the account the chain gave (the new buy permission's address and the new list), the
+   * desk stores it: rule buys and previews use the new list from now on, never before. With `more` (only the old
+   * permission's removal landed), the change is half done: no buys until the same list's second step lands.
+   */
+  private tokensLanded(d: Data, t: NonNullable<Data["tokensPending"]>) {
+    d.tokensPending = null;
+    if (t.account) {
+      d.account = t.account;
+      d.tokenChange = null;
+      this.write({ ticketId: `note:tokens:${t.signature}`, tradeSeq: 0, action: "STORE", side: "buy", state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why: `Your plan's tokens are now: ${t.buyMints.join(", ")}.` });
+    } else if (t.more) {
+      d.tokenChange = { buyMints: t.buyMints, removedAt: iso(this.io.now()) };
+      this.write({ ticketId: `note:tokens:${t.signature}`, tradeSeq: 0, action: "STORE", side: "buy", state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why: "Step 1 of 2 of your token change landed (the old buy permission is removed). Sign step 2 with the same tokens to put the new one in place; no buys until then, sells go on." });
+    }
   }
 
   /** The signed copy must be the owner's, fully signed, and exactly what was built. A string says why not. */
@@ -887,9 +968,22 @@ export class Desk {
       d.chain = { ...d.chain, ok: false, problems: [NO_CHAIN], checkedAt: iso(this.io.now()) };
       return;
     }
+    if (d.tokensPending) {
+      // A token change sent with no known end: Solana says whether it landed.
+      try {
+        const st = await this.io.status(d.tokensPending.signature);
+        if (st.found && st.ok) this.tokensLanded(d, d.tokensPending);
+        else if (st.found) d.tokensPending = null;
+        else if (this.io.now() - Date.parse(d.tokensPending.at) > 30 * 60_000) d.tokensPending = null;
+      } catch {
+        /* the next pass asks again */
+      }
+    }
     try {
       const r = await this.chain.read(d.account);
-      d.chain = { ok: r.ok, stopped: r.stopped, problems: r.problems.slice(0, 5), checkedAt: iso(this.io.now()), balances: r.balancesRaw };
+      // Half way through a token change the old buy permission is gone by design: not a problem to show.
+      const problems = d.tokenChange ? r.problems.filter((x) => !x.startsWith("buy permission")) : r.problems;
+      d.chain = { ok: problems.length === 0, stopped: r.stopped, problems: problems.slice(0, 5), checkedAt: iso(this.io.now()), balances: r.balancesRaw };
     } catch (e) {
       d.chain = { ...d.chain, ok: false, problems: [`the follow account could not be read (${String((e as Error).message).slice(0, 80)})`], checkedAt: iso(this.io.now()) };
     }
@@ -1116,9 +1210,10 @@ export class Desk {
     // Why not to go on, looked at before every try.
     if (d.tickets.trades[String(e.tradeSeq)]?.exitTicket) throw new Refused("missed", "Breakout's exit had already started");
     if (d.accepted?.version !== this.acceptVersion) throw new Refused("skipped", this.isPlan ? "the plan's warning has new wording to accept: no new buys until you accept it; sells go on" : "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
-    if (d.settings.paused) throw new Refused("skipped", "you paused following: no new buys; sells and backstops go on");
+    if (d.settings.paused) throw new Refused("skipped", this.isPlan ? "you paused the plan: no rule buys; rules that sell keep running" : "you paused following: no new buys; sells and backstops go on");
     if (d.traderPaused && !o.rule) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
     if (this.isPlan) {
+      if (d.tokenChange || d.tokensPending) throw new Refused("skipped", "the plan's token list is being changed: no buys until the change is in place; sells go on");
       if (!(d.account?.buyMints ?? []).includes(e.mint)) throw new Refused("refused", "this plan can only buy the tokens it lists");
       const lamports = big(d.trader?.lamports);
       if (lamports < PLAN_GAS_MIN_BUY_LAMPORTS) {
@@ -1174,7 +1269,7 @@ export class Desk {
         }
         const buyCheck = checkFollowSwap(buyR, { side: "buy", vault: account.vault, inputMint: USDC_MINT, outputMint: e.mint, amountRaw: size.usdcRaw, slippageCapBps: buySlip, inputAccount: vaultUsdc, outputAccount: vaultToken, prices: market.priceUsd ? { inputUsd: 1, outputUsd: market.priceUsd, inputDecimals: 6, outputDecimals: decimals } : undefined });
         if (buyCheck.length) throw new Refused("refused", `the buy route failed our checks: ${buyCheck.join(" ")}`);
-        const price = priceCheck({ usdcRaw: size.usdcRaw, outRaw: big(buyR.outAmount), decimals, traderPrice: e.priceUsd, stop: plan?.stopUsd ?? null, cls: verdict.cls });
+        const price = priceCheck({ usdcRaw: size.usdcRaw, outRaw: big(buyR.outAmount), decimals, traderPrice: e.priceUsd, stop: plan?.stopUsd ?? null, cls: verdict.cls, ...(o.rule ? { against: "the market price (CoinGecko)" } : {}) });
         if (!price.ok) throw new Refused("refused", `price rule: ${price.fails.join("; ")}`);
         await this.probe(account, e.mint, buyR, verdict.cls, size.usdcRaw, vaultToken, vaultUsdc, memo, maxAccounts);
         // Build through the buy permission, size the compute, check what the on-chain part built, sign.
@@ -1551,3 +1646,7 @@ const tooLarge = (err: unknown): never => {
   throw isTooLarge(err) ? new TooLarge((err as Error).message) : err;
 };
 
+/** The same tokens, in any order. */
+function sameList(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
+}

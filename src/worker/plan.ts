@@ -60,6 +60,10 @@ export async function handlePlan(request: Request, env: AppEnv, url: URL, json: 
     case "/api/plan/owner/submit":
       r = await desk.submitOwnerAction(owner, body.actionId, body.signedTransaction, "plan");
       break;
+    case "/api/plan/tokens/preview":
+      // Names the tokens and runs the buy token rules; saves nothing (rate-limited per wallet in the desk).
+      r = await desk.previewTokens(owner, body.mints);
+      break;
     case "/api/plan/rules/preview":
       // Only the words, or the form's rule: nothing else from the request reaches the desk.
       r = await desk.previewRule(owner, body.rule !== undefined ? { rule: body.rule } : { text: body.text });

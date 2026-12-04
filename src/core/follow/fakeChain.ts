@@ -39,6 +39,9 @@ export type FakeChainDeps = {
 };
 
 /** A made-up but valid address for a label (sha256 of the label). */
+/** How many tokens a fake token change carries with the old permission's removal in one transaction (the real one: ~4). */
+export const FAKE_TOKENS_IN_ONE_TX = 4;
+
 export async function fakeAddress(label: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${FAKE_TAG}:${label}`)));
   return getAddressDecoder().decode(digest);
@@ -121,6 +124,7 @@ export class FakeFollowChain implements FollowChain {
     const b = o.swap as JupBuild;
     // A plan's buy permission names its tokens on chain: a buy of any other is refused there (the fake refuses to build it).
     if (o.account.feature === "plan" && o.side === "buy" && !(o.account.buyMints ?? []).includes(b.outputMint)) throw new Error("the plan's buy permission does not list this token");
+    if (o.side === "buy" && (await this.deps.flagged(await fakeAddress(`${o.account.buyPolicy}:removed`)))) throw new Error("the buy permission is not in place");
     const ixs = [
       getSetComputeUnitLimitInstruction({ units: o.computeUnits }),
       getSetComputeUnitPriceInstruction({ microLamports: o.microLamports }),
@@ -144,7 +148,18 @@ export class FakeFollowChain implements FollowChain {
   async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens"; mint?: string; amountRaw?: bigint; buyMints?: string[] }) {
     // A plan's own actions: "gas" sends the owner's SOL to the plan's trading key; "tokens" replaces the buy list.
     if (o.kind === "gas") return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=gas vault=${o.account.vault} to=${o.account.chiefKey} amount=${o.amountRaw ?? 0n}` })]) };
-    if (o.kind === "tokens") return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=tokens vault=${o.account.vault} mints=${(o.buyMints ?? []).join(",")}` })]) };
+    if (o.kind === "tokens") {
+      // As the real one: a new buy permission at a new address, returned in `account`. More than
+      // FAKE_TOKENS_IN_ONE_TX tokens don't fit with the removal: the removal first (`more`), then the same call again.
+      const a = o.account;
+      const list = [...(o.buyMints ?? [])];
+      const removed = await fakeAddress(`${a.buyPolicy}:removed`);
+      const next: FollowAccount = { ...a, buyMints: list, buyPolicy: await fakeAddress(`${a.settings}:buy:${list.join(",")}:${await this.deps.blockhash().then((b) => b.blockhash)}`) };
+      const memo = (part: string, extra: string) => getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=tokens part=${part} vault=${a.vault} mints=${list.join(",")}${extra}` });
+      if (await this.deps.flagged(removed)) return { transaction: await this.tx(a.owner, [memo("create", ` marker=${next.buyPolicy}`)]), account: next };
+      if (list.length > FAKE_TOKENS_IN_ONE_TX) return { transaction: await this.tx(a.owner, [memo("remove", ` flag=${removed}`)]), more: true };
+      return { transaction: await this.tx(a.owner, [memo("both", ` flag=${removed} marker=${next.buyPolicy}`)]), account: next };
+    }
     // stop and resume move the stop flag; revoke raises a flag on the buy permission's address (the fake's way to say
     // both permissions are gone).
     const flag = o.kind === "revoke" ? ` flag=${await fakeAddress(`${o.account.settings}:revoked`)}` : o.kind === "stop" || o.kind === "resume" ? ` flag=${o.account.stopFlag}` : "";

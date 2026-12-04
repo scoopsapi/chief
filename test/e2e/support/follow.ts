@@ -227,9 +227,10 @@ export class FakeDeskWorld implements DeskIo {
       if (e.gas && e.trader) this.lamports.set(e.trader, (this.lamports.get(e.trader) ?? 0n) + BigInt(e.gas));
     } else if (e.kind === "owner" && e.action === "gas") {
       this.lamports.set(e.to, (this.lamports.get(e.to) ?? 0n) + BigInt(e.amount));
-    } else if (e.kind === "owner" && e.flag) {
-      if (e.action === "resume") this.flags.delete(e.flag);
-      else this.flags.add(e.flag);
+    } else if (e.kind === "owner") {
+      if (e.flag && e.action === "resume") this.flags.delete(e.flag);
+      else if (e.flag) this.flags.add(e.flag);
+      if (e.marker) this.flags.add(e.marker);
     }
   }
 
@@ -254,7 +255,7 @@ export class FakeDeskWorld implements DeskIo {
   async marketFacts(mint: string) {
     if (this.budgetOut) return { facts: null, priceUsd: null, symbol: null, budgetOut: true };
     this.calls.cg += 3;
-    return { facts: this.market, priceUsd: this.prices_[mint] ?? null, symbol: "BRK", budgetOut: false };
+    return { facts: this.market, priceUsd: this.prices_[mint] ?? null, symbol: "BRK", name: "Breakout Token", budgetOut: false };
   }
   async mintAccount() {
     return this.mint ? mintFacts(TOKEN_PROGRAM, this.mint) : null;
@@ -413,9 +414,10 @@ function applyToWorld(world: World, e: Record<string, string> | null, fw: Follow
   } else if (e.kind === "owner" && e.action === "gas") {
     const t = holding(e.to);
     world.setWallet(e.to, t.accounts, (world.wallets.has(e.to) ? t.lamports : 0) + Number(e.amount));
-  } else if (e.kind === "owner" && e.flag) {
-    if (e.action === "resume") world.setWallet(e.flag, []);
-    else world.setWallet(e.flag, [{ label: `${e.flag}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.flag }]);
+  } else if (e.kind === "owner") {
+    if (e.flag && e.action === "resume") world.setWallet(e.flag, []);
+    else if (e.flag) world.setWallet(e.flag, [{ label: `${e.flag}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.flag }]);
+    if (e.marker) world.setWallet(e.marker, [{ label: `${e.marker}:on-chain`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.marker }]);
   }
 }
 
