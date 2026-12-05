@@ -12,3 +12,4 @@ export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; sc
 export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";
 export const solscanTx = (sig: string) => `https://solscan.io/tx/${sig}`;
 export const solscanAccount = (a: string) => `https://solscan.io/account/${a}`;
+export const solscanToken = (mint: string) => `https://solscan.io/token/${mint}`;

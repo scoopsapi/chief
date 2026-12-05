@@ -11,7 +11,8 @@ import { money, pct, shortAddr, tokenAmount, toneOf } from "./format";
 import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
-import { isSpam } from "../../core/spam";
+import { solscanToken } from "../config";
+import { splitHoldings } from "./spam";
 
 const SHOW_FIRST = 8;
 
@@ -68,6 +69,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [asking, setAsking] = useState<Record<string, string>>({});
+  const [showHidden, setShowHidden] = useState(false);
   async function why(mint: string) {
     setOpen((o) => ({ ...o, [mint]: !o[mint] }));
     // Today's saved answer is shown again without asking (free, and not counted).
@@ -117,15 +119,14 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
       }),
   );
   // Tokens that look like spam are never listed by name: they wait in "hidden tokens", as short mints.
-  const spam = p.holdings.filter((h) => isSpam(h));
-  const listed = p.holdings.filter((h) => !isSpam(h));
+  const { shown: listed, hidden: spam } = splitHoldings(p);
   const rows = all ? listed : listed.slice(0, SHOW_FIRST);
   // Two different tokens can share a symbol: show their addresses so they can be told apart.
   const seen = new Map<string, number>();
   for (const x of listed) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
   const dupes = new Set([...seen].filter(([, n]) => n > 1).map(([sym]) => sym));
   const hidden = listed.length - rows.length;
-  const count = p.holdings.length + p.more.count;
+  const count = listed.length + p.more.count;
 
   return (
     <section className="holdings-sec holdings" aria-labelledby="holdings-h">
@@ -187,9 +188,27 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                   <li key={h.mint}>
                     <span className="mono">{shortAddr(h.mint)}</span>
                     <span className="muted">{money(h.valueUsd)}</span>
+                    {showHidden && (
+                      <span className="spam-acts">
+                        <a href={solscanToken(h.mint)} target="_blank" rel="noreferrer noopener">
+                          Solscan ↗
+                        </a>
+                        {canAct && h.priceUsd != null && (
+                          <button type="button" className="linklike" onClick={() => onTrade(h.mint)}>
+                            Trade
+                          </button>
+                        )}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
+              {!showHidden && (
+                <button type="button" className="btn btn-small spam-show" onClick={() => setShowHidden(true)}>
+                  Show anyway
+                </button>
+              )}
+              {showHidden && <p className="muted spam-why">If Chief got one wrong, you can still look it up or sell it. Its name stays hidden.</p>}
             </Details>
           </li>
         )}

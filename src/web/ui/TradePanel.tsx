@@ -6,7 +6,8 @@ import { USDC_MINT } from "../../core/jupiter";
 import type { HoldingRow } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import type { SignResult, SignStep, TradeQuoteView } from "../live/types";
-import { errorText, plainError } from "../wallet";
+import { errorText } from "../wallet";
+import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details } from "./kit";
@@ -335,7 +336,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
       {error && (
         <div className="notsent" role="alert">
           <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : maybeSent ? "Not confirmed: check your wallet's activity" : "Not traded: nothing left your wallet"}</p>
-          <p className="notsent-why">{plainError(error)}</p>
+          <ErrorWhy raw={error} />
         </div>
       )}
     </div>

@@ -31,6 +31,8 @@ export function Header(props: {
   inDanger: boolean;
   onAccount: () => void;
   onConnect: () => void;
+  /** Signed out on a desktop: a code that opens Chief in Phantom's or Solflare's own browser on your phone. */
+  onPhone: () => void;
   /** ?inside=1: the "Show the sources" switch, for judges and developers. */
   inside: boolean;
   onWallet: boolean;
@@ -64,6 +66,11 @@ export function Header(props: {
               <span className="switch-ui" aria-hidden="true" />
               <span className="switch-label">Sources</span>
             </label>
+          )}
+          {!props.me && !isTouch() && (
+            <button type="button" className="icon-btn" onClick={props.onPhone} aria-label="Open Chief on your phone" title="Open Chief on your phone">
+              <Icon name="phone" />
+            </button>
           )}
           {props.me ? (
             <button type="button" className="acct-chip" onClick={props.onAccount} aria-label={`Your account, ${shortAddr(props.me)}`}>
@@ -289,6 +296,15 @@ export function AccountSheet(props: { open: boolean; onClose: () => void; me: st
           </section>
         )}
       </div>
+    </Sheet>
+  );
+}
+
+/** Open Chief on your phone: the QR for Phantom's or Solflare's own browser, where signing works. */
+export function PhoneSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Sheet open={open} onClose={onClose} hash="phone" title="Open Chief on your phone" sub="Scan the code with your phone's camera. Chief opens in your wallet app's own browser, where you can connect and sign.">
+      <PhoneQR />
     </Sheet>
   );
 }

@@ -5,7 +5,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { ReceiptCard, RunSummary } from "../../core/types";
 import { fetchRun } from "../api";
-import { canonicalRunLog, memoFromChain, memoNamesRun, runLogHash, type Memo } from "../receipt";
+import { canonicalRunLog, memoNamesRun, runLogHash, txFromChain, type Memo, type TxRead } from "../receipt";
+import { failedTxText } from "../errors";
 import { solscanAccount, solscanTx } from "../config";
 import { Blocks, CallGroup, CallRow, fold } from "./Console";
 import { INSIDE, useNow, useView } from "./shared";
@@ -48,7 +49,7 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
   const [run, setRun] = useState<(RunSummary & { receipt?: ReceiptCard }) | null>(null);
   const [error, setError] = useState<{ text: string; status?: number } | null>(null);
   const [hash, setHash] = useState<string | null>(null);
-  const [memo, setMemo] = useState<{ memo: Memo | null; error?: string } | null>(null);
+  const [memo, setMemo] = useState<{ memo: Memo | null; failed?: TxRead["failed"]; error?: string } | null>(null);
   const [showText, setShowText] = useState(false);
   const { focused } = useView();
   const now = useNow(30_000);
@@ -71,8 +72,8 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
   useEffect(() => {
     if (!tx) return;
     let off = false;
-    memoFromChain(tx)
-      .then((m) => !off && setMemo({ memo: m }))
+    txFromChain(tx)
+      .then((m) => !off && setMemo({ memo: m.memo, failed: m.failed }))
       .catch((e) => !off && setMemo({ memo: null, error: errorText(e) }))
       .finally(() => void refreshLimits());
     return () => {
@@ -114,9 +115,20 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
             : hash.startsWith(memo.memo.h16)
               ? { state: "ok", detail: "The fingerprint in your signed transaction matches this record." }
               : { state: "bad", detail: "The fingerprint in the transaction doesn't match this record." };
-  const allOk = hashCheck.state === "ok" && (memoCheck.state === "ok" || !tx);
   const anyBad = hashCheck.state === "bad" || memoCheck.state === "bad";
-  const checking = !anyBad && !allOk;
+  const pending = hashCheck.state === "pending" || (tx !== null && memoCheck.state === "pending");
+  // Verified: the record and the signed transaction's fingerprint both check out. With no transaction named, only the
+  // record can be checked: "Record matches". Anything that couldn't be checked ends in a plain final state.
+  const verified = hashCheck.state === "ok" && tx !== null && memoCheck.state === "ok";
+  const recordOnly = hashCheck.state === "ok" && !tx;
+  const allOk = verified || recordOnly;
+  const partial = !pending && !anyBad && !allOk;
+  const checking = pending;
+  const failed = memo?.failed ? failedTxText(memo.failed.err, memo.failed.program) : null;
+  const landed = tx !== null && memo !== null && !memo.error;
+  const unchecked: string[] = [];
+  if (!pending && hashCheck.state === "unknown") unchecked.push("This look has no stored fingerprint, so the record can't be compared with it.");
+  if (!pending && tx && memoCheck.state === "unknown") unchecked.push("Chief couldn't read the transaction from Solana just now, so its fingerprint isn't checked. Try again later, or compare the memo on Solscan.");
   const r = run?.receipt;
   const when = r?.at ?? run?.startedAt;
 
@@ -126,12 +138,24 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
         <Icon name="back" />
         {run ? "Open this wallet" : "Back to Chief"}
       </a>
-      <section className={`c-card rcpt-top ${anyBad ? "is-bad" : allOk ? "is-ok" : ""}`} aria-live="polite">
-        <span className={`rcpt-ok ${anyBad ? "bad" : ""}`} aria-hidden="true">
-          <Icon name={anyBad ? "warning" : allOk ? "check" : "receipt"} />
+      <section className={`c-card rcpt-top ${anyBad || failed ? "is-bad" : allOk ? "is-ok" : ""}`} aria-live="polite">
+        <span className={`rcpt-ok ${anyBad || failed ? "bad" : ""}`} aria-hidden="true">
+          <Icon name={anyBad || failed ? "warning" : allOk ? "check" : "receipt"} />
         </span>
         {!run ? (
           <Skeleton kind="lines" count={2} label="Loading the receipt" />
+        ) : failed ? (
+          <>
+            <h1 className="rcpt-h">It reached Solana but failed</h1>
+            <p className="rcpt-failed">{failed.text}</p>
+            {r?.title && <p className="rcpt-when">{r.title}</p>}
+            {failed.code && (
+              <details className="notsent-code">
+                <summary>Details</summary>
+                <span className="mono">{failed.code}</span>
+              </details>
+            )}
+          </>
         ) : (
           <>
             <h1 className="rcpt-h">{whatYouDid(r, run)}</h1>
@@ -139,13 +163,23 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
           </>
         )}
         <p className="rcpt-badges">
-          {tx && memoCheck.state === "ok" && (
+          {landed && !failed && (
             <span className="pill pill-up">
               <Icon name="check" /> Confirmed on Solana
             </span>
           )}
-          <span className={`pill ${anyBad ? "pill-down" : allOk ? "pill-up" : ""}`}>{anyBad ? "Doesn't check out" : allOk ? "Verified ✓" : "Checking…"}</span>
+          {failed && <span className="pill pill-down">Reached Solana but failed</span>}
+          <span className={`pill ${anyBad ? "pill-down" : allOk ? "pill-up" : partial ? "pill-amber" : ""}`}>
+            {anyBad ? "Doesn't check out" : verified ? "Verified ✓" : recordOnly ? "Record matches ✓" : partial ? "Couldn't check everything" : "Checking…"}
+          </span>
         </p>
+        {partial && unchecked.length > 0 && (
+          <div className="rcpt-unchecked">
+            {unchecked.map((u) => (
+              <p key={u}>{u}</p>
+            ))}
+          </div>
+        )}
       </section>
 
       {run && (
@@ -187,7 +221,7 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
       )}
 
       <section className="c-card rcpt-verify">
-        <Details summary="How this is verified" sum={checking ? "checking…" : anyBad ? "a check failed" : `${tx ? 2 : 1} check${tx ? "s" : ""} passed`} defaultOpen={anyBad}>
+        <Details summary="How this is verified" sum={checking ? "checking…" : anyBad ? "a check failed" : partial ? "partly checked" : `${tx ? 2 : 1} check${tx ? "s" : ""} passed`} defaultOpen={anyBad}>
           <p className="muted">
             When Chief looks at a wallet it keeps a record of everything it read. A transaction you sign from Chief carries a short fingerprint of that record. Your browser just worked it out again from the record and compared.
           </p>
@@ -229,7 +263,7 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
                 <dt>What started the look</dt>
                 <dd>
                   {run.trigger === "schedule"
-                    ? "regular check (every 4 hours)"
+                    ? "regular check"
                     : run.trigger === "run_now"
                       ? "Check now"
                       : run.trigger === "event"

@@ -10,9 +10,11 @@ import type { Card, HoldingRow } from "../src/core/types";
 describe("plain errors", () => {
   it("never shows a code", () => {
     expect(plainError("User rejected the request.")).toBe("You cancelled it in your wallet.");
-    expect(plainError("Transaction simulation failed: Error processing Instruction 2: custom program error: 0x1771")).toMatch(/^The price moved too much/);
-    expect(plainError("Transaction simulation failed: Error processing Instruction 0: custom program error: 0x1")).toMatch(/^There isn't enough SOL/);
-    expect(plainError("Transaction simulation failed: Error processing Instruction 3: custom program error: 0x26")).toMatch(/^Solana's test run of the transaction failed/);
+    // A bare code names no program: no guessed reason (see "refusals by the program that raised them").
+    expect(plainError("Transaction simulation failed: Error processing Instruction 2: custom program error: 0x1771")).toBe("The transaction was refused on Solana, so nothing changed.");
+    expect(plainError("Transfer: insufficient lamports 5000, need 10000")).toMatch(/^There isn't enough SOL/);
+    expect(plainError("Transaction simulation failed: Blockhash not found")).toMatch(/^That took too long/);
+    expect(plainError("Transaction simulation failed: Attempt to load a program that does not exist")).toMatch(/^Solana's test run of the transaction failed/);
     expect(plainError("Blockhash not found")).toMatch(/^That took too long/);
     expect(plainError("HTTP 403")).not.toMatch(/HTTP|403/);
     expect(plainError("HTTP 502")).toBe("Chief's server didn't answer. Try again in a minute.");
@@ -133,5 +135,56 @@ describe("names masked in text", () => {
       cards: [],
     } as unknown as Parameters<typeof spamSymbols>[0];
     expect([...spamSymbols(state)]).toEqual(["VISIT-SOLGIFT.COM"]);
+  });
+});
+
+// ----------------------------------------------------------------------------------------- round 3
+import { buildPortfolio } from "../src/core/portfolio";
+import { snapshot as testSnapshot } from "./support/wallet";
+import { failedTxText, plainErrorParts, PROGRAMS } from "../src/web/errors";
+
+describe("the total and today's change leave hidden tokens out", () => {
+  it("$1,000 of flat real holdings plus a fake that pumped 200%: $1,000 and 0.0% today, the fake apart", () => {
+    const REAL = "Real111111111111111111111111111111111111111";
+    const FAKE = "Fake111111111111111111111111111111111111111";
+    const s = testSnapshot(
+      [
+        { label: "real", mint: REAL, amount: 1_000_000_000n, decimals: 6 }, // 1,000 at $1
+        { label: "fake", mint: FAKE, amount: 500_000_000n, decimals: 6 }, // 500 at $1, up 200% today
+      ],
+      { markets: [{ mint: REAL, symbol: "REAL", name: "Real", priceUsd: 1 } as never, { mint: FAKE, symbol: "USDC", name: "USD Coin", priceUsd: 1 } as never] },
+    );
+    s.prices = { [REAL]: { priceUsd: 1, change24hPct: 0, marketCapUsd: null, volume24hUsd: null }, [FAKE]: { priceUsd: 1, change24hPct: 200, marketCapUsd: null, volume24hUsd: null } };
+    const p = buildPortfolio(s);
+    // The test wallet also holds some SOL (no 24-hour change given, so it is out of the change on both sides).
+    const real = p.holdings.reduce((n, h) => n + (h.valueUsd ?? 0), 0);
+    expect(p.valueUsd).toBe(Math.round(real * 100) / 100);
+    expect(p.holdings.find((h) => h.mint === REAL)?.valueUsd).toBe(1000);
+    expect(p.change24hPct).toBe(0);
+    expect(p.holdings.map((h) => h.mint)).not.toContain(FAKE);
+    expect(p.hidden!.map((h) => h.mint)).toEqual([FAKE]);
+  });
+});
+
+describe("refusals by the program that raised them", () => {
+  const [TOKEN] = PROGRAMS.token;
+  const [JUP] = PROGRAMS.jupiter;
+  it("0x1 from the token program is too few tokens, not SOL; 0x1771 is slippage only from Jupiter", () => {
+    expect(plainErrorParts(`Program ${TOKEN} failed: custom program error: 0x1`).text).toBe("Your account didn't hold enough of that token for this.");
+    expect(plainErrorParts(`Program ${JUP} failed: custom program error: 0x1771`).text).toMatch(/^The price moved too much/);
+    const other = plainErrorParts("Program 9W959DqEETiGZocYWCQPaJ6sBmUzgfxXfqGeTEdp3aQP failed: custom program error: 0x1771");
+    expect(other.text).toBe("The transaction was refused on Solana, so nothing changed.");
+    expect(other.code).toBe("9W95…3aQP 0x1771");
+  });
+  it("a code with no program named gets no guessed reason, only the code", () => {
+    const e = plainErrorParts("Transaction simulation failed: Error processing Instruction 2: custom program error: 0x1");
+    expect(e.text).toBe("The transaction was refused on Solana, so nothing changed.");
+    expect(e.code).toBe("0x1");
+  });
+  it("a transaction that landed but failed, read for the program of the failing instruction", () => {
+    expect(failedTxText({ InstructionError: [2, { Custom: 6001 }] }, JUP).text).toMatch(/^The price moved too much/);
+    const u = failedTxText({ InstructionError: [1, { Custom: 6001 }] }, "SomeOtherProgram1111111111111111111111111111");
+    expect(u.text).toBe("A program on Solana refused it, so nothing changed hands.");
+    expect(u.code).toMatch(/0x1771$/);
   });
 });

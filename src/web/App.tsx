@@ -11,7 +11,7 @@ const How = lazy(() => import("./ui/How").then((m) => ({ default: m.How })));
 const DangerZone = lazy(() => import("./ui/danger/DangerZone").then((m) => ({ default: m.DangerZone })));
 import { BudgetNotice } from "./ui/Limits";
 import { INSIDE, ViewProvider } from "./ui/shared";
-import { AccountSheet, ConnectSheet, Footer, Header, WhichWalletSheet, type Theme } from "./ui/Chrome";
+import { AccountSheet, ConnectSheet, Footer, Header, PhoneSheet, WhichWalletSheet, type Theme } from "./ui/Chrome";
 import { fetchMe, logout } from "./api";
 import { followScenarioChanged, useMockDangerOn } from "./mock/followScenario";
 import { useAccountWatch, type Mismatch } from "./live/accountWatch";
@@ -146,6 +146,7 @@ export function App() {
   const [theme, setTheme] = useTheme();
   const [connectOpen, setConnectOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
   const signer = useRef<Signer | null>(null);
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const [signInError, setSignInError] = useState<string | null>(null);
@@ -329,6 +330,7 @@ export function App() {
           setSignInError(null);
           setConnectOpen(true);
         }}
+        onPhone={() => setPhoneOpen(true)}
         inside={INSIDE}
         onWallet={route !== null}
       />
@@ -391,6 +393,7 @@ export function App() {
           notFound={page === "notfound"}
         />
       )}
+      <PhoneSheet open={phoneOpen && !me} onClose={() => setPhoneOpen(false)} />
       {picker && <WhichWalletSheet wallets={wallets} onPick={(w) => picker.resolve(w)} />}
       <ConnectSheet open={connectOpen && !me} onClose={() => setConnectOpen(false)} wallets={wallets} signingIn={signingIn} error={signInError} onSignIn={doSignIn} />
       {me && (
