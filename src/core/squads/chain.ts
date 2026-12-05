@@ -560,8 +560,10 @@ export class SquadsFollowChain implements FollowChain {
   async read(a: FollowAccount) {
     const problems: string[] = [];
     const d = await this.derive(a);
-    const addrs = [a.settings, a.buyPolicy, a.sellPolicy, d.guard.stopFlag, d.guard.scratch].map((x) => address(x));
-    const [settings, buy, sell, flag, scratch] = (await this.rpc.getMultipleAccounts(addrs, { encoding: "base64" }).send()).value;
+    // One request for every account read checks (the lookup table included); the vault's balances take one per token
+    // program. Three requests in all, every desk pass that reads the chain (counted against the desks' allowance).
+    const addrs = [a.settings, a.buyPolicy, a.sellPolicy, d.guard.stopFlag, d.guard.scratch, a.lookupTable].map((x) => address(x));
+    const [settings, buy, sell, flag, scratch, tableInfo] = (await this.rpc.getMultipleAccounts(addrs, { encoding: "base64" }).send()).value;
     const bytes = (x: { data: readonly [string, string] } | null) => (x ? (getBase64Encoder().encode(x.data[0]) as Uint8Array) : null);
 
     if (d.vault !== a.vault) problems.push("the vault does not belong to these settings");
@@ -591,7 +593,6 @@ export class SquadsFollowChain implements FollowChain {
       stopped = r.u64() > 0n;
     }
     if (!scratch || scratch.owner !== this.guardProgram) problems.push("the guard's scratch account is missing");
-    const tableInfo = (await this.rpc.getAccountInfo(address(a.lookupTable), { encoding: "base64" }).send()).value;
     const table = tableInfo ? lookupTableState(tableInfo.owner, getBase64Encoder().encode(tableInfo.data[0]) as Uint8Array) : null;
     problems.push(...lookupTableProblems(table, a.owner, this.tableAddresses(d, d.firstBuyPolicy, address(a.sellPolicy))));
 

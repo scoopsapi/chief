@@ -5,6 +5,7 @@
 import { createSolanaRpc, type Address } from "@solana/kit";
 import { matchesBuilt } from "../core/compare";
 import { CallLog } from "../core/calls";
+import { countedJupiterLog } from "./counted";
 import { CoinGecko } from "../core/cg";
 import { Helius } from "../core/helius";
 import { thresholdsFor } from "../core/memory";
@@ -87,7 +88,7 @@ export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, ca
   // Exit card: a Jupiter swap to USDC, quoted now and checked against our caps, assembled and policy-checked by us.
   if (got.card.action.type === "swap_to_usdc") {
     try {
-      const jupiter = new Jupiter(new CallLog(2), env.JUPITER_API_KEY);
+      const jupiter = new Jupiter(countedJupiterLog(env), env.JUPITER_API_KEY);
       const swap = await buildSwapForUser({ jupiter, rpc, rpcUrl }, got.card.action, owner, snapshot, memo ? [memo] : []);
       await agent.rememberBuild(cardId, swap.wire, JSON.stringify(swap.context));
       return { status: 200, body: { transaction: swap.wire, quote: swap.quote, microLamports: swap.microLamports } };

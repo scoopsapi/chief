@@ -7,7 +7,7 @@ import { ACCEPT_PHRASE, ACCEPT_VERSION, type FollowState } from "../../src/core/
 import { fakeEffect } from "../../src/core/follow/fakeChain";
 import { USDC_MINT } from "../../src/core/jupiter";
 import { addr } from "../support/wallet";
-import { BREAKOUT_MINT, BREAKOUT_PRICE, installFollowWorld, mintData, newChiefKey, siteBody, siteCard } from "./support/follow";
+import { BREAKOUT_MINT, BREAKOUT_PRICE, installFollowWorld, mintData, newChiefKey, newPushKey, pushBody, pushEvent, siteBody, siteCard, type PushKey } from "./support/follow";
 import { sleep, startChief, type Chief } from "./support/harness";
 import { newKey, signWire, type TestKey } from "./support/keys";
 import { jupiterRoute, World } from "./support/world";
@@ -19,6 +19,7 @@ let removed: Chief;
 let owner: TestKey;
 let stranger: TestKey;
 let secrets: Record<string, string>;
+let pushKey: PushKey;
 
 beforeAll(async () => {
   owner = await newKey();
@@ -41,7 +42,8 @@ beforeAll(async () => {
     })();
   });
   (fw as { site: unknown }).site = siteBody([]);
-  secrets = { FOLLOW_CHIEF_KEY: ck.secret, FOLLOW_FAKE_CHAIN: "1" };
+  pushKey = await newPushKey();
+  secrets = { FOLLOW_CHIEF_KEY: ck.secret, FOLLOW_FAKE_CHAIN: "1", FOLLOW_PUSH_KEY_ID: pushKey.keyId, FOLLOW_PUSH_PUBKEY: pushKey.pubkey };
   listed = await startChief(world, { secrets: { ...secrets, FOLLOW_WALLETS: owner.address } });
   (globalThis as { __fw?: unknown }).__fw = fw;
 });
@@ -83,8 +85,11 @@ describe("a Breakout owner taken off the allowlist", () => {
     fw().site = siteBody([siteCard(800, { openedAt })]);
     await pass(listed, owner);
     await waitFor(listed, cookie, (s) => row(s, "tk:800:opened")?.state === "landed");
-    // Move the desk, as stored, to a Worker where the owner is no longer listed.
+    // Move the desk (and the push ledger with its list of owners), as stored, to a Worker where the owner is no longer listed.
+    await pass(listed, owner); // a pass with the account puts the owner on the push list
     const rows = await (await listed.mf.unsafeGetDurableObjectStorage("chief", "FollowDesk", { name: name(owner) })).exec<{ k: string; v: string }>("SELECT k, v FROM kv");
+    const feedRows = await (await listed.mf.unsafeGetDurableObjectStorage("chief", "FollowDesk", { name: "follow-feed" })).exec<{ k: string; v: string }>("SELECT k, v FROM kv");
+    expect(feedRows.find((r) => r.k === "owners")!.v).toContain(owner.address);
     await listed.close();
     listed = undefined as unknown as Chief;
     removed = await startChief(world, { secrets: { ...secrets, FOLLOW_WALLETS: stranger.address } });
@@ -95,6 +100,11 @@ describe("a Breakout owner taken off the allowlist", () => {
     await to.exec("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
     for (const r of rows) await to.exec("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)", r.k, r.v);
     await removed.mf.unsafeEvictDurableObject("chief", "FollowDesk", { name: name(owner) }).catch(() => {});
+    await removed.mf.unsafeEvictDurableObject("chief", "FollowDesk", { name: "follow-feed" }).catch(() => {});
+    const feed = await removed.mf.unsafeGetDurableObjectStorage("chief", "FollowDesk", { name: "follow-feed" });
+    await feed.exec("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+    for (const r of feedRows) await feed.exec("INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)", r.k, r.v);
+    await removed.mf.unsafeEvictDurableObject("chief", "FollowDesk", { name: "follow-feed" }).catch(() => {});
 
     // State and money controls stay open; nothing else does.
     const s0 = await waitFor(removed, cookie, (s) => !!s.account);
@@ -109,8 +119,9 @@ describe("a Breakout owner taken off the allowlist", () => {
     await pass(removed, owner);
     let s = await waitFor(removed, cookie, (x) => !!row(x, "tk:801:opened"));
     expect(row(s, "tk:801:opened")).toMatchObject({ state: "skipped", why: "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on" });
-    fw().site = siteBody([siteCard(800, { openedAt, open: false, closedAt: new Date().toISOString(), exitReason: "take_profit", exit: 0.6, pnlUsd: 20, pnlPct: 20 })]);
-    await pass(removed, owner);
+    // Breakout's exit comes by push (the owner is off the list, but holds trade 800): it is sold.
+    const body = pushBody([pushEvent("closed", 800)], pushKey.keyId);
+    expect((await removed.call("/api/follow/events", { method: "POST", body, headers: { "x-chief-signature": await pushKey.sign(body) } })).status).toBe(200);
     s = await waitFor(removed, cookie, (x) => row(x, "tk:800:closed")?.state === "landed");
     expect(s.positions.find((x) => x.tradeSeq === 800)!.status).toBe("closed");
     const vault = s.account!.vault;

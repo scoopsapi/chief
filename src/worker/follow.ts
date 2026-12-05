@@ -4,6 +4,7 @@
 // own proof instead (src/core/follow/push.ts) and is the one route without a session. POSTs from another site are
 // already refused before this is reached (index.ts, isCrossSite).
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PUSH_MAX_BYTES, type FollowEvent } from "../core/follow/contract";
+import { IP_PUSHES_PER_MIN } from "../core/follow/push";
 import { sessionAddress } from "./session";
 import type { AppEnv } from "./env";
 import type { FollowDesk } from "./followDesk";
@@ -21,7 +22,7 @@ function deskStub(env: AppEnv, name: string) {
   return ns.get(ns.idFromName(name));
 }
 export const deskFor = (env: AppEnv, owner: string) => deskStub(env, `follow-${owner}`);
-const feedDesk = (env: AppEnv) => deskStub(env, "follow-feed");
+export const feedDesk = (env: AppEnv) => deskStub(env, "follow-feed");
 
 async function readJson(request: Request): Promise<Record<string, unknown> | null> {
   try {
@@ -81,7 +82,19 @@ export async function handleFollow(request: Request, env: AppEnv, url: URL, json
 }
 
 /** `POST /api/follow/events`: a signed push. Checked and recorded once on the feed ledger, then given to every desk. */
+// Pushes one address may send a minute (IP_PUSHES_PER_MIN, push.ts) are counted per Worker instance: a first line,
+// cut cheaply before any signature is verified; the Durable Object's limits come after.
+const ipPushes = new Map<string, number[]>();
+function ipAllowed(ip: string, now = Date.now()): boolean {
+  const recent = (ipPushes.get(ip) ?? []).filter((t) => now - t < 60_000);
+  recent.push(now);
+  ipPushes.set(ip, recent);
+  if (ipPushes.size > 10_000) for (const [k, v] of ipPushes) if (!v.some((t) => now - t < 60_000)) ipPushes.delete(k);
+  return recent.length <= IP_PUSHES_PER_MIN;
+}
+
 async function push(request: Request, env: AppEnv, json: Json): Promise<Response> {
+  if (!ipAllowed(request.headers.get("cf-connecting-ip") ?? "unknown")) return json({ accepted: 0, ignored: 0, error: "too many pushes from this address" }, 429);
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > PUSH_MAX_BYTES) return json({ accepted: 0, ignored: 0, error: "the push is too large" }, 413);
   const raw = await request.arrayBuffer();
@@ -92,7 +105,9 @@ async function push(request: Request, env: AppEnv, json: Json): Promise<Response
     return json({ accepted: 0, ignored: 0, error: v.why }, v.status);
   }
   const events = v.events as FollowEvent[];
-  // Every allowlisted owner's desk gets them; a desk with no follow account only notes them as seen.
-  await Promise.allSettled([...followAllowlist(env)].map((owner) => deskFor(env, owner).onEvents(owner, events)));
+  // Every allowlisted owner's desk gets them (a desk with no follow account only notes them as seen); so does every
+  // owner with an account who was taken off the list, whose desk keeps only the exits of trades it holds (desk.ts).
+  const owners = new Set([...followAllowlist(env), ...(await feedDesk(env).owners().catch(() => [] as string[]))]);
+  await Promise.allSettled([...owners].map((owner) => deskFor(env, owner).onEvents(owner, events)));
   return json({ accepted: events.length, ignored: 0 });
 }

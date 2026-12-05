@@ -331,14 +331,30 @@ describe("plans, through the Worker", () => {
     expect(world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"))).toHaveLength(2);
   });
 
-  it("every chain RPC request a pass makes is counted against the Budget", async () => {
+  it("each price reading counts once (the real watcher's reading times); every desk RPC request and Jupiter call is counted as made", async () => {
+    const key = planners[1];
+    const { cookie } = await chief.signIn(key);
+    const id = await addRule(cookie, { ...BUY_BRK, action: { kind: "buy", usd: 2 } });
+    await pass(key); // a new minute: the first check of the price
+    expect((await planOf(cookie)).journal.find((e) => e.ruleId === id)).toMatchObject({ state: "note", why: "rule waiting: the price must hold one more minute" });
+    for (let i = 0; i < 3; i++) await pass(key, true); // the same reading handed out again: not another check
+    expect((await planOf(cookie)).journal.some((e) => e.ruleId === id && e.side === "buy")).toBe(false);
+    // The next minute's reading: the rule fires and buys. Everything the desk asks Solana and Jupiter is counted.
     const budget = await chief.budget();
-    const before = (await budget.usage()).helius_credits.spent;
+    const u0 = await budget.usage();
     const from = world.mark();
-    await pass(planners[0]);
-    const requests = world.since(from, "helius").length;
-    expect(requests).toBeGreaterThan(0);
-    expect((await budget.usage()).helius_credits.spent - before).toBeGreaterThanOrEqual(requests);
+    await pass(key);
+    await waitFor(cookie, (x) => x.journal.some((e) => e.ruleId === id && e.side === "buy" && e.state === "landed"));
+    const u1 = await budget.usage();
+    const helius = world.since(from, "helius").length;
+    const jupiter = world.since(from, "jupiter").length;
+    expect(helius).toBeGreaterThan(0);
+    expect(jupiter).toBeGreaterThan(0);
+    // Every Helius request is counted once, in the desks' own allowance or (an agent's run meanwhile) the agents'.
+    const desk = u1.helius_desk_credits.spent - u0.helius_desk_credits.spent;
+    expect(desk).toBeGreaterThan(0);
+    expect(desk + (u1.helius_credits.spent - u0.helius_credits.spent)).toBe(helius);
+    expect(u1.jupiter_calls.spent - u0.jupiter_calls.spent).toBe(jupiter);
   });
 
   it("gas_back: the plan's trading key sends its SOL above the fee to the owner's wallet, and only there", async () => {

@@ -196,11 +196,16 @@ export class FakeDeskWorld implements DeskIo {
   chain(): FakeFollowChain {
     return new FakeFollowChain({
       blockhash: async () => ({ blockhash: this.nextBlockhash(), lastValidBlockHeight: 1_000n }),
-      balances: async (owner) => Object.fromEntries([...(this.balances.get(owner) ?? new Map()).entries()].map(([m, v]) => [m, v.toString()])),
+      balances: async (owner) => {
+        this.chainReads++;
+        return Object.fromEntries([...(this.balances.get(owner) ?? new Map()).entries()].map(([m, v]) => [m, v.toString()]));
+      },
       flagged: async (a) => this.flags.has(a),
       squadsIndex: async () => this.squads,
     });
   }
+  /** How many times the account was read from the (fake) chain. */
+  chainReads = 0;
   /** The fake Squads' account counter (the next account takes squads + 1). */
   squads = 0n;
   /** What a wallet's simulation (or Solana's preflight) says about a transaction now: null when it would succeed. */
@@ -228,6 +233,7 @@ export class FakeDeskWorld implements DeskIo {
     } else if (e.kind === "owner" && e.action === "gas") {
       this.lamports.set(e.to, (this.lamports.get(e.to) ?? 0n) + BigInt(e.amount));
     } else if (e.kind === "owner") {
+      if (e.clear) this.flags.delete(e.clear);
       if (e.flag && e.action === "resume") this.flags.delete(e.flag);
       else if (e.flag) this.flags.add(e.flag);
       if (e.marker) this.flags.add(e.marker);
@@ -460,6 +466,7 @@ function applyToWorld(world: World, e: Record<string, string> | null, fw: Follow
     const t = holding(e.to);
     world.setWallet(e.to, t.accounts, (world.wallets.has(e.to) ? t.lamports : 0) + Number(e.amount));
   } else if (e.kind === "owner") {
+    if (e.clear) world.setWallet(e.clear, []);
     if (e.flag && e.action === "resume") world.setWallet(e.flag, []);
     else if (e.flag) world.setWallet(e.flag, [{ label: `${e.flag}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.flag }]);
     if (e.marker) world.setWallet(e.marker, [{ label: `${e.marker}:on-chain`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.marker }]);

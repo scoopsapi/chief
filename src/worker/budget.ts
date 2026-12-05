@@ -3,12 +3,19 @@
 // by calls running at the same time. Helius's cap protects the plan this key shares with another project.
 import { DurableObject } from "cloudflare:workers";
 
-export type BudgetKind = "claude_usd" | "coingecko_credits" | "helius_credits" | "plan_checks";
+export type BudgetKind = "claude_usd" | "coingecko_credits" | "helius_credits" | "helius_desk_credits" | "jupiter_calls" | "plan_checks";
 
 export const DAILY_CAPS: Record<BudgetKind, number> = {
   claude_usd: 15, // dollars per UTC day across all users
   coingecko_credits: 15_000, // the 500k monthly plan is about 16k a day
-  helius_credits: 10_000, // keeps the shared Helius plan safe
+  // The shared Helius plan's 10,000 a day, split so the hourly agents and the follow desks can't use up each other's
+  // share: the agents check helius_credits before their runs; the desks only record into their own (a desk's sale is
+  // never held back by any cap). A desk now reads the chain every 5 minutes while it watches something, every 30
+  // otherwise (about 3 requests a read: ~860 a day while a position is open, ~150 idle).
+  helius_credits: 7_000,
+  helius_desk_credits: 3_000,
+  // Jupiter has rate limits, not a daily allowance: counted to see what the desks, the Trade tab and exit cards use.
+  jupiter_calls: 20_000,
   plan_checks: 300, // tokens checked for plans (token checks, setups, token changes) per UTC day across all wallets
 };
 

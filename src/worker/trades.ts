@@ -15,6 +15,7 @@ import { SWAP_SLIPPAGE_THIN_BPS } from "../core/policy";
 import type { TradeRecord, WalletSnapshot } from "../core/types";
 import { workersCache, type ChiefAgent } from "./agent";
 import { heliusRpcUrl, type AppEnv } from "./env";
+import { countedJupiterLog } from "./counted";
 
 type AgentStub = DurableObjectStub<ChiefAgent>;
 // inUi, outUi and minOutUi are amounts as wallets show them: the token side times its UI scale (scaled Token-2022).
@@ -55,7 +56,7 @@ export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, b
   const snapshot = await tradeSnapshot(env, owner, action.mint);
   const rpcUrl = heliusRpcUrl(env);
   try {
-    const built = await buildTradeForUser({ jupiter: new Jupiter(new CallLog(2), env.JUPITER_API_KEY), rpc: createSolanaRpc(rpcUrl), rpcUrl }, action, owner, snapshot);
+    const built = await buildTradeForUser({ jupiter: new Jupiter(countedJupiterLog(env), env.JUPITER_API_KEY), rpc: createSolanaRpc(rpcUrl), rpcUrl }, action, owner, snapshot);
     const id = crypto.randomUUID();
     const q = built.quote;
     // The token is the input on a sale and the output on a buy; only its side is scaled.

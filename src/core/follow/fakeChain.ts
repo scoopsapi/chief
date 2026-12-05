@@ -39,6 +39,9 @@ export type FakeChainDeps = {
 };
 
 /** A made-up but valid address for a label (sha256 of the label). */
+/** read()'s words for a closed stop flag, as the real chain says them (src/core/squads/chain.ts FLAG_MISSING). */
+export const FAKE_FLAG_MISSING =
+  "the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this): every trade, sells included, fails until you put it back (Put the stop flag back)";
 /** How many tokens a fake token change carries with the old permission's removal in one transaction (the real one: ~4). */
 export const FAKE_TOKENS_IN_ONE_TX = 4;
 
@@ -145,7 +148,16 @@ export class FakeFollowChain implements FollowChain {
     return { transaction: await this.tx(o.account.chiefKey, ixs), lookupTables: {} };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens"; mint?: string; amountRaw?: bigint; buyMints?: string[] }) {
+  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag"; mint?: string; amountRaw?: bigint; buyMints?: string[] }) {
+    // A closed stop flag (a wallet's "close empty accounts" tool): "flag" puts it back, empty, at the same address; stop
+    // and resume refuse until it is back (as the real one).
+    const closed = await fakeAddress(`${o.account.stopFlag}:closed`);
+    const isClosed = await this.deps.flagged(closed);
+    if (o.kind === "flag") {
+      if (!isClosed) throw new Error("the stop flag is in place: nothing to put back");
+      return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=flag vault=${o.account.vault} clear=${closed}` })]) };
+    }
+    if ((o.kind === "stop" || o.kind === "resume") && isClosed) throw new Error(FAKE_FLAG_MISSING);
     // A plan's own actions: "gas" sends the owner's SOL to the plan's trading key; "tokens" replaces the buy list.
     if (o.kind === "gas") return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=gas vault=${o.account.vault} to=${o.account.chiefKey} amount=${o.amountRaw ?? 0n}` })]) };
     if (o.kind === "tokens") {
@@ -168,9 +180,10 @@ export class FakeFollowChain implements FollowChain {
   }
 
   async read(account: FollowAccount) {
-    const [balancesRaw, stopped, revoked, progress] = await Promise.all([this.deps.balances(account.vault), this.deps.flagged(account.stopFlag), this.deps.flagged(await fakeAddress(`${account.settings}:revoked`)), this.setupProgress(account)]);
-    const problems = [...(revoked ? ["both permissions were revoked"] : []), ...progress.done.flatMap((ok, i) => (ok ? [] : [`setup step ${i + 1} is not on chain`]))];
-    return { ok: problems.length === 0, stopped, balancesRaw, problems };
+    const [balancesRaw, raised, revoked, progress, closed] = await Promise.all([this.deps.balances(account.vault), this.deps.flagged(account.stopFlag), this.deps.flagged(await fakeAddress(`${account.settings}:revoked`)), this.setupProgress(account), this.deps.flagged(await fakeAddress(`${account.stopFlag}:closed`))]);
+    const problems = [...(revoked ? ["both permissions were revoked"] : []), ...(closed ? [FAKE_FLAG_MISSING] : []), ...progress.done.flatMap((ok, i) => (ok ? [] : [`setup step ${i + 1} is not on chain`]))];
+    // A closed flag counts as stopped, as on chain (the guard refuses every trade without it).
+    return { ok: problems.length === 0, stopped: raised || closed, balancesRaw, problems };
   }
 }
 

@@ -11,6 +11,8 @@ export const PUSH_RATE_PER_MIN = 60;
 /** Refused (unverified) pushes answered with their own error a minute; past this, 429. They never count toward
  * PUSH_RATE_PER_MIN, so they can't use up Bumpwise's allowance. */
 export const BAD_PUSHES_PER_MIN = 30;
+/** Pushes one address may send a minute before anything is checked (Bumpwise sends far fewer). */
+export const IP_PUSHES_PER_MIN = 120;
 
 const KINDS: readonly FollowEventKind[] = ["opened", "entry_added", "plan_changed", "exit_started", "exit_partial", "closed", "paused", "resumed"];
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;

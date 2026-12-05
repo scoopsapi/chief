@@ -6,14 +6,14 @@
 import { describe, expect, it } from "vitest";
 import { getBase58Decoder, type RpcTransport } from "@solana/kit";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, type FollowRule } from "../src/core/follow/contract";
-import { Desk, DESK_PASS_MS, DESK_PRICE_TOKENS, GAS_BACK_FEE_LAMPORTS, gasBackOnly, IDLE_PASS_MS, type DeskStore } from "../src/core/follow/desk";
+import { Desk, DESK_PASS_MS, DESK_PRICE_TOKENS, GAS_BACK_FEE_LAMPORTS, gasBackOnly, IDLE_PASS_MS, REVOKED_PASS_MS, REVOKED_WORDS, type DeskStore } from "../src/core/follow/desk";
 import { address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getBase64EncodedWireTransaction, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash, type Blockhash } from "@solana/kit";
 import { transferSolIx } from "../src/core/squads/instructions";
 import { planKeyRing } from "../src/core/follow/planKey";
 import { judgeToken, mintFacts, TOKEN_PROGRAM } from "../src/core/follow/rules";
 import { timedTransport } from "../src/core/follow/timedRpc";
 import { USDC_MINT } from "../src/core/jupiter";
-import { BREAKOUT_MINT, FakeDeskWorld, GOOD_MARKET, mintData, OTHER_MINT, pushEvent, setUpOneByOne, systemTransfers, testWrapSecret } from "./e2e/support/follow";
+import { BREAKOUT_MINT, FakeDeskWorld, GOOD_MARKET, mintData, OTHER_MINT, pushEvent, setUpOneByOne, siteBody, siteCard, systemTransfers, testWrapSecret } from "./e2e/support/follow";
 import { newKey, signWire, type TestKey } from "./e2e/support/keys";
 
 class MapStore implements DeskStore {
@@ -142,21 +142,19 @@ describe("M3: prices asked only for what the desk acts on", () => {
 });
 
 describe("M4: passes", () => {
-  it("every minute while there is something to watch; every 30 minutes otherwise; none after a revoke", async () => {
+  it("a plan passes every minute only with something to watch, else every 30 minutes; after a revoke, a slow balance refresh only", async () => {
     const r = await plan(); // USDC only, no rules: nothing to act on
     expect((await r.desk.tick()).next).toBe(r.w.clock + IDLE_PASS_MS);
     const id = await addRule(r, { scope: TOKEN, trigger: { kind: "price_below", usd: 0.1 }, action: { kind: "buy", usd: 5 }, once: false });
     expect((await r.desk.tick()).next).toBe(r.w.clock + DESK_PASS_MS);
     await r.desk.changeRule(id, "delete");
     expect((await r.desk.tick()).next).toBe(r.w.clock + IDLE_PASS_MS);
-    // A Breakout desk with USDC to copy with: every minute.
     const b = await breakout();
-    expect((await b.desk.tick()).next).toBe(b.w.clock + DESK_PASS_MS);
-    // Revoked: no more passes.
     const a = await b.desk.prepareOwnerAction({ kind: "revoke" });
     expect((await b.desk.submitOwnerAction(a.body.actionId, await signWire(a.body.transaction as string, b.owner))).status).toBe(200);
-    expect(b.desk.wantsPasses()).toBe(false);
-    expect((await b.desk.tick()).next).toBeNull();
+    expect((await b.desk.tick()).next).toBe(b.w.clock + REVOKED_PASS_MS);
+    expect(b.desk.state()).toMatchObject({ status: "problem", problem: REVOKED_WORDS });
+    expect(b.desk.state().revokedAt).toBeTruthy();
   });
 
   it("chain RPC through the timed transport is counted, every request a retry included", async () => {
@@ -181,10 +179,13 @@ describe("L2: a Breakout owner taken off the list", () => {
     await r.desk.tick();
     expect(r.desk.state().positions.find((p) => p.tradeSeq === 500)!.status).toBe("open");
     r.following.v = false;
-    await r.desk.onEvents([pushEvent("opened", 501)]);
+    // A pushed new trade isn't even taken in; one seen on the site is refused in plain words.
+    expect(await r.desk.onEvents([pushEvent("opened", 501)])).toEqual({ accepted: 0 });
+    r.w.site = siteBody([siteCard(502, { openedAt: new Date(r.w.clock).toISOString() })]);
     await r.desk.tick();
     let s = r.desk.state();
-    expect(s.journal.find((e) => e.ticketId.startsWith("tk:501:opened"))).toMatchObject({ state: "skipped", why: "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on" });
+    expect(s.journal.some((e) => e.ticketId.startsWith("tk:501"))).toBe(false);
+    expect(s.journal.find((e) => e.ticketId.startsWith("tk:502:opened"))).toMatchObject({ state: "skipped", why: "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on" });
     await r.desk.onEvents([pushEvent("closed", 500)]);
     await r.desk.tick();
     s = r.desk.state();
