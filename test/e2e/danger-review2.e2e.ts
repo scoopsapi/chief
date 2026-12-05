@@ -64,8 +64,10 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     expect(await back.count()).toBe(0); // nothing left to return
   });
 
-  it("after a revoke (a problem on the server, not 'stopped'), the return is put forward, with or without the desk's revokedAt", async () => {
-    for (const extra of ["", "&revokedat=1"]) {
+  it("after a revoke (a problem on the server, not 'stopped'), the return is put forward: from revokedAt, or from the chain whatever revokedAt says", async () => {
+    // No revokedAt yet; revokedAt set; revokedAt null while the chain shows both permissions gone (a revoke made
+    // outside Chief, or one whose answer was lost).
+    for (const extra of ["", "&revokedat=1", "&revokedat=null"]) {
       await d().openPlan("running", extra);
       const gas = page.locator(".dz-gaspanel");
       await page.locator(".dz-controls").getByRole("button", { name: "Revoke the trading key" }).click();
@@ -166,9 +168,18 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     expect(breakout).not.toContain("couldn't take money out");
     await d().openPlan("gate");
     const plan = (await page.locator(".dz-gate").textContent()) ?? "";
+    // The key can't withdraw from the account, but its own gas is its own: a thief could take it.
     expect(plan).toContain(
-      "But if it were stolen, it could still lose you money: it can buy only the tokens you listed, yet a thief could buy them at a bad price, up to the daily cap every day and the per-swap maximum each time, and sell your holdings at a bad price, because nothing on chain sets a price floor. Raising the stop flag or revoking the key ends it at once.",
+      "It can never withdraw from the plan's account. The gas is different: the SOL you send the key for its fees belongs to the key, so anyone who stole the key could take that SOL outright (about 0.02 SOL at setup, up to 1 SOL per top-up); keep that gas small.",
     );
+    expect(plan).toContain(
+      "And a thief could still lose you money in the account: it can buy only the tokens you listed, yet a thief could buy them at a bad price, up to the daily cap every day and the per-swap maximum each time, and sell your holdings at a bad price, because nothing on chain sets a price floor. Raising the stop flag or revoking the key ends the trading at once; only returning the gas to your wallet takes the gas back.",
+    );
+    expect(plan).not.toContain("It can never withdraw.");
+    // The top-up says the same.
+    await d().openPlan("running");
+    await page.locator(".dz-gaspanel").getByRole("button", { name: "Top up gas" }).click();
+    expect(await sure().textContent()).toContain("It belongs to that key: Chief spends it only on this plan's swaps and their accounts, but anyone who stole the key could take it, so keep the gas small (at most 1 SOL per top-up).");
   });
 
   it("a Token-2022 interest-bearing or scaled token is refused for a plan, with the server's reason", async () => {
