@@ -83,6 +83,17 @@ export function limitLine(l: LimitStatus, now = Date.now()): string {
   return `${left === 0 ? "None" : left} of ${l.limit} left ${WINDOW[l.window]}, ${resetsPhrase(l.resetsAt, now)}`;
 }
 
+/**
+ * Whether the count beside a button is worth showing: always for a once-a-day action ("1 left today"), and otherwise
+ * only when it is running low (5 or fewer left, or 20% or less, whichever is larger) or used up. A full allowance is
+ * noise on the page; "Your limits" still lists every one.
+ */
+export function limitWorthShowing(l: LimitStatus, now = Date.now()): boolean {
+  if (l.limit <= 1) return true;
+  const left = Date.parse(l.resetsAt) <= now ? l.limit : Math.max(0, l.limit - l.used);
+  return left <= Math.max(5, Math.floor(l.limit * 0.2));
+}
+
 /** When a saved result was made, in the reader's own time: "2:14 PM" today, "Dec 3, 2:14 PM" another day. */
 export function madeAt(iso: string, now = Date.now()): string {
   const d = new Date(iso);
