@@ -1763,6 +1763,19 @@
   color: var(--ink);
   font-size: 0.93rem;
 }
+.notsent-code {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.notsent-code > summary {
+  cursor: pointer;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+}
+.notsent-code .mono {
+  margin-left: 6px;
+}
 .notsent-raw {
   margin: 0;
   font-size: 0.75rem;
@@ -2264,8 +2277,28 @@
 }
 .spam-list li {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.spam-list li .muted {
+  margin-left: auto;
+}
+.spam-acts {
+  display: inline-flex;
+  gap: 14px;
+  flex-basis: 100%;
+  justify-content: flex-end;
+}
+.spam-acts a,
+.spam-acts .linklike {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  font-weight: 600;
+}
+.spam-show {
+  margin-top: 10px;
 }
 .holdings-more {
   display: flex;
@@ -2704,6 +2737,19 @@
 .rcpt-when {
   margin: 0;
   color: var(--muted);
+}
+.rcpt-failed {
+  margin: 0;
+  color: var(--ink-2);
+  max-width: 34em;
+}
+.rcpt-unchecked {
+  max-width: 36em;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+.rcpt-unchecked p {
+  margin: 4px 0 0;
 }
 .rcpt-badges {
   margin: 4px 0 0;

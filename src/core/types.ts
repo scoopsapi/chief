@@ -194,6 +194,8 @@ export type Portfolio = {
   holdings: HoldingRow[]; // priced holdings, largest first (at most PORTFOLIO_ROWS)
   more: { count: number; valueUsd: number }; // priced holdings past the list
   unpriced: number; // tokens held that CoinGecko has no price for
+  /** Priced tokens that look like spam (core/spam.ts): never in the total, its change, the list or "more". */
+  hidden?: HoldingRow[];
   callIds: string[];
 };
 

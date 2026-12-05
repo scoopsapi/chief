@@ -9,7 +9,8 @@ import { ReclaimPicker } from "./ReclaimPicker";
 import { FactChip, INSIDE, oursLabel, SourceTag, useCalls, useFactText, useNow, useView } from "./shared";
 import { age, ago, ms, sol, SOURCE_NAME } from "./format";
 import { solscanTx } from "../config";
-import { errorText, plainError } from "../wallet";
+import { errorText } from "../wallet";
+import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { allFacts, CaseFileView, OrderQuote, RwaSheet } from "./CardParts";
@@ -242,8 +243,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       {error && (
         <div className="notsent" role="alert" ref={outcomeRef}>
           <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : maybeSent ? "Not confirmed: check your wallet's activity" : "Not sent: nothing left your wallet"}</p>
-          <p className="notsent-why">{plainError(error)}</p>
-          {INSIDE && plainError(error) !== error && <p className="notsent-raw mono">{error}</p>}
+          <ErrorWhy raw={error} />
           {canAct && (
             <button className="btn btn-small" onClick={() => (pickable ? (setError(null), setPicking(true)) : void sign())} disabled={busy}>
               Try again

@@ -3,6 +3,7 @@
 import { heldUi, uiScale } from "./policy";
 import { cleanSymbol } from "./sanitize";
 import type { HoldingRow, Portfolio, WalletSnapshot } from "./types";
+import { isSpam } from "./spam";
 
 export const WSOL = "So11111111111111111111111111111111111111112";
 /** The page lists at most this many holdings; the rest are summed in "more". */
@@ -87,7 +88,10 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
 /** The page's view of the wallet: priced holdings largest first, the total, and the 24-hour change of that total. */
 export function buildPortfolio(s: WalletSnapshot): Portfolio {
   const rows = holdingRows(s);
-  const priced = rows.filter((r) => finite(r.valueUsd)).sort((a, b) => (b.valueUsd as number) - (a.valueUsd as number));
+  const all = rows.filter((r) => finite(r.valueUsd)).sort((a, b) => (b.valueUsd as number) - (a.valueUsd as number));
+  // Tokens that look like spam leave the total, its 24-hour change and the list; the page shows them apart, hidden.
+  const hidden = all.filter((r) => isSpam(r));
+  const priced = all.filter((r) => !isSpam(r));
   const listed = priced.filter((r) => (r.valueUsd as number) >= LIST_MIN_USD).slice(0, PORTFOLIO_ROWS);
   const rest = priced.filter((r) => !listed.includes(r));
   const total = priced.reduce((n, r) => n + (r.valueUsd as number), 0);
@@ -107,6 +111,7 @@ export function buildPortfolio(s: WalletSnapshot): Portfolio {
     holdings: listed,
     more: { count: rest.length, valueUsd: round2(rest.reduce((n, r) => n + (r.valueUsd as number), 0)) },
     unpriced: rows.filter((r) => !finite(r.valueUsd)).length,
+    hidden,
     callIds: [...s.callIds.accounts, ...(s.callIds.sol ? [s.callIds.sol] : []), ...(s.callIds.solUsd ? [s.callIds.solUsd] : []), ...(s.priceCallIds ?? [])],
   };
 }

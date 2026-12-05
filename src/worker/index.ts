@@ -188,13 +188,14 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
         await t?.giveBack();
         return budgetRefusal("Helius");
       }
-      let memo: string | null | undefined;
+      let read: Awaited<ReturnType<typeof readMemo>>;
       try {
-        memo = await readMemo(env, memoMatch[1]);
+        read = await readMemo(env, memoMatch[1]);
       } finally {
         await budgetStub(env).settle(reserved.ticket, 1);
       }
-      return memo === undefined ? json({ error: "transaction not found" }, 404) : json({ memo });
+      // failed: the transaction landed but failed (its meta.err), with the program of the failing instruction.
+      return read === undefined ? json({ error: "transaction not found" }, 404) : json({ memo: read.memo, failed: read.failed });
     }
 
     // What the watcher is doing for a wallet (counts only; no token list).
@@ -493,16 +494,29 @@ async function countedBuild<R>(env: AppEnv, request: Request, key: "trade_quote"
   }
 }
 
-/** The text of our receipt memo in a transaction, or null when it has none; undefined when the transaction is unknown. */
-async function readMemo(env: AppEnv, signature: string): Promise<string | null | undefined> {
+/**
+ * Our receipt memo in a transaction (null when it has none), and whether the transaction failed on chain: its error
+ * and the program of the failing instruction. Undefined when the transaction is unknown.
+ */
+async function readMemo(env: AppEnv, signature: string): Promise<{ memo: string | null; failed: { err: unknown; program: string | null } | null } | undefined> {
   const rpc = createSolanaRpc(heliusRpcUrl(env));
   const tx = await rpc.getTransaction(signature as Signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send();
   if (!tx) return undefined;
   const keys: readonly string[] = tx.transaction.message.accountKeys;
+  let memo: string | null = null;
   for (const ix of tx.transaction.message.instructions) {
     if (keys[ix.programIdIndex] !== MEMO_PROGRAM) continue;
     const text = new TextDecoder().decode(getBase58Encoder().encode(ix.data as string));
-    if (text.startsWith("chief:")) return text.slice(0, 200);
+    if (text.startsWith("chief:")) {
+      memo = text.slice(0, 200);
+      break;
+    }
   }
-  return null;
+  const err = (tx.meta as { err?: unknown } | null)?.err ?? null;
+  if (!err) return { memo, failed: null };
+  const at = (err as { InstructionError?: [number, unknown] }).InstructionError?.[0];
+  const failing = typeof at === "number" ? tx.transaction.message.instructions[at] : undefined;
+  // BigInt-safe copy of the error for JSON (Custom codes are small numbers).
+  const plain = JSON.parse(JSON.stringify(err, (_k, v) => (typeof v === "bigint" ? Number(v) : v)));
+  return { memo, failed: { err: plain, program: failing ? (keys[failing.programIdIndex] ?? null) : null } };
 }

@@ -110,6 +110,8 @@ export class World {
    * sent), "answer-lost" (sent, but the answer back is an HTTP error), "http-error" (an HTTP error, nothing sent).
    */
   sendFaults: ("refused" | "answer-lost" | "http-error")[] = [];
+  /** Transactions that landed but failed: getTransaction answers with this meta.err (by signature). */
+  txErrors = new Map<string, unknown>();
   /** This many status reads answer with an HTTP error before they work again. */
   statusFaults = 0;
   /** This many sends never answer at all (and never reach Solana): only the Worker's own time limit ends the wait. */
@@ -312,7 +314,7 @@ export class World {
         return ok({
           slot: 381000002,
           blockTime: Math.floor(sent.at / 1000),
-          meta: { err: null, fee: 5000, logMessages: [] },
+          meta: { err: this.txErrors.get(sent.signature) ?? null, fee: 5000, logMessages: [] },
           version: 0,
           transaction: {
             signatures: [sent.signature],

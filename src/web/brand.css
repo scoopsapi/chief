@@ -431,6 +431,27 @@ h4 {
   background: var(--amber-soft);
   color: var(--amber-ink);
 }
+/* A round icon button in the header (Open Chief on your phone). */
+.icon-btn {
+  width: var(--tap);
+  height: var(--tap);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--rule);
+  background: var(--card);
+  color: var(--ink-2);
+  cursor: pointer;
+  flex: none;
+}
+.icon-btn:hover {
+  color: var(--ink);
+  border-color: var(--rule-2);
+}
+.icon-btn svg {
+  width: 20px;
+  height: 20px;
+}
 /* Your account: an address chip that opens the account sheet. */
 .acct-chip {
   display: inline-flex;

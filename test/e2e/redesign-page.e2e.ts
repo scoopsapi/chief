@@ -170,6 +170,52 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     }
   });
 
+  it("receipts say exactly what was checked: record only, a transaction that failed on Solana, one that can't be read", async () => {
+    await fresh(1280, 900);
+    const k = await key();
+    await signIn(k);
+    await page.locator(".qa", { hasText: "Clean up" }).click();
+    await page.getByRole("button", { name: "Review and pick" }).click();
+    await page.getByRole("button", { name: /^Review \d+ of \d+$/ }).click();
+    await page.getByRole("button", { name: /^Yes, / }).click();
+    const link = page.locator('article[aria-label^="Signed:"]').getByRole("link", { name: "Receipt" });
+    await link.waitFor({ timeout: 30_000 });
+    const href = new URL((await link.getAttribute("href"))!, chief.url);
+    const sig = href.searchParams.get("tx")!;
+    const badges = page.locator(".rcpt-badges");
+    // No transaction named: only the record can be checked.
+    await page.goto(`${href.origin}${href.pathname}`);
+    await badges.getByText("Record matches ✓").waitFor({ timeout: 20_000 });
+    expect(await badges.getByText("Verified ✓").count()).toBe(0);
+    expect(await badges.getByText("Confirmed on Solana").count()).toBe(0);
+    // The transaction landed but failed (a token program refusal): said so, never "Confirmed".
+    world.txErrors.set(sig, { InstructionError: [2, { Custom: 1 }] });
+    try {
+      await page.goto(href.href);
+      await page.getByRole("heading", { name: "It reached Solana but failed" }).waitFor({ timeout: 20_000 });
+      await badges.getByText("Reached Solana but failed").waitFor();
+      expect(await badges.getByText("Confirmed on Solana").count()).toBe(0);
+      expect(await badges.getByText("Verified ✓").count()).toBe(0); // the fingerprint matches, but it didn't go through
+    } finally {
+      world.txErrors.delete(sig);
+    }
+    // A transaction Chief can't read: a final state that says what wasn't checked, not "Checking…" for good.
+    const unknown = "5".repeat(88);
+    await page.goto(`${href.origin}${href.pathname}?tx=${unknown}`);
+    await badges.getByText("Couldn't check everything").waitFor({ timeout: 30_000 });
+    await page.locator(".rcpt-unchecked").getByText("couldn't read the transaction from Solana", { exact: false }).waitFor();
+    expect(await badges.getByText("Checking…").count()).toBe(0);
+  });
+
+  it("signed out on a desktop: a phone button in the header opens the code for Phantom's or Solflare's browser", async () => {
+    await fresh(1280, 900);
+    await installWallet(page, [await key()]); // with a wallet extension too
+    await page.goto(chief.url.href);
+    await page.getByRole("button", { name: "Open Chief on your phone" }).click();
+    const sheet = page.locator('[data-sheet="phone"]');
+    await sheet.getByRole("img", { name: /^QR code for https:\/\/phantom\.app\/ul\/browse\// }).waitFor();
+  });
+
   it("alerts: add one in your own words, Chief reads it back, turn it on; delete it and undo", async () => {
     await fresh(1280, 900);
     await page.goto(`${chief.url.origin}/?mock=1&w=${DEMO_WALLET}`);
@@ -209,6 +255,16 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await item.innerText()).toContain(`${fake.slice(0, 4)}…${fake.slice(-4)}`);
     expect(await item.innerText()).not.toMatch(/USDC/);
     expect(await fold.locator("a").count()).toBe(0);
+    // One "Show anyway" tap: Solscan and Trade for it, still under its short mint.
+    await fold.getByRole("button", { name: "Show anyway" }).click();
+    expect(await item.locator("a").getAttribute("href")).toBe(`https://solscan.io/token/${fake}`);
+    await item.getByRole("button", { name: "Trade" }).click();
+    const tradeHidden = page.locator(".sheet");
+    await tradeHidden.getByRole("heading", { name: `Trade ${fake.slice(0, 4)}…${fake.slice(-4)}` }).waitFor();
+    expect(await tradeHidden.innerText()).not.toMatch(/USDC\b.*USDC\b.*Sell USDC/s);
+    expect(await tradeHidden.getByRole("tab", { name: /^Sell / }).innerText()).toBe(`Sell ${fake.slice(0, 4)}…${fake.slice(-4)}`);
+    await page.keyboard.press("Escape");
+    await tradeHidden.waitFor({ state: "detached" });
     // It doesn't count toward the total (the 20 real USDC do; its $1,000,000 doesn't), and text about the real USDC
     // keeps its name.
     expect(await page.locator(".holdings-total").innerText()).not.toMatch(/1,0\d\d,\d\d\d/);

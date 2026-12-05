@@ -32,38 +32,51 @@ export function parseMemo(text: string): Memo | null {
 // A public Solana RPC, read-only and keyless. If it refuses (rate limits, CORS), the page says so and links to Solscan.
 const PUBLIC_RPC = "https://api.mainnet-beta.solana.com";
 
+/** What the chain says about a signed transaction: its receipt memo, and its failure if it landed but failed. */
+export type TxRead = { memo: Memo | null; failed: { err: unknown; program: string | null } | null };
+
 /**
- * Reads the receipt memo from the chain. First through our Worker (GET /api/tx/<signature>/memo → { memo: string | null },
+ * Reads the transaction from the chain. First through our Worker (GET /api/tx/<signature>/memo → { memo, failed },
  * read server-side through Helius), since public RPC nodes often refuse browsers; then a public node directly.
  */
-export async function memoFromChain(signature: string): Promise<Memo | null> {
+export async function txFromChain(signature: string): Promise<TxRead> {
   try {
     const res = await fetch(`/api/tx/${encodeURIComponent(signature)}/memo`);
     if (res.ok) {
-      const body = (await res.json()) as { memo?: string | null };
-      if (body.memo !== undefined) return body.memo ? parseMemo(body.memo) : null;
+      const body = (await res.json()) as { memo?: string | null; failed?: TxRead["failed"] };
+      if (body.memo !== undefined) return { memo: body.memo ? parseMemo(body.memo) : null, failed: body.failed ?? null };
     }
   } catch {
     /* fall through to a public node */
   }
-  return memoFromPublicRpc(signature);
+  return txFromPublicRpc(signature);
 }
 
-async function memoFromPublicRpc(signature: string): Promise<Memo | null> {
+/** The memo only (kept for callers that need just that). */
+export const memoFromChain = async (signature: string): Promise<Memo | null> => (await txFromChain(signature)).memo;
+
+async function txFromPublicRpc(signature: string): Promise<TxRead> {
   const res = await fetch(PUBLIC_RPC, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }] }),
   });
   if (!res.ok) throw new Error(`a public Solana node answered ${res.status}`);
-  const body = (await res.json()) as { result?: { meta?: { logMessages?: string[] } } | null; error?: { message?: string } };
+  type Ix = { programIdIndex: number };
+  const body = (await res.json()) as { result?: { meta?: { logMessages?: string[]; err?: unknown }; transaction?: { message?: { accountKeys?: string[]; instructions?: Ix[] } } } | null; error?: { message?: string } };
   if (body.error) throw new Error(body.error.message ?? "the public Solana RPC refused");
   if (!body.result) throw new Error("the transaction is not on chain (yet)");
+  let memo: Memo | null = null;
   for (const line of body.result.meta?.logMessages ?? []) {
-    const memo = parseMemo(line);
-    if (memo) return memo;
+    memo = parseMemo(line);
+    if (memo) break;
   }
-  return null;
+  const err = body.result.meta?.err ?? null;
+  if (!err) return { memo, failed: null };
+  const at = (err as { InstructionError?: [number, unknown] }).InstructionError?.[0];
+  const msg = body.result.transaction?.message;
+  const ix = typeof at === "number" ? msg?.instructions?.[at] : undefined;
+  return { memo, failed: { err, program: ix ? (msg?.accountKeys?.[ix.programIdIndex] ?? null) : null } };
 }
 
 /** The memo holds the run id cleaned to letters, digits, "-" and "_", cut to 24 characters (src/core/tx receiptMemoText). */

@@ -24,6 +24,7 @@ import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
 import { Icon } from "./icons";
 import { solPriceOf } from "./cardMoney";
 import { isSpam } from "../../core/spam";
+import { hiddenName, splitHoldings } from "./spam";
 
 /** "at 7:00 PM" or "tomorrow at 7:00 PM", in the reader's own time. */
 const startsPhrase = (iso: string, now: number) => {
@@ -127,11 +128,15 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const fresh = state && !state.lastRun && !state.currentRun;
   const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
   // Hidden (spam) tokens never count toward the total: a fake priced by its own thin pool would only mislead.
-  const spamRows = (p?.holdings ?? []).filter((h) => isSpam(h));
-  const spamUsd = spamRows.reduce((n, h) => n + (h.valueUsd ?? 0), 0);
-  const totalUsd = p?.valueUsd != null ? Math.max(0, p.valueUsd - spamUsd) : null;
-  const todayUsd = totalUsd != null && p?.change24hPct != null ? totalUsd - totalUsd / (1 + p.change24hPct / 100) : null;
-  const tradeH = sheet?.kind === "trade" && sheet.mint ? p?.holdings.find((h) => h.mint === sheet.mint) : undefined;
+  // The total and today's change both leave hidden (spam) tokens out, so a pumped fake moves neither.
+  const split = p ? splitHoldings(p) : null;
+  const spamRows = split?.hidden ?? [];
+  const totalUsd = split?.totalUsd ?? null;
+  const changePct = split?.changePct ?? null;
+  const todayUsd = totalUsd != null && changePct != null ? totalUsd - totalUsd / (1 + changePct / 100) : null;
+  // A hidden token can be traded too (after "Show anyway"), under its short mint, never its own name.
+  const tradeRow = sheet?.kind === "trade" && sheet.mint ? [...(p?.holdings ?? []), ...spamRows].find((h) => h.mint === sheet.mint) : undefined;
+  const tradeH = tradeRow && isSpam(tradeRow) ? { ...tradeRow, symbol: hiddenName(tradeRow.mint), imageUrl: undefined } : tradeRow;
   const tradable = (p?.holdings ?? []).filter((h) => !h.native && h.symbol !== "USDC" && h.priceUsd != null && !isSpam(h));
   const close = () => {
     setSheet(null);
@@ -214,7 +219,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 <Skeleton kind="num" label="Loading the total" />
               </div>
             )}
-            <p className="hero-chg">{p && p.change24hPct !== null ? <Change usd={todayUsd} pct={p.change24hPct} suffix="today" /> : <span className="muted">{p ? "No change to show today" : " "}</span>}</p>
+            <p className="hero-chg">{p && changePct !== null ? <Change usd={todayUsd} pct={changePct} suffix="today" /> : <span className="muted">{p ? "No change to show today" : " "}</span>}</p>
             {spamRows.length > 0 && (
               <p className="hero-note">
                 Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"} that look{spamRows.length === 1 ? "s" : ""} like spam
@@ -346,7 +351,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           open={sheet?.kind === "trade"}
           onClose={close}
           busy={busy}
-          hash={tradeH ? `trade-${tradeH.symbol ?? "token"}` : "trade"}
+          hash={tradeH ? `trade-${(tradeH.symbol ?? "token").replace(/[^A-Za-z0-9-]/g, "")}` : "trade"}
           lead={tradeH ? <TokenLogo symbol={tradeH.symbol} mint={tradeH.mint} src={tradeH.imageUrl} /> : undefined}
           title={tradeH ? `Trade ${tradeH.symbol ?? shortAddr(tradeH.mint)}` : "Trade"}
           sub={tradeH ? `You have ${tradeH.amount.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${tradeH.symbol ?? ""} (${money(tradeH.valueUsd)})` : "Pick what to sell or buy more of."}
