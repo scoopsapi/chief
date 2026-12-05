@@ -464,6 +464,9 @@ export type PlanState = {
   /** As FollowState.money and .transfers. The plan's beta limit (PLAN_MAX_DEPOSIT_USD) counts everything put in. */
   money?: AccountMoney | null;
   transfers?: Transfer[];
+  /** A token change half done: the old buy permission's removal landed and the new list isn't in place yet (no buys
+   * until it is; sells go on). The same list finishes it (owner action "tokens" with these buyMints). Null otherwise. */
+  tokenChange?: { buyMints: string[]; removedAt: string } | null;
   /** Plans are full: PLAN_ACCOUNT_CAP plan accounts exist (or are being set up), and this wallet holds none of them.
    * New setups are refused with PLANS_FULL; a wallet that already has a plan (or one under way) is never affected. */
   full?: boolean;
