@@ -76,6 +76,7 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
       vsBuyPct: finite(priceUsd) && finite(avgBuy) && avgBuy > 0 ? round2((priceUsd / avgBuy - 1) * 100) : null,
       decimals: a.decimals,
       maxSellRaw: String(a.amountRaw),
+      ...(m?.imageUrl ? { imageUrl: m.imageUrl } : {}),
     });
     setScale(rows.get(a.mint)!, a);
   }

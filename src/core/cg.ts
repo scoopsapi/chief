@@ -71,7 +71,20 @@ export type TokenMarket = {
   fdvUsd: Num;
   coinId: string | null;
   topPool: string | null;
+  /** The token's logo, for the page only: an https image on CoinGecko's or GeckoTerminal's own hosts, else null. */
+  imageUrl?: string | null;
 };
+
+/** A logo URL the page may load: https, on CoinGecko's or GeckoTerminal's hosts (never a stranger's server). */
+export function logoUrl(v: unknown): string | null {
+  if (typeof v !== "string" || v.length > 300) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && /(^|\.)(coingecko\.com|geckoterminal\.com)$/.test(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export type TokenInfo = {
   mint: string;
@@ -168,6 +181,7 @@ export function parseTokensMulti(body: JsonApi): TokenMarket[] {
       fdvUsd: num(a.fdv_usd),
       coinId: (a.coingecko_coin_id as string | null) ?? null,
       topPool: top ? top.replace(/^solana_/, "") : null,
+      imageUrl: logoUrl(a.image_url),
     };
   });
 }
