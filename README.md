@@ -140,22 +140,24 @@ To deploy your own copy:
 
 ## Limits
 
-Chief is free, so each person gets a set number of uses. A person is your signed-in wallet; if you aren't signed in,
-it's your network (your IP address, or your IPv6 /64). An hour ends on the hour and a day at 00:00 UTC; the page shows
-each count next to its button ("4 of 10 left this hour, resets at 3:00 PM", in your own time) and all of them under
-**Your limits** at the bottom of every page. Only uses that did work count: a refused request, or a "Why?" answer that
-was still fresh, is given back.
+Chief is free, so the expensive work happens about once a day per person, and its result is **saved**: opening it
+again that day shows the saved result, free and uncounted. Only new expensive work counts. A person is your signed-in
+wallet; if you aren't signed in, it's your network (your IP address, or your IPv6 /64). Days are UTC days (they end at
+00:00 UTC); the page shows each count next to its button ("1 left today", "Used today, resets at 7:00 PM", in your own
+time), all of them under **Your limits** at the bottom of every page, and when each saved result was made ("Chief's look
+from 2:14 PM"). A refused request, or one that started no new work, is given back.
 
 | | Signed in | Not signed in |
 |---|---|---|
-| Looks at other wallets (a pasted wallet, the demo and sample wallets) | 20 an hour | 10 an hour |
-| Looks from one network, everyone on it together | 40 an hour | 40 an hour |
-| Run now on your own wallet | 10 an hour | — |
-| Why? | 30 an hour | 10 an hour |
-| Standing orders read (preview, or saving words not previewed) | 20 a day | — |
-| Receipt checks | 60 an hour | 30 an hour |
-| Trade quotes | 30 an hour | — |
+| Chief's automatic hourly check of your own wallet | not counted | — |
+| Run now on your own wallet | 1 a day | — |
+| Look at another wallet (pasted, demo or sample) | 1 a day per wallet, at most 3 different wallets a day | 1 wallet a day per network |
+| Why? on a holding | 1 a day per holding (the answer is saved for the day); at most 30 different holdings a day | the same, at most 10 a day |
+| Claude reading a standing order | 1 a day per order text (Confirm uses that reading); at most 20 different orders a day | — |
+| Looks from one network, everyone on it together | 75 a day | 75 a day |
+| Trade quotes (not runs, so a trade never gets stuck) | 30 an hour | — |
 | Cards built to sign | 30 an hour | — |
+| Receipt checks | 60 an hour | 30 an hour |
 
 - **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new hourly agents a day
   in all; past that a new wallet still signs in, and its hourly checks start at the next 00:00 UTC (the page says when).
