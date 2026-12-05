@@ -119,6 +119,11 @@ describe.skipIf(!on || !chrome.available)("redesign screenshots", { timeout: 1_8
       await page.goto(`${chief.url.origin}/nothing-here`);
       await page.locator(".home-404").waitFor();
     }, { full: false });
+    await shoot("01f-phone-code-sheet", async (page) => {
+      await page.goto(chief.url.href);
+      await page.getByRole("button", { name: "Open Chief on your phone" }).click();
+      await page.locator('[data-sheet="phone"] svg.qr').waitFor();
+    }, { wallets: 1, full: false });
     await shoot("02-connect-sheet-no-wallet", async (page) => {
       await page.goto(chief.url.href);
       await page.locator(".top-connect").click();
@@ -174,6 +179,16 @@ describe.skipIf(!on || !chrome.available)("redesign screenshots", { timeout: 1_8
       await signIn(page);
       await settled(page);
       await page.locator(".holdings-spam summary").click();
+    });
+    await shoot("03h-hidden-tokens-show-anyway", async (page) => {
+      const k = await newKey();
+      await standardWallet(world, k.address);
+      await addUsdcAndImpostor(world, k.address);
+      await installWallet(page, [k]);
+      await signIn(page);
+      await settled(page);
+      await page.locator(".holdings-spam summary").click();
+      await page.getByRole("button", { name: "Show anyway" }).click();
     });
     await shoot("04-account-sheet", async (page) => {
       await signIn(page);
@@ -305,6 +320,34 @@ describe.skipIf(!on || !chrome.available)("redesign screenshots", { timeout: 1_8
       await page.locator(".rcpt-badges").getByText("Verified ✓").waitFor({ timeout: 20_000 });
       await page.locator("details.fold > summary", { hasText: "How this is verified" }).click();
     }, { signIn: true });
+    const signedReceipt = async (page: Page) => {
+      await signIn(page);
+      await settled(page);
+      await page.locator(".qa", { hasText: "Clean up" }).click();
+      await page.getByRole("button", { name: "Review and pick" }).click();
+      await page.getByRole("button", { name: /^Review \d+ of \d+$/ }).click();
+      await page.getByRole("button", { name: /^Yes, / }).click();
+      const link = page.locator('article[aria-label^="Signed:"]').getByRole("link", { name: "Receipt" });
+      await link.waitFor({ timeout: 30_000 });
+      return new URL((await link.getAttribute("href"))!, chief.url);
+    };
+    await shoot("10c-receipt-record-only", async (page) => {
+      const href = await signedReceipt(page);
+      await page.goto(`${href.origin}${href.pathname}`);
+      await page.locator(".rcpt-badges").getByText("Record matches ✓").waitFor({ timeout: 20_000 });
+    }, { signIn: true, full: false });
+    await shoot("10d-receipt-failed-on-solana", async (page) => {
+      const href = await signedReceipt(page);
+      world.txErrors.set(href.searchParams.get("tx")!, { InstructionError: [2, { Custom: 1 }] });
+      await page.goto(href.href);
+      await page.getByRole("heading", { name: "It reached Solana but failed" }).waitFor({ timeout: 20_000 });
+      await page.locator(".rcpt-top details > summary").click();
+    }, { signIn: true, full: false });
+    await shoot("10e-receipt-unreadable-tx", async (page) => {
+      const href = await signedReceipt(page);
+      await page.goto(`${href.origin}${href.pathname}?tx=${"5".repeat(88)}`);
+      await page.locator(".rcpt-badges").getByText("Couldn't check everything").waitFor({ timeout: 30_000 });
+    }, { signIn: true, full: false });
     await shoot("10b-receipt-not-found", async (page) => {
       await page.goto(`${chief.url.origin}/r/${DEMO_WALLET}/nope-123`);
       await page.locator(".rcpt-error").waitFor({ timeout: 20_000 });

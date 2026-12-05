@@ -195,6 +195,7 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
       await page.getByRole("heading", { name: "It reached Solana but failed" }).waitFor({ timeout: 20_000 });
       await badges.getByText("Reached Solana but failed").waitFor();
       expect(await badges.getByText("Confirmed on Solana").count()).toBe(0);
+      expect(await badges.getByText("Verified ✓").count()).toBe(0); // the fingerprint matches, but it didn't go through
     } finally {
       world.txErrors.delete(sig);
     }

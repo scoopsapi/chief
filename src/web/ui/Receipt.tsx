@@ -170,7 +170,7 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
           )}
           {failed && <span className="pill pill-down">Reached Solana but failed</span>}
           <span className={`pill ${anyBad ? "pill-down" : allOk ? "pill-up" : partial ? "pill-amber" : ""}`}>
-            {anyBad ? "Doesn't check out" : verified ? "Verified ✓" : recordOnly ? "Record matches ✓" : partial ? "Couldn't check everything" : "Checking…"}
+            {anyBad ? "Doesn't check out" : verified && failed ? "Fingerprint matches ✓" : verified ? "Verified ✓" : recordOnly ? "Record matches ✓" : partial ? "Couldn't check everything" : "Checking…"}
           </span>
         </p>
         {partial && unchecked.length > 0 && (
