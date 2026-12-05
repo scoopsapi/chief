@@ -53,41 +53,54 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
   }
   const myNetwork = () => page.evaluate(async () => ((await (await fetch("/api/limits")).json()) as { limits: { key: string; used: number }[] }).limits);
 
-  it("a visitor sees the looks count under the paste box and on the wallet's Run now, and the list under Your limits", async () => {
+  it("a visitor: one look a day, shown as used with when it resets; the saved look says when it was made; reopening is free", async () => {
     await clearOfTheHour();
     const w = (await newKey()).address;
     await standardWallet(world, w);
     await page.goto(chief.url.href);
     const note = page.locator('.limit-note[data-limit="looks"]');
-    const end = new Date(windowOf("hour").end).toISOString();
-    await expect.poll(() => note.textContent()).toBe(`10 of 10 left this hour, ${resetsNy(end)}`);
+    const dayEnd = new Date(windowOf("day").end).toISOString();
+    await expect.poll(() => note.textContent()).toBe("1 left today");
 
-    // Paste a wallet: the page starts one look, and the count under Run now says so.
+    // Paste a wallet: the page starts the day's one look, and the count under Run now says it is used.
     await page.locator("#paste").fill(w);
     await page.getByRole("button", { name: "Look", exact: true }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
     await openConsole();
     const runNote = page.locator('.console-run .limit-note[data-limit="looks"]');
-    await expect.poll(() => runNote.textContent(), { timeout: 15_000 }).toBe(`9 of 10 left this hour, ${resetsNy(end)}`);
+    await expect.poll(() => runNote.textContent(), { timeout: 15_000 }).toBe(`Used today, ${resetsNy(dayEnd)}`);
     expect((await myNetwork()).find((l) => l.key === "looks")?.used).toBe(1);
+    const look = (await chief.state(`peek-${w}`)).lastRun!;
+    await expect.poll(() => page.locator(".saved-look").textContent()).toBe(`Chief's look from ${nyTime(look.startedAt)}`);
     await page.locator(".console-head").screenshot({ path: join(SHOTS, "1-visitor-run-now-count.png") });
+    await page.locator(".brief-sub").screenshot({ path: join(SHOTS, "6-saved-look.png") });
 
     // Your limits, at the foot of the page: every limit for a visitor, their network's looks, the looks-at-others share.
     const list = page.locator("details.your-limits");
     await list.locator("summary").click();
     await expect.poll(() => list.locator("li").count()).toBe(Object.keys(LIMITS.visitor).length + 3);
-    expect(await list.locator('li[data-limit="looks"]').innerText()).toBe(`Looks at other wallets 9 of 10 left this hour, ${resetsNy(end)}`);
-    expect(await list.locator('li[data-limit="why"]').innerText()).toMatch(/^Why\? looks 10 of 10 left this hour, resets (at|tomorrow at) /);
+    expect(await list.locator('li[data-limit="looks"]').innerText()).toBe(`Wallets looked at (not your own) Used today, ${resetsNy(dayEnd)}`);
+    expect(await list.locator('li[data-limit="why"]').innerText()).toMatch(/^Why\? on different holdings 10 of 10 left today, resets (at|tomorrow at) /);
     expect(await list.locator('li[data-limit="new_wallets"]').innerText()).toMatch(/^New wallets signed in from your network 25 of 25 left today, resets (at|tomorrow at) /);
-    expect(await list.locator('li[data-limit="network_looks"]').innerText()).toBe(`Looks from your network, everyone on it 39 of 40 left this hour, ${resetsNy(end)}`);
+    expect(await list.locator('li[data-limit="network_looks"]').innerText()).toBe(`Looks from your network, everyone on it 74 of 75 left today, ${resetsNy(dayEnd)}`);
     expect(await list.locator('li[data-limit="look_others"]').innerText()).toMatch(/^Shared budget for looks at other wallets, everyone together \d+% of 40% used today, resets/);
     expect(await list.locator('li[data-limit="new_agents"]').count()).toBe(0);
     expect(await list.innerText()).toMatch(/Counted for your network \(you're not signed in\)/);
     await list.screenshot({ path: join(SHOTS, "2-your-limits-visitor.png") });
+
+    // Reopening the wallet: the saved look, no new run, nothing more counted.
+    const m = world.mark();
+    await page.reload();
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    await expect.poll(() => page.locator(".saved-look").textContent()).toBe(`Chief's look from ${nyTime(look.startedAt)}`);
+    await page.waitForTimeout(1500);
+    expect((await chief.state(`peek-${w}`)).lastRun!.id).toBe(look.id);
+    expect(world.since(m).filter((r) => r.service !== "bumpwise")).toEqual([]);
+    expect((await myNetwork()).find((l) => l.key === "looks")?.used).toBe(1);
     expect(errors).toEqual([]);
   });
 
-  it("signed in: the counts follow your wallet, Run now has its own, and they go down as you use them", async () => {
+  it("signed in: Run now is once a day, shown as 1 left, then used with when it resets", async () => {
     await clearOfTheHour();
     const A = await newKey();
     await standardWallet(world, A.address);
@@ -95,29 +108,26 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     await page.goto(chief.url.href);
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
+    const dayEnd = new Date(windowOf("day").end).toISOString();
     const run = page.locator('.console-run .limit-note[data-limit="run_now"]');
-    await expect.poll(() => run.textContent()).toMatch(/^10 of 10 left this hour, resets (at|tomorrow at) /);
-    await expect.poll(() => page.locator('.limit-note[data-limit="why"]').textContent()).toMatch(/^30 of 30 left this hour/);
+    await expect.poll(() => run.textContent()).toBe("1 left today");
+    await expect.poll(() => page.locator('.limit-note[data-limit="why"]').textContent()).toMatch(/^30 of 30 left today, resets (at|tomorrow at) /);
     await expect.poll(() => page.locator('.limit-note[data-limit="order_preview"]').textContent()).toMatch(/^20 of 20 left today, resets/);
     // Run now right after sign-in's own first run: not started (the agent's 30-second gap), so it isn't counted.
     await openConsole();
     const runNow = page.getByRole("button", { name: "Run now" });
     await runNow.click();
     await expect.poll(() => page.locator(".console-note").textContent(), { timeout: 15_000 }).toMatch(/^Not started: ran \d+ s ago/);
-    expect(await run.textContent()).toMatch(/^10 of 10 left this hour/);
-    // Nine used elsewhere (another tab): the count on the page follows after the next action.
-    const { start, end } = windowOf("hour");
-    await chief.useUp(shardName(`w:${A.address}`), counterKey("run_now", `w:${A.address}`, start), 10, end, 9);
+    expect(await run.textContent()).toBe("1 left today");
+    // Used (in another tab): Run now is refused with the plain reason, and the count says when it comes back.
+    const { start, end } = windowOf("day");
+    await chief.useUp(shardName(`w:${A.address}`), counterKey("run_now", `w:${A.address}`, start), 1, end, 1);
     await runNow.click();
-    await expect.poll(() => run.textContent(), { timeout: 15_000 }).toBe(`1 of 10 left this hour, ${resetsNy(new Date(end).toISOString())}`);
-    // The last one used up: Run now is refused with the plain reason, and every count on the page says none are left.
-    await chief.useUp(shardName(`w:${A.address}`), counterKey("run_now", `w:${A.address}`, start), 10, end, 1);
-    await page.getByRole("button", { name: "Run now" }).click();
-    await expect.poll(() => page.locator(".console-note").textContent(), { timeout: 15_000 }).toBe("Run now failed: Run now on your wallet: all 10 used this hour.");
-    await expect.poll(() => run.textContent()).toBe(`None of 10 left this hour, ${resetsNy(new Date(end).toISOString())}`);
+    await expect.poll(() => page.locator(".console-note").textContent(), { timeout: 15_000 }).toBe("Run now failed: Run now on your wallet: used today.");
+    await expect.poll(() => run.textContent()).toBe(`Used today, ${resetsNy(dayEnd)}`);
     expect(await run.evaluate((e) => e.classList.contains("limit-out"))).toBe(true);
     await page.evaluate(() => (document.querySelector<HTMLDetailsElement>("details.your-limits")!.open = true));
-    await expect.poll(() => page.locator('details.your-limits li[data-limit="run_now"]').innerText()).toMatch(/^Run now on your wallet None of 10 left this hour/);
+    await expect.poll(() => page.locator('details.your-limits li[data-limit="run_now"]').innerText()).toBe(`Run now on your wallet Used today, ${resetsNy(dayEnd)}`);
     await page.locator("details.your-limits").screenshot({ path: join(SHOTS, "3-your-limits-signed-in.png") });
     expect(errors).toEqual([]);
   });

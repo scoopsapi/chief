@@ -3,7 +3,8 @@
 import { describe, expect, it } from "vitest";
 import { COUNTER_SHARDS, LIMITS, NETWORK_LOOKS, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, OTHERS_SHARE, networkOf, shardName, windowOf } from "../src/worker/limits";
 import { keepWatched } from "../src/worker/watcher.logic";
-import { limitLine, localTime, type LimitStatus } from "../src/web/limits";
+import { limitLine, localTime, madeAt, type LimitStatus } from "../src/web/limits";
+import { whyIsSaved, WHY_VERSION } from "../src/core/whyFresh";
 
 describe("one person without a sign-in is one network", () => {
   it("takes an IPv4 address as is", () => {
@@ -53,16 +54,16 @@ describe("fixed windows", () => {
 describe("the numbers table", () => {
   it("holds the starting numbers", () => {
     expect(LIMITS.wallet).toEqual({
-      looks: { limit: 20, window: "hour" },
-      run_now: { limit: 10, window: "hour" },
-      why: { limit: 30, window: "hour" },
+      looks: { limit: 3, window: "day" },
+      run_now: { limit: 1, window: "day" },
+      why: { limit: 30, window: "day" },
       order_preview: { limit: 20, window: "day" },
       receipt: { limit: 60, window: "hour" },
       trade_quote: { limit: 30, window: "hour" },
       card_build: { limit: 30, window: "hour" },
     });
-    expect(LIMITS.visitor).toEqual({ looks: { limit: 10, window: "hour" }, why: { limit: 10, window: "hour" }, receipt: { limit: 30, window: "hour" } });
-    expect(NETWORK_LOOKS).toEqual({ limit: 40, window: "hour" });
+    expect(LIMITS.visitor).toEqual({ looks: { limit: 1, window: "day" }, why: { limit: 10, window: "day" }, receipt: { limit: 30, window: "hour" } });
+    expect(NETWORK_LOOKS).toEqual({ limit: 75, window: "day" });
     expect(NEW_WALLETS_PER_NETWORK).toEqual({ limit: 25, window: "day" });
     expect(NEW_AGENTS_PER_DAY).toBe(50);
     expect(OTHERS_SHARE).toBe(0.4);
@@ -138,7 +139,32 @@ describe("the page's wording of a count", () => {
     expect(localTime(end.toISOString(), now)).toMatch(/^tomorrow at /);
     expect(limitLine(l(3, end, "day"), now)).toMatch(/^7 of 10 left today, resets tomorrow at /);
   });
+  it("says a once-a-day limit as 1 left today, then used today with when it resets", () => {
+    const end = new Date(2026, 11, 4, 19, 0);
+    const one = (used: number): LimitStatus => ({ key: "run_now", label: "Run now on your wallet", used, limit: 1, window: "day", resetsAt: end.toISOString() });
+    expect(limitLine(one(0), now)).toBe("1 left today");
+    expect(limitLine(one(1), now)).toBe(`Used today, resets at ${end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+    expect(limitLine(one(1), end.getTime() + 1)).toBe("1 left today");
+  });
+
+  it("says when a saved result was made: the time today, the date and time another day", () => {
+    expect(madeAt(new Date(2026, 11, 4, 14, 14).toISOString(), now)).toBe(new Date(2026, 11, 4, 14, 14).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+    expect(madeAt(new Date(2026, 11, 3, 14, 14).toISOString(), now)).toMatch(/^Dec 3, /);
+  });
+
   it("shows a full window once its reset time has passed (before the page reads the counts again)", () => {
     expect(limitLine(l(10, new Date(now - 1000)), now)).toBe("10 of 10 left this hour");
+  });
+});
+
+describe("a saved Why? answer", () => {
+  const at = (iso: string) => ({ v: WHY_VERSION, at: iso }) as Parameters<typeof whyIsSaved>[0];
+  const now = Date.parse("2026-12-04T22:00:00Z");
+  it("is shown again all of its UTC day, and within 3 hours across midnight", () => {
+    expect(whyIsSaved(at("2026-12-04T00:05:00Z"), now)).toBe(true);
+    expect(whyIsSaved(at("2026-12-03T23:30:00Z"), now)).toBe(false);
+    expect(whyIsSaved(at("2026-12-04T23:30:00Z"), Date.parse("2026-12-05T01:00:00Z"))).toBe(true);
+    expect(whyIsSaved({ ...at("2026-12-04T21:00:00Z"), v: WHY_VERSION - 1 } as Parameters<typeof whyIsSaved>[0], now)).toBe(false);
+    expect(whyIsSaved(undefined, now)).toBe(false);
   });
 });
