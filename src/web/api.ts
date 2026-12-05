@@ -363,6 +363,22 @@ export function livePlanActions(getSigner: () => Promise<Signer>, owner: string)
       await post(`/api/plan/rules/${encodeURIComponent(id)}/${kind}`);
     },
     checkTokens,
+    async gasBack() {
+      // No wallet signature: the plan desk signs with the plan's trading key, to the owner's wallet only.
+      let r: { ok?: boolean; signature?: string; confirmed?: boolean; lamports?: string };
+      try {
+        r = await post<typeof r>("/api/plan/owner", { kind: "gas_back" });
+      } catch (e) {
+        const err = e as Error & { status?: number };
+        // A lost answer or a server error may come after it was sent: never "nothing happened".
+        if (err.status === undefined || err.status >= 500) return { signatures: [], unknown: true };
+        throw Object.assign(err, { stage: "build" as const });
+      }
+      const signatures = r.signature ? [r.signature] : [];
+      if (r.confirmed === false) return { signatures, pending: true, lamports: r.lamports };
+      if (r.ok === false) return { signatures, failed: true, lamports: r.lamports };
+      return { signatures, lamports: r.lamports };
+    },
     async changeTokens(buyMints, onStep) {
       const parts: FollowSent[] = [];
       let of = 1;

@@ -82,9 +82,9 @@ export type FollowSetupInput = { depositUsd: number; usdcDailyCapUsd: number; pe
 /** One setup step's answer: where the setup stands now (the next step built), the step's signature; unknown when it was
  * sent but Solana's answer was lost (it may have landed: the next start reads the chain). */
 export type FollowSetupStepDone = FollowSetupProgress & { signature: string; unknown?: boolean };
-/** Owner-signed actions. "gas" and "tokens" are plan only: SOL to the plan's trading key (amountRaw in lamports), and a
- * new buy permission for a new list of tokens (buyMints). */
-export type FollowOwnerKind = "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens";
+/** Owner-signed actions. "flag" recreates a stop flag that was closed (both features). "gas" and "tokens" are plan
+ * only: SOL to the plan's trading key (amountRaw in lamports), and a new buy permission for a new list of tokens. */
+export type FollowOwnerKind = "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag";
 export type OwnerRequest = { kind: FollowOwnerKind; mint?: string; amountRaw?: string; buyMints?: string[] };
 
 /** What a Danger Zone feature's page can ask for (Breakout: /api/follow/*, a plan: /api/plan/*). One implementation
@@ -128,6 +128,9 @@ export interface PlanActions extends DangerActions<PlanState>, RuleActions {
    * list: it is signed, sent and must land before the second (the new list) is built and signed. Between them the
    * plan can't buy, but can still sell. Stops after a part that didn't land (its outcome is the last of `parts`). */
   changeTokens(buyMints: string[], onStep: (s: TokenChangeStep) => void): Promise<{ parts: FollowSent[]; of: number }>;
+  /** Sends the trading key's SOL (all but the fee for this transfer) back to the owner's wallet. The server signs it with
+   * the plan's own trading key; the owner's wallet doesn't sign. `lamports`: what was sent, when the server says. */
+  gasBack(): Promise<FollowSent & { lamports?: string }>;
 }
 
 /** A rule as the form builds it, before the server reads and validates it. */

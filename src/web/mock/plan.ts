@@ -3,7 +3,8 @@
 // simulated and nothing is sent. The rules and their checks are in followRules.ts. A token change takes two transactions
 // here (remove the old list, then the new list), as on chain when both don't fit one; `tokfail=2` makes the second
 // fail to build (once) after the first landed, and `tokfail=pending` leaves the first unconfirmed. `planfail=onchain` or
-// `planfail=pending` makes an owner action land and fail, or stay unconfirmed.
+// `planfail=pending` makes an owner action land and fail, or stay unconfirmed; `planfail=inuse` makes setup step 1 fail
+// because an address it creates is already in use.
 import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type PlanState } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
@@ -19,14 +20,17 @@ const sig = (seed: string) => fakeB58(`plan-sig:${seed}`, 88);
 const mint = (sym: string) => fakeB58(`mint:${sym}`);
 
 /** The sample tokens, by symbol, and one that fails the token checks: what the tests paste into the setup. */
-export const PLAN_TOKENS = { ORBIT: mint("ORBIT"), LUMEN: mint("LUMEN"), FERN: mint("FERN"), PEBL: mint("PEBL"), FAILS: mint("RUGGD"), NAMELESS: mint("NONAME") };
+export const PLAN_TOKENS = { ORBIT: mint("ORBIT"), LUMEN: mint("LUMEN"), FERN: mint("FERN"), PEBL: mint("PEBL"), FAILS: mint("RUGGD"), NAMELESS: mint("NONAME"), SCALED: mint("YLDX") };
 const KNOWN: Record<string, { symbol: string; name: string }> = {
   [PLAN_TOKENS.ORBIT]: { symbol: "ORBIT", name: "Orbit Protocol" },
   [PLAN_TOKENS.LUMEN]: { symbol: "LUMEN", name: "Lumen Network" },
   [PLAN_TOKENS.FERN]: { symbol: "FERN", name: "Fern Finance" },
   [PLAN_TOKENS.PEBL]: { symbol: "PEBL", name: "Pebble" },
   [PLAN_TOKENS.FAILS]: { symbol: "RUGGD", name: "Rugged Coin" },
+  [PLAN_TOKENS.SCALED]: { symbol: "YLDX", name: "Yield Share (tokenized)" },
 };
+/** Plans refuse Token-2022 tokens whose shown balance changes on its own (interest-bearing or scaled): the server's words. */
+const SCALED_WHY = "Plans can't buy Token-2022 interest-bearing or scaled tokens: the balance shown changes on its own, so the plan's limits and prices can't be checked against it.";
 const FAILS_WHY = "Fails the token checks: its biggest pool holds under $20,000, and one wallet holds 61% of the supply.";
 
 function account(now: number, buyMints: string[], caps = { usdcDailyCapUsd: 10, perSwapMaxUsd: 5 }): FollowAccount {
@@ -137,6 +141,7 @@ export function samplePlanState(s: PlanScenario, now = Date.now()): PlanState {
   if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
   if (s === "stopped") return { ...running, status: "stopped" };
   if (s === "reaccept") return { ...running, accepted: { at: iso(now - 12 * D), version: PLAN_ACCEPT_VERSION - 1 } };
+  if (s === "flag-missing") return { ...running, status: "problem", problem: "the stop flag is missing" };
   if (s === "problem") {
     const note: JournalEntry = { ticketId: "note:gas", tradeSeq: 0, action: "BUY", side: null, state: "note", at: iso(now - 25 * 60_000), mint: mint("ORBIT"), symbol: "ORBIT", usd: null, signature: null, why: "The plan's trading key has 0.0011 SOL left, too little for the next swap's fees. Top it up from your wallet." };
     return {
@@ -170,6 +175,7 @@ const buildFail = (msg: string) => Object.assign(new Error(msg), { stage: "build
 function check(m: string): TokenCheck {
   const k = KNOWN[m];
   if (m === PLAN_TOKENS.FAILS) return { mint: m, ok: false, symbol: k!.symbol, name: k!.name, why: FAILS_WHY };
+  if (m === PLAN_TOKENS.SCALED) return { mint: m, ok: false, symbol: k!.symbol, name: k!.name, why: SCALED_WHY };
   return { mint: m, ok: true, symbol: k?.symbol ?? null, name: k?.name ?? null, why: null };
 }
 
@@ -223,6 +229,7 @@ export function mockPlanActions(): PlanActions {
       const n = progress.next!.index;
       onStep({ kind: "wallet", n, of: progress.steps });
       await sleep(250);
+      if (n === 1 && new URLSearchParams(location.search).get("planfail") === "inuse") throw Object.assign(new Error("Transaction simulation failed: Allocate: account Address { address: 7aXyK3dPq9, base: None } already in use (sample data)"), { stage: "wallet", setupStep: 1 }) as FollowFail;
       onStep({ kind: "send" });
       await sleep(300);
       const signature = sig(`plan-step-${n}-${Date.now()}`);
@@ -248,6 +255,7 @@ export function mockPlanActions(): PlanActions {
       if (sent.failed || sent.pending) return sent; // nothing changed (yet)
       patch((s) => {
         if (o.kind === "stop") return { ...s, status: "stopped" };
+        if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "running", problem: null };
         if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "running" };
         if (o.kind === "revoke") return { ...s, status: "stopped", problem: null };
         if (o.kind === "gas" && s.trader && o.amountRaw) return { ...s, trader: { ...s.trader, solLamports: (BigInt(s.trader.solLamports) + BigInt(o.amountRaw)).toString() }, status: s.status === "problem" ? "running" : s.status, problem: s.status === "problem" ? null : s.problem };
@@ -305,6 +313,15 @@ export function mockPlanActions(): PlanActions {
         patch((s) => (s.account ? { ...s, account: { ...s.account, buyMints: part === 1 ? [] : buyMints } } : s));
       }
       return { parts, of: 2 };
+    },
+    async gasBack() {
+      await sleep(400);
+      const s = read();
+      const held = BigInt(s.trader?.solLamports ?? "0");
+      const back = held > 5_000n ? held - 5_000n : 0n;
+      if (back === 0n) throw new Error("The trading key has no SOL to return.");
+      patch((x) => (x.trader ? { ...x, trader: { ...x.trader, solLamports: "0" } } : x));
+      return { signatures: [sig(`gas-back-${Date.now()}`)], lamports: back.toString() };
     },
     async checkTokens(mints) {
       await sleep(350);

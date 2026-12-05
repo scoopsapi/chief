@@ -9,7 +9,7 @@ import { errorText } from "../../wallet";
 import { ago, shortAddr } from "../format";
 import { useNow } from "../shared";
 import { Gate } from "./Gate";
-import { Addr, AreYouSure, Failure, money, Sent, uiAmount } from "./parts";
+import { Addr, AreYouSure, Failure, FlagMissing, flagMissing, money, Sent, uiAmount } from "./parts";
 import { PlanTokens, type TokenPick } from "./PlanTokens";
 import { VaultChart } from "./Results";
 import { RulesPanel } from "./Rules";
@@ -140,38 +140,91 @@ function useOwnerAction(actions: PlanActions, onChanged: () => void) {
   return { busy, step, error, sent, setSent, run };
 }
 
+/** About what a plain SOL transfer costs the trading key (the server sends everything above it). */
+const TRANSFER_FEE_LAMPORTS = 5_000n;
+
 function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: PlanActions; onChanged: () => void }) {
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"top" | "back" | null>(null);
   const a = useOwnerAction(actions, onChanged);
+  const [backBusy, setBackBusy] = useState(false);
+  const [back, setBack] = useState<(FollowSent & { lamports?: string }) | null>(null);
+  const [backError, setBackError] = useState<string | null>(null);
   if (!state.trader) return null;
-  const low = BigInt(state.trader.solLamports) < LOW_GAS;
+  const held = BigInt(state.trader.solLamports);
+  const low = held < LOW_GAS;
   const add = Number(PLAN_GAS_LAMPORTS) / 1e9;
+  const returnable = held > TRANSFER_FEE_LAMPORTS ? held - TRANSFER_FEE_LAMPORTS : 0n;
+  const stopped = state.status === "stopped";
+
+  async function returnGas() {
+    setBackBusy(true);
+    setBackError(null);
+    setBack(null);
+    try {
+      setBack(await actions.gasBack());
+      setAsking(null);
+      onChanged();
+    } catch (e) {
+      setBackError(errorText(e));
+    } finally {
+      setBackBusy(false);
+    }
+  }
+
   return (
-    <section className={`panel dz-gaspanel${low ? " dz-low" : ""}`} aria-labelledby="dz-gas-h">
+    <section className={`panel dz-gaspanel${low && !stopped ? " dz-low" : ""}`} aria-labelledby="dz-gas-h">
       <p className="section-h">Gas</p>
       <h2 id="dz-gas-h" className="panel-h">
         The trading key's SOL: {sol(state.trader.solLamports).toFixed(4)}
       </h2>
       <p className="dz-text">
         The plan's own trading key, <Addr a={state.trader.address} n={6} />, pays the fees of every swap your rules make from this SOL. Chief never pays them.
-        {low && <strong> It's running low: top it up so your rules can keep trading.</strong>}
+        {low && !stopped && <strong> It's running low: top it up so your rules can keep trading.</strong>}
       </p>
+      {stopped && returnable > 0n && (
+        <p className="dz-again">If you revoked the trading key, its SOL is no more use to the plan: return it to your wallet.</p>
+      )}
       {!asking && (
         <div className="card-actions">
-          <button className="btn" onClick={() => (setAsking(true), a.setSent(null))}>
+          <button className="btn" onClick={() => (setAsking("top"), a.setSent(null), setBack(null))}>
             Top up gas
           </button>
+          {returnable > 0n && (
+            <button className={`btn${stopped ? " btn-primary" : ""}`} onClick={() => (setAsking("back"), a.setSent(null), setBack(null), setBackError(null))}>
+              Return gas to my wallet
+            </button>
+          )}
         </div>
       )}
-      {asking && (
-        <AreYouSure label="Top up gas" yes={`Yes, send ${add} SOL and sign`} busy={a.busy} step={a.step} onYes={() => void a.run({ kind: "gas", amountRaw: PLAN_GAS_LAMPORTS.toString() }, `${add} SOL sent to the plan's trading key`, () => setAsking(false))} onBack={() => setAsking(false)}>
+      {asking === "top" && (
+        <AreYouSure label="Top up gas" yes={`Yes, send ${add} SOL and sign`} busy={a.busy} step={a.step} onYes={() => void a.run({ kind: "gas", amountRaw: PLAN_GAS_LAMPORTS.toString() }, `${add} SOL sent to the plan's trading key`, () => setAsking(null))} onBack={() => setAsking(null)}>
           <p className="confirm-sum">
             Your wallet sends <strong>{add} SOL</strong> to the plan's trading key, for its fees. It stays with that key; it can't be spent on anything but this plan's swaps and their accounts.
           </p>
         </AreYouSure>
       )}
+      {asking === "back" && (
+        <AreYouSure label="Return gas to my wallet" yes={`Yes, return ${sol(returnable).toFixed(4)} SOL`} busy={backBusy} onYes={() => void returnGas()} onBack={() => setAsking(null)}>
+          <p className="confirm-sum">
+            About <strong>{sol(returnable).toFixed(4)} SOL</strong>, everything the trading key holds less the fee for this transfer, goes back to your wallet
+            {state.account ? (
+              <>
+                , <Addr a={state.account.owner} />
+              </>
+            ) : null}
+            . It can go nowhere else. Chief signs it with the plan's trading key; your wallet doesn't sign anything. Afterwards your rules can't trade until you top the gas up again.
+          </p>
+        </AreYouSure>
+      )}
       {a.sent && <Sent sent={a.sent.sent} what={a.sent.what} onClose={() => a.setSent(null)} />}
       {a.error !== null && <Failure error={a.error} />}
+      {back && <Sent sent={back} what={`${back.lamports ? sol(back.lamports).toFixed(4) : "the"} SOL returned to your wallet`} onClose={() => setBack(null)} />}
+      {backError && (
+        <div className="notsent" role="alert">
+          <p className="notsent-h">The gas wasn't returned</p>
+          <p className="notsent-why">{backError}</p>
+        </div>
+      )}
     </section>
   );
 }
@@ -401,6 +454,7 @@ export function PlanPage({ state, actions, reload, demoWords }: { state: PlanSta
             <p className="dz-text">Pausing, the stop flag, withdrawing, revoking and topping up gas only protect your money, so they never wait for the warning above. Pausing and deleting a rule don't either.</p>
             <div className="dz-grid">
               <div className="dz-col">
+                <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
                 <PlanStatus state={state} waiting />
                 <Controls state={state} actions={actions} onChanged={reload} feature="plan" />
                 <RulesPanel state={state} actions={actions} canAdd={false} onChanged={reload} />
@@ -428,6 +482,7 @@ export function PlanPage({ state, actions, reload, demoWords }: { state: PlanSta
       ) : (
         <div className="dz-grid">
           <div className="dz-col">
+            <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
             <PlanStatus state={state} />
             <Holdings state={state} />
             <RulesPanel state={state} actions={actions} canAdd onChanged={reload} demoWords={demoWords} />

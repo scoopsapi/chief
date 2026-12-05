@@ -21,7 +21,7 @@ export const WARNING: { head: string; text: string }[] = [
   },
   {
     head: "One Chief key can make swaps from the account.",
-    text: "This app holds one Chief key. It may make only Jupiter swaps whose output stays in your account. Buys are capped per day and per swap; sells back into USDC are not capped, so a copy can always be sold. The key can never withdraw.",
+    text: "This app holds one Chief key. It may make only Jupiter swaps whose output stays in your account. Buys are capped per day and per swap; sells back into USDC are not capped, so a copy can always be sold. The key can never withdraw. A stolen Chief key couldn't take money out of the account, but it could sell your holdings at a bad price, because nothing on chain sets a price floor; sells are never capped, so you can always get out.",
   },
   {
     head: "You can stop at any time.",
@@ -44,7 +44,7 @@ export const PLAN_WARNING: { head: string; text: string }[] = [
   },
   {
     head: "The plan has its own trading key.",
-    text: "Chief makes a trading key for this plan alone; you pay its fees by sending it about 0.02 SOL at setup. It may make only Jupiter swaps whose output stays in the plan's account, and buy only the tokens you list. Its buys are capped per day and per swap; sells back into USDC are not, so a holding can always be sold. It can never withdraw.",
+    text: "Chief makes a trading key for this plan alone; you pay its fees by sending it about 0.02 SOL at setup. It may make only Jupiter swaps whose output stays in the plan's account, and buy only the tokens you list. Its buys are capped per day and per swap; sells back into USDC are not, so a holding can always be sold. It can never withdraw. A stolen trading key couldn't take money out of the account, but it could sell your holdings at a bad price, because nothing on chain sets a price floor; sells are never capped, so you can always get out.",
   },
   {
     head: "You can stop at any time.",

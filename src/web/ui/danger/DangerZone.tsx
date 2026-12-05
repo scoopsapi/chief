@@ -13,7 +13,7 @@ import { mockPlanActions } from "../../mock/plan";
 import type { Signer } from "../../wallet";
 import { errorText } from "../../wallet";
 import { Gate } from "./Gate";
-import { money } from "./parts";
+import { FlagMissing, flagMissing, money } from "./parts";
 import { PlanPage, planValue } from "./Plan";
 import { Results } from "./Results";
 import { Controls, Journal, Positions, SettingsPanel, StatusPanel, VaultPanel } from "./Running";
@@ -177,6 +177,7 @@ function BreakoutView({ state, actions, reload }: { state: FollowState; actions:
             <p className="dz-text">Pausing, the stop flag, withdrawing and revoking only protect your money, so they never wait for the warning above.</p>
             <div className="dz-grid">
               <div className="dz-col">
+                <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
                 <StatusPanel state={state} waiting />
                 <Controls state={state} actions={actions} onChanged={reload} />
               </div>
@@ -201,6 +202,7 @@ function BreakoutView({ state, actions, reload }: { state: FollowState; actions:
       ) : (
         <div className="dz-grid">
           <div className="dz-col">
+            <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
             <StatusPanel state={state} />
             <Controls state={state} actions={actions} onChanged={reload} />
             <Positions state={state} />

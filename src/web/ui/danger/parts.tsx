@@ -1,6 +1,6 @@
 // Small pieces the Danger Zone page shares: money and time formats, Solscan links, the "Are you sure?" step, the
 // signing progress line and the honest outcome of a sign-and-send.
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { SETUP_STEPS } from "../../../core/follow/contract";
 import type { FollowFail, FollowSent, FollowStep } from "../../live/types";
 import { solscanAccount, solscanTx } from "../../config";
@@ -84,9 +84,21 @@ export function StepLine({ step }: { step: FollowStep }) {
 }
 
 /** What a failed sign-and-send means for the money, in plain words. "Nothing left your wallet" only on the server's notSent. */
+/** Step 1 refused because an address it creates already holds something (someone sent to it): matched loosely, since
+ * the words come from Solana through the wallet. */
+export const addressInUse = (msg: string) => /already in use|already exists|already initiali[sz]ed|account in use/i.test(msg);
+
 export function failureText(e: unknown): { head: string; why: string } {
   const f = e as FollowFail;
-  const t = failureWords(f, errorText(e));
+  const msg = errorText(e);
+  if (f.setupStep === 1 && addressInUse(msg)) {
+    const nothingSent = f.stage === "wallet" || f.stage === "build" || f.notSent;
+    return {
+      head: `Step 1 of ${f.progress?.steps ?? SETUP_STEPS}: setup is blocked: someone sent something to an address it needs`,
+      why: `${nothingSent ? "Nothing was sent, so nothing was lost." : "Your deposit didn't move: a transaction that fails changes nothing but its small fee."} The setup creates your account at fixed addresses, and one of them already holds something someone else sent there, so Solana won't create it. Trying again won't help: contact us through bumpwise.dev and we'll sort it out. Your wallet said: "${msg}"`,
+    };
+  }
+  const t = failureWords(f, msg);
   // A setup step says which one failed; the wallet's or Solana's own words follow.
   return f.setupStep ? { head: `Step ${f.setupStep} of ${f.progress?.steps ?? SETUP_STEPS}: ${t.head}`, why: t.why } : t;
 }
@@ -147,4 +159,63 @@ export function rawToText(raw: string, decimals: number): string {
   const d = 10n ** BigInt(decimals);
   const frac = (r % d).toString().padStart(decimals, "0").replace(/0+$/, "");
   return frac ? `${r / d}.${frac}` : `${r / d}`;
+}
+
+/** The chain reports a closed stop flag in the state's problem (e.g. "the stop flag is missing"): matched loosely. */
+export const flagMissing = (problem: string | null | undefined) => !!problem && /stop flag/i.test(problem) && /missing|closed|not found|gone/i.test(problem);
+
+/** A closed stop flag, explained, with the owner action that recreates it (wallet-signed, "Are you sure?" first). Stays
+ * mounted (empty when nothing is missing) so its outcome still shows once the refreshed state no longer reports it. */
+export function FlagMissing({ missing, owner, onChanged }: { missing: boolean; owner: (o: { kind: "flag" }, onStep: (s: FollowStep) => void) => Promise<FollowSent>; onChanged: () => void }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState<FollowStep | null>(null);
+  const [sent, setSent] = useState<FollowSent | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  async function run() {
+    setBusy(true);
+    setError(null);
+    try {
+      setSent(await owner({ kind: "flag" }, setStep));
+      setAsking(false);
+      onChanged();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+      setStep(null);
+    }
+  }
+  if (!missing && !sent && error === null) return null;
+  return (
+    <section className="panel dz-flagmissing" aria-labelledby="dz-flag-h">
+      <p className="section-h">The stop flag</p>
+      <h2 id="dz-flag-h" className="panel-h">
+        {missing ? "The stop flag is missing" : "The stop flag"}
+      </h2>
+      {missing && (
+      <p className="dz-text">
+        The stop flag is a small token account your wallet owns; raising it freezes the trading key. It's gone: a wallet's clean-up tool (the kind that closes empty token accounts to give back
+        their rent) may have closed it. Nothing was taken, but until it's back you can't raise it, so recreate it. Your wallet signs one transaction; it costs a little SOL for rent.
+      </p>
+      )}
+      {missing && !asking && !sent && (
+        <div className="card-actions">
+          <button className="btn btn-primary" onClick={() => setAsking(true)}>
+            Recreate the stop flag
+          </button>
+        </div>
+      )}
+      {asking && (
+        <AreYouSure label="Recreate the stop flag" yes="Yes, recreate it and sign" busy={busy} step={step} onYes={() => void run()} onBack={() => setAsking(false)}>
+          <p className="confirm-sum">
+            Your wallet recreates the stop flag at the same address. It comes back lowered, so trading carries on as before; raise it afterwards if you want everything frozen. Your wallet signs one
+            transaction.
+          </p>
+        </AreYouSure>
+      )}
+      {sent && <Sent sent={sent} what="the stop flag is back" />}
+      {error !== null && <Failure error={error} />}
+    </section>
+  );
 }
