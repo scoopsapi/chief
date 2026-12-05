@@ -17,14 +17,19 @@ const STREAM_ALARM_SECONDS = 20;
 const HISTORY_MIN = 45;
 const WAKE_COOLDOWN_MS = 2 * 3600_000; // per wallet and token
 const MAX_POLL_TOKENS = 100;
+/** Slots the public demo and sample wallets may hold in all, always below real owners. */
+const MAX_PUBLIC_TOKENS = 10;
 const MAX_STREAM_TOKENS = 10;
 const VIEW_TTL_MS = 10 * 60_000; // streaming continues this long after the page was last open
 const STREAM_URL = "https://stream.coingecko.com/v1";
 
 export type WatchedToken = { mint: string; symbol?: string };
 type TokenState = { symbol?: string; wallets: string[]; history: [number, number][]; lastWake: Record<string, number> };
-/** `visited`: each watched wallet's owner's last visit (ms), which decides whose tokens stay when the list is full. */
-type WatchState = { tokens: Record<string, TokenState>; viewers: Record<string, number>; visited?: Record<string, number>; lastEventAt?: string; lastEvent?: string; streamMessages: number };
+/**
+ * `visited`: each watched wallet's owner's last signed-in visit (ms), which decides whose tokens stay when the list is
+ * full; `publicWallets`: the demo and sample wallets, which share a few slots below every owner.
+ */
+type WatchState = { tokens: Record<string, TokenState>; viewers: Record<string, number>; visited?: Record<string, number>; publicWallets?: Record<string, boolean>; lastEventAt?: string; lastEvent?: string; streamMessages: number };
 
 export class Watcher extends DurableObject<AppEnv> {
   private ws: WebSocket | null = null;
@@ -45,14 +50,21 @@ export class Watcher extends DurableObject<AppEnv> {
   }
 
   /**
-   * A wallet's agent reports what it holds after each run, and when its owner last visited. An empty list stops
-   * watching that wallet.
+   * A wallet's agent reports what it holds after each run, when its owner last visited signed in, and whether it is
+   * one of the public demo and sample wallets. An empty list stops watching that wallet.
    */
-  async track(wallet: string, tokens: WatchedToken[], visitedAt?: number) {
+  async track(wallet: string, tokens: WatchedToken[], visitedAt?: number, isPublic = false) {
     const s = await this.load();
     const visited = (s.visited ??= {});
-    if (!tokens.length) delete visited[wallet];
-    else if (visitedAt !== undefined) visited[wallet] = Math.max(visited[wallet] ?? 0, visitedAt);
+    const publicWallets = (s.publicWallets ??= {});
+    if (!tokens.length) {
+      delete visited[wallet];
+      delete publicWallets[wallet];
+    } else {
+      if (visitedAt !== undefined) visited[wallet] = visitedAt;
+      if (isPublic) publicWallets[wallet] = true;
+      else delete publicWallets[wallet];
+    }
     const want = new Set(tokens.map((t) => t.mint));
     for (const [mint, t] of Object.entries(s.tokens)) {
       if (!want.has(mint)) t.wallets = t.wallets.filter((w) => w !== wallet);
@@ -64,7 +76,7 @@ export class Watcher extends DurableObject<AppEnv> {
       if (!t.wallets.includes(wallet)) t.wallets.push(wallet);
     }
     // Keep the global list within one batched call: when it is full, the tokens of the owners who came back last stay.
-    const keep = new Set(keepWatched(s.tokens, visited, MAX_POLL_TOKENS));
+    const keep = new Set(keepWatched(s.tokens, visited, publicWallets, MAX_POLL_TOKENS, MAX_PUBLIC_TOKENS));
     for (const m of Object.keys(s.tokens)) if (!keep.has(m)) delete s.tokens[m];
     await this.save(s);
     if (Object.keys(s.tokens).length) await this.ensureAlarm(5);
@@ -75,7 +87,6 @@ export class Watcher extends DurableObject<AppEnv> {
   async viewing(wallet: string) {
     const s = await this.load();
     s.viewers[wallet] = Date.now();
-    if (s.visited?.[wallet] !== undefined) s.visited[wallet] = Date.now();
     await this.save(s);
     await this.ensureAlarm(2);
     return this.statusFor(s, wallet);
