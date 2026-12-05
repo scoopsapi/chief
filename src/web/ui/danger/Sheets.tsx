@@ -121,16 +121,40 @@ export function ManageSheet(
       busy={busy}
       className="dz-sheet dz-manage"
     >
-      <Controls key={`${feature}-${start ?? ""}`} state={props.state} actions={props.actions} onChanged={reload} feature={feature} start={start} canAdd={accepted} onBusy={setBusy} />
-      {props.feature === "plan" ? (
-        <>
-          <PlanLimits state={props.state} actions={props.actions} onSaved={reload} />
-          <TokensPanel state={props.state} actions={props.actions} onChanged={reload} />
-          <GasPanel state={props.state} actions={props.actions} onChanged={reload} solUsd={props.solUsd} />
-        </>
-      ) : (
-        accepted && <SettingsPanel state={props.state} actions={props.actions} onSaved={reload} />
-      )}
+      <Controls
+        key={`${feature}-${start ?? ""}`}
+        state={props.state}
+        actions={props.actions}
+        onChanged={reload}
+        feature={feature}
+        start={start}
+        canAdd={accepted}
+        onBusy={setBusy}
+        middle={
+          <>
+            {props.feature === "plan" ? (
+              <PlanLimits state={props.state} actions={props.actions} onSaved={reload} />
+            ) : (
+              accepted && <SettingsPanel state={props.state} actions={props.actions} onSaved={reload} />
+            )}
+            {props.state.account && (
+              <section className="dz-msec" aria-label="Limits on chain">
+                <h3 className="dz-sec-h">Limits on chain</h3>
+                <p className="dz-text">
+                  {money(props.state.account.usdcDailyCapUsd)} of buys a day and {money(props.state.account.perSwapMaxUsd)} a swap, set at setup and enforced on the blockchain. Sales back into USDC
+                  are never capped.
+                </p>
+              </section>
+            )}
+            {props.feature === "plan" && (
+              <>
+                <TokensPanel state={props.state} actions={props.actions} onChanged={reload} />
+                <GasPanel state={props.state} actions={props.actions} onChanged={reload} solUsd={props.solUsd} />
+              </>
+            )}
+          </>
+        }
+      />
     </Sheet>
   );
 }

@@ -270,7 +270,7 @@ export function roomToAdd(feature: "breakout" | "plan", m: AccountMoney | null |
  * Review ("Are you sure?") → Approve in your wallet → Result, inside the Manage sheet. `start` opens one flow at once
  * (the chapter's "Add money" button).
  */
-export function Controls({ state, actions, onChanged, feature = "breakout", start = null, canAdd = true, onBusy }: { state: Controlled; actions: DangerActions<unknown>; onChanged: () => void; feature?: keyof typeof WORDS; start?: OpenId | null; canAdd?: boolean; onBusy?: (b: boolean) => void }) {
+export function Controls({ state, actions, onChanged, feature = "breakout", start = null, canAdd = true, onBusy, middle }: { state: Controlled; actions: DangerActions<unknown>; onChanged: () => void; feature?: keyof typeof WORDS; start?: OpenId | null; canAdd?: boolean; onBusy?: (b: boolean) => void; middle?: ReactNode }) {
   const w = WORDS[feature];
   const [open, setOpen] = useState<Open>(start ? { id: start } : null);
   const [busy, setBusyState] = useState(false);
@@ -532,6 +532,8 @@ export function Controls({ state, actions, onChanged, feature = "breakout", star
       )}
       {sent && <Sent sent={sent.sent} what={sent.what} onClose={() => setSent(null)} />}
       {error !== null && <Failure error={error} />}
+      {/* How much it buys, the limits on chain, a plan's tokens and fees; Emergency comes last. */}
+      {middle}
       {!revoked && (
         <details className="fold fold-card dz-emergency" open={stopped || open?.id === "stop" || open?.id === "revoke" || undefined}>
           <summary>

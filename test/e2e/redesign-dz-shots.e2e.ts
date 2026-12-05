@@ -71,7 +71,7 @@ describe.skipIf(!on || !chrome.available)("Danger Zone screenshots", { timeout: 
           await page.waitForTimeout(350);
           const sw = await page.evaluate(() => document.documentElement.scrollWidth);
           if (sw > size.width) wide.push(`${name}-${size.name}: ${sw}px`);
-          await page.screenshot({ path: join(OUT, `dz-${name}-${size.name}${scheme === "dark" ? "-dark" : ""}.png`), fullPage: o.full !== false });
+          await page.screenshot({ path: join(OUT, `dz-${name}-${size.name}${scheme === "dark" ? "-dark" : ""}.png`), fullPage: o.full ?? !/^(3|4|5|6)\d|^71/.test(name) }); // a sheet: what the screen shows
         } finally {
           await context.close();
         }
@@ -86,7 +86,7 @@ describe.skipIf(!on || !chrome.available)("Danger Zone screenshots", { timeout: 
     await shoot("04-public-plans-closed", open("/danger?mock=1&dz=denied&plan=closed"));
     await shoot("05-public-plans-full", open("/danger?mock=1&dz=denied&plan=full"));
     await shoot("06-loading", async (page) => {
-      await page.goto(`${chief.url.origin}/danger?mock=1&dz=running&plan=running`);
+      await page.goto(`${chief.url.origin}/danger?mock=1&dz=running&plan=running&slow=1`);
       await page.locator("main.danger .skeleton").first().waitFor();
     }, { full: false });
     await shoot("07-nothing-set-up", open("/danger?mock=1&dz=setup&plan=setup"));

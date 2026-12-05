@@ -33,7 +33,8 @@ export function breakoutState(s: FollowState): ChapterState | null {
   switch (s.status) {
     case "watching":
       return {
-        head: "Following Breakout", short: "Following",
+        head: "Following Breakout",
+        short: "Following",
         tone: "live",
         text: "Chief copies Breakout's new trades from this account, within your limits, without asking each time.",
       };
@@ -348,10 +349,14 @@ export function PublicBreakout({ load, signedIn }: { load: PublicRecordLoader; s
                 <div className="c-card dz-record">
                   <p className="dz-value-k">Breakout's record, on paper</p>
                   <p className={`dz-value-now big-num ${pct === null ? "" : pct > 0 ? "up" : pct < 0 ? "down" : ""}`}>{pct === null ? "—" : signedPct(pct)}</p>
-                  <p className="dz-small muted">
-                    {t!.closed} closed trade{t!.closed === 1 ? "" : "s"} · {t!.wins} won, {t!.closed - t!.wins} lost
-                    {t!.open ? ` · ${t!.open} open` : ""} · {signedMoney(t!.pnlUsd)} on {money(t!.inUsd)} traded
-                  </p>
+                  {t!.closed === 0 ? (
+                    <p className="dz-small muted">No closed trades published yet{t!.open ? `; ${t!.open} open` : ""}.</p>
+                  ) : (
+                    <p className="dz-small muted">
+                      {t!.closed} closed trade{t!.closed === 1 ? "" : "s"} · {t!.wins} won, {t!.closed - t!.wins} lost
+                      {t!.open ? ` · ${t!.open} open` : ""} · {signedMoney(t!.pnlUsd)} on {money(t!.inUsd)} traded
+                    </p>
+                  )}
                   <PaperChart points={paperSeries(rec)} />
                   <p className="dz-small muted">
                     Paper results: Breakout's own published trades before fees. A real copy lands a little later and pays fees. Read {rec.readAt ? ago(rec.readAt, now) : "just now"}.

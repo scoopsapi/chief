@@ -102,7 +102,7 @@ export function PlanChapter({
             </>
           ) : closed || full ? undefined : (
             <button className="btn btn-primary" onClick={onSetup}>
-              {state.setup && state.setup.done.length ? "Carry on setting up" : `Set up a plan · up to ${money(PLAN_MAX_DEPOSIT_USD)} during the beta`}
+              {state.setup && state.setup.done.length ? "Carry on setting up" : `Set up a plan · up to $${PLAN_MAX_DEPOSIT_USD} during the beta`}
             </button>
           )
         }

@@ -288,7 +288,8 @@ async function simulate(transactions: number, onStep: (s: FollowStep) => void, s
 export function mockFollowActions(): FollowActions {
   return {
     async state() {
-      await sleep(120);
+      // slow=1: the answer takes a minute, to see the page while it loads.
+      await sleep(new URLSearchParams(location.search).get("slow") === "1" ? 60_000 : 120);
       return read();
     },
     async accept(version, typed) {

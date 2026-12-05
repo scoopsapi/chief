@@ -269,7 +269,7 @@
 .dz-examples li {
   padding: 12px 16px;
   border-top: 1px solid var(--rule);
-  font-weight: 560;
+  font-weight: 500;
 }
 .dz-examples li:first-child {
   border-top: 0;
@@ -1307,7 +1307,7 @@
   }
 }
 @media (min-width: 1000px) {
-  .dz-overview {
+  .dz-overview:has(.dz-total-block) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
     align-items: end;
     column-gap: 32px;
@@ -1334,4 +1334,12 @@
   .dz-market-trig text {
     font-size: 19px;
   }
+}
+
+/* Money sheets must read cleanly: the page behind never shows through the text. */
+.sheet.dz-sheet {
+  background: color-mix(in srgb, var(--bg) 97%, transparent);
+}
+.dz-sheet .dz-gate > .kicker {
+  display: none; /* the sheet's own line says it */
 }
