@@ -296,6 +296,8 @@ export function Controls({ state, actions, onChanged, feature = "breakout", star
   const over = tok !== undefined && raw !== null && BigInt(raw) > BigInt(tok.amountRaw);
   const inCopy = tok !== undefined && tok.mint !== USDC_MINT && state.positions.some((p) => p.mint === tok.mint && p.status !== "closed");
   const holds = tokens.reduce((n, t) => n + (t.usd ?? 0), 0);
+  /** "1,873 TUNDR ($4.61)": every amount with its dollars (a token with no price says so). */
+  const tokenWithUsd = (t: (typeof tokens)[number]) => `${uiAmount(t.amountRaw, t.decimals)} ${t.symbol} (${t.usd === null ? "no price" : money(t.usd)})`;
   // Add money: dollars of USDC, at least $1, within the room left.
   const room = roomToAdd(feature, state.money);
   const addUsd = /^\d*\.?\d{0,2}$/.test(add.trim()) && add.trim() !== "" ? Number(add.trim()) : NaN;
@@ -356,7 +358,7 @@ export function Controls({ state, actions, onChanged, feature = "breakout", star
       {body}
     </AreYouSure>
   );
-  const opt = (id: OpenId, title: string, sub: string, icon: IconName, tone: string, o: { danger?: boolean; disabled?: boolean } = {}) => (
+  const opt = (id: OpenId, title: string, sub: ReactNode, icon: IconName, tone: string, o: { danger?: boolean; disabled?: boolean } = {}) => (
     <li className={`dz-opt${o.danger ? " dz-opt-danger" : ""}`}>
       <button className={`dz-opt-b${open?.id === id ? " dz-opt-on" : ""}`} aria-label={title} aria-describedby={`dz-opt-${feature}-${id}`} aria-expanded={open?.id === id} disabled={o.disabled || busy} onClick={() => (open?.id === id ? reset() : begin(id))}>
         <span className={`ico ico-${tone}`}>
@@ -498,7 +500,7 @@ export function Controls({ state, actions, onChanged, feature = "breakout", star
         confirmBox(
           "Withdraw",
           `Yes, withdraw ${amount} ${tok.symbol}`,
-          () => runOwner("withdraw", `${amount} ${tok.symbol} withdrawn to your wallet`, { mint: tok.mint, amountRaw: raw }),
+          () => runOwner("withdraw", `${amount} ${tok.symbol} withdrawn to your wallet${tok.usd !== null ? ` (${tok.mint === USDC_MINT ? "" : "about "}${money((tok.usd * Number(raw)) / Number(tok.amountRaw))})` : ""}`, { mint: tok.mint, amountRaw: raw }),
           <p className="confirm-sum">
             <strong>
               {amount} {tok.symbol}
@@ -516,12 +518,24 @@ export function Controls({ state, actions, onChanged, feature = "breakout", star
     <div className="dz-controls">
       <p className="dz-small muted dz-controls-sum">
         The account holds {money(holds)}
-        {tokens.length ? `: ${tokens.map((t) => `${uiAmount(t.amountRaw, t.decimals)} ${t.symbol}`).join(", ")}` : ""}. Add money and Withdraw each take one signature in your wallet; pausing doesn't need
-        one.
+        {tokens.length ? `: ${tokens.map(tokenWithUsd).join(", ")}` : ""}. Add money and Withdraw each take one signature in your wallet; pausing doesn't need one.
       </p>
       <ul className="c-card flush dz-opts">
         {opt("deposit", "Add money", addBlocked && (revoked || room <= 0) ? addBlocked : w.addSub, "coins", "cobalt", { disabled: revoked })}
-        {opt("withdraw", "Withdraw", tok ? `Up to ${tokens.map((t) => `${uiAmount(t.amountRaw, t.decimals)} ${t.symbol}`).slice(0, 2).join(" and ")}${tokens.length > 2 ? " and more" : ""} now.` : "The vault holds nothing to withdraw.", "wallet", "cobalt")}
+        {opt(
+          "withdraw",
+          "Withdraw",
+          tok ? (
+            <>
+              Up to {money(holds)} now
+              <span className="dz-opt-s2">{tokens.map(tokenWithUsd).join(" · ")}</span>
+            </>
+          ) : (
+            "The vault holds nothing to withdraw."
+          ),
+          "wallet",
+          "cobalt",
+        )}
         {!revoked && opt("pause", paused ? w.resume : w.pause, paused ? w.resumeSub : w.pauseSub, "clock", "amber")}
       </ul>
       {flows(["deposit", "withdraw", "pause"])}

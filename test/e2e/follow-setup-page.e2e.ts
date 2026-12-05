@@ -167,7 +167,7 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     expect(wallet.simulationRefusals).toEqual([]);
     expect(wallet.signedTransactions).toHaveLength(4);
     await setup().getByRole("button", { name: "Go to the account" }).click();
-    await page.locator("#dz-breakout").getByRole("heading", { name: "Following Breakout" }).waitFor({ timeout: 30_000 });
+    await expect.poll(() => page.locator("#dz-breakout").locator(".dz-ch-pill").textContent(), { timeout: 30_000 }).toBe("Following");
     expect(errors).toEqual([]);
   });
 

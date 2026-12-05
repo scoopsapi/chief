@@ -65,7 +65,8 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.card("Follow Breakout").click();
     await page.waitForURL((u) => u.pathname === "/danger/breakout" && u.searchParams.get("dz") === "running");
     const b = d.chapter("breakout");
-    await b.getByRole("heading", { name: "Following Breakout" }).waitFor();
+    await expect.poll(() => b.locator(".dz-ch-pill").textContent()).toBe("Following");
+    expect(await b.locator(".dz-state").count()).toBe(0); // all well: the pill and one line, no status block
     expect(await b.locator(".dz-rules").count()).toBe(0);
     expect(await b.getByText("Your rules").count()).toBe(0);
     await d.fold("breakout", "All activity");
@@ -73,7 +74,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     // One page: the plan's tile is on it too, and leads to the plan's chapter.
     await d.card("Set your plan").click();
     await page.waitForURL((u) => u.pathname === "/danger/plan");
-    await d.chapter("plan").getByRole("heading", { name: "Running" }).waitFor();
+    await expect.poll(() => d.chapter("plan").locator(".dz-ch-pill").textContent()).toBe("Running");
   });
 
   it("live: signed out there is no link, and Breakout shows only its public record; signed in off the allowlist, the link and the plan's tile, no Breakout account", { timeout: 120_000 }, async () => {
@@ -218,7 +219,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await setup.getByText("Done: your follow account is set up on Solana").waitFor();
     expect(await setup.locator('a[href^="https://solscan.io/tx/"]').count()).toBe(4);
     await setup.getByRole("button", { name: "Go to the account" }).click();
-    await d.chapter("breakout").getByRole("heading", { name: "Following Breakout" }).waitFor();
+    await expect.poll(() => d.chapter("breakout").locator(".dz-ch-pill").textContent()).toBe("Following");
     // The setup's deposit is what was put in.
     expect(await d.chapter("breakout").locator(".dz-value-flow").textContent()).toMatch(/^Put in \$50\.00/);
   });
@@ -252,13 +253,16 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.manage("breakout");
     const controls = page.locator(".dz-controls");
     await controls.waitFor();
+    // Dollars first, every amount with its dollars.
+    expect(await controls.locator(".dz-opt-s", { hasText: "Up to" }).textContent()).toBe("Up to $49.12 now40.31 USDC ($40.31) · 1,873 TUNDR ($4.61) · 600.886 MOSSY ($4.20)");
+    expect(await controls.locator(".dz-controls-sum").textContent()).toContain("40.31 USDC ($40.31), 1,873 TUNDR ($4.61), 600.886 MOSSY ($4.20)");
 
     // Pause: Go back changes nothing; Yes pauses.
     await controls.getByRole("button", { name: "Pause following" }).click();
     await sure().getByText("Chief stops buying.", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Go back" }).click();
     expect(await sure().count()).toBe(0);
-    await d.chapter("breakout").getByRole("heading", { name: "Following Breakout" }).waitFor();
+    await expect.poll(() => d.chapter("breakout").locator(".dz-ch-pill").textContent()).toBe("Following");
     await controls.getByRole("button", { name: "Pause following" }).click();
     await sure().getByRole("button", { name: "Yes, pause following" }).click();
     await d.chapter("breakout").getByRole("heading", { name: "Paused" }).waitFor();
@@ -297,7 +301,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await controls.getByPlaceholder("Amount of USDC").fill("10");
     await controls.getByRole("button", { name: "Review" }).click();
     await sure().getByRole("button", { name: "Yes, withdraw 10 USDC" }).click();
-    await controls.getByText("Done: 10 USDC withdrawn to your wallet").waitFor();
+    await controls.getByText("Done: 10 USDC withdrawn to your wallet ($10.00)").waitFor();
 
     // Remove Chief's key (revoke): the step says plainly what is lost.
     await d.emergency();
@@ -470,7 +474,10 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.open("revoked");
     await d.chapter("breakout").getByRole("heading", { name: "Key removed" }).waitFor();
     await d.open("helius-out");
-    await d.chapter("breakout").getByRole("heading", { name: "Following Breakout" }).waitFor();
+    await expect.poll(() => d.chapter("breakout").locator(".dz-ch-pill").textContent()).toBe("Following");
+    await d.open("paused");
+    await d.chapter("breakout").locator(".dz-state").getByRole("heading", { name: "Paused" }).waitFor(); // news: a status block
+    await d.open("helius-out");
     await d.chapter("breakout").getByText("The desks' daily Solana allowance is used up", { exact: false }).waitFor();
     await d.open("flag-missing");
     await d.chapter("breakout").getByRole("heading", { name: "Halted" }).waitFor();

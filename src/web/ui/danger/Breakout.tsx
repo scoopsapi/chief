@@ -204,7 +204,7 @@ export function BreakoutChapter({
       {set && (
         <>
           <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
-          {st && <StateLine state={st} />}
+          {st && st.tone !== "live" && <StateLine state={st} />}
           {quietProblem && <Notice tone="rest">{quietProblem}</Notice>}
           <ChapterBody
             main={

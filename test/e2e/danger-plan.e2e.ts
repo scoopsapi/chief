@@ -184,7 +184,7 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     for (let n = 2; n <= SETUP_STEPS; n++) await setup.getByRole("button", { name: new RegExp(`^Sign step ${n} of ${SETUP_STEPS}`) }).click();
     await setup.getByText("Done: your plan is set up on Solana").waitFor();
     await setup.getByRole("button", { name: "Go to your plan" }).click();
-    await plan().getByRole("heading", { name: "Running" }).waitFor();
+    await expect.poll(() => plan().locator(".dz-ch-pill").textContent()).toBe("Running");
     expect(await plan().locator(".dz-value .dz-value-now").textContent()).toBe("$50.00");
     await rules().getByText("No rules yet.", { exact: false }).waitFor();
     await d().manage("plan");
@@ -438,7 +438,7 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await gas.getByText("It's running low: top it up so your rules can keep trading.").waitFor();
     await gas.getByRole("button", { name: "Top up fees" }).click();
     await sure().getByRole("button", { name: "Yes, send 0.02 SOL and sign" }).click();
-    await plan().getByRole("heading", { name: "Running" }).waitFor();
+    await expect.poll(() => plan().locator(".dz-ch-pill").textContent()).toBe("Running");
     await d().closeSheet();
     expect(await plan().getByText("Trading fees running low").count()).toBe(0);
   });
@@ -471,7 +471,7 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await plan().getByRole("heading", { name: "Key removed" }).waitFor();
     expect(await plan().getByRole("button", { name: "Add money to your plan" }).isDisabled()).toBe(true);
     await d().openPlan("helius-out");
-    await plan().getByRole("heading", { name: "Running" }).waitFor();
+    await expect.poll(() => plan().locator(".dz-ch-pill").textContent()).toBe("Running");
     await plan().getByText("The desks' daily Solana allowance is used up", { exact: false }).waitFor();
     await d().openPlan("empty");
     await plan().getByText("No rules yet.", { exact: false }).waitFor();

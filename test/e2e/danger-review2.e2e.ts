@@ -123,7 +123,7 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     await sure().getByText("It comes back lowered, so sales, stop-losses and buys work again as soon as it lands", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Yes, recreate it and sign" }).click();
     await panel.getByText("Done: the stop flag is back").waitFor();
-    await d().chapter("plan").getByRole("heading", { name: "Running" }).waitFor();
+    await expect.poll(() => d().chapter("plan").locator(".dz-ch-pill").textContent()).toBe("Running");
 
     await d().open("flag-missing");
     panel = page.locator(".dz-flagmissing");
@@ -132,7 +132,7 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     await panel.getByRole("button", { name: "Recreate the stop flag" }).click();
     await sure().getByRole("button", { name: "Yes, recreate it and sign" }).click();
     await panel.getByText("Done: the stop flag is back").waitFor();
-    await d().chapter("breakout").getByRole("heading", { name: "Following Breakout" }).waitFor();
+    await expect.poll(() => d().chapter("breakout").locator(".dz-ch-pill").textContent()).toBe("Following");
     // Any other problem gets no such panel.
     await d().openPlan("problem");
     await d().chapter("plan").getByRole("heading", { name: "Needs a look" }).waitFor();
