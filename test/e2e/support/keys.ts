@@ -19,7 +19,7 @@ export const fromB64 = (s: string) => Uint8Array.from(getBase64Encoder().encode(
 
 export type Nonce = { domain: string; uri: string; nonce: string; nonceToken: string; issuedAt: string; expirationTime: string };
 
-export const STATEMENT = "Sign in to Chief of Staff. This costs nothing and moves no funds.";
+export const STATEMENT = "Sign in to Chief by Bumpwise. This costs nothing and moves no funds.";
 
 /**
  * The Sign In With Solana message a wallet writes from the page's signIn input, field by field as the SIWS spec

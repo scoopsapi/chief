@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { DATA_KINDS, limitLine, localTime, refreshLimits, resetsPhrase, useLimits, type LimitKey } from "../limits";
 import { useNow } from "./shared";
+import { Icon } from "./icons";
 
 /** "4 of 10 left this hour, resets at 3:00 PM" for one limited action; nothing when this person has no such limit. */
 export function LimitNote({ k, className = "" }: { k: LimitKey; className?: string }) {
@@ -26,19 +27,28 @@ export function BudgetNotice() {
   const at = localTime(b.resetsAt, now);
   const data = b.usedUp.filter((k) => DATA_KINDS.includes(k));
   let text: string | null = null;
+  let title = `Chief is resting until ${at}`;
   if (data.length) {
     const which = data.length === 2 ? "CoinGecko and Helius" : data[0] === "helius_credits" ? "Helius" : "CoinGecko";
     text = `Chief has used today's shared ${which} budget. Looks at wallets, the regular checks, Why? and trade quotes pause until ${at}, when the day's budget starts again.`;
   } else if (!b.lookOthers.open) {
+    title = `Looks at other wallets rest until ${at}`;
     text = `Looks at wallets other than your own have used their share of today's budget (${Math.round(b.lookOthers.share * 100)}%). They start again ${at.startsWith("tomorrow") ? at : `at ${at}`}.${v.who === "wallet" ? " Your own wallet keeps working." : " Signed-in owners' own wallets keep working."}`;
   } else if (b.usedUp.includes("claude_usd")) {
+    title = `Plain wording until ${at}`;
     text = `Chief has used today's Claude budget, so it writes in plain wording until ${at}. Every number is the same.`;
   }
   if (!text) return null;
   return (
-    <p className="budget-notice" role="status">
-      {text}
-    </p>
+    <div className="budget-wrap" role="status">
+      <div className="notice notice-rest">
+        <Icon name="clock" />
+        <div>
+          <p className="notice-t">{title}</p>
+          <p className="budget-notice">{text}</p>
+        </div>
+      </div>
+    </div>
   );
 }
 

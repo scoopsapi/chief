@@ -1,4 +1,4 @@
-# Chief of Staff
+# Chief by Bumpwise
 
 **What's happening in your Solana wallet, and why.**
 
@@ -40,8 +40,8 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   sale, adding to positions that kept falling, one token taking most of your buys), each with its numbers and with SOL's
   own move alongside, and offers a matching standing order you can turn on. Never advice to buy or sell; only you see it.
 - **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
-- **Housekeeping, out of the way.** Getting rent back from empty token accounts waits under Housekeeping until you
-  want it.
+- **Get SOL back, out of the way.** Rent sitting in empty token accounts waits behind the "Clean up" button (with its
+  dollar amount) until you want it; you pick exactly which accounts go.
 
 | | |
 |---|---|
@@ -51,11 +51,22 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 
 ## Try it in a minute
 
-From the landing page:
-1. **Watch the live agent:** a public demo wallet, read-only, with its check-ins every 4 hours.
-2. **Try a sample wallet:** tokenized stocks, a memecoin trader, or one big bet. These are real public wallets, read-only.
-3. **Paste any wallet:** a read-only look at any Solana address in about 25 seconds.
-4. **Connect your wallet:** sign in once (it costs nothing and moves no funds) and your own agent starts watching.
+From the home page:
+1. **Connect your wallet:** one signature to sign in (it costs nothing and can't move funds), and Chief's home becomes
+   your wallet: its total and today's change, what needs you, what changed since you last looked, what you hold.
+2. **Or look first:** paste any Solana address for a read-only look in about 25 seconds.
+3. **See an example wallet:** the live demo wallet, read-only; "More examples" has three real public wallets
+   (tokenized stocks, a memecoin trader, one big bet).
+
+### Chief's internals, for judges
+
+The app keeps internals out of a normal user's way. Add `?inside=1` to any address (or follow "Watch a look, call by
+call" on the How Chief works page, `/how`) to see them: the run console with every API call of a look (source,
+endpoint, status, time, credits and Claude's cost), each number's call under "Show the sources", call ids in each
+card's Why?, and the raw wallet or Solana error under a plain one. Receipts (`/r/<agent>/<run>?tx=<signature>`) lead
+with what was signed; "How this is verified" shows the fingerprints. The fingerprint is sha256 of
+`JSON.stringify({ id, wallet, startedAt, calls: calls.map(c => [c.id, c.path, c.status, c.at]), blocks, cardIds, headline })`,
+and the signed transaction's memo carries `chief:v1 run=<run id> h=<first 16 hex>`.
 
 ## How the CoinGecko API is used
 

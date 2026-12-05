@@ -1,0 +1,198 @@
+// The redesigned wallet side in Chrome: nothing wider than a phone at 390 px, sheets that the Back button closes and
+// that hand focus back, someone else's wallet with its owner's controls hidden, the receipt that leads with what you
+// did, and alerts in your own words with an undo. The real Worker (Miniflare) and the fake world, as in browser.e2e.ts.
+import type { BrowserContext, Page } from "playwright-core";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
+import { startChief, type Chief } from "./support/harness";
+import { openChrome } from "./support/chrome";
+import { installWallet } from "./support/fake-wallet";
+import { newKey, type TestKey } from "./support/keys";
+import { standardWallet } from "./support/wallets";
+import { World } from "./support/world";
+
+const chrome = await openChrome("redesign-page.e2e.ts");
+
+describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { timeout: 180_000 }, () => {
+  let chief: Chief;
+  const world = new World();
+  let context: BrowserContext;
+  let page: Page;
+  const errors: string[] = [];
+
+  beforeAll(async () => {
+    chief = await startChief(world);
+  });
+  afterAll(async () => {
+    await chief?.close();
+    await chrome.close();
+  });
+
+  async function fresh(width = 390, height = 844) {
+    ({ context, page } = await chrome.freshPage({ viewport: { width, height }, hasTouch: width < 600, isMobile: width < 600 }));
+    page.on("pageerror", (e) => errors.push(e.message));
+  }
+  beforeEach(() => async () => {
+    await context?.close();
+  });
+
+  async function key(): Promise<TestKey> {
+    const k = await newKey();
+    await standardWallet(world, k.address);
+    return k;
+  }
+  async function signIn(k: TestKey) {
+    await installWallet(page, [k]);
+    await page.goto(chief.url.href);
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
+    await page.waitForURL((u) => u.searchParams.get("w") === k.address && u.searchParams.get("k") === "own");
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+  }
+  /** The page is never wider than the screen (the 441-px bug class, and tables that cut off). */
+  const noOverflow = async (what: string) => {
+    const w = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, body: document.body.scrollWidth, view: innerWidth }));
+    expect(w.doc, `${what}: page ${w.doc}px wide on a ${w.view}px screen`).toBeLessThanOrEqual(w.view);
+    expect(w.body, `${what}: body`).toBeLessThanOrEqual(w.view);
+  };
+
+  it("at 390 px nothing is wider than the screen: home, your wallet, its sheets, a looked-up wallet, How Chief works", async () => {
+    await fresh(390);
+    const k = await key();
+    await installWallet(page, [k]);
+    await page.goto(chief.url.href);
+    await page.locator(".landing").waitFor();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).waitFor();
+    await noOverflow("home");
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    await page.locator("#inbox-h").waitFor({ timeout: 30_000 });
+    await noOverflow("your wallet");
+    // Every fold of "Chief works for you" open, and every card's Why? open.
+    for (const s of await page.locator("details.fold > summary").all()) await s.click();
+    for (const b of await page.locator(".card-why").all()) await b.click();
+    await noOverflow("your wallet, everything open");
+    for (const [qa, sheet] of [
+      ["Trade", "trade"],
+      ["Add alert", "alerts"],
+      ["Clean up", "clean-up"],
+    ] as const) {
+      await page.locator(".qa", { hasText: qa }).click();
+      await page.locator(`[data-sheet="${sheet}"]`).waitFor();
+      await noOverflow(`${qa} sheet`);
+      await page.keyboard.press("Escape");
+      await page.locator(`[data-sheet="${sheet}"]`).waitFor({ state: "detached" });
+    }
+    await page.getByRole("button", { name: /^Your account/ }).click();
+    await page.locator('[data-sheet="account"]').waitFor();
+    await noOverflow("Your account");
+    await page.keyboard.press("Escape");
+    await page.goto(`${chief.url.origin}/?mock=1&w=${SAMPLE_WALLETS[0].address}`);
+    await page.locator(".holdings-total").waitFor({ timeout: 20_000 });
+    await noOverflow("an example wallet (sample data)");
+    await page.goto(`${chief.url.origin}/how`);
+    await page.locator(".how-h").waitFor();
+    await noOverflow("How Chief works");
+  });
+
+  it("a sheet: opens over the page with its own #address, Back closes it, focus goes back to what opened it", async () => {
+    await fresh(1280, 900);
+    const k = await key();
+    await signIn(k);
+    const trade = page.locator(".qa", { hasText: "Trade" });
+    await trade.click();
+    const sheet = page.locator('[data-sheet="trade"]');
+    await sheet.waitFor();
+    expect(new URL(page.url()).hash).toBe("#trade");
+    expect(await sheet.getAttribute("aria-modal")).toBe("true");
+    // Pick a holding: the sheet becomes that token's trade.
+    await sheet.locator(".pick-holding-btn", { hasText: "JUP" }).click();
+    await page.locator('[data-sheet="trade-JUP"]').getByPlaceholder("Amount of JUP").waitFor();
+    // Focus stays inside: tabbing never leaves the sheet.
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("Tab");
+      expect(await page.evaluate(() => !!document.activeElement?.closest(".sheet"))).toBe(true);
+    }
+    await page.goBack();
+    await page.locator(".sheet").waitFor({ state: "detached" });
+    expect(new URL(page.url()).searchParams.get("w")).toBe(k.address);
+    expect(new URL(page.url()).hash).toBe("");
+    expect(await page.evaluate(() => document.activeElement?.textContent ?? "")).toContain("Trade");
+  });
+
+  it("someone else's wallet: a read-only banner inviting you to connect, and none of its owner's controls", async () => {
+    await fresh(1280, 900);
+    const owner = await key();
+    await page.goto(`${chief.url.origin}/?w=${owner.address}`);
+    await page.locator(".look-banner").getByText("You're looking at someone else's wallet, read-only.").waitFor();
+    await page.locator(".look-banner").getByRole("button", { name: "Connect yours" }).waitFor();
+    await chief.waitForState(`peek-${owner.address}`, (s) => s.lastRun?.stage === "done", 30_000);
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
+    await page.locator("article.card").first().waitFor({ timeout: 20_000 });
+    expect(await page.locator(".card-sign").count()).toBe(0); // no Sign, Got it
+    expect(await page.getByRole("button", { name: "Not this one" }).count()).toBe(0);
+    expect(await page.locator(".qa").count()).toBe(0); // no Trade, Add alert, Clean up
+    expect(await page.locator(".h-trade-btn").count()).toBe(0);
+    expect(await page.locator(".ro-note").first().textContent()).toBe("Only this wallet's owner can act on this.");
+    // Why? and Check now still work for anyone.
+    await page.locator(".card-why").first().click();
+    await page.locator(".why").first().waitFor();
+    expect(await page.getByRole("button", { name: "Check now" }).count()).toBe(1);
+  });
+
+  it("the receipt leads with what you did and Verified; signed out, a private receipt says so in a sentence", async () => {
+    await fresh(1280, 900);
+    const k = await key();
+    await signIn(k);
+    await page.locator(".qa", { hasText: "Clean up" }).click();
+    await page.getByRole("button", { name: "Review and pick" }).click();
+    await page.getByRole("button", { name: /^Review \d+ of \d+$/ }).click();
+    await page.getByRole("button", { name: /^Yes, / }).click();
+    const receipt = page.locator('article[aria-label^="Signed:"]').getByRole("link", { name: "Receipt" });
+    await receipt.waitFor({ timeout: 30_000 });
+    const href = (await receipt.getAttribute("href"))!;
+    await receipt.click();
+    await page.locator(".rcpt-h").waitFor({ timeout: 20_000 });
+    expect(await page.locator(".rcpt-h").textContent()).toMatch(/^You got back \d+\.\d{4} SOL \(\$\d+\.\d\d\)$/);
+    await page.locator(".rcpt-badges").getByText("Verified ✓").waitFor({ timeout: 20_000 });
+    await page.locator(".rcpt-badges").getByText("Confirmed on Solana").waitFor();
+    // The hashes wait in "How this is verified".
+    expect(await page.locator(".hashes").count()).toBe(0);
+    await page.locator("details.fold > summary", { hasText: "How this is verified" }).click();
+    expect(await page.locator(".hashes dd").first().textContent()).toMatch(/^[0-9a-f]{64}$/);
+    // Someone signed out opening the same link: a plain sentence, no HTTP code.
+    const other = await chrome.freshPage({ viewport: { width: 390, height: 844 } });
+    try {
+      await other.page.goto(new URL(href, chief.url).href);
+      await other.page.getByRole("heading", { name: "This receipt is private" }).waitFor({ timeout: 20_000 });
+      expect(await other.page.locator("main").innerText()).not.toMatch(/HTTP|403/);
+    } finally {
+      await other.context.close();
+    }
+  });
+
+  it("alerts: add one in your own words, Chief reads it back, turn it on; delete it and undo", async () => {
+    await fresh(1280, 900);
+    await page.goto(`${chief.url.origin}/?mock=1&w=${DEMO_WALLET}`);
+    await page.locator(".holdings-total").waitFor({ timeout: 20_000 });
+    const alerts = page.locator("details.fold").filter({ has: page.locator("summary", { hasText: "Alerts" }) });
+    await alerts.locator("summary").click();
+    await alerts.getByRole("button", { name: "Add an alert" }).click();
+    const sheet = page.locator('[data-sheet="alerts"]');
+    await sheet.getByLabel("Your alert").fill("Keep at least 1 SOL for fees");
+    await sheet.getByRole("button", { name: "Preview" }).click();
+    await sheet.getByText("Chief reads it as").waitFor();
+    await sheet.getByRole("button", { name: "Turn it on" }).click();
+    await sheet.waitFor({ state: "detached" });
+    const row = alerts.locator(".order", { hasText: "Keep at least 1 SOL for fees" }).first();
+    await row.waitFor();
+    const before = await alerts.locator(".order").count();
+    await row.getByRole("button", { name: /^Delete the alert/ }).click();
+    await expect.poll(() => alerts.locator(".order").count()).toBe(before - 1);
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+    await expect.poll(() => alerts.locator(".order").count()).toBe(before);
+  });
+
+  it("raised no page errors", () => {
+    expect(errors).toEqual([]);
+  });
+});

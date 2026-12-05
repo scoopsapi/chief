@@ -133,3 +133,21 @@ export function solUsd(lamports: number, solPriceUsd: number | null | undefined)
 
 /** "up", "down" or "flat", for colouring a change. */
 export const toneOf = (n: number | null | undefined) => (!has(n) ? "flat" : n > 0.05 ? "up" : n < -0.05 ? "down" : "flat");
+
+/** A line that only restates the wallet's total ("Your wallet is $283.52."): the page already leads with it. */
+const justTheTotal = (l: string) => /^your wallet is \$[\d,]+(\.\d+)?\.?$/i.test(l.trim());
+
+/** The brief's lines, at most three, without repeats or a bare restatement of the total. */
+export function briefLines(lines: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const l of lines) {
+    const k = l.trim().toLowerCase();
+    if (!k || seen.has(k) || justTheTotal(l)) continue;
+    seen.add(k);
+    out.push(l.trim());
+    if (out.length === 3) break;
+  }
+  return out;
+}
+

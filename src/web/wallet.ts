@@ -140,7 +140,7 @@ export async function connect(w: Wallet): Promise<Signer> {
 }
 
 type Nonce = { domain: string; uri: string; nonce: string; nonceToken: string; issuedAt: string; expirationTime: string };
-const STATEMENT = "Sign in to Chief of Staff. This costs nothing and moves no funds.";
+const STATEMENT = "Sign in to Chief by Bumpwise. This costs nothing and moves no funds.";
 
 /** Signs in (Sign In With Solana, or the signMessage fallback) and returns the verified address plus the signer. */
 export async function signIn(w: Wallet): Promise<Signer & { address: string; via: "siws" | "message" }> {

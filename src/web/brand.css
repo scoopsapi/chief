@@ -155,6 +155,9 @@
 }
 
 /* ---------- base ---------- */
+[hidden] {
+  display: none !important;
+}
 *,
 *::before,
 *::after {
@@ -655,7 +658,9 @@ h4 {
 }
 /* Phones and touch screens: every small button still has a 44 px target. */
 @media (pointer: coarse) {
-  .btn-small {
+  .btn-small,
+  .seg > button,
+  .acct-chip {
     min-height: var(--tap);
   }
 }
@@ -1638,13 +1643,18 @@ textarea.input {
   color: var(--ink);
   font-weight: 600;
 }
-/* The day's shared budget is used up: a calm amber line under the header. */
-.budget-notice {
+/* The day's shared budget is used up: "Chief is resting until 7:00 PM", a calm amber notice under the header. */
+.budget-wrap {
+  width: min(1180px, 100%);
   margin: 12px auto 0;
-  width: min(1180px, calc(100% - 32px));
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--amber-soft);
-  color: var(--ink);
-  font-size: 0.92rem;
+  padding: 0 16px;
+}
+.budget-notice {
+  margin: 2px 0 0;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+.input.mono::placeholder {
+  font-family: var(--sans);
+  letter-spacing: 0;
 }

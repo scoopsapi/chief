@@ -4,6 +4,7 @@
 import { useChief } from "../live/ChiefProvider";
 import { useNow } from "./shared";
 import { Skeleton } from "./kit";
+import { briefLines } from "./format";
 
 function sinceText(iso: string, now: number) {
   const d = new Date(iso);
@@ -13,23 +14,6 @@ function sinceText(iso: string, now: number) {
   if (days === 1) return `yesterday, ${time}`;
   if (days < 7) return `${d.toLocaleDateString([], { weekday: "long" })}, ${time}`;
   return d.toLocaleDateString([], { day: "numeric", month: "long" });
-}
-
-/** A line that only restates the wallet's total ("Your wallet is $283.52."): the page already leads with it. */
-const justTheTotal = (l: string) => /^your wallet is \$[\d,]+(\.\d+)?\.?$/i.test(l.trim());
-
-/** The brief's lines, at most three, without repeats or a bare restatement of the total. */
-export function briefLines(lines: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const l of lines) {
-    const k = l.trim().toLowerCase();
-    if (!k || seen.has(k) || justTheTotal(l)) continue;
-    seen.add(k);
-    out.push(l.trim());
-    if (out.length === 3) break;
-  }
-  return out;
 }
 
 export function BriefPanel() {

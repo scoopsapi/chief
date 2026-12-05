@@ -164,7 +164,12 @@ export function mockActions(wallet: string): ChiefActions {
     async quoteTrade(t) {
       await sleep(900);
       const inUi = Number(t.amountRaw) / 10 ** (t.side === "sell" ? 6 : t.quote === "SOL" ? 9 : 6);
-      const outUi = t.side === "sell" ? (t.quote === "SOL" ? inUi * 0.0078 : inUi * 1.19) : t.quote === "SOL" ? inUi * 128 : inUi * 0.84;
+      // Sample prices from the sample holdings, so the quote agrees with the dollars the page shows (0.4% impact).
+      const rows = get(wallet).portfolio?.holdings ?? [];
+      const px = rows.find((h) => h.mint === t.mint)?.priceUsd ?? 1;
+      const sol = rows.find((h) => h.native)?.priceUsd ?? 150;
+      const quoteUsd = t.quote === "SOL" ? sol : 1;
+      const outUi = (t.side === "sell" ? (inUi * px) / quoteUsd : (inUi * quoteUsd) / px) * 0.996;
       return { tradeId: `mock-${Date.now()}`, transaction: "", quote: { inUi, outUi, minOutUi: outUi * 0.99, priceImpactPct: 0.004, gapPct: 0.6, route: ["Whirlpool", "Raydium"], symbol: null } };
     },
     async signTrade(_q, onStep) {
