@@ -9,7 +9,7 @@ import { errorText } from "../../wallet";
 import { ago, shortAddr } from "../format";
 import { useNow } from "../shared";
 import { Gate } from "./Gate";
-import { Addr, AreYouSure, Failure, FlagMissing, flagMissing, money, Sent, uiAmount } from "./parts";
+import { Addr, AreYouSure, Failure, FlagMissing, flagMissing, money, Sent, uiAmount, wasRevoked } from "./parts";
 import { PlanTokens, type TokenPick } from "./PlanTokens";
 import { VaultChart } from "./Results";
 import { RulesPanel } from "./Rules";
@@ -154,7 +154,10 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
   const low = held < LOW_GAS;
   const add = Number(PLAN_GAS_LAMPORTS) / 1e9;
   const returnable = held > TRANSFER_FEE_LAMPORTS ? held - TRANSFER_FEE_LAMPORTS : 0n;
-  const stopped = state.status === "stopped";
+  // After a revoke the key can't trade any more, so its SOL is of no use to the plan: put the return forward.
+  const revoked = wasRevoked(state as PlanState & { revokedAt?: string | null });
+  // While the plan holds anything, its sells (stop-losses included) pay their fees from this SOL.
+  const holding = state.vaultBalances.filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0");
 
   async function returnGas() {
     setBackBusy(true);
@@ -172,25 +175,23 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
   }
 
   return (
-    <section className={`panel dz-gaspanel${low && !stopped ? " dz-low" : ""}`} aria-labelledby="dz-gas-h">
+    <section className={`panel dz-gaspanel${low && !revoked ? " dz-low" : ""}`} aria-labelledby="dz-gas-h">
       <p className="section-h">Gas</p>
       <h2 id="dz-gas-h" className="panel-h">
         The trading key's SOL: {sol(state.trader.solLamports).toFixed(4)}
       </h2>
       <p className="dz-text">
         The plan's own trading key, <Addr a={state.trader.address} n={6} />, pays the fees of every swap your rules make from this SOL. Chief never pays them.
-        {low && !stopped && <strong> It's running low: top it up so your rules can keep trading.</strong>}
+        {low && !revoked && <strong> It's running low: top it up so your rules can keep trading.</strong>}
       </p>
-      {stopped && returnable > 0n && (
-        <p className="dz-again">If you revoked the trading key, its SOL is no more use to the plan: return it to your wallet.</p>
-      )}
+      {revoked && returnable > 0n && <p className="dz-again">You revoked the trading key, so it can't trade any more and its SOL is no use to the plan: return it to your wallet.</p>}
       {!asking && (
         <div className="card-actions">
           <button className="btn" onClick={() => (setAsking("top"), a.setSent(null), setBack(null))}>
             Top up gas
           </button>
           {returnable > 0n && (
-            <button className={`btn${stopped ? " btn-primary" : ""}`} onClick={() => (setAsking("back"), a.setSent(null), setBack(null), setBackError(null))}>
+            <button className={`btn${revoked ? " btn-primary" : ""}`} onClick={() => (setAsking("back"), a.setSent(null), setBack(null), setBackError(null))}>
               Return gas to my wallet
             </button>
           )}
@@ -214,6 +215,12 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
             ) : null}
             . It can go nowhere else. Chief signs it with the plan's trading key; your wallet doesn't sign anything. Afterwards your rules can't trade until you top the gas up again.
           </p>
+          {!revoked && holding.length > 0 && (
+            <p className="confirm-sum dz-gas-warn">
+              <strong>The plan still holds {holding.map((b) => b.symbol ?? shortAddr(b.mint)).join(", ")}.</strong> Every sale pays its fee from this gas: without it, your stop-losses and other sell
+              rules can't sell. We strongly suggest returning gas only when the plan holds nothing but USDC.
+            </p>
+          )}
         </AreYouSure>
       )}
       {a.sent && <Sent sent={a.sent.sent} what={a.sent.what} onClose={() => a.setSent(null)} />}
@@ -221,7 +228,7 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
       {back && <Sent sent={back} what={`${back.lamports ? sol(back.lamports).toFixed(4) : "the"} SOL returned to your wallet`} onClose={() => setBack(null)} />}
       {backError && (
         <div className="notsent" role="alert">
-          <p className="notsent-h">The gas wasn't returned</p>
+          <p className="notsent-h">Not sent: nothing changed</p>
           <p className="notsent-why">{backError}</p>
         </div>
       )}

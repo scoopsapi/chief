@@ -161,6 +161,13 @@ export function rawToText(raw: string, decimals: number): string {
   return frac ? `${r / d}.${frac}` : `${r / d}`;
 }
 
+/** The trading key was revoked: the desk's `revokedAt` when the state carries it; until then, the chain's own report
+ * that both permissions are gone ("…permission: not in place", as the state's problem after a revoke). */
+export function wasRevoked(s: { status: string; problem: string | null; revokedAt?: string | null }): boolean {
+  if (s.revokedAt !== undefined) return !!s.revokedAt;
+  return s.status === "problem" && (s.problem?.match(/permission: not in place/gi)?.length ?? 0) >= 2;
+}
+
 /** The chain reports a closed stop flag in the state's problem (e.g. "the stop flag is missing"): matched loosely. */
 export const flagMissing = (problem: string | null | undefined) => !!problem && /stop flag/i.test(problem) && /missing|closed|not found|gone/i.test(problem);
 
@@ -194,14 +201,19 @@ export function FlagMissing({ missing, owner, onChanged }: { missing: boolean; o
         {missing ? "The stop flag is missing" : "The stop flag"}
       </h2>
       {missing && (
-      <p className="dz-text">
-        The stop flag is a small token account your wallet owns; raising it freezes the trading key. It's gone: a wallet's clean-up tool (the kind that closes empty token accounts to give back
-        their rent) may have closed it. Nothing was taken, but until it's back you can't raise it, so recreate it. Your wallet signs one transaction; it costs a little SOL for rent.
-      </p>
+        <>
+          <p className="dz-text dz-flag-halted">
+            <strong>Until it's put back, every swap is refused on chain: no sales, no stop-losses, no buys.</strong> The swap guard checks the stop flag on every swap, and it's gone.
+          </p>
+          <p className="dz-text">
+            The stop flag is a small token account your wallet owns. A wallet's clean-up tool (the kind that closes empty token accounts to give back their rent) may have closed it. Nothing was
+            taken from the account. Recreate it now: your wallet signs one transaction, and it costs a little SOL for rent.
+          </p>
+        </>
       )}
       {missing && !asking && !sent && (
         <div className="card-actions">
-          <button className="btn btn-primary" onClick={() => setAsking(true)}>
+          <button className="btn btn-primary dz-btn-big" onClick={() => setAsking(true)}>
             Recreate the stop flag
           </button>
         </div>
@@ -209,8 +221,8 @@ export function FlagMissing({ missing, owner, onChanged }: { missing: boolean; o
       {asking && (
         <AreYouSure label="Recreate the stop flag" yes="Yes, recreate it and sign" busy={busy} step={step} onYes={() => void run()} onBack={() => setAsking(false)}>
           <p className="confirm-sum">
-            Your wallet recreates the stop flag at the same address. It comes back lowered, so trading carries on as before; raise it afterwards if you want everything frozen. Your wallet signs one
-            transaction.
+            Your wallet recreates the stop flag at the same address. It comes back lowered, so sales, stop-losses and buys work again as soon as it lands; raise it afterwards if you want
+            everything frozen. Your wallet signs one transaction.
           </p>
         </AreYouSure>
       )}

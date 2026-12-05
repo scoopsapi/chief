@@ -369,10 +369,12 @@ export function livePlanActions(getSigner: () => Promise<Signer>, owner: string)
       try {
         r = await post<typeof r>("/api/plan/owner", { kind: "gas_back" });
       } catch (e) {
-        const err = e as Error & { status?: number };
-        // A lost answer or a server error may come after it was sent: never "nothing happened".
-        if (err.status === undefined || err.status >= 500) return { signatures: [], unknown: true };
-        throw Object.assign(err, { stage: "build" as const });
+        const err = e as Error & { status?: number; notSent?: boolean };
+        // No answer at all: it may have been sent. A refusal before sending (notSent, any 4xx, or a server error that says
+        // it stopped before sending: couldn't sign, couldn't read the balance or a blockhash) changed nothing.
+        if (err.status === undefined) return { signatures: [], unknown: true };
+        if (err.notSent || err.status < 500 || GAS_BACK_NOT_SENT.test(err.message)) throw Object.assign(err, { stage: "send" as const, notSent: true });
+        return { signatures: [], unknown: true };
       }
       const signatures = r.signature ? [r.signature] : [];
       if (r.confirmed === false) return { signatures, pending: true, lamports: r.lamports };
@@ -403,6 +405,9 @@ export function livePlanActions(getSigner: () => Promise<Signer>, owner: string)
     },
   };
 }
+
+/** The plan desk's own words for a gas_back it stopped before sending (src/core/follow/desk.ts gasBack). */
+const GAS_BACK_NOT_SENT = /refused to sign|can't be reached|could not be read|blockhash|no SOL to send back|no trading key/i;
 
 /** A plan's state, or null when signed out (401). Any other failure (a Worker without plans answers 404) is an error. */
 export async function fetchPlanState(): Promise<PlanState | null> {

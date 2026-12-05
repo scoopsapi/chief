@@ -8,7 +8,7 @@
 import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type PlanState } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
-import { fakeB58, MOCK_OWNER } from "./follow";
+import { fakeB58, MOCK_OWNER, revokedAtOn } from "./follow";
 import { lastWeekday, previewMock, sampleRules, takePreview } from "./followRules";
 import { planScenario, type PlanScenario } from "./followScenario";
 
@@ -29,8 +29,9 @@ const KNOWN: Record<string, { symbol: string; name: string }> = {
   [PLAN_TOKENS.FAILS]: { symbol: "RUGGD", name: "Rugged Coin" },
   [PLAN_TOKENS.SCALED]: { symbol: "YLDX", name: "Yield Share (tokenized)" },
 };
-/** Plans refuse Token-2022 tokens whose shown balance changes on its own (interest-bearing or scaled): the server's words. */
-const SCALED_WHY = "Plans can't buy Token-2022 interest-bearing or scaled tokens: the balance shown changes on its own, so the plan's limits and prices can't be checked against it.";
+/** Plans refuse Token-2022 tokens whose shown amount drifts from what is held: the server's words (src/core/follow/rules.ts
+ * PLAN_REFUSED_EXTENSIONS, as the token check joins them). */
+const SCALED_WHY = "not for plans: Token-2022 scaled display amount (the amount shown is scaled by the issuer, so sizes and values would be wrong)";
 const FAILS_WHY = "Fails the token checks: its biggest pool holds under $20,000, and one wallet holds 61% of the supply.";
 
 function account(now: number, buyMints: string[], caps = { usdcDailyCapUsd: 10, perSwapMaxUsd: 5 }): FollowAccount {
@@ -257,7 +258,8 @@ export function mockPlanActions(): PlanActions {
         if (o.kind === "stop") return { ...s, status: "stopped" };
         if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "running", problem: null };
         if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "running" };
-        if (o.kind === "revoke") return { ...s, status: "stopped", problem: null };
+        // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
+        if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...(revokedAtOn() ? { revokedAt: new Date().toISOString() } : {}) };
         if (o.kind === "gas" && s.trader && o.amountRaw) return { ...s, trader: { ...s.trader, solLamports: (BigInt(s.trader.solLamports) + BigInt(o.amountRaw)).toString() }, status: s.status === "problem" ? "running" : s.status, problem: s.status === "problem" ? null : s.problem };
         if (o.kind === "withdraw" && o.mint && o.amountRaw) {
           const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
@@ -316,6 +318,10 @@ export function mockPlanActions(): PlanActions {
     },
     async gasBack() {
       await sleep(400);
+      // gasfail=refused: the desk refused before sending (as api.ts reads it: not sent); gasfail=lost: no answer.
+      const mode = new URLSearchParams(location.search).get("gasfail");
+      if (mode === "refused") throw Object.assign(new Error("refused to sign: the transfer didn't check out (sample data)"), { stage: "send", notSent: true }) as FollowFail;
+      if (mode === "lost") return { signatures: [], unknown: true };
       const s = read();
       const held = BigInt(s.trader?.solLamports ?? "0");
       const back = held > 5_000n ? held - 5_000n : 0n;
