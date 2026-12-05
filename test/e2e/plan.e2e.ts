@@ -77,7 +77,9 @@ async function get<T = Record<string, unknown>>(path: string, cookie: string | n
 type Progress = { setupId: string; done: number[]; next: { index: number; transaction: string } | null };
 const planOf = async (cookie: string) => (await get<PlanState>("/api/plan/state", cookie)).body;
 const deskName = (key: TestKey) => `plan-${key.address}`;
-async function pass(key: TestKey) {
+async function pass(key: TestKey, sameMinute = false) {
+  // Each pass stands for a new minute: the shared price watcher reads afresh (a reading counts once, desk.ts).
+  if (!sameMinute) await (await chief.priceWatch()).age(60_000);
   const ns = (await chief.mf.getDurableObjectNamespace("FollowDesk")) as unknown as DurableObjectNamespace;
   await (ns.get(ns.idFromName(deskName(key))) as unknown as { tick(): Promise<unknown> }).tick();
 }
@@ -315,7 +317,7 @@ describe("plans, through the Worker", () => {
     const desks = Array.from({ length: 25 }, (_, i) => `plan-load-${i}`);
     const answers = await Promise.all(desks.map((d, i) => pw.read(d, i % 2 ? [BREAKOUT_MINT] : [BREAKOUT_MINT, OTHER_MINT])));
     // And the real desks ask too, within the same minute.
-    for (const key of planners.slice(0, 2)) await pass(key);
+    for (const key of planners.slice(0, 2)) await pass(key, true);
     for (const d of desks) await pw.read(d, [BREAKOUT_MINT]);
     const calls = world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"));
     expect(calls).toHaveLength(1);
@@ -327,6 +329,30 @@ describe("plans, through the Worker", () => {
     await pw.age(60_000);
     await Promise.all(desks.map((d) => pw.read(d, [BREAKOUT_MINT])));
     expect(world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"))).toHaveLength(2);
+  });
+
+  it("every chain RPC request a pass makes is counted against the Budget", async () => {
+    const budget = await chief.budget();
+    const before = (await budget.usage()).helius_credits.spent;
+    const from = world.mark();
+    await pass(planners[0]);
+    const requests = world.since(from, "helius").length;
+    expect(requests).toBeGreaterThan(0);
+    expect((await budget.usage()).helius_credits.spent - before).toBeGreaterThanOrEqual(requests);
+  });
+
+  it("gas_back: the plan's trading key sends its SOL above the fee to the owner's wallet, and only there", async () => {
+    const key = planners[1];
+    const { cookie } = await chief.signIn(key);
+    const trader = (await planOf(cookie)).trader!.address;
+    const ownerBefore = world.wallets.get(key.address)?.lamports ?? 0;
+    const traderBefore = world.wallets.get(trader)!.lamports;
+    const r = await post<{ ok: boolean; lamports: string; signature: string }>("/api/plan/owner", { kind: "gas_back", to: planners[0].address }, cookie);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, lamports: String(traderBefore - 5000) });
+    expect(world.wallets.get(key.address)!.lamports).toBe(ownerBefore + traderBefore - 5000);
+    expect(world.wallets.get(trader)!.lamports).toBe(5000);
+    expect((await post("/api/plan/owner", { kind: "gas_back" }, cookie)).status).toBe(400); // nothing left above the fee
   });
 
   it("the price watcher keeps a CoinGecko allowance of its own: when everything else is used up, token checks stop, prices go on", async () => {
@@ -342,7 +368,7 @@ describe("plans, through the Worker", () => {
     await pw.forget();
     const before = (await pw.stats()).calls;
     const read = await pw.read("plan-reserve-check", [BREAKOUT_MINT]);
-    expect(read).toEqual({ prices: { [BREAKOUT_MINT]: BREAKOUT_PRICE }, budgetOut: false });
+    expect(read).toMatchObject({ prices: { [BREAKOUT_MINT]: BREAKOUT_PRICE }, budgetOut: false });
     expect((await pw.stats()).calls).toBe(before + 1);
   });
 });

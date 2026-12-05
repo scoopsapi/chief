@@ -42,11 +42,14 @@ export async function handleFollow(request: Request, env: AppEnv, url: URL, json
   const owner = await sessionAddress(env.SESSION_SECRET, request);
   if (!owner) return json({ error: "sign in first" }, 401);
   const allowed = followAllowlist(env).has(owner);
+  // A wallet taken off the list keeps its account's state and money controls (withdraw, revoke, stop); the desk makes
+  // no new copies for it (desk.ts), while sales and backstops go on. With no account, nothing is open to it.
+  const kept = !allowed && (await deskFor(env, owner).hasAccount(owner));
   if (path === "/api/follow/state" && request.method === "GET") {
-    if (!allowed) return json({ allowed: false });
+    if (!allowed && !kept) return json({ allowed: false });
     return json(await deskFor(env, owner).state(owner));
   }
-  if (!allowed) return json({ error: "the Danger Zone is not open to this wallet" }, 403);
+  if (!allowed && !(kept && request.method === "POST" && (path === "/api/follow/owner" || path === "/api/follow/owner/submit"))) return json({ error: "the Danger Zone is not open to this wallet" }, 403);
   if (request.method !== "POST") return json({ error: "not found" }, 404);
   const body = (await readJson(request)) ?? {};
   const desk = deskFor(env, owner);

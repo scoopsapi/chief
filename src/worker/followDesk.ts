@@ -19,12 +19,13 @@ import { JUPITER_BUILD_HINTS } from "../core/squads/chain";
 import { pickFollowChain } from "../core/follow/pickChain";
 import { siteUrlAt } from "../core/follow/feed";
 import type { DeskIo } from "../core/follow/io";
-import { pushKeyFrom, PUSH_RATE_PER_MIN, verifyPush } from "../core/follow/push";
+import { BAD_PUSHES_PER_MIN, pushKeyFrom, PUSH_RATE_PER_MIN, verifyPush } from "../core/follow/push";
 import { mintFacts, type MarketFacts } from "../core/follow/rules";
 import { RULE_WALLET_CLAUDE_CAP_USD } from "../core/follow/ownerRules";
 import Anthropic from "@anthropic-ai/sdk";
 import { budgetStub, workersCache } from "./agent";
 import type { PriceWatch } from "./priceWatch";
+import { followAllowlist } from "./follow";
 import { Desk, PLANS_NOT_CONFIGURED, type DeskKind } from "../core/follow/desk";
 import { planKeyRing, wrapKeyFrom } from "../core/follow/planKey";
 import { planOpenFor } from "../core/follow/planOpen";
@@ -34,7 +35,10 @@ const toBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(
 
 /** The on-chain part for this Worker (see src/core/follow/pickChain.ts). */
 export function chainFor(env: AppEnv): FollowChain | null {
-  return pickFollowChain({ guardProgram: env.FOLLOW_GUARD_PROGRAM, fake: env.FOLLOW_FAKE_CHAIN }, createTimedSolanaRpc(heliusRpcUrl(env)));
+  // Every chain RPC request (reads of the account, the permissions, balances; building) is counted against the Budget.
+  const budget = budgetStub(env);
+  const rpc = createTimedSolanaRpc(heliusRpcUrl(env), { onRequest: () => void budget.record("helius_credits", 1).catch(() => {}) });
+  return pickFollowChain({ guardProgram: env.FOLLOW_GUARD_PROGRAM, fake: env.FOLLOW_FAKE_CHAIN }, rpc);
 }
 
 /** The desk's outside world in the Worker. */
@@ -68,6 +72,11 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
     async prices(mints) {
       const ns = env.PriceWatch as unknown as DurableObjectNamespace<PriceWatch>;
       return ns.get(ns.idFromName("global")).read(deskName, mints);
+    },
+    async latestBlockhash() {
+      await helius();
+      const { value } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+      return { blockhash: value.blockhash as string, lastValidBlockHeight: BigInt(value.lastValidBlockHeight) };
     },
     async planChecks(n) {
       // The global daily cap on plan token checks (all wallets together).
@@ -176,6 +185,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
   private desk: Desk | null = null;
   private pushQueue: Promise<unknown> = Promise.resolve();
   private pushTimes: number[] = [];
+  private badPushTimes: number[] = [];
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
@@ -204,7 +214,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
     }
     const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);
     if (!chief) throw new Error("the Chief key is not set up");
-    this.desk = new Desk(this.store, workerIo(this.env, chief, undefined, `follow-${owner}`), chainFor(this.env), owner, { kind: "breakout" });
+    this.desk = new Desk(this.store, workerIo(this.env, chief, undefined, `follow-${owner}`), chainFor(this.env), owner, { kind: "breakout", following: () => followAllowlist(this.env).has(owner) });
     return this.desk;
   }
 
@@ -215,6 +225,12 @@ export class FollowDesk extends DurableObject<AppEnv> {
     if (!at || at > want) await this.ctx.storage.setAlarm(want);
   }
 
+  /** Whether this desk is `owner`'s Breakout desk and has an account (read only: makes nothing for anyone else). */
+  async hasAccount(owner: string): Promise<boolean> {
+    if (this.store.get("owner") !== owner || (this.store.get("kind") ?? "breakout") !== "breakout") return false;
+    const raw = this.store.get("desk");
+    return !!raw && !!(JSON.parse(raw) as { account?: unknown }).account;
+  }
   async state(owner: string) {
     return (await this.deskFor(owner)).state();
   }
@@ -309,12 +325,20 @@ export class FollowDesk extends DurableObject<AppEnv> {
   acceptPush(raw: ArrayBuffer, signature: string | null): Promise<{ ok: true; events: FollowEvent[] } | { ok: false; status: number; why: string }> {
     const run = this.pushQueue.then(async () => {
       const now = Date.now();
+      // The signature is checked first: only a verified push counts toward the push rate, so a flood of bad ones can
+      // never use up Bumpwise's own allowance. Unverified ones have their own limit (answered 429 past it).
+      const last = Number(this.store.get("lastLedgerSeq") ?? "0");
+      const v = await verifyPush(new Uint8Array(raw), signature, pushKeyFrom(this.env.FOLLOW_PUSH_KEY_ID, this.env.FOLLOW_PUSH_PUBKEY), last, now);
+      if (!v.ok) {
+        this.badPushTimes = this.badPushTimes.filter((t) => now - t < 60_000);
+        this.badPushTimes.push(now);
+        if (this.badPushTimes.length > BAD_PUSHES_PER_MIN) return { ok: false as const, status: 429, why: "too many refused pushes this minute" };
+        return v;
+      }
+      // Only verified pushes count toward the push rate.
       this.pushTimes = this.pushTimes.filter((t) => now - t < 60_000);
       if (this.pushTimes.length >= PUSH_RATE_PER_MIN) return { ok: false as const, status: 429, why: "too many pushes this minute" };
       this.pushTimes.push(now);
-      const last = Number(this.store.get("lastLedgerSeq") ?? "0");
-      const v = await verifyPush(new Uint8Array(raw), signature, pushKeyFrom(this.env.FOLLOW_PUSH_KEY_ID, this.env.FOLLOW_PUSH_PUBKEY), last, now);
-      if (!v.ok) return v;
       // Read again with no await between the read and the write: the queue already keeps pushes apart.
       if (Number(this.store.get("lastLedgerSeq") ?? "0") !== last) return { ok: false as const, status: 409, why: "another push was accepted meanwhile" };
       this.store.put("lastLedgerSeq", String(v.lastLedgerSeq));

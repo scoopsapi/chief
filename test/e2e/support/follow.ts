@@ -2,7 +2,7 @@
 // push's signature, Breakout's site.json cards, Jupiter routes for the vault (the recorded route moved onto it), an
 // in-memory outside world for the desk's unit tests, and the e2e world's additions (site.json, mint accounts,
 // blockhash checks, a failing probe, and fake balances that move when a fake-follow-chain swap is sent).
-import { createKeyPairSignerFromBytes, getBase58Decoder, getBase64Decoder } from "@solana/kit";
+import { createKeyPairSignerFromBytes, getBase58Decoder, getBase64Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { USDC_MINT, parseBuild, type BuildParams, type JupBuild } from "../../../src/core/jupiter";
 import { PUSH_DOMAIN, type FollowEvent, type FollowEventKind, type SignedPush } from "../../../src/core/follow/contract";
 import { chiefSigner } from "../../../src/core/follow/chief";
@@ -254,10 +254,20 @@ export class FakeDeskWorld implements DeskIo {
     if (this.site instanceof Error) throw this.site;
     return structuredClone(this.site);
   }
+  /** When each price was read, as the shared watcher says (unset: no times, every reading counts as new). */
+  readingAt: Record<string, number> | null = null;
+  /** The tokens each price read asked for. */
+  pricesAsked: string[][] = [];
   async prices(mints: string[]) {
+    this.pricesAsked.push([...mints]);
     if (this.budgetOut) return { prices: {}, budgetOut: true };
     this.calls.cg++;
-    return { prices: Object.fromEntries(mints.filter((m) => this.prices_[m] !== undefined).map((m) => [m, this.prices_[m]])), budgetOut: false };
+    const prices = Object.fromEntries(mints.filter((m) => this.prices_[m] !== undefined).map((m) => [m, this.prices_[m]]));
+    const readingAt = this.readingAt;
+    return { prices, budgetOut: false, ...(readingAt ? { at: Object.fromEntries(Object.keys(prices).map((m) => [m, readingAt[m] ?? 0])) } : {}) };
+  }
+  async latestBlockhash() {
+    return { blockhash: this.nextBlockhash(), lastValidBlockHeight: 1_000n };
   }
   /** What CoinGecko calls each token (default: BRK, "Breakout Token"). */
   names: Record<string, { symbol: string; name: string }> = {};
@@ -298,6 +308,10 @@ export class FakeDeskWorld implements DeskIo {
     if (preflight) return { kind: "refused", why: preflight };
     const effect = fakeEffect(wire);
     this.sent.push({ signature, wire, effect });
+    for (const t of systemTransfers(wire)) {
+      this.lamports.set(t.from, (this.lamports.get(t.from) ?? 0n) - t.lamports);
+      this.lamports.set(t.to, (this.lamports.get(t.to) ?? 0n) + t.lamports);
+    }
     if (plan === "fail") {
       this.landed.set(signature, false);
       return { kind: "landed", ok: false };
@@ -392,11 +406,32 @@ export function installFollowWorld(world: World, chiefKey: string): FollowWorld 
       if (why && method === "simulateTransaction") return json(req.id, { context: { slot: 381000000 }, value: { err: { InstructionError: [0, { Custom: 3012 }] }, logs: [`Program log: ${why}`], unitsConsumed: 0 } });
       if (why) return new Response(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32002, message: why, data: { err: { InstructionError: [0, { Custom: 3012 }] }, logs: [why] } } }), { headers: { "content-type": "application/json" } });
     }
-    if (method === "sendTransaction" && world.sendFaults[0] !== "refused" && world.sendFaults[0] !== "http-error" && world.sendHangs === 0) applyToWorld(world, fakeEffect(req.params[0] as string), fw);
+    if (method === "sendTransaction" && world.sendFaults[0] !== "refused" && world.sendFaults[0] !== "http-error" && world.sendHangs === 0) {
+      applyToWorld(world, fakeEffect(req.params[0] as string), fw);
+      for (const t of systemTransfers(req.params[0] as string)) {
+        const from = world.wallets.get(t.from);
+        const to = world.wallets.get(t.to);
+        world.setWallet(t.from, from?.accounts ?? [], (from?.lamports ?? 0) - Number(t.lamports));
+        world.setWallet(t.to, to?.accounts ?? [], (to?.lamports ?? 0) + Number(t.lamports));
+      }
+    }
     return undefined;
   });
   void chiefKey;
   return fw;
+}
+
+/** The plain SOL transfers (System program, tag 2) in a transaction: what a test world moves when it lands. */
+export function systemTransfers(wire: string): { from: string; to: string; lamports: bigint }[] {
+  try {
+    const m = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(wire)).messageBytes);
+    if (m.version !== 0 && m.version !== "legacy") return [];
+    return m.instructions
+      .filter((ix) => m.staticAccounts[ix.programAddressIndex] === "11111111111111111111111111111111" && ix.data?.length === 12 && new DataView(ix.data.buffer, ix.data.byteOffset).getUint32(0, true) === 2)
+      .map((ix) => ({ from: m.staticAccounts[ix.accountIndices![0]] as string, to: m.staticAccounts[ix.accountIndices![1]] as string, lamports: new DataView(ix.data!.buffer, ix.data!.byteOffset).getBigUint64(4, true) }));
+  } catch {
+    return [];
+  }
 }
 
 function applyToWorld(world: World, e: Record<string, string> | null, fw: FollowWorld) {

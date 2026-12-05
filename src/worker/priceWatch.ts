@@ -15,6 +15,8 @@ export const PRICE_MAX_AGE_MS = 3 * 60_000;
 const DESK_IDLE_MS = 10 * 60_000;
 const BATCH = 100;
 const MAX_TOKENS = 300;
+/** The most tokens one desk registers (desks ask for their rules' tokens first, then open positions: desk.ts). */
+export const PER_DESK_TOKENS = 20;
 
 type State = { desks: Record<string, { mints: string[]; at: number }>; prices: Record<string, { usd: number; at: number }>; lastPollAt: number; calls: number; budgetOut: boolean };
 
@@ -27,18 +29,24 @@ export class PriceWatch extends DurableObject<AppEnv> {
 
   /** A desk's prices for `mints` (registered for the next polls too); polled now if one is missing and the last poll
    * is older than PRICE_POLL_MS. budgetOut: the day's CoinGecko budget is used up, so no prices came. */
-  read(desk: string, mints: string[]): Promise<{ prices: Record<string, number>; budgetOut: boolean }> {
+  read(desk: string, mints: string[]): Promise<{ prices: Record<string, number>; budgetOut: boolean; at: Record<string, number> }> {
     const run = this.busy.then(async () => {
       const s = await this.load();
       const now = Date.now();
-      s.desks[desk] = { mints: [...new Set(mints)].slice(0, 100), at: now };
+      s.desks[desk] = { mints: [...new Set(mints)].slice(0, PER_DESK_TOKENS), at: now };
       const missing = mints.some((m) => !(s.prices[m] && now - s.prices[m].at < PRICE_POLL_MS));
       if (missing && now - s.lastPollAt >= PRICE_POLL_MS) await this.poll(s, now);
       await this.ctx.storage.put("state", s);
       if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(now + PRICE_POLL_MS);
+      // Each price with the time it was read: the same reading handed out twice is one check, not two (desk.ts).
       const prices: Record<string, number> = {};
-      for (const m of mints) if (s.prices[m] && now - s.prices[m].at < PRICE_MAX_AGE_MS) prices[m] = s.prices[m].usd;
-      return { prices, budgetOut: s.budgetOut };
+      const at: Record<string, number> = {};
+      for (const m of s.desks[desk].mints)
+        if (s.prices[m] && now - s.prices[m].at < PRICE_MAX_AGE_MS) {
+          prices[m] = s.prices[m].usd;
+          at[m] = s.prices[m].at;
+        }
+      return { prices, budgetOut: s.budgetOut, at };
     });
     this.busy = run.catch(() => {});
     return run;
@@ -89,7 +97,9 @@ export class PriceWatch extends DurableObject<AppEnv> {
 
   private async poll(s: State, now: number) {
     s.lastPollAt = now;
-    const mints = [...new Set(Object.values(s.desks).flatMap((d) => d.mints))].slice(0, MAX_TOKENS);
+    const all = [...new Set(Object.values(s.desks).flatMap((d) => d.mints))];
+    const mints = all.slice(0, MAX_TOKENS);
+    if (all.length > mints.length) console.warn(JSON.stringify({ event: "price_watch_over", tokens: all.length, kept: mints.length, desks: Object.keys(s.desks).length }));
     if (!mints.length) return;
     const budget = budgetStub(this.env);
     const usage = await budget.usage({ for: "price_watch" }); // its own reserve included

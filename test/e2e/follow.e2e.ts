@@ -5,6 +5,7 @@
 // forged or replayed pushes, rule failures; and a restart with a signature whose end isn't known.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PUSH_MAX_BYTES, type FollowEvent, type FollowState } from "../../src/core/follow/contract";
+import { BAD_PUSHES_PER_MIN, PUSH_RATE_PER_MIN } from "../../src/core/follow/push";
 import { fakeEffect } from "../../src/core/follow/fakeChain";
 import { USDC_MINT } from "../../src/core/jupiter";
 import { addr } from "../support/wallet";
@@ -123,6 +124,8 @@ async function sendPush(events: FollowEvent[], o: { key?: PushKey; sentAt?: stri
 
 /** TEST-ONLY: one pass of an owner's desk now (what its minute alarm runs), through the Durable Object binding. */
 async function pass(key: TestKey) {
+  // Each pass stands for a new minute: the shared price watcher reads afresh (a reading counts once, desk.ts).
+  await (await chief.priceWatch()).age(60_000);
   const ns = (await chief.mf.getDurableObjectNamespace("FollowDesk")) as unknown as DurableObjectNamespace;
   await (ns.get(ns.idFromName(`follow-${key.address}`)) as unknown as { tick(): Promise<unknown> }).tick();
 }
@@ -406,3 +409,16 @@ describe("the desk", () => {
     expect(world.since(from, "coingecko")).toEqual([]);
   });
 });
+
+describe("pushes and their limits", () => {
+  // Last in this file: it sends a minute's worth of forged pushes.
+  it("only verified pushes count toward the push rate: a flood of forged ones is answered 429 and never blocks Bumpwise", async () => {
+    const forger = await newPushKey(pushKey.keyId);
+    const statuses: number[] = [];
+    for (let i = 0; i < PUSH_RATE_PER_MIN + 5; i++) statuses.push((await sendPush([pushEvent("plan_changed", 700)], { key: forger })).status);
+    expect(statuses.slice(0, BAD_PUSHES_PER_MIN)).toEqual(Array(BAD_PUSHES_PER_MIN).fill(401));
+    expect(statuses.slice(BAD_PUSHES_PER_MIN).every((x) => x === 429)).toBe(true);
+    expect((await sendPush([pushEvent("plan_changed", 700)])).status).toBe(200);
+  });
+});
+

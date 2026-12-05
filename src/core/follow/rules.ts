@@ -112,6 +112,11 @@ export const OK_EXTENSIONS: Record<number, string> = {
   23: "group member",
   25: "scaled display amount",
 };
+/** Token-2022 features plans refuse (their amounts on screen drift from what is held). */
+export const PLAN_REFUSED_EXTENSIONS: Record<number, string> = {
+  10: "interest-bearing (the amount shown grows by itself, so sizes and values would be wrong)",
+  25: "scaled display amount (the amount shown is scaled by the issuer, so sizes and values would be wrong)",
+};
 /** A thin token must clear all of these; a deep one (all of DEEP) skips them. */
 export const THIN = { liquidityUsd: 50_000, ageHours: 24, holders: 1_000, top10Pct: 35 } as const;
 export const DEEP = { liquidityUsd: 1_000_000, ageDays: 30, holders: 10_000 } as const;
@@ -149,9 +154,12 @@ export type TokenClass = "sealed" | "deep" | "thin";
 export type TokenVerdict = { ok: boolean; cls: TokenClass; refusals: string[] };
 
 /** The follow build's judgeToken, from the chain and CoinGecko. Plain-words refusals; ok only when there are none. */
-export function judgeToken(mint: string, chain: MintFacts | null, market: MarketFacts | null, now = Date.now()): TokenVerdict {
+export function judgeToken(mint: string, chain: MintFacts | null, market: MarketFacts | null, now = Date.now(), o: { plan?: boolean } = {}): TokenVerdict {
   if (SEALED[mint]) return { ok: true, cls: "sealed", refusals: [] };
   const refusals: string[] = [];
+  // A plan sizes buys, values holdings and checks its rules on the token's amounts as held: a token whose shown amount
+  // drifts from what is held (interest-bearing, scaled display) would make those wrong, so plans don't buy it.
+  if (o.plan && chain) for (const e of chain.extensions) if (PLAN_REFUSED_EXTENSIONS[e]) refusals.push(`not for plans: Token-2022 ${PLAN_REFUSED_EXTENSIONS[e]}`);
   if (!chain) refusals.push("missing fact: the mint could not be read on Solana");
   if (!market) refusals.push("missing fact: CoinGecko has no details for this token");
   if (chain) {
