@@ -16,6 +16,17 @@ const BUILT = join(ROOT, "dist/chief");
 
 export type Res<T = Record<string, unknown>> = { status: number; body: T; setCookie: string | null; headers: Headers };
 
+let ipSeq = 0;
+/**
+ * A network address no other request in this run uses. The Worker counts people who aren't signed in, and new wallets
+ * signing in, per network (CF-Connecting-IP, src/worker/limits.ts). Every request the harness sends comes from its own
+ * network unless the test names one, so suites about other things never meet those limits; limits.e2e.ts names them.
+ */
+export const freshIp = () => {
+  ipSeq++;
+  return `10.${(ipSeq >> 16) & 255}.${(ipSeq >> 8) & 255}.${ipSeq & 255}`;
+};
+
 function modulesIn(dir: string): string[] {
   const out: string[] = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -66,6 +77,7 @@ export class Chief {
 
   async fetch(path: string, init: { method?: string; body?: unknown; cookie?: string | null; headers?: Record<string, string> } = {}): Promise<Response> {
     const headers: Record<string, string> = { ...init.headers };
+    if (!Object.keys(headers).some((h) => h.toLowerCase() === "cf-connecting-ip")) headers["cf-connecting-ip"] = freshIp();
     if (init.body !== undefined) headers["content-type"] = "application/json";
     if (init.cookie) headers.cookie = init.cookie;
     return (await this.mf.dispatchFetch(new URL(path, this.url), {
@@ -94,13 +106,19 @@ export class Chief {
   // ------------------------------------------------------------------------------------------------ sign-in
 
   /** The wallet's side of signing in: nonce, sign the message, verify. Returns the session cookie. */
-  async signIn(key: TestKey, via: "siws" | "message" = "siws"): Promise<{ cookie: string; res: Res<{ address: string; nextRunAt: string; error?: string }> }> {
-    const n = (await this.post<Nonce>("/api/auth/nonce")).body;
-    const text = via === "siws" ? siwsMessage(n, key.address) : fallbackMessage(n, key.address);
-    const signed = await signText(key, text);
-    const res = await this.post<{ address: string; nextRunAt: string; error?: string }>("/api/auth/verify", { address: key.address, ...signed, nonceToken: n.nonceToken });
+  async signIn(key: TestKey, via: "siws" | "message" = "siws", ip?: string): Promise<{ cookie: string; res: Res<{ address: string; nextRunAt: string; error?: string }> }> {
+    const res = await this.trySignIn(key, via, ip);
     if (res.status !== 200) throw new Error(`sign-in refused: ${res.status} ${JSON.stringify(res.body)}`);
     return { cookie: cookieFrom(res.setCookie), res };
+  }
+
+  /** The same sign-in, from network `ip` when given, returning the answer whatever it is (to see a refusal). */
+  async trySignIn(key: TestKey, via: "siws" | "message" = "siws", ip?: string) {
+    const headers = ip ? { "cf-connecting-ip": ip } : undefined;
+    const n = (await this.call<Nonce>("/api/auth/nonce", { method: "POST", body: {}, headers })).body;
+    const text = via === "siws" ? siwsMessage(n, key.address) : fallbackMessage(n, key.address);
+    const signed = await signText(key, text);
+    return this.call<{ address: string; nextRunAt: string; error?: string }>("/api/auth/verify", { method: "POST", body: { address: key.address, ...signed, nonceToken: n.nonceToken }, headers });
   }
 
   // ------------------------------------------------------------------------------------------------ the agent
@@ -192,6 +210,27 @@ export class Chief {
     return ns.get(ns.idFromName("global")) as unknown as {
       usage(): Promise<Record<string, { spent: number; reserved: number; cap: number }>>;
       record(kind: string, amount: number): Promise<void>;
+      recordFor(group: "visitor", kind: string, amount: number): Promise<void>;
+      usageFor(group: "visitor"): Promise<Record<string, number>>;
+    };
+  }
+
+  /**
+   * TEST-ONLY: uses up `n` of a per-person limit in the current window, through the SharedCache object's own counter
+   * (the same call a route makes), so a test can reach the last use without making every request before it.
+   */
+  async useUp(counterKey: string, limit: number, windowEndMs: number, n: number) {
+    const ns = (await this.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
+    const stub = ns.get(ns.idFromName("global")) as unknown as { countTake(k: string, l: number, e: number): Promise<{ ok: boolean; used: number }> };
+    for (let i = 0; i < n; i++) await stub.countTake(counterKey, limit, windowEndMs);
+  }
+
+  /** TEST-ONLY: the global Watcher object, through its own RPC methods. */
+  async watcher() {
+    const ns = (await this.mf.getDurableObjectNamespace("Watcher")) as unknown as DurableObjectNamespace;
+    return ns.get(ns.idFromName("global")) as unknown as {
+      track(wallet: string, tokens: { mint: string; symbol?: string }[], visitedAt?: number): Promise<{ tokens: number; mode: string }>;
+      status(wallet: string): Promise<{ tokens: number; mode: string }>;
     };
   }
 
