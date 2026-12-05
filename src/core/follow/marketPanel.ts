@@ -2,6 +2,13 @@
 // and a 7-day hourly chart. Pure, for tests; the Worker route (src/worker/market.ts) reads, counts and saves.
 import type { MarketPanel } from "./contract";
 
+/** What a new panel reserves before reading (tokens multi, the 24-hour price, the info, the candles). */
+export const MARKET_PANEL_CREDITS = 4;
+/** New panels from one network an hour, every wallet on it together. */
+export const MARKET_PANELS_PER_NETWORK_HOUR = 60;
+/** The CoinGecko credits all new panels may use in a UTC day (about 200 panels): their own allowance. */
+export const MARKET_PANEL_DAILY_CREDITS = 800;
+
 const num = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : typeof v === "string" && v !== "" ? Number(v) : NaN;
   return Number.isFinite(n) ? n : null;

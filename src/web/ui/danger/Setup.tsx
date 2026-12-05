@@ -4,7 +4,7 @@
 // signs (Phantom does) needs the earlier steps on chain first: signing all four up front failed there. A setup left
 // part way carries on from the first step not yet on chain (the server reads the chain to decide). The same steps set
 // up a plan ("Set your plan"): its own account, the tokens it may buy, and gas SOL for its own trading key.
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useLayoutEffect, useState, type ChangeEvent } from "react";
 import { FOLLOW_DEFAULTS, PLAN_DEFAULTS, PLAN_GAS_LAMPORTS, PLAN_MAX_DEPOSIT_USD, SETUP_STEPS, type FollowSetupProgress } from "../../../core/follow/contract";
 import type { DangerActions, FollowFail, FollowSent, FollowStep, PlanActions } from "../../live/types";
 import { PlanTokens, type TokenPick } from "./PlanTokens";
@@ -40,7 +40,8 @@ export function Setup({ actions, under, onDone, feature = "breakout", onBusy }: 
   const [unknownStep, setUnknownStep] = useState<{ n: number; sent: FollowSent } | null>(null);
   const [finished, setFinished] = useState<FollowSent | null>(null);
   // A signature under way: the sheet around this refuses to close until it is done.
-  useEffect(() => onBusy?.(busy), [busy, onBusy]);
+  // Before the paint (a layout effect): the sheet is busy by the time the signing step shows, so Esc then can't close it.
+  useLayoutEffect(() => onBusy?.(busy), [busy, onBusy]);
 
   const d = num(deposit);
   const cap = num(dailyCap);

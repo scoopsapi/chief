@@ -205,7 +205,8 @@ async function signOne(onStep: (s: FollowStep) => void, seed: string): Promise<F
   onStep({ kind: "build" });
   await sleep(200);
   onStep({ kind: "wallet", n: 1, of: 1 });
-  await sleep(250);
+  // signslow=1: the wallet takes a minute, to see the page while a signature is under way.
+  await sleep(new URLSearchParams(location.search).get("signslow") === "1" ? 60_000 : 250);
   onStep({ kind: "send" });
   await sleep(300);
   const mode = new URLSearchParams(location.search).get("planfail");
@@ -326,7 +327,7 @@ export function mockPlanActions(): PlanActions {
         await sleep(250);
         onStep({ part: 1, of: 1, step: { kind: "send" } });
         await sleep(300);
-        patch((s) => (s.account ? { ...s, account: { ...s.account, buyMints } } : s));
+        patch((s) => (s.account ? { ...s, account: { ...s.account, buyMints }, tokenChange: null } : s));
         return { parts: [{ signatures: [sig(`tokens-only-${Date.now()}`)] }], of: 1 };
       }
       for (let part = 1; part <= 2; part++) {
@@ -344,7 +345,7 @@ export function mockPlanActions(): PlanActions {
         parts.push(sent);
         if (sent.pending) break;
         // Part 1 removes the old list (the plan can't buy until part 2 lands); part 2 grants the new one.
-        patch((s) => (s.account ? { ...s, account: { ...s.account, buyMints: part === 1 ? [] : buyMints } } : s));
+        patch((s) => (s.account ? { ...s, account: { ...s.account, buyMints: part === 1 ? [] : buyMints }, tokenChange: part === 1 ? { buyMints, removedAt: iso(Date.now()) } : null } : s));
       }
       return { parts, of: 2 };
     },

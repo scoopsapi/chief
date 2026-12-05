@@ -5,6 +5,9 @@ import { expect } from "vitest";
 import type { FollowScenario, PlanScenario } from "../../../src/web/mock/followScenario";
 import type { Chief } from "./harness";
 
+/** Any wording that tells the owner money can't leave the account: never true while a stolen key can trade it away. */
+export const SAFE_CLAIM = /(can'?t|cannot|can never|never|unable to|no way to|won'?t)\s+(\w+\s+){0,2}(take|move|send|get|withdraw|drain|steal|lose)\b|take (your |the )?money out|money (is |stays )?safe|nothing can leave/i;
+
 /** What anyone who isn't invited sees in place of following: Breakout's public record, following locked. */
 export const INVITE_ONLY = "Following is invite-only for now";
 

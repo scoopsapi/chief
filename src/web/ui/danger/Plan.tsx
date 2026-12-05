@@ -1,7 +1,7 @@
 // "Set your plan": the plan chapter's own pieces. What the plan holds (each token with its logo, amount, value and what
 // the plan paid), its fees (the trading key's SOL: a banner only when low; top up and return in the Manage sheet), the
 // tokens it may buy and its limits (both in the Manage sheet). The chapter itself is PlanChapter.tsx.
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { PLAN_GAS_LAMPORTS, type PlanState } from "../../../core/follow/contract";
 import { USDC_MINT } from "../../../core/jupiter";
 import type { FollowSent, FollowStep, PlanActions, TokenChangeStep, TokenCheck } from "../../live/types";
@@ -94,10 +94,12 @@ function useOwnerAction(actions: PlanActions, onChanged: () => void) {
 /** About what a plain SOL transfer costs the trading key (the server sends everything above it). */
 const TRANSFER_FEE_LAMPORTS = 5_000n;
 
-export function GasPanel({ state, actions, onChanged, solUsd }: { state: PlanState; actions: PlanActions; onChanged: () => void; solUsd?: number | null }) {
+export function GasPanel({ state, actions, onChanged, solUsd, onBusy }: { state: PlanState; actions: PlanActions; onChanged: () => void; solUsd?: number | null; onBusy?: (busy: boolean) => void }) {
   const [asking, setAsking] = useState<"top" | "back" | null>(null);
   const a = useOwnerAction(actions, onChanged);
   const [backBusy, setBackBusy] = useState(false);
+  // Before the paint (a layout effect): the sheet is busy by the time the signing step shows, so Esc then can't close it.
+  useLayoutEffect(() => onBusy?.(a.busy || backBusy), [a.busy, backBusy, onBusy]);
   const [back, setBack] = useState<(FollowSent & { lamports?: string }) | null>(null);
   const [backError, setBackError] = useState<string | null>(null);
   if (!state.trader) return null;
@@ -193,15 +195,23 @@ export function GasPanel({ state, actions, onChanged, solUsd }: { state: PlanSta
 const PART_NAME = ["remove the old list", "the new list"];
 const done = (x: FollowSent) => !x.unknown && !x.pending && !x.failed;
 
-export function TokensPanel({ state, actions, onChanged }: { state: PlanState; actions: PlanActions; onChanged: () => void }) {
+export function TokensPanel({ state, actions, onChanged, onBusy }: { state: PlanState; actions: PlanActions; onChanged: () => void; onBusy?: (busy: boolean) => void }) {
   const [changing, setChanging] = useState(false);
   const [pick, setPick] = useState<TokenPick>({ mints: [], ready: false, checks: null });
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Before the paint (a layout effect): the sheet is busy by the time the signing step shows, so Esc then can't close it.
+  useLayoutEffect(() => onBusy?.(busy), [busy, onBusy]);
   const [prog, setProg] = useState<TokenChangeStep | null>(null);
-  const [result, setResult] = useState<{ parts: FollowSent[]; of: number; mints: string[]; checks: TokenCheck[] | null } | null>(null);
+  // A change half done (from the plan's state: the sheet may have been closed, or the page reloaded): step 1 landed.
+  const halfDone = (tc: PlanState["tokenChange"]) => (tc ? { parts: [{ signatures: [] }], of: 2, mints: tc.buyMints, checks: null } : null);
+  const [result, setResult] = useState<{ parts: FollowSent[]; of: number; mints: string[]; checks: TokenCheck[] | null } | null>(() => halfDone(state.tokenChange));
+  useEffect(() => {
+    if (state.tokenChange && !result) setResult(halfDone(state.tokenChange));
+  }, [state.tokenChange]); // eslint-disable-line react-hooks/exhaustive-deps
   const [error, setError] = useState<unknown>(null);
-  const mints = state.account?.buyMints ?? [];
+  // Half way through a change the old list is already removed on chain, whatever the account still names.
+  const mints = state.tokenChange ? [] : (state.account?.buyMints ?? []);
   const name = (m: string, checks?: TokenCheck[] | null) => checks?.find((c) => c.mint === m)?.symbol ?? state.vaultBalances.find((b) => b.mint === m)?.symbol ?? null;
   const complete = result !== null && result.parts.length === result.of && result.parts.every(done);
   // The old list is gone and the new one isn't in place: the plan can't buy until it is, but it can still sell.

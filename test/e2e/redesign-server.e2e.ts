@@ -4,6 +4,8 @@
 // one that has a plan never is); and the rule form's market panel (signed in, saved per token, counted per wallet and
 // in the CoinGecko budget).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MARKET_PANEL_CREDITS, MARKET_PANEL_DAILY_CREDITS, MARKET_PANELS_PER_NETWORK_HOUR } from "../../src/core/follow/marketPanel";
+import { PUBLIC_RECORD_PER_NETWORK_HOUR } from "../../src/core/follow/publicRecord";
 import { BREAKOUT_PUBLIC_TTL_S, MARKET_PANELS_PER_HOUR, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, type BreakoutPublic, type MarketPanel, type PlanState } from "../../src/core/follow/contract";
 import { fakeEffect } from "../../src/core/follow/fakeChain";
 import { USDC_MINT } from "../../src/core/jupiter";
@@ -41,6 +43,12 @@ function shardOf(id: string) {
   }
   return `limits-${h % 16}`;
 }
+/** The plan's warning accepted (a new market panel read needs it). */
+async function acceptPlan(cookie: string) {
+  expect((await chief.post("/api/plan/accept", { version: PLAN_ACCEPT_VERSION, typed: PLAN_ACCEPT_PHRASE }, cookie)).status).toBe(200);
+}
+/** A market panel ask, from one network (cf-connecting-ip) when given. */
+const panel = <T = MarketPanel & { error?: string }>(mint: string, cookie: string, ip?: string, on: Chief = chief) => on.call<T>(`/api/plan/market?mint=${mint}`, { cookie, headers: ip ? { "cf-connecting-ip": ip } : undefined });
 type Progress = { setupId: string; done: number[]; next: { index: number; transaction: string } | null; error?: string; full?: boolean };
 const planOf = async (cookie: string) => (await chief.call<PlanState>("/api/plan/state", { cookie })).body;
 async function setUpPlan(key: TestKey, depositUsd = 60) {
@@ -143,6 +151,34 @@ describe("the public Breakout record", () => {
   });
 });
 
+describe("the public Breakout record's limits", () => {
+  it(`one network may ask ${PUBLIC_RECORD_PER_NETWORK_HOUR} times an hour (cached answers included); then refused plainly with Retry-After`, async () => {
+    const ip = "198.51.100.40";
+    for (let i = 0; i < PUBLIC_RECORD_PER_NETWORK_HOUR; i++) expect((await chief.call("/api/public/breakout", { headers: { "cf-connecting-ip": ip } })).status).toBe(200);
+    const over = await chief.call<{ error: string }>("/api/public/breakout", { headers: { "cf-connecting-ip": ip } });
+    expect(over.status).toBe(429);
+    expect(over.body.error).toBe("Too many asks for Breakout's record from your network this hour. Try again later.");
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await chief.call("/api/public/breakout", { headers: { "cf-connecting-ip": "198.51.100.41" } })).status).toBe(200);
+  });
+
+  it("a site that is down, with no last good copy: said plainly, and asked again only after 30 s", async () => {
+    const down = new World();
+    down.overrides.push(({ service, url }) => (service === "bumpwise" && url.pathname === "/data/site.json" ? new Response("down", { status: 503 }) : undefined));
+    const c = await startChief(down);
+    try {
+      for (let i = 0; i < 5; i++) {
+        const r = await c.call<{ error: string }>("/api/public/breakout");
+        expect(r.status).toBe(502);
+        expect(r.body.error).toBe("Breakout's record couldn't be read just now. Try again in a minute.");
+      }
+      expect(down.requests.filter((q) => q.service === "bumpwise")).toHaveLength(1); // one read for five visitors
+    } finally {
+      await c.close();
+    }
+  });
+});
+
 describe("the rule form's market panel", () => {
   it("needs a session and a token address", async () => {
     expect((await chief.call(`/api/plan/market?mint=${BREAKOUT_MINT}`)).status).toBe(401);
@@ -152,6 +188,7 @@ describe("the rule form's market panel", () => {
 
   it("names the token with its logo, price, 24-hour change and chart; saved for everyone, so a second look costs nothing", async () => {
     const { cookie } = await chief.signIn(planners[2]);
+    await acceptPlan(cookie);
     const before = world.mark();
     const budgetBefore = (await (await chief.budget()).usage()).coingecko_credits.spent;
     const r = await chief.call<MarketPanel>(`/api/plan/market?mint=${BREAKOUT_MINT}`, { cookie });
@@ -173,6 +210,7 @@ describe("the rule form's market panel", () => {
   it(`a wallet may look at ${MARKET_PANELS_PER_HOUR} new tokens an hour; past it, refused plainly with Retry-After; an unknown token is given back`, async () => {
     const key = await newKey();
     const { cookie } = await chief.signIn(key);
+    await acceptPlan(cookie);
     const unknown = addr("mint:nobody-knows");
     const u = await chief.call<{ error: string }>(`/api/plan/market?mint=${unknown}`, { cookie });
     expect(u.status).toBe(404);
@@ -193,10 +231,66 @@ describe("the rule form's market panel", () => {
     expect((await chief.call<MarketPanel>(`/api/plan/market?mint=${BREAKOUT_MINT}`, { cookie })).body.saved).toBe(true);
   });
 
+  it("only for Set your plan: a wallet plans aren't open to is refused; a new read needs the plan's acceptance (saved ones show)", async () => {
+    // Plans open only to someone else: refused, saved or not.
+    const other = await startChief(world, { secrets: { FOLLOW_FAKE_CHAIN: "1", PLAN_KEY_WRAP: testWrapSecret(), PLAN_OPEN: addr("someone-else") } });
+    try {
+      const key = await newKey();
+      const { cookie } = await other.signIn(key);
+      const mark = world.mark();
+      const r = await panel(BREAKOUT_MINT, cookie, undefined, other);
+      expect(r.status).toBe(403);
+      expect(r.body.error).toBe("The market panel is part of Set your plan, which isn't open to this wallet yet.");
+      expect(world.since(mark, "coingecko")).toHaveLength(0);
+    } finally {
+      await other.close();
+    }
+    // Plans open, warning not accepted: a saved token shows; a new one waits for the acceptance.
+    const key = await newKey();
+    const { cookie } = await chief.signIn(key);
+    expect((await panel(BREAKOUT_MINT, cookie)).body.saved).toBe(true);
+    const mint = addr("mint:gate-new");
+    world.addMarket({ mint, symbol: "GATE", priceUsd: 1, reserveUsd: 100_000, topPool: POOL });
+    const before = world.mark();
+    const r = await panel(mint, cookie);
+    expect(r.status).toBe(409);
+    expect(r.body.error).toBe("Accept your plan's warning first; tokens already looked at still show.");
+    expect(world.since(before, "coingecko")).toHaveLength(0);
+    await acceptPlan(cookie);
+    expect((await panel(mint, cookie)).status).toBe(200);
+  });
+
+  it(`a network may look at ${MARKET_PANELS_PER_NETWORK_HOUR} new tokens an hour, every wallet on it together; another network is unaffected`, async () => {
+    const ip = "203.0.113.77";
+    const wallets: string[] = [];
+    for (let w = 0; w < 3; w++) {
+      const key = await newKey();
+      const { cookie } = await chief.signIn(key);
+      await acceptPlan(cookie);
+      wallets.push(cookie);
+    }
+    let n = 0;
+    const fresh = () => {
+      const mint = addr(`mint:net-${n++}`);
+      world.addMarket({ mint, symbol: `N${n}`, priceUsd: 1, reserveUsd: 100_000, topPool: POOL });
+      return mint;
+    };
+    // Two wallets use the network's hour (30 each, their own limit).
+    for (const cookie of wallets.slice(0, 2)) for (let i = 0; i < MARKET_PANELS_PER_HOUR; i++) expect((await panel(fresh(), cookie, ip)).status).toBe(200);
+    // A third wallet on the same network: refused, said plainly, with Retry-After.
+    const over = await panel(fresh(), wallets[2]!, ip);
+    expect(over.status).toBe(429);
+    expect(over.body.error).toBe("Your network has looked at many new tokens this hour; tokens already looked at still show. More at the top of the hour.");
+    expect(Number(over.headers.get("retry-after"))).toBeGreaterThan(0);
+    // The same wallet from another network: fine (its own hour wasn't taken by the refusal).
+    expect((await panel(fresh(), wallets[2]!, "198.51.100.9")).status).toBe(200);
+  });
+
   // Last in the file: it uses up the day's CoinGecko budget for everything after it.
   it("with the day's CoinGecko budget used up, a new panel is refused plainly and the wallet's use given back; saved ones still show", async () => {
     const key = await newKey();
     const { cookie } = await chief.signIn(key);
+    await acceptPlan(cookie);
     const b = await chief.budget();
     const u = (await b.usage()).coingecko_credits;
     await b.record("coingecko_credits", u.cap - u.spent);
@@ -214,5 +308,29 @@ describe("the rule form's market panel", () => {
     expect(await shard.countRead([`market-panel:${key.address}:${hour}`])).toEqual([0]);
     expect((await chief.call<MarketPanel>(`/api/plan/market?mint=${BREAKOUT_MINT}`, { cookie })).body.saved).toBe(true);
   });
-});
 
+  // After the budget test: the panels' own daily allowance, used up, refuses before the day's budget is even asked.
+  it("the panels' own daily allowance used up: a new panel is refused plainly and the wallet's and network's uses given back", async () => {
+    const key = await newKey();
+    const { cookie } = await chief.signIn(key);
+    await acceptPlan(cookie);
+    const ns = (await chief.mf.getDurableObjectNamespace("Budget")) as unknown as DurableObjectNamespace;
+    const budget = ns.get(ns.idFromName("global")) as unknown as { takeShare(name: string, n: number, cap: number): Promise<boolean> };
+    while (await budget.takeShare("market_panel", MARKET_PANEL_CREDITS, MARKET_PANEL_DAILY_CREDITS));
+    const mint = addr("mint:allowance-out");
+    world.addMarket({ mint, symbol: "OUT", priceUsd: 1, reserveUsd: 100_000, topPool: POOL });
+    const ip = "192.0.2.55";
+    const before = world.mark();
+    const r = await panel(mint, cookie, ip);
+    expect(r.status).toBe(503);
+    expect(r.body.error).toBe("The market panel has used today's allowance; it comes back at 00:00 UTC. Tokens already looked at still show, and your rules and trades are not affected.");
+    expect(world.since(before, "coingecko")).toHaveLength(0);
+    const hour = Math.floor(Date.now() / 3600_000) * 3600_000;
+    const read = async (id: string, k: string) => {
+      const shards = (await chief.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
+      return (shards.get(shards.idFromName(shardOf(id))) as unknown as { countRead(keys: string[]): Promise<number[]> }).countRead([k]);
+    };
+    expect(await read(key.address, `market-panel:${key.address}:${hour}`)).toEqual([0]);
+    expect(await read(`v4:${ip}`, `market-panel-net:v4:${ip}:${hour}`)).toEqual([0]);
+  });
+});

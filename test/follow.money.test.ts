@@ -161,6 +161,35 @@ describe("Add money", () => {
     expect((await r.desk.prepareOwnerAction(deposit(1))).status).toBe(400);
   });
 
+  it("two tabs can't build past the limit: a deposit built and not yet sent holds its room", async () => {
+    const r = await plan({ depositUsd: 60 });
+    const first = await r.desk.prepareOwnerAction(deposit(30)); // tab 1 builds $30
+    expect(first.status).toBe(200);
+    const second = await r.desk.prepareOwnerAction(deposit(30)); // tab 2 asks for $30 more: only $10 is left
+    expect(second.status).toBe(400);
+    expect(second.body.roomUsd).toBe(10);
+    expect((await r.desk.prepareOwnerAction(deposit(10))).status).toBe(200);
+    // A built deposit that was never sent frees its room once it expires (BUILT_TTL_MS).
+    r.w.clock += 11 * 60_000;
+    expect((await r.desk.prepareOwnerAction(deposit(40))).status).toBe(200);
+  });
+
+  it("the limit is checked again as a deposit is sent: one that would go past it is refused, nothing sent", async () => {
+    const r = await plan({ depositUsd: 60 });
+    const a = await r.desk.prepareOwnerAction(deposit(30));
+    // Meanwhile another $20 went out from elsewhere and isn't confirmed yet (as a second device would).
+    const d = JSON.parse(r.store.get("desk")!);
+    d.money.pending.push({ at: new Date(r.w.clock).toISOString(), kind: "deposit", usd: 20, mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", amountRaw: "20000000", signature: "x".repeat(88), state: "sent", usdPending: 20 });
+    r.store.put("desk", JSON.stringify(d));
+    const sent = r.w.sent.length;
+    const done = await r.desk.submitOwnerAction(a.body.actionId, await signWire(a.body.transaction as string, r.owner));
+    expect(done.status).toBe(409);
+    expect(done.body).toMatchObject({ notSent: true });
+    expect(done.body.error).toMatch(/^Not sent: with this, more than \$100 would be put in during the beta/);
+    expect(r.w.sent.length).toBe(sent);
+    expect(money(r).putInUsd).toBe(60);
+  });
+
   it("Breakout's limit counts everything put in too", async () => {
     const r = await breakout({ depositUsd: BREAKOUT_MAX_PUT_IN_USD - 10 });
     expect((await r.desk.prepareOwnerAction(deposit(11))).status).toBe(400);

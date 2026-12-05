@@ -166,6 +166,28 @@ describe.skipIf(!on || !chrome.available)("Danger Zone screenshots", { timeout: 
     }));
     await shoot("49-manage-plan", sheet("/danger/plan?mock=1&dz=denied&plan=problem", /^Manage$/, "manage-plan"));
     await shoot("50-manage-revoked", sheet("/danger/plan?mock=1&dz=denied&plan=revoked", /^Manage$/, "manage-plan"));
+    // Esc during a signature (signslow=1 holds the wallet step): the sheet stays and says why.
+    await shoot("51-manage-plan-busy", sheet("/danger/plan?mock=1&dz=denied&plan=running&signslow=1", /^Manage$/, "manage-plan", async (p) => {
+      await p.locator(".dz-gaspanel").getByRole("button", { name: "Top up fees" }).click();
+      await p.getByRole("button", { name: /^Yes, send .* SOL and sign$/ }).click();
+      await p.locator(".sign-step", { hasText: "wallet" }).first().waitFor();
+      await p.keyboard.press("Escape");
+      await p.getByText("Finish or cancel in your wallet first.").waitFor();
+    }));
+    // A token change half done, the sheet closed: the plan chapter says so, with its next step.
+    await shoot("52-plan-token-change-half-done", async (page) => {
+      const { PLAN_TOKENS } = await import("../../src/web/mock/plan");
+      await sheet("/danger/plan?mock=1&dz=denied&plan=running&tokfail=2", /^Manage$/, "manage-plan")(page);
+      const tokens = page.locator(".dz-planTokens");
+      await tokens.getByRole("button", { name: "Change tokens" }).click();
+      await tokens.getByLabel("Token addresses").fill(PLAN_TOKENS.ORBIT);
+      await tokens.getByRole("button", { name: "Check this token" }).click();
+      await tokens.getByRole("button", { name: "Review" }).click();
+      await page.getByRole("button", { name: "Yes, change them and sign" }).click();
+      await tokens.locator(".dz-between").waitFor();
+      await page.locator(".sheet .sheet-x").click();
+      await page.locator(".notice", { hasText: "Your token change is half done" }).scrollIntoViewIfNeeded();
+    }, { full: false });
     // Rules.
     await shoot("60-rule-sheet-market", sheet("/danger/plan?mock=1&dz=denied&plan=running", "Add a rule", "rule", async (p) => {
       await p.getByRole("radio", { name: "Sell under a price" }).click();

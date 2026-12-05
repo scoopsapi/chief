@@ -12,7 +12,7 @@ import { PLAN_TOKENS } from "../../src/web/mock/plan";
 import { openChrome } from "./support/chrome";
 import { startChief, type Chief } from "./support/harness";
 import { World } from "./support/world";
-import { dangerPage } from "./support/danger-page";
+import { dangerPage, SAFE_CLAIM } from "./support/danger-page";
 
 const chrome = await openChrome("danger-review2.e2e.ts");
 
@@ -169,6 +169,10 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
   it("both warnings say plainly what a stolen trading key could do, as the chain's limits allow", async () => {
     await d().open("gate");
     await d().startSetup("breakout");
+    // As shown, before anyone opens the full text: the five lines say it.
+    const breakoutFive = (await page.locator(".dz-gate .dz-five").textContent()) ?? "";
+    expect(breakoutFive).toContain("If the key were stolen: a thief could still drain this account. The key may buy any token");
+    expect(breakoutFive).not.toMatch(SAFE_CLAIM);
     await page.locator(".dz-gate").getByText("Read the full warning").click();
     await page.locator(".dz-gate .dz-warn").waitFor();
     const breakout = (await page.locator(".dz-gate").textContent()) ?? "";
@@ -179,6 +183,10 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     expect(breakout).not.toContain("couldn't take money out");
     await d().openPlan("gate");
     await d().startSetup("plan");
+    const planFive = (await page.locator(".dz-gate .dz-five").textContent()) ?? "";
+    expect(planFive).toContain("a thief could buy your listed tokens at any price, up to your daily cap every day");
+    expect(planFive).toContain("They could also take the fee SOL you send the key outright (about 0.02 SOL at setup, up to 1 SOL per top-up)");
+    expect(planFive).not.toMatch(SAFE_CLAIM);
     await page.locator(".dz-gate").getByText("Read the full warning").click();
     await page.locator(".dz-gate .dz-warn").waitFor();
     const plan = (await page.locator(".dz-gate").textContent()) ?? "";

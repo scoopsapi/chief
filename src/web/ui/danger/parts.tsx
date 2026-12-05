@@ -5,7 +5,7 @@ import { SETUP_STEPS } from "../../../core/follow/contract";
 import type { FollowFail, FollowSent, FollowStep } from "../../live/types";
 import { solscanAccount, solscanTx } from "../../config";
 import { shortAddr } from "../format";
-import { errorText } from "../../wallet";
+import { errorText, plainError } from "../../wallet";
 
 /** "$5.00", "−$1.18", "$1,250". */
 export function money(n: number): string {
@@ -103,8 +103,20 @@ export function failureText(e: unknown): { head: string; why: string } {
   return f.setupStep ? { head: `Step ${f.setupStep} of ${f.progress?.steps ?? SETUP_STEPS}: ${t.head}`, why: t.why } : t;
 }
 
-function failureWords(f: FollowFail, msg: string): { head: string; why: string } {
-  const cancelled = /user rejected|rejected the request|declined|cancel/i.test(msg);
+/**
+ * The reason in plain words (wallet.ts plainError: build 1's mapping), then, when the plain words replaced them, the
+ * wallet's or Solana's own words, so the owner (and support) can still see exactly what was said.
+ */
+export function plainWhy(msg: string): string {
+  const plain = plainError(msg);
+  if (plain === msg) return msg;
+  const raw = msg.trim();
+  return !raw || /^\[object Object\]$/.test(raw) ? plain : `${plain} Your wallet said: "${raw}"`;
+}
+
+function failureWords(f: FollowFail, raw: string): { head: string; why: string } {
+  const cancelled = /user rejected|rejected the request|declined|cancel/i.test(raw);
+  const msg = plainWhy(raw);
   if (f.stage === "build") return { head: "Not built: nothing was signed or sent", why: msg };
   if (f.stage === "wallet") return cancelled ? { head: "Cancelled in your wallet: nothing was sent", why: "You cancelled it in your wallet." } : { head: "Not signed: nothing was sent", why: msg };
   if (f.stage === "send" && f.notSent) return { head: "Not sent: nothing left your wallet", why: msg };

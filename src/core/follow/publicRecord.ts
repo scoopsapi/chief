@@ -3,6 +3,11 @@
 import type { BreakoutPublic, BreakoutPublicTrade } from "./contract";
 import { parseSiteTrades } from "./feed";
 
+/** Asks one network may make an hour (about two a minute): plenty for people, nothing for a script. */
+export const PUBLIC_RECORD_PER_NETWORK_HOUR = 120;
+/** How long a failed read of the site (with no last good copy) is remembered. */
+export const DOWN_TTL_S = 30;
+
 /** The newest trades shown. */
 export const PUBLIC_TRADES_MAX = 50;
 

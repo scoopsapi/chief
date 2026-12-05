@@ -145,6 +145,19 @@ export function PlanChapter({
           )}
           <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
           {st && st.tone !== "live" && <StateLine state={st} />}
+          {state.tokenChange && (
+            <Notice
+              tone="warn"
+              title="Your token change is half done"
+              action={
+                <button className="btn btn-small btn-primary" onClick={() => onManage(null)}>
+                  Finish the change
+                </button>
+              }
+            >
+              The old list is removed; the new one isn't in place yet. The plan can't buy until you sign step 2 of 2; it can still sell.
+            </Notice>
+          )}
           {quietProblem && <Notice tone="rest">{quietProblem}</Notice>}
           {low && state.trader && (
             <Notice
