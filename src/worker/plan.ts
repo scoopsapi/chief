@@ -1,7 +1,8 @@
 // "Set your plan": the plan routes. Owner only, for any signed-in wallet (no allowlist): no session is 401. POSTs from
 // another site are already refused before this is reached (index.ts, isCrossSite). Each owner's plan lives in its own
 // desk (`plan-<owner>`), apart from the Breakout desk (`follow-<owner>`): its own account, its own trading key, its own
-// rules. PLAN_OPEN gates only new setups (desk.ts startSetup); money controls and sells never wait on it.
+// rules. PLAN_OPEN ("1", or a list of wallets: planOpen.ts) gates only new setups (desk.ts startSetup); money controls
+// and sells never wait on it.
 import { PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION } from "../core/follow/contract";
 import { sessionAddress } from "./session";
 import type { AppEnv } from "./env";

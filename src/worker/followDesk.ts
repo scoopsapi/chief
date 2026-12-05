@@ -27,6 +27,7 @@ import { budgetStub, workersCache } from "./agent";
 import type { PriceWatch } from "./priceWatch";
 import { Desk, PLANS_NOT_CONFIGURED, type DeskKind } from "../core/follow/desk";
 import { planKeyRing, wrapKeyFrom } from "../core/follow/planKey";
+import { planOpenFor } from "../core/follow/planOpen";
 import { heliusRpcUrl, type AppEnv } from "./env";
 
 const toBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -191,7 +192,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
     if (kind === "plan") {
       // A plan trades with its own key, never Chief's: the io's own signer is never used.
       const none = { address: "", sign: async () => Promise.reject(new Error("a plan signs only with its own trading key")) };
-      this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => this.env.PLAN_OPEN === "1" });
+      this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => planOpenFor(this.env.PLAN_OPEN, owner) });
       return this.desk;
     }
     const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);
@@ -214,7 +215,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
   async planState(owner: string) {
     const desk = await this.deskFor(owner, "plan");
     const configured = (await wrapKeyFrom(this.env.PLAN_KEY_WRAP)) !== null;
-    return desk.planState(configured && this.env.PLAN_OPEN === "1", configured ? null : PLANS_NOT_CONFIGURED);
+    return desk.planState(configured && planOpenFor(this.env.PLAN_OPEN, owner), configured ? null : PLANS_NOT_CONFIGURED);
   }
   async accept(owner: string, version: unknown, typed: unknown, kind: DeskKind = "breakout") {
     return (await this.deskFor(owner, kind)).accept(version, typed);

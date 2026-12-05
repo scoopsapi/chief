@@ -17,6 +17,7 @@ const POOL = addr("pool:BRK-closed");
 let open: Chief;
 let closed: Chief;
 let unconfigured: Chief;
+let listed: Chief;
 let planner: TestKey;
 let newcomer: TestKey;
 let secrets: Record<string, string>;
@@ -49,6 +50,7 @@ afterAll(async () => {
   await open?.close();
   await closed?.close();
   await unconfigured?.close();
+  await listed?.close();
 });
 
 type Progress = { setupId: string; next: { index: number; transaction: string } | null };
@@ -107,7 +109,7 @@ describe("PLAN_OPEN gates new setups only", () => {
     expect((await closed.post("/api/plan/accept", { version: PLAN_ACCEPT_VERSION, typed: PLAN_ACCEPT_PHRASE }, nc)).status).toBe(200);
     const refused = await closed.post<{ error: string }>("/api/plan/setup", AMOUNTS, nc);
     expect(refused.status).toBe(403);
-    expect(refused.body.error).toMatch(/New plans are closed/);
+    expect(refused.body.error).toMatch(/^Plans are closed during the beta/);
 
     // The existing plan still sells (signed by its own key, opened here), withdraws and tops up.
     const at = new Date(Date.now() + 1_000).toISOString();
@@ -135,3 +137,25 @@ describe("PLAN_OPEN gates new setups only", () => {
     expect(r.body.error).toBe(PLANS_NOT_CONFIGURED);
   });
 });
+
+describe("PLAN_OPEN as a list of wallets", () => {
+  it("opens plans only to the listed wallets (spaces and bad entries ignored); anyone else sees them closed", async () => {
+    const tester = await newKey();
+    const other = await newKey();
+    listed = await startChief(world, { secrets: { ...secrets, PLAN_OPEN: ` 1x, not-a-wallet ,, ${tester.address} ,*` } });
+    const t = (await listed.signIn(tester)).cookie;
+    const o = (await listed.signIn(other)).cookie;
+    expect((await listed.call<PlanState>("/api/plan/state", { cookie: t })).body.open).toBe(true);
+    expect((await listed.call<PlanState>("/api/plan/state", { cookie: o })).body.open).toBe(false);
+    for (const c of [t, o]) expect((await listed.post("/api/plan/accept", { version: PLAN_ACCEPT_VERSION, typed: PLAN_ACCEPT_PHRASE }, c)).status).toBe(200);
+    const refused = await listed.post<{ error: string }>("/api/plan/setup", AMOUNTS, o);
+    expect(refused.status).toBe(403);
+    expect(refused.body.error).toMatch(/^Plans are closed during the beta/);
+    const started = await listed.post<Progress>("/api/plan/setup", AMOUNTS, t);
+    expect(started.status, JSON.stringify(started.body)).toBe(200);
+    expect(started.body.next).not.toBeNull();
+    // The other wallet stays closed afterwards too, and its desk made no key.
+    expect((await listed.call<PlanState>("/api/plan/state", { cookie: o })).body).toMatchObject({ open: false, trader: null });
+  });
+});
+

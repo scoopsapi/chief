@@ -588,7 +588,7 @@ export class Desk {
       const fresh = given && !(run && run.done.length);
       if (this.isPlan && fresh) {
         // A new plan: only while plans are open, a few starts an hour per wallet, every token passing the token rules.
-        if (!this.planOpen()) return { status: 403, body: { error: "New plans are closed for now. Plans already set up keep working." } };
+        if (!this.planOpen()) return { status: 403, body: { error: "Plans are closed during the beta. Plans already set up keep working." } };
         const now = this.io.now();
         d.planStarts = (d.planStarts ?? []).filter((t) => now - t < 3_600_000);
         if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
