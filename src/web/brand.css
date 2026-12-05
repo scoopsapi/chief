@@ -972,11 +972,27 @@ h4 {
   color: var(--muted);
   margin: 0;
 }
+.facts dt,
+.facts .k {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 .facts dd,
 .facts .v {
   margin: 0;
   font-weight: 600;
   text-align: right;
+  flex: 0 1 auto;
+  min-width: 4.5em;
+  max-width: 62%;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* A number, price, percentage or amount with its unit never breaks; the label wraps instead. */
+.facts dd.num,
+.facts .v.num {
+  white-space: nowrap;
+  max-width: none;
 }
 .facts dd small,
 .facts .v small {
