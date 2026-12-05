@@ -242,10 +242,23 @@ export class FakeDeskWorld implements DeskIo {
 
   /** The global daily cap on plan token checks (Budget plan_checks): how many are left today. */
   checksLeft = Number.POSITIVE_INFINITY;
-  async planChecks(n: number) {
-    if (n > this.checksLeft) return false;
+  /** Each network's share of token checks today (as the Budget keeps it). */
+  networkChecks = new Map<string, number>();
+  networkShare = Number.POSITIVE_INFINITY;
+  async planChecks(n: number, network?: string): Promise<true | "network" | "all"> {
+    if (network) {
+      const used = this.networkChecks.get(network) ?? 0;
+      if (used + n > this.networkShare) return "network";
+      this.networkChecks.set(network, used + n);
+    }
+    if (n > this.checksLeft) return "all";
     this.checksLeft -= n;
     return true;
+  }
+  /** The desks' Solana allowance: false once a test uses it up. */
+  heliusLeft = true;
+  async heliusRoom() {
+    return this.heliusLeft;
   }
   /** SOL by address (a plan's trading key's gas); unknown addresses have none. */
   lamports = new Map<string, bigint>();

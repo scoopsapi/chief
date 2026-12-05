@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appendFileSync } from "node:fs";
 import { getBase58Decoder, getBase64Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, type FollowRule, type PlanState } from "../../src/core/follow/contract";
-import { fakeEffect } from "../../src/core/follow/fakeChain";
+import { fakeAddress, fakeEffect } from "../../src/core/follow/fakeChain";
+import { FLAG_HALTED, HELIUS_OUT_WORDS, PLAN_CHECKS_HELIUS_OUT, PLAN_CHECKS_NETWORK_FULL, PLAN_CHECKS_PER_NETWORK_DAY } from "../../src/core/follow/desk";
 import { wrapKeyFrom, type WrappedKey } from "../../src/core/follow/planKey";
 import { USDC_MINT } from "../../src/core/jupiter";
 import { addr } from "../support/wallet";
@@ -357,6 +358,38 @@ describe("plans, through the Worker", () => {
     expect(u1.jupiter_calls.spent - u0.jupiter_calls.spent).toBe(jupiter);
   });
 
+  it("a plan's closed stop flag through the real routes: sales halted and said so; put back, signed, and the sale goes", async () => {
+    const key = planners[1];
+    const { cookie } = await chief.signIn(key);
+    let s = await planOf(cookie);
+    const vault = s.account!.vault;
+    const held = s.positions.filter((p) => p.status === "open").length;
+    expect(held).toBeGreaterThan(0);
+    // A wallet's "close empty accounts" tool closes the empty stop flag (the fake chain's marker for it).
+    const closed = await fakeAddress(`${s.account!.stopFlag}:closed`);
+    world.setWallet(closed, [{ label: `${closed}:closed`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: closed }]);
+    // Any owner action reads the account again after it lands: a gas top-up here.
+    const g = await post<{ actionId: string; transaction: string }>("/api/plan/owner", { kind: "gas", amountRaw: "1000000" }, cookie);
+    expect((await post("/api/plan/owner/submit", { actionId: g.body.actionId, signedTransaction: await signWire(g.body.transaction, key) }, cookie)).status).toBe(200);
+    s = await planOf(cookie);
+    expect(s).toMatchObject({ status: "problem", problem: FLAG_HALTED });
+    // A rule that sells fires: the sale waits, nothing is sent.
+    const sells = () => world.sent.map((x) => fakeEffect(x.wire)).filter((e) => e?.kind === "swap" && e.vault === vault && e.side === "sell").length;
+    const before = sells();
+    const id = await addRule(cookie, { scope: { kind: "any_token" }, trigger: { kind: "at_time", at: new Date(Date.now() + 1_000).toISOString() }, action: { kind: "sell", sharePct: 100 }, once: true });
+    await sleep(1_100);
+    await pass(key);
+    expect(sells()).toBe(before);
+    // Put it back (the real route, owner-signed), and the sale goes.
+    const f = await post<{ actionId: string; transaction: string }>("/api/plan/owner", { kind: "flag" }, cookie);
+    expect(f.status, JSON.stringify(f.body)).toBe(200);
+    expect((await post("/api/plan/owner/submit", { actionId: f.body.actionId, signedTransaction: await signWire(f.body.transaction, key) }, cookie)).status).toBe(200);
+    expect((await planOf(cookie)).status).toBe("running");
+    await pass(key);
+    s = await waitFor(cookie, (x) => x.journal.some((e) => e.ruleId === id && e.side === "sell" && e.state === "landed"));
+    expect(sells()).toBeGreaterThan(before);
+  });
+
   it("gas_back: the plan's trading key sends its SOL above the fee to the owner's wallet, and only there", async () => {
     const key = planners[1];
     const { cookie } = await chief.signIn(key);
@@ -369,6 +402,29 @@ describe("plans, through the Worker", () => {
     expect(world.wallets.get(key.address)!.lamports).toBe(ownerBefore + traderBefore - 5000);
     expect(world.wallets.get(trader)!.lamports).toBe(5000);
     expect((await post("/api/plan/owner", { kind: "gas_back" }, cookie)).status).toBe(400); // nothing left above the fee
+  });
+
+  it("token checks from one network share a daily allowance across its wallets; another network has its own", async () => {
+    const seven = Array.from({ length: 7 }, (_, i) => addr(`net-share-${i}`));
+    const preview = async (key: TestKey, ip: string) => {
+      const { cookie } = await chief.signIn(key);
+      const r = await chief.call<{ error?: string }>("/api/plan/tokens/preview", { method: "POST", body: { mints: seven }, cookie, headers: { "cf-connecting-ip": ip } });
+      seen.push(JSON.stringify(r.body));
+      return r;
+    };
+    const net = "192.0.2.50";
+    let used = 0;
+    for (const key of planners.slice(0, 2))
+      for (let i = 0; i < 4; i++) {
+        expect((await preview(key, net)).status).toBe(200);
+        used += 7;
+      }
+    expect(used).toBe(56);
+    expect(used + 7).toBeGreaterThan(PLAN_CHECKS_PER_NETWORK_DAY);
+    const over = await preview(planners[2], net); // 56 + 7 > PLAN_CHECKS_PER_NETWORK_DAY
+    expect(over.status).toBe(429);
+    expect(over.body.error).toBe(PLAN_CHECKS_NETWORK_FULL);
+    expect((await preview(planners[2], "192.0.2.51")).status).toBe(200);
   });
 
   it("the price watcher keeps a CoinGecko allowance of its own: when everything else is used up, token checks stop, prices go on", async () => {
@@ -386,5 +442,19 @@ describe("plans, through the Worker", () => {
     const read = await pw.read("plan-reserve-check", [BREAKOUT_MINT]);
     expect(read).toMatchObject({ prices: { [BREAKOUT_MINT]: BREAKOUT_PRICE }, budgetOut: false });
     expect((await pw.stats()).calls).toBe(before + 1);
+  });
+  it("the desks' Solana allowance used up: the plan says so and token checks wait; the owner's controls still work", async () => {
+    // Last in this file: it uses up the desks' Solana allowance for the day.
+    const key = planners[0];
+    const { cookie } = await chief.signIn(key);
+    const budget = await chief.budget();
+    const u = await budget.usage();
+    await budget.record("helius_desk_credits", u.helius_desk_credits.cap - u.helius_desk_credits.spent);
+    await pass(key);
+    expect((await planOf(cookie)).problem).toBe(HELIUS_OUT_WORDS);
+    expect((await post<{ error: string }>("/api/plan/tokens/preview", { mints: [OTHER_MINT] }, cookie)).body.error).toBe(PLAN_CHECKS_HELIUS_OUT);
+    const w = await post<{ actionId: string; transaction: string }>("/api/plan/owner", { kind: "withdraw", mint: USDC_MINT, amountRaw: "1000" }, cookie);
+    expect(w.status).toBe(200);
+    expect((await post("/api/plan/owner/submit", { actionId: w.body.actionId, signedTransaction: await signWire(w.body.transaction, key) }, cookie)).status).toBe(200);
   });
 });

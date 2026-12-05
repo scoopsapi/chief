@@ -23,6 +23,7 @@ import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } 
 import { getAddMemoInstruction, MEMO_PROGRAM_ADDRESS } from "@solana-program/memo";
 import type { JupBuild } from "../jupiter";
 import { SETUP_STEPS, type FollowAccount, type FollowChain, type SetupParams } from "./contract";
+import { FLAG_MISSING, permissionGone } from "../squads/chain";
 
 export const FAKE_TAG = "fake-follow-chain";
 /** The label of the fake Squads config's address (fakeAddress(label)), whose 8 bytes hold the account counter. */
@@ -39,9 +40,6 @@ export type FakeChainDeps = {
 };
 
 /** A made-up but valid address for a label (sha256 of the label). */
-/** read()'s words for a closed stop flag, as the real chain says them (src/core/squads/chain.ts FLAG_MISSING). */
-export const FAKE_FLAG_MISSING =
-  "the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this): every trade, sells included, fails until you put it back (Put the stop flag back)";
 /** How many tokens a fake token change carries with the old permission's removal in one transaction (the real one: ~4). */
 export const FAKE_TOKENS_IN_ONE_TX = 4;
 
@@ -157,7 +155,7 @@ export class FakeFollowChain implements FollowChain {
       if (!isClosed) throw new Error("the stop flag is in place: nothing to put back");
       return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=flag vault=${o.account.vault} clear=${closed}` })]) };
     }
-    if ((o.kind === "stop" || o.kind === "resume") && isClosed) throw new Error(FAKE_FLAG_MISSING);
+    if ((o.kind === "stop" || o.kind === "resume") && isClosed) throw new Error(FLAG_MISSING);
     // A plan's own actions: "gas" sends the owner's SOL to the plan's trading key; "tokens" replaces the buy list.
     if (o.kind === "gas") return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=gas vault=${o.account.vault} to=${o.account.chiefKey} amount=${o.amountRaw ?? 0n}` })]) };
     if (o.kind === "tokens") {
@@ -181,7 +179,9 @@ export class FakeFollowChain implements FollowChain {
 
   async read(account: FollowAccount) {
     const [balancesRaw, raised, revoked, progress, closed] = await Promise.all([this.deps.balances(account.vault), this.deps.flagged(account.stopFlag), this.deps.flagged(await fakeAddress(`${account.settings}:revoked`)), this.setupProgress(account), this.deps.flagged(await fakeAddress(`${account.stopFlag}:closed`))]);
-    const problems = [...(revoked ? ["both permissions were revoked"] : []), ...(closed ? [FAKE_FLAG_MISSING] : []), ...progress.done.flatMap((ok, i) => (ok ? [] : [`setup step ${i + 1} is not on chain`]))];
+    // The buy permission removed half way through a token change reads as not in place, as on chain.
+    const buyRemoved = !revoked && (await this.deps.flagged(await fakeAddress(`${account.buyPolicy}:removed`)));
+    const problems = [...(revoked ? [permissionGone("buy permission"), permissionGone("sell permission")] : []), ...(buyRemoved ? [permissionGone("buy permission")] : []), ...(closed ? [FLAG_MISSING] : []), ...progress.done.flatMap((ok, i) => (ok ? [] : [`setup step ${i + 1} is not on chain`]))];
     // A closed flag counts as stopped, as on chain (the guard refuses every trade without it).
     return { ok: problems.length === 0, stopped: raised || closed, balancesRaw, problems };
   }

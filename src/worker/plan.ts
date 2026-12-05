@@ -5,6 +5,7 @@
 // and sells never wait on it.
 import { PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION } from "../core/follow/contract";
 import { sessionAddress } from "./session";
+import { networkOf } from "./limits";
 import type { AppEnv } from "./env";
 import type { FollowDesk } from "./followDesk";
 
@@ -32,6 +33,8 @@ export async function handlePlan(request: Request, env: AppEnv, url: URL, json: 
   const owner = await sessionAddress(env.SESSION_SECRET, request);
   if (!owner) return json({ error: "sign in first" }, 401);
   const desk = planDeskFor(env, owner);
+  // The caller's network (limits.ts networkOf): token checks take from its daily share, every wallet on it together.
+  const network = networkOf(request.headers.get("cf-connecting-ip"));
   if (path === "/api/plan/state" && request.method === "GET") return json(await desk.planState(owner));
   if (request.method !== "POST") return json({ error: "not found" }, 404);
   const body = (await readJson(request)) ?? {};
@@ -50,20 +53,20 @@ export async function handlePlan(request: Request, env: AppEnv, url: URL, json: 
       r = await desk.settings(owner, body.settings, "plan");
       break;
     case "/api/plan/setup":
-      r = await desk.startSetup(owner, { depositUsd: body.depositUsd, usdcDailyCapUsd: body.usdcDailyCapUsd, perSwapMaxUsd: body.perSwapMaxUsd, buyMints: body.buyMints }, "plan");
+      r = await desk.startSetup(owner, { depositUsd: body.depositUsd, usdcDailyCapUsd: body.usdcDailyCapUsd, perSwapMaxUsd: body.perSwapMaxUsd, buyMints: body.buyMints, network }, "plan");
       break;
     case "/api/plan/setup/step":
       r = await desk.submitSetupStep(owner, body.setupId, body.index, body.signedTransaction, "plan");
       break;
     case "/api/plan/owner":
-      r = await desk.prepareOwnerAction(owner, { kind: body.kind, mint: body.mint, amountRaw: body.amountRaw, buyMints: body.buyMints }, "plan");
+      r = await desk.prepareOwnerAction(owner, { kind: body.kind, mint: body.mint, amountRaw: body.amountRaw, buyMints: body.buyMints, network }, "plan");
       break;
     case "/api/plan/owner/submit":
       r = await desk.submitOwnerAction(owner, body.actionId, body.signedTransaction, "plan");
       break;
     case "/api/plan/tokens/preview":
       // Names the tokens and runs the buy token rules; saves nothing (rate-limited per wallet in the desk).
-      r = await desk.previewTokens(owner, body.mints);
+      r = await desk.previewTokens(owner, body.mints, network);
       break;
     case "/api/plan/rules/preview":
       // Only the words, or the form's rule: nothing else from the request reaches the desk.

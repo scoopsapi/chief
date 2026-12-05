@@ -27,7 +27,7 @@ import { budgetStub, workersCache } from "./agent";
 import type { PriceWatch } from "./priceWatch";
 import { feedDesk, followAllowlist } from "./follow";
 import { countedJupiterLog, deskRpc } from "./counted";
-import { Desk, PLANS_NOT_CONFIGURED, type DeskKind } from "../core/follow/desk";
+import { Desk, PLAN_CHECKS_PER_NETWORK_DAY, PLANS_NOT_CONFIGURED, type DeskKind } from "../core/follow/desk";
 import { planKeyRing, wrapKeyFrom } from "../core/follow/planKey";
 import { planOpenFor } from "../core/follow/planOpen";
 import { heliusRpcUrl, type AppEnv } from "./env";
@@ -77,12 +77,18 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       const { value } = await rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
       return { blockhash: value.blockhash as string, lastValidBlockHeight: BigInt(value.lastValidBlockHeight) };
     },
-    async planChecks(n) {
-      // The global daily cap on plan token checks (all wallets together).
+    async planChecks(n, network) {
+      // This network's daily share (every wallet on it together), then the global daily cap on plan token checks.
+      if (network && !(await budget.takeShare(`plan_checks:${network}`, n, PLAN_CHECKS_PER_NETWORK_DAY))) return "network";
       const r = await budget.reserve("plan_checks", n);
-      if (!r.ok) return false;
+      if (!r.ok) return "all";
       await budget.settle(r.ticket, n);
       return true;
+    },
+    async heliusRoom() {
+      // The desks' own Solana allowance (budget.ts): when used up, no new buys and no scheduled reads; sales never ask.
+      const u = await budget.usage();
+      return u.helius_desk_credits.spent < u.helius_desk_credits.cap;
     },
     async solBalance(address) {
       try {
@@ -239,7 +245,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
   async settings(owner: string, settings: unknown, kind: DeskKind = "breakout") {
     return (await this.deskFor(owner, kind)).setSettings(settings);
   }
-  async startSetup(owner: string, body: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; buyMints?: unknown }, kind: DeskKind = "breakout") {
+  async startSetup(owner: string, body: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; buyMints?: unknown; network?: string }, kind: DeskKind = "breakout") {
     const desk = await this.deskFor(owner, kind);
     if (kind === "plan") {
       // The plan's key is made here, before its first step is built, and only when plans are configured and open.
@@ -270,10 +276,10 @@ export class FollowDesk extends DurableObject<AppEnv> {
     await this.wake(desk, 1_000);
     return r;
   }
-  async previewTokens(owner: string, mints: unknown) {
-    return (await this.deskFor(owner, "plan")).previewTokens(mints);
+  async previewTokens(owner: string, mints: unknown, network?: string) {
+    return (await this.deskFor(owner, "plan")).previewTokens(mints, network);
   }
-  async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown }, kind: DeskKind = "breakout") {
+  async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown; network?: string }, kind: DeskKind = "breakout") {
     return (await this.deskFor(owner, kind)).prepareOwnerAction(body);
   }
   async submitOwnerAction(owner: string, actionId: unknown, signed: unknown, kind: DeskKind = "breakout") {
@@ -317,10 +323,6 @@ export class FollowDesk extends DurableObject<AppEnv> {
 
   // ---------------------------------------------------------------------------------------------- the push ledger
 
-  /**
-   * On the `follow-feed` instance only: checks a signed push and, when it is good, raises the ledger number. One push
-   * at a time, so two can never both pass with the same numbers. A refused push changes nothing stored.
-   */
   /** On the `follow-feed` instance: the Breakout owners with an account, for pushes (follow.ts). */
   async registerOwner(owner: string) {
     const owners = new Set(JSON.parse(this.store.get("owners") ?? "[]") as string[]);
@@ -331,6 +333,10 @@ export class FollowDesk extends DurableObject<AppEnv> {
     return JSON.parse(this.store.get("owners") ?? "[]") as string[];
   }
 
+  /**
+   * On the `follow-feed` instance only: checks a signed push and, when it is good, raises the ledger number. One push
+   * at a time, so two can never both pass with the same numbers. A refused push changes nothing stored.
+   */
   acceptPush(raw: ArrayBuffer, signature: string | null): Promise<{ ok: true; events: FollowEvent[] } | { ok: false; status: number; why: string }> {
     // The signature and shape are checked first, outside the queue: a forged push never waits in line ahead of a real
     // one, and never counts toward the push rate. Refused ones have their own limit (answered 429 past it).

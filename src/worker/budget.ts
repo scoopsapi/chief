@@ -95,6 +95,15 @@ export class Budget extends DurableObject {
   }
 
   /** Today's spend per kind; `cap` is what the asker may use (the price watcher's reserve left out for everyone else). */
+  /** Takes `n` from a named per-day share capped at `cap` (e.g. one network's plan token checks): false when it won't fit. */
+  async takeShare(name: string, n: number, cap: number): Promise<boolean> {
+    const k = `${today()}:share:${name}`;
+    const used = (await this.ctx.storage.get<number>(k)) ?? 0;
+    if (used + n > cap) return false;
+    await this.ctx.storage.put(k, used + n);
+    return true;
+  }
+
   async usage(o: Spender = {}): Promise<Record<BudgetKind, { spent: number; reserved: number; cap: number }>> {
     const out = {} as Record<BudgetKind, { spent: number; reserved: number; cap: number }>;
     for (const kind of Object.keys(DAILY_CAPS) as BudgetKind[]) {

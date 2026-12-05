@@ -162,14 +162,25 @@ from 2:14 PM"). A refused request, or one that started no new work, is given bac
 - **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new hourly agents a day
   in all; past that a new wallet still signs in, and its hourly checks start at the next 00:00 UTC (the page says when).
   Until then it looks when you open the page or tap Run now. A wallet that signed in before is never held back.
-- **The shared daily budget** (Claude $15, CoinGecko 15,000 credits, Helius 10,000 credits a day) is spent by everyone
+- **The shared daily budget** (Claude $15, CoinGecko 15,000 credits, Helius 7,000 credits a day) is spent by everyone
   together. Looks at wallets other than your own (signed in or not, the demo and sample wallets too, and Why? on them)
-  may use at most 40% of each, so your own wallet's runs, the hourly checks, cards, trades and the Danger Zone always
-  keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, hourly checks,
+  may use at most 40% of each, so your own wallet's runs, the hourly checks, cards and trades always keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, hourly checks,
   Why? and trade quotes pause until 00:00 UTC, and the page says when they start again in your time. When Claude is used
   up, Chief writes in plain wording until then.
 - A refused request answers `429` (or `503` when the shared budget is used up) with `Retry-After`. `GET /api/limits`
   returns your own counts: for each limit `used`, `limit`, `window` and `resetsAt`.
+- **The Danger Zone's own allowances.** The follow desks (Breakout and plans) have their own 3,000 Helius credits a day
+  (the shared Helius plan is 10,000 in all: 7,000 above, 3,000 here), so desks and hourly agents can't use up each
+  other's. Every Solana request a desk makes is counted as it is made. When the desks' allowance is used up, there are
+  no new buys and no scheduled account reads until 00:00 UTC, and the desk's page says so; what protects money is never
+  held back by any cap: sales, stop-losses and backstops (with the reads they need), and the owner's controls
+  (withdraw, stop, revoke, putting the stop flag back). The shared price watcher keeps 2,000 of the day's CoinGecko
+  credits that only it may spend, so stop-losses and rules always have prices. Jupiter calls are counted too.
+- **Plan token checks** (naming tokens, setting up a plan, changing its tokens): 300 a day for everyone together, at
+  most 60 of them from one network and 30 from one wallet; they need plans open to the wallet (`PLAN_OPEN`) and the
+  plan's warning accepted. A wallet may ask for 20 token checks an hour.
+- **Pushes from Bumpwise:** at most 120 a minute from one address, cut before any signature is checked; only verified
+  pushes count toward the 60 a minute Bumpwise may send, and refused ones have their own limit of 30 a minute.
 - **Price alerts:** the watcher's 100 shared slots go first to the owners who last visited signed in; the demo and
   sample wallets share 10 slots below every owner.
 

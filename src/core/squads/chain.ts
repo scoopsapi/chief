@@ -74,6 +74,8 @@ export type SquadsChainOptions = {
 export const usdToRaw = (usd: number) => BigInt(Math.round(usd * 100)) * 10n ** BigInt(USDC_DECIMALS - 2);
 
 /** read()'s words for a closed stop flag, and what fixes it (owner action "flag"). */
+/** read()'s words for a permission that isn't there (both gone: the owner revoked them, here or elsewhere). */
+export const permissionGone = (name: "buy permission" | "sell permission") => `${name}: not in place`;
 export const FLAG_MISSING =
   "the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this): every trade, sells included, fails until you put it back (Put the stop flag back)";
 /** Setup can't go on: someone sent SOL to the guard's scratch address for this account. */
@@ -601,8 +603,8 @@ export class SquadsFollowChain implements FollowChain {
     if (!settings || settings.owner !== SQUADS_PROGRAM) problems.push("the smart account is missing");
     else problems.push(...settingsProblems(bytes(settings)!, a.owner));
 
-    const checkPolicy = (name: string, acc: typeof buy, creation: PolicyCreation) => {
-      if (!acc || acc.owner !== SQUADS_PROGRAM) return problems.push(`${name}: not in place`);
+    const checkPolicy = (name: "buy permission" | "sell permission", acc: typeof buy, creation: PolicyCreation) => {
+      if (!acc || acc.owner !== SQUADS_PROGRAM) return problems.push(permissionGone(name));
       try {
         problems.push(...policyProblems(name, decodePolicy(bytes(acc)!), { settings: address(a.settings), chiefKey: address(a.chiefKey), owner: address(a.owner), creation }));
       } catch (e) {

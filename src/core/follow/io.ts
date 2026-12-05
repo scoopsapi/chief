@@ -29,8 +29,11 @@ export interface DeskIo {
   latestBlockhash?(): Promise<{ blockhash: string; lastValidBlockHeight: bigint }>;
   /** Whether a blockhash can still land a transaction; null when Solana didn't answer. */
   blockhashValid(blockhash: string): Promise<boolean | null>;
-  /** Plans: takes `n` token checks from the global daily cap (all wallets); false when today's are used up. */
-  planChecks?(n: number): Promise<boolean>;
+  /** Plans: takes `n` token checks from this network's daily share (when `network` is given), then the global daily cap
+   * (all wallets): true, or which one is used up. */
+  planChecks?(n: number, network?: string): Promise<true | "network" | "all">;
+  /** Whether the desks' daily Solana (Helius) allowance has room; absent: always. Sales never ask. */
+  heliusRoom?(): Promise<boolean>;
   /** An address's SOL balance in lamports (plans: the trading key's gas); null when it couldn't be read. */
   solBalance?(address: string): Promise<bigint | null>;
   /** Reads an owner's rule written in words (Claude, within the per-wallet and global Claude caps). Absent: words can't be read. */

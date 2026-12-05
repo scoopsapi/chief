@@ -72,7 +72,7 @@ import {
   type TokenClass,
 } from "./rules";
 import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from "./swap";
-import { JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS } from "../squads/chain";
+import { FLAG_MISSING, JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS, permissionGone } from "../squads/chain";
 import { emptyTicketMemory, memoFor, ruleIdOf, ticketsFor, type TicketMemory } from "./tickets";
 import type { ChiefSigner } from "./chief";
 import { evaluateRule, freshMemory, isPriceBased, MAX_RULES, readRuleWords, RULE_HOLD_CHECKS, RULE_PREVIEW_TTL_MS, understoodRule, validateRule, type RuleHolding, type RuleMemory, type RuleShape, type RuleToken } from "./ownerRules";
@@ -89,11 +89,18 @@ export const STOPPED_PASS_MS = 5 * 60_000;
 /** After a confirmed revoke nothing can trade: the desk only refreshes the vault's balances this often (so tokens that
  * arrive later show and can be withdrawn). */
 export const REVOKED_PASS_MS = 60 * 60_000;
-/** How read() (src/core/squads/chain.ts FLAG_MISSING) starts its words for a closed stop flag. */
-export const FLAG_MISSING_PREFIX = "the stop flag's account was closed";
 /** What the owner is told while the stop flag's account is missing. */
 export const FLAG_HALTED =
   "Sales and stop-losses are halted: the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this), and every trade, sells included, fails until it is back. Put the stop flag back (the \"flag\" control) to resume.";
+/** What the owner is told while the desks' daily Solana allowance is used up. */
+export const HELIUS_OUT_WORDS =
+  "The desks' daily Solana allowance is used up: no new buys, and the account is read only for sales, until 00:00 UTC. Sales, stop-losses and your controls (withdraw, stop, revoke) go on.";
+/** Each network's share of the global daily plan_checks cap (every wallet on it together). */
+export const PLAN_CHECKS_PER_NETWORK_DAY = 60;
+/** Token checks wait while the desks' daily Solana allowance is used up. */
+export const PLAN_CHECKS_HELIUS_OUT = "Token checks wait until 00:00 UTC: the desks' daily Solana allowance is used up.";
+/** This network's daily share of token checks is used up. */
+export const PLAN_CHECKS_NETWORK_FULL = "Token checks from your network are at today's limit; try again tomorrow.";
 /** What the owner is told after a revoke landed. */
 export const REVOKED_WORDS = "You revoked both permissions: nothing can trade from this account again. Withdraw what is left whenever you like.";
 /** A desk with nothing to watch (no open position, no rule, nothing in the vault to act on) looks in this often. */
@@ -250,6 +257,8 @@ type Data = {
   checksDay?: { day: string; used: number };
   /** When the owner's revoke landed: no more trading passes, only a slow balance refresh. */
   revokedAt?: string | null;
+  /** The day the desks' Solana allowance was found used up (no new buys or scheduled reads; sales go on). */
+  heliusOutDay?: string | null;
   /** A revoke sent whose end wasn't known: each pass asks Solana until it is. */
   revokePending?: { signature: string; at: string } | null;
   /** Per token, the time of the last price reading a hold check or backstop counted (each reading counts once). */
@@ -296,6 +305,8 @@ export class Desk {
   private readonly planOpen: () => boolean;
   /** Breakout: the owner is still on the allowlist (taken off: no new copies; sells and backstops go on). */
   private readonly following: () => boolean;
+  /** This pass found the desks' Solana allowance used up: no new buys (sales go on). */
+  private heliusOutNow = false;
   /** This pass's price readings that are new (L7): hold checks and backstops count only these. */
   private freshPrices: Set<string> | null = null;
 
@@ -399,7 +410,8 @@ export class Desk {
 
   state(): FollowState {
     const d = this.load();
-    const flagMissing = d.chain.problems.some((p) => p.startsWith(FLAG_MISSING_PREFIX));
+    const flagMissing = d.chain.problems.includes(FLAG_MISSING);
+    const heliusOut = d.heliusOutDay === iso(this.io.now()).slice(0, 10);
     // A closed stop flag reads as stopped on chain, but it is a problem to fix, not the owner's stop: said plainly.
     const status: FollowState["status"] = !d.account ? "not_set_up" : d.revokedAt || flagMissing ? "problem" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
     const pushing = d.feed.lastPushAt !== null && this.io.now() - Date.parse(d.feed.lastPushAt) < PUSH_FRESH_MS;
@@ -409,7 +421,7 @@ export class Desk {
       allowed: true,
       accepted: d.accepted,
       status,
-      problem: d.revokedAt ? REVOKED_WORDS : flagMissing ? FLAG_HALTED : d.chain.ok ? null : d.chain.problems.join(" ") || "the follow account could not be read",
+      problem: d.revokedAt ? REVOKED_WORDS : flagMissing ? FLAG_HALTED : !d.chain.ok ? d.chain.problems.join(" ") || "the follow account could not be read" : heliusOut ? HELIUS_OUT_WORDS : null,
       revokedAt: d.revokedAt ?? null,
       account: d.account,
       settings: d.settings,
@@ -557,23 +569,28 @@ export class Desk {
 
   /** Each token a plan may buy must pass the same token rules as any buy, now. A string says which and why not. */
   /** Takes `n` token checks from this wallet's daily share and the global cap: null, or the refusal. */
-  private async takeChecks(d: Data, n: number): Promise<string | null> {
+  private async takeChecks(d: Data, n: number, network?: string): Promise<string | null> {
     const day = iso(this.io.now()).slice(0, 10);
     const mine = d.checksDay?.day === day ? d.checksDay.used : 0;
     if (mine + n > PLAN_CHECKS_PER_WALLET_DAY) return PLAN_CHECKS_WALLET_FULL;
-    if (this.io.planChecks && !(await this.io.planChecks(n))) return PLAN_CHECKS_FULL;
+    // A token check reads Solana: it waits while the desks' allowance is used up (it protects no money).
+    if (this.io.heliusRoom && !(await this.io.heliusRoom().catch(() => true))) return PLAN_CHECKS_HELIUS_OUT;
+    // Then the network's share (every wallet on it together), then everyone's.
+    const taken = this.io.planChecks ? await this.io.planChecks(n, network) : true;
+    if (taken === "network") return PLAN_CHECKS_NETWORK_FULL;
+    if (taken === "all") return PLAN_CHECKS_FULL;
     d.checksDay = { day, used: mine + n };
     return null;
   }
   /** A refused token check: what this wallet used is kept, and the refusal said (429 for a used-up cap). */
   private refusedChecks(d: Data, bad: string): RouteResult {
     this.save(d);
-    return { status: bad === PLAN_CHECKS_FULL || bad === PLAN_CHECKS_WALLET_FULL ? 429 : 400, body: { error: bad } };
+    return { status: [PLAN_CHECKS_FULL, PLAN_CHECKS_WALLET_FULL, PLAN_CHECKS_NETWORK_FULL, PLAN_CHECKS_HELIUS_OUT].includes(bad) ? 429 : 400, body: { error: bad } };
   }
 
-  private async checkBuyMints(mints: string[], d?: Data): Promise<string | null> {
+  private async checkBuyMints(mints: string[], d?: Data, network?: string): Promise<string | null> {
     if (mints.length && d) {
-      const full = await this.takeChecks(d, mints.length);
+      const full = await this.takeChecks(d, mints.length, network);
       if (full) return full;
     }
     for (const mint of mints) {
@@ -591,7 +608,7 @@ export class Desk {
    * Names each token and runs the same token rules a buy would, before a setup or a token change; saves nothing.
    * Plans only; a few an hour per wallet (each costs CoinGecko credits, counted against the Budget by the io).
    */
-  previewTokens(mints: unknown): Promise<RouteResult> {
+  previewTokens(mints: unknown, network?: string): Promise<RouteResult> {
     return this.serial(async () => {
       if (!this.isPlan) return { status: 404, body: { error: "not found" } };
       // Only for a wallet plans are open to, after it accepted the plan's warning: checks cost outside reads.
@@ -605,7 +622,7 @@ export class Desk {
       d.tokenPreviews.push(now);
       // This wallet's daily share, then the global daily cap (all wallets), for the addresses that will really be looked up.
       const toCheck = new Set(mints.filter((m): m is string => typeof m === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m.trim()) && m.trim() !== USDC_MINT).map((m) => m.trim())).size;
-      const full = toCheck ? await this.takeChecks(d, toCheck) : null;
+      const full = toCheck ? await this.takeChecks(d, toCheck, network) : null;
       this.save(d);
       if (full) return { status: 429, body: { error: full } };
       const tokens: { mint: string; ok: boolean; symbol: string | null; name: string | null; why: string | null }[] = [];
@@ -677,7 +694,7 @@ export class Desk {
    * Starts a setup, or resumes one under way: reads the chain for the steps already on it and builds the first one
    * that isn't. New amounts replace the old only while nothing is on chain; after step 1 the account is fixed.
    */
-  startSetup(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; buyMints?: unknown }): Promise<RouteResult> {
+  startSetup(o: { depositUsd?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; buyMints?: unknown; network?: string }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
       if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: this.isPlan ? "accept the plan's warning first" : "accept the Danger Zone warning first" } };
@@ -696,7 +713,7 @@ export class Desk {
         if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
         d.planStarts.push(now);
         this.save(d);
-        const bad = await this.checkBuyMints(given.buyMints ?? [], d);
+        const bad = await this.checkBuyMints(given.buyMints ?? [], d, o.network);
         this.save(d);
         if (bad) return this.refusedChecks(d, bad);
         const key = await this.keys.ensure();
@@ -882,7 +899,7 @@ export class Desk {
     });
   }
 
-  prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown }): Promise<RouteResult> {
+  prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown; network?: string }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
       if (!d.account) return { status: 409, body: { error: this.isPlan ? "there is no plan account yet" : "there is no follow account yet" } };
@@ -916,7 +933,7 @@ export class Desk {
         if (d.tokenChange && !sameList(d.tokenChange.buyMints, v.buyMints ?? [])) return { status: 409, body: { error: `a token change is half done: finish it first with the same tokens (${d.tokenChange.buyMints.join(", ")}); no buys until it is` } };
         if (d.tokensPending) return { status: 409, body: { error: "the last token change was sent and its end isn't known yet: try again in a minute" } };
         if (!d.tokenChange) {
-          const bad = await this.checkBuyMints(v.buyMints ?? [], d);
+          const bad = await this.checkBuyMints(v.buyMints ?? [], d, o.network);
           if (bad) return this.refusedChecks(d, bad);
         }
         buyMints = v.buyMints;
@@ -1104,21 +1121,47 @@ export class Desk {
     return this.serial(async () => {
       const d = this.load();
       if (d.revokedAt && d.account) {
-        // Revoked: nothing can trade. Only the vault's balances are refreshed, slowly, for withdrawals.
+        // Revoked: nothing can trade. A sale already sent is still settled (journal, held amounts); the vault's
+        // balances are refreshed, slowly, for withdrawals.
+        await this.recover(d);
         await this.readChain(d);
         await this.learnDecimals(d);
         this.save(d);
         return { next: this.io.now() + REVOKED_PASS_MS };
       }
       await this.recover(d);
+      // The desks' Solana allowance: when it is used up, no scheduled reads and no new buys; what protects money
+      // (sales, stop-losses and backstops, the reads they need, the owner's controls) never asks.
+      const day = iso(this.io.now()).slice(0, 10);
+      const heliusOut = this.io.heliusRoom ? !(await this.io.heliusRoom().catch(() => true)) : false;
+      this.heliusOutNow = heliusOut;
+      if (heliusOut && d.heliusOutDay !== day) {
+        d.heliusOutDay = day;
+        this.write({ ticketId: `note:helius:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: `Note: ${HELIUS_OUT_WORDS}` });
+      } else if (!heliusOut && d.heliusOutDay) d.heliusOutDay = null;
       // The chain is read when due (counted Helius credits); the site is read every pass (free).
-      const chainRead = this.chainDue(d);
+      const chainRead = heliusOut ? d.sells.length > 0 || d.inbox.length > 0 || !d.chain.checkedAt : this.chainDue(d);
       if (chainRead) await this.readChain(d);
       // A plan has no Breakout feed: only the owner's rules act on it.
       if (!this.isPlan) await this.readFeed(d);
       else if (chainRead) await this.readTrader(d);
-      // Something to do came in (Breakout's site): read the account first.
-      if (!chainRead && (d.buys.length || d.sells.length)) await this.readChain(d);
+      // Something to do came in (Breakout's site): read the account first (for a sale whatever the allowance).
+      if (!chainRead && (d.sells.length || (d.buys.length && !heliusOut))) await this.readChain(d);
+      if (d.revokedAt) {
+        // This read found both permissions gone (a revoke made elsewhere, or one sent here never found): from now on
+        // only the slow balance reads.
+        await this.learnDecimals(d);
+        this.save(d);
+        return { next: this.io.now() + REVOKED_PASS_MS };
+      }
+      if (heliusOut) {
+        // No new buys today: each is told so at once.
+        for (const o of d.buys) {
+          this.write(this.row(this.refOf(o.ticket), "buy", "skipped", "the desks' daily Solana allowance is used up: no new buys until 00:00 UTC; sales and stop-losses go on"));
+          this.finish(d, o.ticket.id);
+        }
+        d.buys = [];
+      }
       if (d.account && !d.chain.stopped) {
         await this.runSells(d);
         await this.runBuys(d);
@@ -1191,6 +1234,12 @@ export class Desk {
       const r = await this.chain.read(d.account);
       // Half way through a token change the old buy permission is gone by design: not a problem to show.
       const problems = d.tokenChange ? r.problems.filter((x) => !x.startsWith("buy permission")) : r.problems;
+      // Both permissions gone (a revoke here whose end wasn't found, or one made outside Chief): the account can't
+      // trade again. Only the slow balance reads go on.
+      if (!d.revokedAt && !d.tokenChange && r.problems.includes(permissionGone("buy permission")) && r.problems.includes(permissionGone("sell permission"))) {
+        d.revokedAt = iso(this.io.now());
+        d.revokePending = null;
+      }
       d.chain = { ok: problems.length === 0, stopped: r.stopped, problems: problems.slice(0, 5), checkedAt: iso(this.io.now()), balances: r.balancesRaw };
     } catch (e) {
       d.chain = { ...d.chain, ok: false, problems: [`the follow account could not be read (${String((e as Error).message).slice(0, 80)})`], checkedAt: iso(this.io.now()) };
@@ -1420,6 +1469,7 @@ export class Desk {
     if (d.accepted?.version !== this.acceptVersion) throw new Refused("skipped", this.isPlan ? "the plan's warning has new wording to accept: no new buys until you accept it; sells go on" : "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
     if (d.settings.paused) throw new Refused("skipped", this.isPlan ? "you paused the plan: no rule buys; rules that sell keep running" : "you paused following: no new buys; sells and backstops go on");
     if (d.traderPaused && !o.rule) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
+    if (this.heliusOutNow) throw new Refused("skipped", "the desks' daily Solana allowance is used up: no new buys until 00:00 UTC; sales and stop-losses go on");
     if (!this.isPlan && !o.rule && !this.following()) throw new Refused("skipped", "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on");
     if (this.isPlan) {
       if (d.tokenChange || d.tokensPending) throw new Refused("skipped", "the plan's token list is being changed: no buys until the change is in place; sells go on");
