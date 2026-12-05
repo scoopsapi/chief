@@ -36,9 +36,10 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     };
   });
 
-  async function signIn(key: TestKey) {
+  /** Signs in from the home page; `path` "/?inside=1" opens Chief with its internals (the sources switch) shown. */
+  async function signIn(key: TestKey, path = "/") {
     await installWallet(page, [key]);
-    await page.goto(chief.url.href);
+    await page.goto(new URL(path, chief.url).href);
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address && u.searchParams.get("k") === "own");
   }
@@ -47,7 +48,7 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     const A = await newKey();
     await standardWallet(world, A.address);
     ordinaryTrader(world, A.address);
-    await signIn(A);
+    await signIn(A, "/?inside=1"); // the sources switch is one of Chief's internals, shown with ?inside=1
     const panel = page.locator('section.trading[data-status="ok"]');
     await panel.waitFor({ timeout: 40_000 });
     const lines = panel.locator(".trading-finding .trading-line");

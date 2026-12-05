@@ -71,3 +71,65 @@ export function usd(n: number) {
 /** What woke an event run, in a few words: "MOSSY +23% in 15 min". */
 export const eventText = (e: { symbol?: string; mint: string; changePct: number; windowMinutes: number }) =>
   `${e.symbol ?? shortAddr(e.mint)} ${movePct(e.changePct)} in ${windowText(e.windowMinutes)}`;
+
+// ---------------------------------------------------------------------------------------------- money, in dollars
+// One way to write every amount: dollars next to every token amount, a real minus sign, "<$0.01" under a cent, no
+// cents from $10,000 up, one decimal on percents. Tickers are set in monospace by the components that show them.
+
+const MINUS = "−";
+const has = (n: number | null | undefined): n is number => n !== null && n !== undefined && Number.isFinite(n);
+
+/** "$1,234.56", "$12,345", "<$0.01", "−$118.20"; "—" when there is no number. */
+export function money(n: number | null | undefined): string {
+  if (!has(n)) return "—";
+  const a = Math.abs(n);
+  const sign = n < 0 ? MINUS : "";
+  if (a === 0) return "$0.00";
+  if (a < 0.01) return `${sign}<$0.01`;
+  if (a >= 10_000) return `${sign}$${Math.round(a).toLocaleString("en-US")}`;
+  return `${sign}$${a.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** A change in dollars, always signed: "+$6.00", "−$118.20", "$0.00". */
+export function signedMoney(n: number | null | undefined): string {
+  if (!has(n)) return "—";
+  const m = money(n);
+  return n > 0 && m !== "$0.00" ? `+${m}` : m;
+}
+
+/** A percent change, signed, one decimal: "+3.8%", "−12.0%", "0.0%". */
+export function pct(n: number | null | undefined, digits = 1): string {
+  if (!has(n)) return "—";
+  const r = Math.abs(n).toFixed(digits);
+  if (Number(r) === 0) return `${(0).toFixed(digits)}%`;
+  return `${n < 0 ? MINUS : "+"}${r}%`;
+}
+
+/** A token amount as people read it: "6.2M", "1,840", "21.4", "0.0412", "0.000012". */
+export function tokenAmount(n: number | null | undefined): string {
+  if (!has(n)) return "—";
+  const a = Math.abs(n);
+  const sign = n < 0 ? MINUS : "";
+  if (a === 0) return "0";
+  if (a >= 1e9) return `${sign}${(a / 1e9).toFixed(a >= 1e10 ? 0 : 1).replace(/\.0$/, "")}B`;
+  if (a >= 1e6) return `${sign}${(a / 1e6).toFixed(a >= 1e7 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (a >= 1000) return `${sign}${Math.round(a).toLocaleString("en-US")}`;
+  if (a >= 1) return `${sign}${a.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
+  return `${sign}${a.toLocaleString("en-US", { maximumSignificantDigits: 3 })}`;
+}
+
+/** "300 JUP ($102.30)"; just "300 JUP" when there is no price. */
+export function tokenUsd(amount: number, symbol: string, usd: number | null | undefined): string {
+  const t = `${tokenAmount(amount)} ${symbol}`;
+  return has(usd) ? `${t} (${money(usd)})` : t;
+}
+
+/** "0.041 SOL ($2.36)" from lamports and SOL's price; the dollars are left out when the price is unknown. */
+export function solUsd(lamports: number, solPriceUsd: number | null | undefined): string {
+  const s = lamports / LAMPORTS;
+  const t = `${s.toLocaleString("en-US", s >= 1 ? { maximumFractionDigits: 3 } : { maximumSignificantDigits: 3 })} SOL`;
+  return has(solPriceUsd) && solPriceUsd > 0 ? `${t} (${money(s * solPriceUsd)})` : t;
+}
+
+/** "up", "down" or "flat", for colouring a change. */
+export const toneOf = (n: number | null | undefined) => (!has(n) ? "flat" : n > 0.05 ? "up" : n < -0.05 ? "down" : "flat");

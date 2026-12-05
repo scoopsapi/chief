@@ -43,7 +43,7 @@ export function BudgetNotice() {
 }
 
 /** "Your limits": every limit for this person (signed in or not), with its count and reset time, in a list they open. */
-export function YourLimits({ me }: { me: string | null }) {
+export function YourLimits({ me, open }: { me: string | null; open?: boolean }) {
   const v = useLimits();
   const now = useNow(30_000);
   // Signing in or out changes who is counted: read the counts again.
@@ -53,7 +53,7 @@ export function YourLimits({ me }: { me: string | null }) {
   if (!v) return null;
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   return (
-    <details className="your-limits">
+    <details className="your-limits" open={open || undefined}>
       <summary>Your limits</summary>
       <p className="your-limits-who">
         {v.who === "wallet"
