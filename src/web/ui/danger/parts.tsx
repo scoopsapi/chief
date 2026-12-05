@@ -161,11 +161,12 @@ export function rawToText(raw: string, decimals: number): string {
   return frac ? `${r / d}.${frac}` : `${r / d}`;
 }
 
-/** The trading key was revoked: the desk's `revokedAt` when the state carries it; until then, the chain's own report
- * that both permissions are gone ("…permission: not in place", as the state's problem after a revoke). */
-export function wasRevoked(s: { status: string; problem: string | null; revokedAt?: string | null }): boolean {
-  if (s.revokedAt !== undefined) return !!s.revokedAt;
-  return s.status === "problem" && (s.problem?.match(/permission: not in place/gi)?.length ?? 0) >= 2;
+/** The trading key was revoked: the desk's `revokedAt`, or the chain's own report that both permissions are gone
+ * ("…permission: not in place", in the state's problem), whatever `revokedAt` says: a revoke made outside Chief, or one
+ * whose answer was lost, shows on chain before the desk records it. */
+export function wasRevoked(s: { problem: string | null; revokedAt?: string | null }): boolean {
+  const goneOnChain = (s.problem?.match(/permission: not in place/gi)?.length ?? 0) >= 2;
+  return goneOnChain || !!s.revokedAt;
 }
 
 /** The chain reports a closed stop flag in the state's problem (e.g. "the stop flag is missing"): matched loosely. */

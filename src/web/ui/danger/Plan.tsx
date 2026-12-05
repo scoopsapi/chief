@@ -156,6 +156,7 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
   const returnable = held > TRANSFER_FEE_LAMPORTS ? held - TRANSFER_FEE_LAMPORTS : 0n;
   // After a revoke the key can't trade any more, so its SOL is of no use to the plan: put the return forward.
   const revoked = wasRevoked(state as PlanState & { revokedAt?: string | null });
+  const topUpMax = 1; // SOL: the desk refuses a bigger top-up (src/core/follow/desk.ts PLAN_MAX_GAS_TOPUP_LAMPORTS)
   // While the plan holds anything, its sells (stop-losses included) pay their fees from this SOL.
   const holding = state.vaultBalances.filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0");
 
@@ -200,7 +201,8 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
       {asking === "top" && (
         <AreYouSure label="Top up gas" yes={`Yes, send ${add} SOL and sign`} busy={a.busy} step={a.step} onYes={() => void a.run({ kind: "gas", amountRaw: PLAN_GAS_LAMPORTS.toString() }, `${add} SOL sent to the plan's trading key`, () => setAsking(null))} onBack={() => setAsking(null)}>
           <p className="confirm-sum">
-            Your wallet sends <strong>{add} SOL</strong> to the plan's trading key, for its fees. It stays with that key; it can't be spent on anything but this plan's swaps and their accounts.
+            Your wallet sends <strong>{add} SOL</strong> to the plan's trading key, for its fees. It belongs to that key: Chief spends it only on this plan's swaps and their accounts, but anyone who
+            stole the key could take it, so keep the gas small (at most {topUpMax} SOL per top-up). You can return it to your wallet any time.
           </p>
         </AreYouSure>
       )}

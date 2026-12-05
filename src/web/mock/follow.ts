@@ -240,8 +240,12 @@ const patch = (f: (s: FollowState) => FollowState) => {
 };
 
 /** dzfail=cancel|notsent|unknown: the next sign-and-send fails that way (the wording is what is being shown). */
-/** revokedat=1: the state carries the desk's revokedAt after a revoke (the server adds it soon); without it, as now. */
-export const revokedAtOn = () => new URLSearchParams(location.search).get("revokedat") === "1";
+/** revokedat=1: the state carries the desk's revokedAt after a revoke; revokedat=null: it carries revokedAt null (the
+ * desk didn't record the revoke) while the chain shows both permissions gone; without it, no revokedAt at all. */
+export const revokedAtField = (): { revokedAt?: string | null } => {
+  const v = new URLSearchParams(location.search).get("revokedat");
+  return v === "1" ? { revokedAt: new Date().toISOString() } : v === "null" ? { revokedAt: null } : {};
+};
 const failMode = () => new URLSearchParams(location.search).get("dzfail");
 
 async function simulate(transactions: number, onStep: (s: FollowStep) => void, seed: string): Promise<FollowSent> {
@@ -336,7 +340,7 @@ export function mockFollowActions(): FollowActions {
           if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "watching", problem: null };
           if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "watching" };
           // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
-          if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...(revokedAtOn() ? { revokedAt: new Date().toISOString() } : {}) };
+          if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
           if (o.kind === "withdraw" && o.mint && o.amountRaw) {
             const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
             return {

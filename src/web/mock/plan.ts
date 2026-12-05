@@ -8,7 +8,7 @@
 import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type PlanState } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
-import { fakeB58, MOCK_OWNER, revokedAtOn } from "./follow";
+import { fakeB58, MOCK_OWNER, revokedAtField } from "./follow";
 import { lastWeekday, previewMock, sampleRules, takePreview } from "./followRules";
 import { planScenario, type PlanScenario } from "./followScenario";
 
@@ -259,7 +259,7 @@ export function mockPlanActions(): PlanActions {
         if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "running", problem: null };
         if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "running" };
         // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
-        if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...(revokedAtOn() ? { revokedAt: new Date().toISOString() } : {}) };
+        if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
         if (o.kind === "gas" && s.trader && o.amountRaw) return { ...s, trader: { ...s.trader, solLamports: (BigInt(s.trader.solLamports) + BigInt(o.amountRaw)).toString() }, status: s.status === "problem" ? "running" : s.status, problem: s.status === "problem" ? null : s.problem };
         if (o.kind === "withdraw" && o.mint && o.amountRaw) {
           const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
