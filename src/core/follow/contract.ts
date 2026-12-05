@@ -262,6 +262,9 @@ export type FollowState = {
   accepted: { at: string; version: number } | null;
   status: "not_set_up" | "watching" | "paused" | "stopped" | "problem";
   problem: string | null;
+  /** When the owner's revoke landed (both permissions removed: nothing can trade from the account again; withdrawals
+   * still work). Null otherwise. Lets the page tell a revoke apart from a raised (or missing) stop flag. */
+  revokedAt?: string | null;
   account: FollowAccount | null;
   settings: FollowSettings;
   feed: { source: "push" | "site"; lastEventAt: string | null; lastCheckedAt: string | null };
@@ -432,6 +435,8 @@ export type PlanState = {
   vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
   /** The plan's trading key: its address and its SOL for fees (the owner tops it up from their wallet). */
   trader: { address: string; solLamports: string } | null;
+  /** As FollowState.revokedAt. */
+  revokedAt?: string | null;
 };
 
 /**
