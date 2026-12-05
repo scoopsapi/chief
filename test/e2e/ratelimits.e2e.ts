@@ -611,9 +611,13 @@ describe("deferred agents and the day's cap", SLOW, () => {
     // Their 00:00 UTC comes (dated back here) with room for two of them that day.
     await chief.giveBackUse("global", everyone);
     await chief.giveBackUse("global", everyone);
-    for (const k of keys) await chief.agentKv(k.address, "hourlyFrom", String(Date.now() - 1000));
-    for (const k of keys) await chief.callAgent(k.address, "startHourly");
-    type Sched = { callback: string; type: string; time: number };
+    type Sched = { id: string; callback: string; type: string; time: number };
+    for (const k of keys) {
+      await chief.agentKv(k.address, "hourlyFrom", String(Date.now() - 1000));
+      // The pending start is the one that "fires" now: take it away, as running it would.
+      for (const x of await chief.callAgent<Sched[]>(k.address, "listSchedules")) if (x.callback === "startHourly") await chief.callAgent(k.address, "cancelSchedule", x.id);
+      await chief.callAgent(k.address, "startHourly");
+    }
     const started: string[] = [];
     const waiting: string[] = [];
     for (const k of keys) {
