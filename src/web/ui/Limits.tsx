@@ -29,8 +29,8 @@ export function BudgetNotice() {
   if (data.length) {
     const which = data.length === 2 ? "CoinGecko and Helius" : data[0] === "helius_credits" ? "Helius" : "CoinGecko";
     text = `Chief has used today's shared ${which} budget. Looks at wallets, hourly checks, Why? and trade quotes pause until ${at}, when the day's budget starts again.`;
-  } else if (v.who === "visitor" && !b.visitors.open) {
-    text = `Looks without signing in have used their share of today's budget (${Math.round(b.visitors.share * 100)}%). Sign in with your wallet to keep going, or come back ${at.startsWith("tomorrow") ? at : `at ${at}`}.`;
+  } else if (!b.lookOthers.open) {
+    text = `Looks at wallets other than your own have used their share of today's budget (${Math.round(b.lookOthers.share * 100)}%). They start again ${at.startsWith("tomorrow") ? at : `at ${at}`}.${v.who === "wallet" ? " Your own wallet keeps working." : " Signed-in owners' own wallets keep working."}`;
   } else if (b.usedUp.includes("claude_usd")) {
     text = `Chief has used today's Claude budget, so it writes in plain wording until ${at}. Every number is the same.`;
   }
@@ -66,18 +66,10 @@ export function YourLimits({ me }: { me: string | null }) {
             <span className="your-limits-k">{l.label}</span> <span>{limitLine(l, now)}</span>
           </li>
         ))}
-        {v.who === "visitor" && (
-          <li data-limit="visitor_share">
-            <span className="your-limits-k">Shared budget for people not signed in</span>{" "}
-            <span>
-              {pct(Math.min(v.budget.visitors.usedShare, v.budget.visitors.share))} of {pct(v.budget.visitors.share)} used today, {resetsPhrase(v.budget.resetsAt, now)}
-            </span>
-          </li>
-        )}
-        <li data-limit="new_agents">
-          <span className="your-limits-k">New wallets Chief can still start today, for everyone</span>{" "}
+        <li data-limit="look_others">
+          <span className="your-limits-k">Shared budget for looks at other wallets, everyone together</span>{" "}
           <span>
-            {v.budget.newAgents.left} of {v.budget.newAgents.limit}, {resetsPhrase(v.budget.newAgents.resetsAt, now)}
+            {pct(Math.min(v.budget.lookOthers.usedShare, v.budget.lookOthers.share))} of {pct(v.budget.lookOthers.share)} used today, {resetsPhrase(v.budget.resetsAt, now)}
           </span>
         </li>
       </ul>
