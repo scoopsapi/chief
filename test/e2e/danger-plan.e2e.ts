@@ -398,6 +398,10 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await d().manage("plan");
     await changeTokens([PLAN_TOKENS.ORBIT]);
     await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
+    // Esc while step 1 is being signed: refused too.
+    await page.locator(".dz-planTokens").getByText(/^Step 1 of 2/).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByText("Finish or cancel in your wallet first.").waitFor();
     await page.locator(".dz-planTokens .dz-between").waitFor();
     await d().closeSheet();
     const notice = plan().locator(".notice", { hasText: "Your token change is half done" });

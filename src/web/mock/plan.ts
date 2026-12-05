@@ -205,7 +205,8 @@ async function signOne(onStep: (s: FollowStep) => void, seed: string): Promise<F
   onStep({ kind: "build" });
   await sleep(200);
   onStep({ kind: "wallet", n: 1, of: 1 });
-  await sleep(250);
+  // signslow=1: the wallet takes a minute, to see the page while a signature is under way.
+  await sleep(new URLSearchParams(location.search).get("signslow") === "1" ? 60_000 : 250);
   onStep({ kind: "send" });
   await sleep(300);
   const mode = new URLSearchParams(location.search).get("planfail");
