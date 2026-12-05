@@ -105,14 +105,14 @@ async function deskRig() {
 }
 
 describe("the desk's depth test and the feed's silence", () => {
-  it("refuses a buy whose round trip at our size loses more than 3% (deep)", async () => {
+  it("refuses a Breakout copy whose round trip at our size loses more than 1%", async () => {
     const { w, desk } = await deskRig();
     w.route = (p) => ({ price: p.inputMint === USDC_MINT ? 0.5 : 0.48 }); // sell back 4% lower
     await desk.onEvents([pushEvent("opened", 140)]);
     await desk.tick();
     const row = desk.state().journal.find((e) => e.ticketId.startsWith("tk:140"))!;
     expect(row.state).toBe("refused");
-    expect(row.why).toMatch(/^depth test: a round trip at our size loses 4\.\d+%, over 3%/);
+    expect(row.why).toMatch(/^depth test: buying and selling back at our size would lose 4\.\d+%, more than the 1% allowed/);
   });
 
   it("writes a note, and sells nothing, when the feed is quiet for 90 minutes with a position open", async () => {

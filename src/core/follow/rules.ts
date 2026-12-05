@@ -5,6 +5,7 @@
 // values), copied here with the author's permission. Changes from the original: sizing is in dollars from
 // FollowSettings and charges no fee (Chief takes none); the token facts come from Solana and CoinGecko instead of
 // Jupiter's token search; the price rule is always enforced (a ticket is at most 5 minutes old).
+import { getBase58Decoder } from "@solana/kit";
 import { USDC_MINT } from "../jupiter";
 import { FOLLOW_DEFAULTS, type FollowPlan, type FollowSettings } from "./contract";
 
@@ -125,15 +126,31 @@ const STOCK_CATEGORY = /stock|equit|rwa|xstock|ondo/i;
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
-/** What Solana itself says about a mint. */
-export type MintFacts = { program: string; mintAuthority: boolean; freezeAuthority: boolean; decimals: number; extensions: number[] };
+/** What Solana itself says about a mint. The authorities' addresses, a transfer fee's largest rate and a default
+ * account state are read too (Breakout copies' token rules use them). */
+export type MintFacts = {
+  program: string;
+  mintAuthority: boolean;
+  freezeAuthority: boolean;
+  decimals: number;
+  extensions: number[];
+  mintAuthorityKey?: string | null;
+  freezeAuthorityKey?: string | null;
+  /** Token-2022 transfer fee (extension 1): the larger of its older and newer rates, in basis points. */
+  transferFeeBps?: number | null;
+  /** Token-2022 default account state (extension 6): 2 means new accounts start frozen. */
+  defaultAccountState?: number | null;
+};
 
 /** The follow build's mintFacts: reads a mint account's raw data (authorities, decimals, Token-2022 features). */
 export function mintFacts(ownerProgram: string, data: Uint8Array): MintFacts | null {
   if (ownerProgram !== TOKEN_PROGRAM && ownerProgram !== TOKEN_2022_PROGRAM) return null;
   if (data.length < 82) return null;
   const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  const facts: MintFacts = { program: ownerProgram, mintAuthority: v.getUint32(0, true) === 1, freezeAuthority: v.getUint32(46, true) === 1, decimals: data[44], extensions: [] };
+  const key = (on: boolean, at: number) => (on ? getBase58Decoder().decode(data.slice(at, at + 32)) : null);
+  const mintOn = v.getUint32(0, true) === 1;
+  const freezeOn = v.getUint32(46, true) === 1;
+  const facts: MintFacts = { program: ownerProgram, mintAuthority: mintOn, freezeAuthority: freezeOn, decimals: data[44], extensions: [], mintAuthorityKey: key(mintOn, 4), freezeAuthorityKey: key(freezeOn, 50), transferFeeBps: null, defaultAccountState: null };
   if (ownerProgram === TOKEN_2022_PROGRAM && data.length > 166 && data[165] === 1) {
     // Token-2022: account type 1 (mint) at byte 165, then type-length-value entries.
     let at = 166;
@@ -142,6 +159,11 @@ export function mintFacts(ownerProgram: string, data: Uint8Array): MintFacts | n
       const len = v.getUint16(at + 2, true);
       if (type === 0 && len === 0) break;
       facts.extensions.push(type);
+      const body = at + 4;
+      // TransferFeeConfig: two authorities (64), withheld amount (8), then the older and newer fees, each epoch (8),
+      // maximum fee (8), basis points (2).
+      if (type === 1 && len >= 108 && body + 108 <= data.length) facts.transferFeeBps = Math.max(v.getUint16(body + 88, true), v.getUint16(body + 106, true));
+      if (type === 6 && len >= 1 && body < data.length) facts.defaultAccountState = data[body];
       at += 4 + len;
     }
   }
@@ -185,6 +207,50 @@ export function judgeToken(mint: string, chain: MintFacts | null, market: Market
     if (market.top10Pct === null) refusals.push("missing fact: top ten holders");
     else if (market.top10Pct > THIN.top10Pct) refusals.push(`thin: top ten holders ${Math.round(market.top10Pct)}%, over 35%`);
   }
+  return { ok: refusals.length === 0, cls: deep ? "deep" : "thin", refusals };
+}
+
+// ------------------------------------------------------------------------------------------------ Breakout copies
+
+/** Pinned issuers, the same exceptions Bumpwise's engine allows (addresses only): a mint here passes the authority rule
+ * only while its mint authority is exactly this address and it has no freeze authority. */
+export const PINNED_ISSUERS: Readonly<Record<string, { mintAuthority: string }>> = {
+  oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp: { mintAuthority: "BiN8KJqtGanTmHzgTyJA3ALwLaqygt5KzRydH7gX5rf4" }, // ORE
+};
+/** A Token-2022 transfer fee above this refuses a Breakout copy. */
+export const BREAKOUT_MAX_TRANSFER_FEE_BPS = 100;
+/** A Breakout copy's buy: at most this slippage, and a round trip at our size may lose at most this much. */
+export const BREAKOUT_BUY_SLIPPAGE_BPS = 100;
+export const BREAKOUT_DEPTH_LIMIT_PCT = 1;
+
+/**
+ * A Breakout copy's token rules. A published Breakout buy has already cleared Breakout's own range, so its pick is
+ * trusted: no market tests here (liquidity, age, holders, top ten, category), and missing market facts never refuse.
+ * What stays is what Solana says about the mint: mint and freeze authority off (a pinned issuer excepted), and none of
+ * the Token-2022 features the engine refuses. The class only sets where a sale's slippage starts (as before).
+ */
+export function judgeBreakout(mint: string, chain: MintFacts | null, market: MarketFacts | null, now = Date.now()): TokenVerdict {
+  if (SEALED[mint]) return { ok: true, cls: "sealed", refusals: [] };
+  const refusals: string[] = [];
+  if (!chain) refusals.push("the mint could not be read on Solana");
+  else {
+    const pinned = PINNED_ISSUERS[mint];
+    const pinnedOk = !!pinned && chain.mintAuthority && chain.mintAuthorityKey === pinned.mintAuthority && !chain.freezeAuthority;
+    if (!pinnedOk) {
+      if (chain.mintAuthority) refusals.push("someone can still mint more of it");
+      if (chain.freezeAuthority) refusals.push("someone can still freeze it");
+    }
+    const has = (e: number) => chain.extensions.includes(e);
+    if (has(14)) refusals.push("Token-2022 transfer hook (the issuer can redirect or block transfers)");
+    if (has(12)) refusals.push("Token-2022 permanent delegate (the issuer can take tokens)");
+    if (has(26)) refusals.push("Token-2022 pausable (the issuer can stop transfers)");
+    if (has(9)) refusals.push("Token-2022 non-transferable");
+    if (has(6) && chain.defaultAccountState === 2) refusals.push("Token-2022 default account state: new accounts start frozen");
+    if (has(1) && (chain.transferFeeBps ?? Number.POSITIVE_INFINITY) > BREAKOUT_MAX_TRANSFER_FEE_BPS) refusals.push(`Token-2022 transfer fee over ${BREAKOUT_MAX_TRANSFER_FEE_BPS / 100}%${chain.transferFeeBps != null ? ` (${chain.transferFeeBps / 100}%)` : ""}`);
+  }
+  // Where a sale's slippage starts: deep when CoinGecko says so, else thin (the cautious start). Never a refusal.
+  const ageH = market?.poolCreatedAt && Number.isFinite(Date.parse(market.poolCreatedAt)) ? (now - Date.parse(market.poolCreatedAt)) / 3.6e6 : null;
+  const deep = !!market && market.liquidityUsd !== null && market.liquidityUsd > DEEP.liquidityUsd && ageH !== null && ageH > DEEP.ageDays * 24 && market.holders !== null && market.holders > DEEP.holders;
   return { ok: refusals.length === 0, cls: deep ? "deep" : "thin", refusals };
 }
 

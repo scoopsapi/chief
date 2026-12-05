@@ -192,6 +192,15 @@ Signing in or opening the page starts a fresh look only when the last one is old
   held back by any cap: sales, stop-losses and backstops (with the reads they need), and the owner's controls
   (withdraw, stop, revoke, putting the stop flag back). The shared price watcher keeps 2,000 of the day's CoinGecko
   credits that only it may spend, so stop-losses and rules always have prices. Jupiter calls are counted too.
+- **A Breakout copy's buy rules** (what each copied buy must clear; sales are never held back by any of them): Breakout's
+  own pick is trusted, so there are no market tests of our own (liquidity, age, holders, top ten, category) and missing
+  market facts never refuse a copy. The mint's mint and freeze authority must be off, except for a pinned issuer whose
+  mint authority is exactly its known key and which has no freeze authority (today one: ORE, the same exception
+  Bumpwise's engine allows). Token-2022 tokens are refused for a transfer hook, a permanent delegate, pausable,
+  non-transferable, new accounts starting frozen, or a transfer fee over 1%; other features pass. Buying and selling
+  back at our size may lose at most 1% on Jupiter's quotes (with the test sale simulated through the sell permission),
+  a buy asks for at most 1% slippage, our price may be at most 1.5% over Breakout's fill and must stay above
+  Breakout's stop, and a ticket older than 5 minutes is never chased. Plans keep their own, fuller token rules.
 - **Plan token checks** (naming tokens, setting up a plan, changing its tokens): 300 a day for everyone together, at
   most 60 of them from one network and 30 from one wallet; they need plans open to the wallet (`PLAN_OPEN`) and the
   plan's warning accepted. A wallet may ask for 20 token checks an hour.

@@ -175,7 +175,7 @@ describe("the follow desk", () => {
     const r = await rig();
     r.w.mint = mintData({ mintAuthority: true });
     const s = await push(r, pushEvent("opened", 113));
-    expect(journalOf(s, "tk:113")[0]).toMatchObject({ state: "refused", why: "token rules: not clean: someone can still mint more" });
+    expect(journalOf(s, "tk:113")[0]).toMatchObject({ state: "refused", why: "token rules: someone can still mint more of it" });
     expect(r.w.calls.jupiter).toBe(0);
   });
 

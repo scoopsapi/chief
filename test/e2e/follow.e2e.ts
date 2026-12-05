@@ -314,7 +314,7 @@ describe("the desk", () => {
     expect(row(s, "tk:800")!.why).toMatch(/over 5 minutes old/);
     await sendPush([pushEvent("opened", 801, { mint: DIRTY_MINT, symbol: "DRT" })]);
     s = await waitFor(key, (x) => row(x, "tk:801") !== undefined);
-    expect(row(s, "tk:801")).toMatchObject({ state: "refused", why: "token rules: not clean: someone can still freeze it" });
+    expect(row(s, "tk:801")).toMatchObject({ state: "refused", why: "token rules: someone can still freeze it" });
     fw.probeFails = true;
     try {
       await sendPush([pushEvent("opened", 802)]);

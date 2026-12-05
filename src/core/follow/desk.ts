@@ -57,7 +57,10 @@ import {
   BUY_TRIES,
   buySlippageBps,
   clampSettings,
+  BREAKOUT_BUY_SLIPPAGE_BPS,
+  BREAKOUT_DEPTH_LIMIT_PCT,
   DEPTH_LIMIT_PCT,
+  judgeBreakout,
   firstSellTry,
   isCrumbs,
   judgeToken,
@@ -1688,11 +1691,12 @@ export class Desk {
     if (t.action === "BUY_MORE" && !held) throw new Refused("skipped", "nothing held for this trade, so nothing to add to");
     if (held && held.status === "exiting") throw new Refused("missed", "this position is being sold");
 
-    // Token rules, from Solana and CoinGecko.
+    // Token rules, from Solana and CoinGecko. A Breakout copy trusts Breakout's pick (no market tests; missing market
+    // facts never refuse it) and keeps the mint's own rules; a plan's rule buy keeps the full token rules.
     const chainFacts = await this.io.mintAccount(e.mint);
     const market = await this.io.marketFacts(e.mint);
     if (market.budgetOut) throw new Refused("skipped", "the day's CoinGecko budget is used up, so the token can't be checked");
-    const verdict = judgeToken(e.mint, chainFacts, market.facts, now, { plan: this.isPlan });
+    const verdict = this.isPlan ? judgeToken(e.mint, chainFacts, market.facts, now, { plan: true }) : judgeBreakout(e.mint, chainFacts, market.facts, now);
     if (!verdict.ok) throw new Refused("refused", `token rules: ${verdict.refusals.join("; ")}`);
     const decimals = chainFacts!.decimals;
     const tokenProgram = chainFacts!.program;
@@ -1715,7 +1719,8 @@ export class Desk {
     // The buy's route, checked; the price rule; the sell probe and the depth test.
     const vaultUsdc = await vaultAccount(account.vault, USDC_MINT, "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
     const vaultToken = await vaultAccount(account.vault, e.mint, tokenProgram);
-    const buySlip = buySlippageBps(verdict.cls);
+    // A Breakout copy's buy: at most 1% slippage (sales keep their own ladder, untouched).
+    const buySlip = this.isPlan ? buySlippageBps(verdict.cls) : BREAKOUT_BUY_SLIPPAGE_BPS;
     const plan = held?.plan ?? e.plan;
     const memo = memoFor(t);
     let buyR!: JupBuild;
@@ -1730,9 +1735,10 @@ export class Desk {
         }
         const buyCheck = checkFollowSwap(buyR, { side: "buy", vault: account.vault, inputMint: USDC_MINT, outputMint: e.mint, amountRaw: size.usdcRaw, slippageCapBps: buySlip, inputAccount: vaultUsdc, outputAccount: vaultToken, prices: market.priceUsd ? { inputUsd: 1, outputUsd: market.priceUsd, inputDecimals: 6, outputDecimals: decimals } : undefined });
         if (buyCheck.length) throw new Refused("refused", `the buy route failed our checks: ${buyCheck.join(" ")}`);
-        const price = priceCheck({ usdcRaw: size.usdcRaw, outRaw: big(buyR.outAmount), decimals, traderPrice: e.priceUsd, stop: plan?.stopUsd ?? null, cls: verdict.cls, ...(o.rule ? { against: "the market price (CoinGecko)" } : {}) });
+        // The price vs Breakout's fill: 1.5% for every Breakout copy (the old deep limit, now that there are no tiers).
+        const price = priceCheck({ usdcRaw: size.usdcRaw, outRaw: big(buyR.outAmount), decimals, traderPrice: e.priceUsd, stop: plan?.stopUsd ?? null, cls: this.isPlan ? verdict.cls : "deep", ...(o.rule ? { against: "the market price (CoinGecko)" } : {}) });
         if (!price.ok) throw new Refused("refused", `price rule: ${price.fails.join("; ")}`);
-        await this.probe(account, e.mint, buyR, verdict.cls, size.usdcRaw, vaultToken, vaultUsdc, memo, maxAccounts);
+        await this.probe(account, e.mint, buyR, verdict.cls, size.usdcRaw, vaultToken, vaultUsdc, memo, maxAccounts, this.isPlan ? DEPTH_LIMIT_PCT(verdict.cls) : BREAKOUT_DEPTH_LIMIT_PCT);
         // Build through the buy permission, size the compute, check what the on-chain part built, sign.
         tx = await this.buildSigned(account, "buy", buyR, memo, BUY_PRIORITY_LAMPORTS);
         break;
@@ -1773,7 +1779,7 @@ export class Desk {
   }
 
   /** The sell probe: a simulated buy then sale of the buy's minimum, through both permissions. No working sell, no buy. */
-  private async probe(account: FollowAccount, mint: string, buyR: JupBuild, cls: TokenClass, usdcRaw: bigint, vaultToken: string, vaultUsdc: string, memo: string, maxAccounts: number) {
+  private async probe(account: FollowAccount, mint: string, buyR: JupBuild, cls: TokenClass, usdcRaw: bigint, vaultToken: string, vaultUsdc: string, memo: string, maxAccounts: number, depthLimitPct: number) {
     const sellSlip = sellStartBps(cls);
     let sellR: JupBuild;
     try {
@@ -1783,8 +1789,13 @@ export class Desk {
     }
     const sellCheck = checkFollowSwap(sellR, { side: "sell", vault: account.vault, inputMint: mint, outputMint: USDC_MINT, amountRaw: big(buyR.otherAmountThreshold), slippageCapBps: sellSlip, inputAccount: vaultToken, outputAccount: vaultUsdc });
     if (sellCheck.length) throw new Refused("refused", `sell probe failed: the sell route failed our checks: ${sellCheck.join(" ")}`);
-    const lossPct = (Number(usdcRaw - big(sellR.outAmount)) / Number(usdcRaw)) * 100;
-    if (lossPct > DEPTH_LIMIT_PCT(cls)) throw new Refused("refused", `depth test: a round trip at our size loses ${lossPct.toFixed(2)}%, over ${DEPTH_LIMIT_PCT(cls)}%`);
+    // A plan: the sale of the buy's minimum against what the buy spends (as before). A Breakout copy: the round trip on
+    // Jupiter's quotes (the test sale scaled back up to the quoted buy), so the buy's own slippage room isn't counted
+    // as a loss.
+    const threshold = big(buyR.otherAmountThreshold);
+    const backUsdc = this.isPlan || threshold <= 0n ? Number(big(sellR.outAmount)) : (Number(big(sellR.outAmount)) * Number(big(buyR.outAmount))) / Number(threshold);
+    const lossPct = ((Number(usdcRaw) - backUsdc) / Number(usdcRaw)) * 100;
+    if (lossPct > depthLimitPct) throw new Refused("refused", `depth test: buying and selling back at our size would lose ${lossPct.toFixed(2)}%, more than the ${depthLimitPct}% allowed`);
     let probeTx: string;
     try {
       probeTx = (await this.chain!.policyProbe({ account, buy: buyR, sell: sellR, memo, computeUnits: SIM_UNITS })).transaction;
