@@ -23,9 +23,9 @@ const minOut = (b: JupBuild) => chainMinOut(decodeRouteArgs(getBase64Encoder().e
 let noTable: FollowAccount;
 
 /** Real routes for the probe: 1 USDC into `mint`, and the sale of the buy's guaranteed minimum back to USDC. */
-async function routes(mint: string, n: number, sellDexes?: string[]) {
-  const buy = parseBuild(await jupBuild({ inputMint: USDC, outputMint: mint, amount: 1_000_000n, taker: account.vault, maxAccounts: n }));
-  const sell = parseBuild(await jupBuild({ inputMint: mint, outputMint: USDC, amount: minOut(buy), taker: account.vault, maxAccounts: n, dexes: sellDexes }));
+async function routes(mint: string, n: number, sellDexes?: string[], exclude: string[] = []) {
+  const buy = parseBuild(await jupBuild({ inputMint: USDC, outputMint: mint, amount: 1_000_000n, taker: account.vault, maxAccounts: n, exclude }));
+  const sell = parseBuild(await jupBuild({ inputMint: mint, outputMint: USDC, amount: minOut(buy), taker: account.vault, maxAccounts: n, dexes: sellDexes, exclude }));
   return { buy, sell };
 }
 /** The probe as built, its size, or the size it would have been ("too large: N bytes"). */
@@ -34,7 +34,7 @@ async function probe(r: { buy: JupBuild; sell: JupBuild }, withTable: boolean, l
     const p = await chain.policyProbe({ account: withTable ? account : noTable, ...r, memo: "chief-follow:v1 trade=1234 t=abcdef12", computeUnits: 1_400_000 });
     const size = getBase64Encoder().encode(p.transaction).length;
     measured.push({ label, accountTable: withTable, size, routes: [r.buy.routeLabels, r.sell.routeLabels] });
-    return p;
+    return { ...p, routes: [...r.buy.routeLabels, ...r.sell.routeLabels] };
   } catch (e) {
     if (!/too large/.test((e as Error).message)) throw e;
     measured.push({ label, accountTable: withTable, tooLarge: /(\d+) bytes/.exec((e as Error).message)![1], routes: [r.buy.routeLabels, r.sell.routeLabels] });
@@ -88,7 +88,15 @@ describe("the sell probe", () => {
     expect(m.version).toBe(0);
     expect(m.staticAccounts[0]).toBe(chief.address);
     expect(m.header.numSignerAccounts).toBe(1);
-    const sim = await simulate(p!.transaction);
+    let sim = await simulate(p!.transaction);
+    // A pool failing on the copy (Jupiter's slippage or a stale tick array, never a rule) gets fresh routes without it.
+    for (let i = 0, avoid: string[] = []; i < 2 && sim.err !== null && !/ProgramInteraction|custom program error: 0x(6|9|a|b|d)$/.test(sim.error ?? ""); i++) {
+      measured.push({ label: "JUP probe simulated (pool failed on the copy, new route)", result: sim.error });
+      avoid = [...avoid, ...(p!.routes ?? [])];
+      const again = await routes(JUP, JUPITER_RETRY_MAX_ACCOUNTS, undefined, avoid);
+      p = await probe(again, true, "JUP probe, fresh route");
+      sim = await simulate(p!.transaction);
+    }
     measured.push({ label: "JUP probe simulated", result: sim.err === null ? "ok" : sim.error, units: String(sim.units) });
     expect(sim.err, sim.logs.slice(-6).join("\n")).toBe(null);
     expect(sim.logs.filter((l) => l.startsWith(`Program ${account.guardProgram} invoke`)).length).toBe(4); // the guard before and after each swap

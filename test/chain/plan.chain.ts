@@ -22,22 +22,26 @@ const sizes: Record<string, number> = {};
 const seen: { what: string; error: string | null }[] = [];
 
 const memo = (n: number) => `chief-plan:v1 rule=${n} t=abcdef12`;
-async function buy(mint: Address, amount: bigint, label: string): Promise<Outcome> {
-  const r = parseBuild(await jupBuild({ inputMint: USDC, outputMint: mint, amount, taker: account.vault }));
-  const { transaction } = await chain.policySwap({ account, side: "buy", swap: r, memo: memo(1), computeUnits: 1_400_000, microLamports: 1 });
-  const out = await signAndSend(transaction, [trader]);
-  sizes[label] = out.size;
-  seen.push({ what: label, error: out.error });
-  return out;
+/** Errors that are a rule speaking (Squads, the guard, the chain's own account checks): never retried. Anything else on
+ * a swap that should pass is the copy's pool state (a stale tick array, slippage on a moved pool): a fresh route, without
+ * the pools that failed, up to three tries. */
+const RULE = /ProgramInteraction|AccountNotInitialized|custom program error: 0x(6|9|a|b|d)$/;
+async function swap(side: "buy" | "sell", mint: Address, amount: bigint, label: string): Promise<Outcome> {
+  const exclude: string[] = [];
+  let out: Outcome | null = null;
+  for (let i = 0; i < 3; i++) {
+    const r = parseBuild(await jupBuild(side === "buy" ? { inputMint: USDC, outputMint: mint, amount, taker: account.vault, exclude } : { inputMint: mint, outputMint: USDC, amount, taker: account.vault, exclude }));
+    const { transaction } = await chain.policySwap({ account, side, swap: r, memo: memo(side === "buy" ? 1 : 2), computeUnits: 1_400_000, microLamports: 1 });
+    out = await signAndSend(transaction, [trader]);
+    sizes[label] = out.size;
+    seen.push({ what: label, error: out.error });
+    if (!out.error || RULE.test(out.error)) return out;
+    exclude.push(...r.routeLabels);
+  }
+  return out!;
 }
-async function sell(mint: Address, amount: bigint, label: string): Promise<Outcome> {
-  const r = parseBuild(await jupBuild({ inputMint: mint, outputMint: USDC, amount, taker: account.vault }));
-  const { transaction } = await chain.policySwap({ account, side: "sell", swap: r, memo: memo(2), computeUnits: 1_400_000, microLamports: 1 });
-  const out = await signAndSend(transaction, [trader]);
-  sizes[label] = out.size;
-  seen.push({ what: label, error: out.error });
-  return out;
-}
+const buy = (mint: Address, amount: bigint, label: string) => swap("buy", mint, amount, label);
+const sell = (mint: Address, amount: bigint, label: string) => swap("sell", mint, amount, label);
 /** A buy built by hand straight through the buy permission at `policy` (what our own code would refuse to build). */
 async function buyThrough(policy: string, mint: Address, label: string): Promise<Outcome> {
   const r = parseBuild(await jupBuild({ inputMint: USDC, outputMint: mint, amount: usdc(0.5), taker: account.vault }));

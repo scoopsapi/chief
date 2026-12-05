@@ -6,7 +6,7 @@ import { address, generateKeyPairSigner, type Address, type KeyPairSigner } from
 import { getBurnCheckedInstruction, getCloseAccountInstruction } from "@solana-program/token";
 import { parseBuild } from "../../src/core/jupiter";
 import type { FollowAccount, SetupParams } from "../../src/core/follow/contract";
-import { createSmartAccountIx, FLAG_MISSING, guardScratchPda, programConfigPda, Reader, settingsPda, SCRATCH_BLOCKED, SquadsFollowChain, stopFlagMint, stopFlagSeed, transferSolIx, USDC, vaultPda } from "../../src/core/squads";
+import { ataOf, createSmartAccountIx, FLAG_MISSING, guardScratchPda, programConfigPda, Reader, settingsPda, SCRATCH_BLOCKED, SquadsFollowChain, stopFlagMint, stopFlagSeed, transferSolIx, USDC, vaultPda } from "../../src/core/squads";
 import { jupBuild, newKey, rpc, sendIxs, setToken, signAndSend, writeProgram, type Outcome } from "./support/fork";
 
 const JUP = address("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN");
@@ -25,17 +25,24 @@ async function setUp(feature: "breakout" | "plan"): Promise<Acct> {
   for (const t of transactions) expect((await signAndSend(t, [owner])).error).toBe(null);
   return { owner, trader, account };
 }
-async function buy(x: Acct, label: string): Promise<Outcome> {
-  const r = parseBuild(await jupBuild({ inputMint: USDC, outputMint: JUP, amount: usdc(0.5), taker: x.account.vault }));
-  const { transaction } = await chain.policySwap({ account: x.account, side: "buy", swap: r, memo: `flag test ${label}`, computeUnits: 1_400_000, microLamports: 1 });
-  return signAndSend(transaction, [x.trader]);
+/** Errors that are a rule (Squads, the guard): never retried. Anything else is the copy's pool state (a stale tick
+ * array, slippage on a moved pool): a fresh route without those pools, up to three tries. */
+const RULE = /ProgramInteraction|AccountNotInitialized|custom program error: 0x(6|9|a|b|d)$/;
+async function swap(x: Acct, side: "buy" | "sell", label: string): Promise<Outcome> {
+  if (side === "sell") await setToken(x.account.vault, JUP, 1_000_000n);
+  const exclude: string[] = [];
+  let out: Outcome | null = null;
+  for (let i = 0; i < 3; i++) {
+    const r = parseBuild(await jupBuild(side === "buy" ? { inputMint: USDC, outputMint: JUP, amount: usdc(0.5), taker: x.account.vault, exclude } : { inputMint: JUP, outputMint: USDC, amount: 500_000n, taker: x.account.vault, exclude }));
+    const { transaction } = await chain.policySwap({ account: x.account, side, swap: r, memo: `flag test ${label}`, computeUnits: 1_400_000, microLamports: 1 });
+    out = await signAndSend(transaction, [x.trader]);
+    if (!out.error || RULE.test(out.error)) return out;
+    exclude.push(...r.routeLabels);
+  }
+  return out!;
 }
-async function sell(x: Acct): Promise<Outcome> {
-  await setToken(x.account.vault, JUP, 1_000_000n);
-  const r = parseBuild(await jupBuild({ inputMint: JUP, outputMint: USDC, amount: 500_000n, taker: x.account.vault }));
-  const { transaction } = await chain.policySwap({ account: x.account, side: "sell", swap: r, memo: "flag test sell", computeUnits: 1_400_000, microLamports: 1 });
-  return signAndSend(transaction, [x.trader]);
-}
+const buy = (x: Acct, label: string) => swap(x, "buy", label);
+const sell = (x: Acct) => swap(x, "sell", "sell");
 const owned = async (x: Acct, kind: "stop" | "resume" | "flag") => signAndSend((await chain.ownerAction({ account: x.account, kind })).transaction, [x.owner]);
 const mintOf = async (x: Acct) => stopFlagMint(address(x.account.owner), stopFlagSeed(address(x.account.vault)));
 /** What a wallet's clean-up tool sends: close the empty token account, rent back to the owner. */
@@ -120,6 +127,7 @@ describe("L5: someone sends SOL to an address the setup will create", () => {
     expect((await sendIxs(s, [transferSolIx({ from: s.address, to: scratch, lamports: 1_000_000n })])).error).toBe(null);
     const r = await signAndSend(built.transaction, [owner]);
     findings["scratch pre-funded: step 1 on chain"] = r.error;
+    findings["scratch pre-funded: the failing log lines"] = r.logs.filter((l) => /already in use|failed/.test(l));
     expect(r.status).toBe("failed");
     expect(r.logs.join("\n")).toMatch(/already in use/);
     await expect(chain.setupStep({ ...params, step: 1, account: null })).rejects.toThrow(SCRATCH_BLOCKED);
@@ -149,6 +157,7 @@ describe("L5: someone sends SOL to an address the setup will create", () => {
       expect((await sendIxs(s, [transferSolIx({ from: s.address, to: mint, lamports: 1_000_000n })])).error).toBe(null);
       const r = await signAndSend(built.transaction, [owner]);
       findings[`${feature}: stop mint pre-funded: old step 1 on chain`] = r.error;
+      findings[`${feature}: stop mint pre-funded: the failing log lines`] = r.logs.filter((l) => /already in use|failed/.test(l));
       expect(r.status).toBe("failed");
       const rebuilt = await chain.setupStep({ ...params, step: 1, account: null });
       expect(rebuilt.account.settings).toBe(built.account.settings);
@@ -167,6 +176,34 @@ describe("L5: someone sends SOL to an address the setup will create", () => {
       expect((await chain.read(account)).stopped).toBe(true);
       expect((await owned(x, "resume")).error).toBe(null);
     });
+
+  it("every other address setup creates at a predictable place takes being funded first: all four steps still land", async () => {
+    // Squads' settings and permissions, the vault, the two token accounts (the ATA program) and the lookup table: each
+    // funded with SOL by a stranger just before the step that creates it.
+    const s = await stranger();
+    const fund = (to: Address) => sendIxs(s, [transferSolIx({ from: s.address, to, lamports: 1_000_000n })]);
+    const which: [string, number, (a: FollowAccount) => Promise<Address>][] = [
+      ["settings (Squads)", 1, async (a) => address(a.settings)],
+      ["vault", 1, async (a) => address(a.vault)],
+      ["vault's USDC account", 1, async (a) => ataOf(address(a.vault), USDC)],
+      ["stop flag's token account", 1, async (a) => address(a.stopFlag)],
+      ["buy permission (Squads)", 2, async (a) => address(a.buyPolicy)],
+      ["sell permission (Squads)", 3, async (a) => address(a.sellPolicy)],
+      ["lookup table", 4, async (a) => address(a.lookupTable)],
+    ];
+    for (const [name, at, addr] of which) {
+      const { owner, params, built } = await stepOne("breakout");
+      let account: FollowAccount = built.account;
+      let tx = built.transaction;
+      for (let step = 1; step <= 4; step++) {
+        if (step > 1) ({ account, transaction: tx } = await chain.setupStep({ ...params, step, account }));
+        if (step === at) expect((await fund(await addr(account))).error, `funding the ${name}`).toBe(null);
+        expect((await signAndSend(tx, [owner])).error, `${name}: step ${step}`).toBe(null);
+      }
+      expect((await chain.read(account)).problems, name).toEqual([]);
+    }
+    findings["other addresses funded first"] = which.map(([n]) => n).join(", ") + ": every setup landed";
+  });
 
   it("reports what the chain showed", () => {
     console.log(`FLAG ${JSON.stringify(findings)}`);
