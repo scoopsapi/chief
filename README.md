@@ -148,7 +148,8 @@ was still fresh, is given back.
 
 | | Signed in | Not signed in |
 |---|---|---|
-| Looks at other wallets (a pasted wallet, the demo and sample wallets) | 20 an hour | 5 an hour |
+| Looks at other wallets (a pasted wallet, the demo and sample wallets) | 20 an hour | 10 an hour |
+| Looks from one network, everyone on it together | 40 an hour | 40 an hour |
 | Run now on your own wallet | 10 an hour | — |
 | Why? | 30 an hour | 10 an hour |
 | Standing orders read (preview, or saving words not previewed) | 20 a day | — |
@@ -156,14 +157,24 @@ was still fresh, is given back.
 | Trade quotes | 30 an hour | — |
 | Cards built to sign | 30 an hour | — |
 
-- **New wallets:** at most 5 new wallets a day sign in from one network, and Chief starts at most 50 new hourly agents
-  a day in all. A wallet that signed in before always can.
+- **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new hourly agents a day
+  in all; past that a new wallet still signs in, and its hourly checks start at the next 00:00 UTC (the page says when).
+  Until then it looks when you open the page or tap Run now. A wallet that signed in before is never held back.
 - **The shared daily budget** (Claude $15, CoinGecko 15,000 credits, Helius 10,000 credits a day) is spent by everyone
-  together. People who aren't signed in may use at most 40% of each, so they can never use it all. When CoinGecko or
-  Helius is used up, looks, hourly checks, Why? and trade quotes pause until 00:00 UTC, and the page says when they
-  start again in your time. When Claude is used up, Chief writes in plain wording until then.
+  together. Looks at wallets other than your own (signed in or not, the demo and sample wallets too, and Why? on them)
+  may use at most 40% of each, so your own wallet's runs, the hourly checks, cards, trades and the Danger Zone always
+  keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, hourly checks,
+  Why? and trade quotes pause until 00:00 UTC, and the page says when they start again in your time. When Claude is used
+  up, Chief writes in plain wording until then.
 - A refused request answers `429` (or `503` when the shared budget is used up) with `Retry-After`. `GET /api/limits`
   returns your own counts: for each limit `used`, `limit`, `window` and `resetsAt`.
+- **Price alerts:** the watcher's 100 shared slots go first to the owners who last visited signed in; the demo and
+  sample wallets share 10 slots below every owner.
+
+Known and accepted: the 40% share is checked before a look, so looks already under way can take it a little past 40%;
+a look's Claude spend is measured as the change in that wallet's agent's day spend over the look, so anything else that
+agent spends on Claude in those seconds (for the demo and sample wallets, their own hourly check) is counted in it; and two first sign-ins of one wallet at the same
+moment both take a new-wallet count.
 
 The numbers live in one table, `src/worker/limits.ts`.
 
