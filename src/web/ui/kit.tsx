@@ -14,12 +14,14 @@ import { money, pct, signedMoney, tokenAmount, toneOf } from "./format";
 
 /** The Bumpwise "b": ink stem and bowl, a cobalt tick on top. Follows the ink colour in dark mode. */
 export function ChiefMark({ size = 30 }: { size?: number }) {
+  // The real Bumpwise "b" (public/bumpwise-logo.png), as two masks so it takes the theme's ink and cobalt: the
+  // proportions are the logo's own, never redrawn. The glyph fills about 95% of the mask's height.
+  const h = Math.round(size * 0.82);
   return (
-    <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden="true" focusable="false">
-      <line x1="13" y1="4.5" x2="13" y2="11" strokeWidth="3.4" strokeLinecap="round" className="logo-cobalt" />
-      <rect x="9.6" y="11" width="6.8" height="24.2" className="logo-ink" />
-      <path className="logo-ink" fillRule="evenodd" d="M22.6 16.8a9.3 9.3 0 1 1 0 18.6 9.3 9.3 0 1 1 0-18.6zM22.6 22a4.1 4.1 0 1 0 0 8.2 4.1 4.1 0 1 0 0-8.2z" />
-    </svg>
+    <span className="chief-mark" style={{ height: h, width: Math.round(h * (176 / 300)) }} aria-hidden="true">
+      <span className="cm-ink" />
+      <span className="cm-blue" />
+    </span>
   );
 }
 

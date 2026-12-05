@@ -296,6 +296,23 @@ h4 {
 .brand:hover {
   color: var(--ink);
 }
+.chief-mark {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+.chief-mark > span {
+  position: absolute;
+  inset: 0;
+  -webkit-mask: url(/brand/b-ink.png) center / contain no-repeat;
+  mask: url(/brand/b-ink.png) center / contain no-repeat;
+  background: var(--ink);
+}
+.chief-mark > .cm-blue {
+  -webkit-mask-image: url(/brand/b-blue.png);
+  mask-image: url(/brand/b-blue.png);
+  background: var(--accent);
+}
 .brand svg {
   width: 30px;
   height: 30px;
