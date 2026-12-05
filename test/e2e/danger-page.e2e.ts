@@ -252,7 +252,12 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
       await page.getByRole("button", { name: /^Yes, sign/ }).click();
       await setup.getByText(head).waitFor();
       if (never) expect(await setup.textContent()).not.toMatch(never);
-      if (mode === "simfail") await setup.getByText("Transaction simulation failed: AccountNotInitialized (sample data) (code -32603)").waitFor();
+      if (mode === "simfail") {
+        // The plain reason first (wallet.ts plainError), then the wallet's own words, so nothing is hidden.
+        const why = (await setup.locator(".notsent-why").textContent()) ?? "";
+        expect(why).toMatch(/^.+ Your wallet said: "Transaction simulation failed: AccountNotInitialized \(sample data\) \(code -32603\)"$/);
+        expect(why.startsWith("Transaction simulation failed")).toBe(false);
+      }
     }
   });
 

@@ -1,7 +1,7 @@
 // "Set your plan": the plan chapter's own pieces. What the plan holds (each token with its logo, amount, value and what
 // the plan paid), its fees (the trading key's SOL: a banner only when low; top up and return in the Manage sheet), the
 // tokens it may buy and its limits (both in the Manage sheet). The chapter itself is PlanChapter.tsx.
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { PLAN_GAS_LAMPORTS, type PlanState } from "../../../core/follow/contract";
 import { USDC_MINT } from "../../../core/jupiter";
 import type { FollowSent, FollowStep, PlanActions, TokenChangeStep, TokenCheck } from "../../live/types";
@@ -98,7 +98,8 @@ export function GasPanel({ state, actions, onChanged, solUsd, onBusy }: { state:
   const [asking, setAsking] = useState<"top" | "back" | null>(null);
   const a = useOwnerAction(actions, onChanged);
   const [backBusy, setBackBusy] = useState(false);
-  useEffect(() => onBusy?.(a.busy || backBusy), [a.busy, backBusy, onBusy]);
+  // Before the paint (a layout effect): the sheet is busy by the time the signing step shows, so Esc then can't close it.
+  useLayoutEffect(() => onBusy?.(a.busy || backBusy), [a.busy, backBusy, onBusy]);
   const [back, setBack] = useState<(FollowSent & { lamports?: string }) | null>(null);
   const [backError, setBackError] = useState<string | null>(null);
   if (!state.trader) return null;
@@ -199,7 +200,8 @@ export function TokensPanel({ state, actions, onChanged, onBusy }: { state: Plan
   const [pick, setPick] = useState<TokenPick>({ mints: [], ready: false, checks: null });
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => onBusy?.(busy), [busy, onBusy]);
+  // Before the paint (a layout effect): the sheet is busy by the time the signing step shows, so Esc then can't close it.
+  useLayoutEffect(() => onBusy?.(busy), [busy, onBusy]);
   const [prog, setProg] = useState<TokenChangeStep | null>(null);
   // A change half done (from the plan's state: the sheet may have been closed, or the page reloaded): step 1 landed.
   const halfDone = (tc: PlanState["tokenChange"]) => (tc ? { parts: [{ signatures: [] }], of: 2, mints: tc.buyMints, checks: null } : null);

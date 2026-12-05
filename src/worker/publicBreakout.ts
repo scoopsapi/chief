@@ -6,16 +6,12 @@
 // address, or an IPv6 /64) may ask PUBLIC_RECORD_PER_NETWORK_HOUR times an hour, cached answers included.
 import { BREAKOUT_PUBLIC_TTL_S, type BreakoutPublic } from "../core/follow/contract";
 import { siteUrlAt } from "../core/follow/feed";
-import { breakoutPublic } from "../core/follow/publicRecord";
+import { breakoutPublic, DOWN_TTL_S, PUBLIC_RECORD_PER_NETWORK_HOUR } from "../core/follow/publicRecord";
 import { workersCache } from "./agent";
 import type { AppEnv } from "./env";
 import { shardName, windowOf } from "./limits";
 import type { SharedCache } from "./sharedCache";
 
-/** Asks one network may make an hour (about two a minute): plenty for people, nothing for a script. */
-export const PUBLIC_RECORD_PER_NETWORK_HOUR = 120;
-/** How long a failed read of the site (with no last good copy) is remembered. */
-export const DOWN_TTL_S = 30;
 const DOWN_KEY = "public:breakout:down";
 
 const KEY = "public:breakout";

@@ -8,19 +8,13 @@
 import { CallLog, noCache } from "../core/calls";
 import { CoinGecko } from "../core/cg";
 import { MARKET_PANEL_TTL_S, MARKET_PANELS_PER_HOUR, type MarketPanel } from "../core/follow/contract";
-import { buildMarketPanel } from "../core/follow/marketPanel";
+import { buildMarketPanel, MARKET_PANEL_CREDITS, MARKET_PANEL_DAILY_CREDITS, MARKET_PANELS_PER_NETWORK_HOUR } from "../core/follow/marketPanel";
 import { budgetStub, workersCache } from "./agent";
 import type { AppEnv } from "./env";
 import { shardName, windowOf } from "./limits";
 import type { SharedCache } from "./sharedCache";
 
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-/** What a new panel reserves before reading (tokens multi, the 24-hour price, the info, the candles). */
-export const MARKET_PANEL_CREDITS = 4;
-/** New panels from one network an hour, every wallet on it together. */
-export const MARKET_PANELS_PER_NETWORK_HOUR = 60;
-/** The CoinGecko credits all new panels may use in a UTC day (about 200 panels): their own allowance. */
-export const MARKET_PANEL_DAILY_CREDITS = 800;
 /** Who may ask, from the plan desk: plans open to them (or a plan of their own), and whether its warning is accepted. */
 export type PanelGate = { planWallet: boolean; accepted: boolean };
 

@@ -379,6 +379,38 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     expect(await tokens.getByText(/^Done:/).count()).toBe(0);
   });
 
+  it("the Manage sheet won't close while fees or a token change are being signed; a half-done change stays on the chapter with its next step", async () => {
+    await d().openPlan("running");
+    await d().manage("plan");
+    const gas = page.locator(".dz-gaspanel");
+    await gas.getByRole("button", { name: "Top up fees" }).click();
+    await sure().getByRole("button", { name: "Yes, send 0.02 SOL and sign" }).click();
+    // Esc and × during the signature (its step line showing): the sheet stays, and says why.
+    await page.locator(".sign-step").first().waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".sheet .sheet-x").click();
+    await page.getByText("Finish or cancel in your wallet first.").waitFor();
+    await gas.getByText("Done: 0.02 SOL sent to the plan's trading key").waitFor(); // the outcome is not lost
+    expect(await d().sheet("manage-plan").count()).toBe(1);
+
+    // A token change: step 1 lands, step 2 can't be built; the sheet is closed. The chapter still says so.
+    await d().openPlan("running", "&tokfail=2");
+    await d().manage("plan");
+    await changeTokens([PLAN_TOKENS.ORBIT]);
+    await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
+    await page.locator(".dz-planTokens .dz-between").waitFor();
+    await d().closeSheet();
+    const notice = plan().locator(".notice", { hasText: "Your token change is half done" });
+    await notice.getByText("The plan can't buy until you sign step 2 of 2; it can still sell.", { exact: false }).waitFor();
+    await notice.getByRole("button", { name: "Finish the change" }).click();
+    // The sheet opens on the half-done change (from the plan's state), and step 2 finishes it.
+    const tokens = page.locator(".dz-planTokens");
+    await tokens.locator(".dz-between").getByRole("button", { name: "Sign 2 of 2: the new list" }).click();
+    await tokens.getByText("Done: the plan may now buy only ORBIT.").waitFor();
+    await d().closeSheet();
+    await plan().getByText("Your token change is half done").waitFor({ state: "detached" }); // gone once the plan reloads
+  });
+
   it("an owner action that lands and fails on chain, or isn't confirmed yet, is never shown as done", async () => {
     await d().openPlan("running", "&planfail=onchain");
     await d().manage("plan");
