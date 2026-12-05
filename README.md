@@ -138,6 +138,35 @@ To deploy your own copy:
 2. Set each secret with `npx wrangler secret put <NAME>`.
 3. Run `npm run deploy`.
 
+## Limits
+
+Chief is free, so each person gets a set number of uses. A person is your signed-in wallet; if you aren't signed in,
+it's your network (your IP address, or your IPv6 /64). An hour ends on the hour and a day at 00:00 UTC; the page shows
+each count next to its button ("4 of 10 left this hour, resets at 3:00 PM", in your own time) and all of them under
+**Your limits** at the bottom of every page. Only uses that did work count: a refused request, or a "Why?" answer that
+was still fresh, is given back.
+
+| | Signed in | Not signed in |
+|---|---|---|
+| Looks at other wallets (a pasted wallet, the demo and sample wallets) | 20 an hour | 5 an hour |
+| Run now on your own wallet | 10 an hour | — |
+| Why? | 30 an hour | 10 an hour |
+| Standing orders read (preview, or saving words not previewed) | 20 a day | — |
+| Receipt checks | 60 an hour | 30 an hour |
+| Trade quotes | 30 an hour | — |
+| Cards built to sign | 30 an hour | — |
+
+- **New wallets:** at most 5 new wallets a day sign in from one network, and Chief starts at most 50 new hourly agents
+  a day in all. A wallet that signed in before always can.
+- **The shared daily budget** (Claude $15, CoinGecko 15,000 credits, Helius 10,000 credits a day) is spent by everyone
+  together. People who aren't signed in may use at most 40% of each, so they can never use it all. When CoinGecko or
+  Helius is used up, looks, hourly checks, Why? and trade quotes pause until 00:00 UTC, and the page says when they
+  start again in your time. When Claude is used up, Chief writes in plain wording until then.
+- A refused request answers `429` (or `503` when the shared budget is used up) with `Retry-After`. `GET /api/limits`
+  returns your own counts: for each limit `used`, `limit`, `window` and `resetsAt`.
+
+The numbers live in one table, `src/worker/limits.ts`.
+
 ## How it's built
 
 - **Cloudflare Workers:** one Worker serves the page and the API.
