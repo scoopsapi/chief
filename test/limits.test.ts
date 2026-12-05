@@ -1,7 +1,7 @@
 // The limits' pure parts: who counts as one person (a network: IPv4 as is, IPv6 by /64), the fixed windows and when
 // they reset, the numbers table, the watcher keeping returning owners' tokens, and the page's wording of a count.
 import { describe, expect, it } from "vitest";
-import { LIMITS, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, VISITOR_SHARE, networkOf, windowOf } from "../src/worker/limits";
+import { COUNTER_SHARDS, LIMITS, NETWORK_LOOKS, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, OTHERS_SHARE, networkOf, shardName, windowOf } from "../src/worker/limits";
 import { keepWatched } from "../src/worker/watcher.logic";
 import { limitLine, localTime, type LimitStatus } from "../src/web/limits";
 
@@ -61,15 +61,25 @@ describe("the numbers table", () => {
       trade_quote: { limit: 30, window: "hour" },
       card_build: { limit: 30, window: "hour" },
     });
-    expect(LIMITS.visitor).toEqual({ looks: { limit: 5, window: "hour" }, why: { limit: 10, window: "hour" }, receipt: { limit: 30, window: "hour" } });
-    expect(NEW_WALLETS_PER_NETWORK).toEqual({ limit: 5, window: "day" });
+    expect(LIMITS.visitor).toEqual({ looks: { limit: 10, window: "hour" }, why: { limit: 10, window: "hour" }, receipt: { limit: 30, window: "hour" } });
+    expect(NETWORK_LOOKS).toEqual({ limit: 40, window: "hour" });
+    expect(NEW_WALLETS_PER_NETWORK).toEqual({ limit: 25, window: "day" });
     expect(NEW_AGENTS_PER_DAY).toBe(50);
-    expect(VISITOR_SHARE).toBe(0.4);
+    expect(OTHERS_SHARE).toBe(0.4);
   });
-  it("gives a visitor less than a signed-in wallet, and nothing a visitor can't reach", () => {
-    for (const [k, r] of Object.entries(LIMITS.visitor)) expect(r!.limit).toBeLessThan(LIMITS.wallet[k as keyof typeof LIMITS.wallet]!.limit);
+  it("gives a visitor no more than a signed-in wallet, and nothing a visitor can't reach", () => {
+    for (const [k, r] of Object.entries(LIMITS.visitor)) expect(r!.limit).toBeLessThanOrEqual(LIMITS.wallet[k as keyof typeof LIMITS.wallet]!.limit);
     expect(LIMITS.visitor.run_now).toBeUndefined();
     expect(LIMITS.visitor.trade_quote).toBeUndefined();
+  });
+});
+
+describe("the per-person counters' shards", () => {
+  it("puts one key always in the same shard, and spreads keys over all of them", () => {
+    expect(shardName("w:abc")).toBe(shardName("w:abc"));
+    const seen = new Set(Array.from({ length: 2000 }, (_, i) => shardName(`v4:10.0.${i >> 8}.${i & 255}`)));
+    expect(seen.size).toBe(COUNTER_SHARDS);
+    for (const s of seen) expect(s).toMatch(/^limits-(\d|1[0-5])$/);
   });
 });
 
@@ -78,14 +88,14 @@ describe("the watcher's 100 slots when full", () => {
 
   it("keeps everything while there is room", () => {
     const t = tokens(5, () => ["a"]);
-    expect(keepWatched(t, {}, 100)).toEqual(Object.keys(t));
+    expect(keepWatched(t, {}, {}, 100, 10)).toEqual(Object.keys(t));
   });
 
   it("keeps the tokens of owners who came back last; idle and throwaway wallets give way", () => {
     // 100 tokens from 10 wallets that signed in once, long ago; then a returning owner reports 10 new tokens.
     const t = { ...tokens(100, (i) => [`idle${Math.floor(i / 10)}`]), ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`real${i}`, { wallets: ["owner"] }])) };
     const visited = { ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`idle${i}`, 1_000 + i])), owner: 9_000 };
-    const kept = keepWatched(t, visited, 100);
+    const kept = keepWatched(t, visited, {}, 100, 10);
     expect(kept).toHaveLength(100);
     for (let i = 0; i < 10; i++) expect(kept).toContain(`real${i}`);
     // The oldest idle wallet's tokens were the ones let go.
@@ -94,12 +104,24 @@ describe("the watcher's 100 slots when full", () => {
 
   it("ranks a token held by several wallets by its most recent owner", () => {
     const t = { shared: { wallets: ["old", "fresh"] }, lonely: { wallets: ["old"] }, other: { wallets: ["mid"] } };
-    expect(keepWatched(t, { old: 1, fresh: 10, mid: 5 }, 2)).toEqual(["shared", "other"]);
+    expect(keepWatched(t, { old: 1, fresh: 10, mid: 5 }, {}, 2, 10)).toEqual(["shared", "other"]);
   });
 
   it("keeps the order they were added in when owners tie (as before)", () => {
     const t = tokens(4, () => ["a"]);
-    expect(keepWatched(t, {}, 2)).toEqual(["m0", "m1"]);
+    expect(keepWatched(t, {}, {}, 2, 10)).toEqual(["m0", "m1"]);
+  });
+
+  it("puts the public wallets' tokens below every owner, however recent, and lets them hold at most their share", () => {
+    const t = { ...tokens(15, () => ["demo"]), o1: { wallets: ["owner"] }, both: { wallets: ["demo", "owner2"] } };
+    // Room for everything, but the public wallets hold 10 at most; a token an owner holds too is the owner's.
+    const roomy = keepWatched(t, { demo: 9e12, owner: 1, owner2: 1 }, { demo: true }, 100, 10);
+    expect(roomy).toHaveLength(12);
+    expect(roomy).toEqual(expect.arrayContaining(["o1", "both"]));
+    // Full: owners first, even ones who visited long ago; public tokens get only what is left.
+    const tight = keepWatched(t, { demo: 9e12, owner: 1, owner2: 1 }, { demo: true }, 3, 10);
+    expect(tight).toEqual(["m0", "o1", "both"]);
+    expect(keepWatched(t, {}, { demo: true }, 2, 10)).toEqual(["o1", "both"]);
   });
 });
 

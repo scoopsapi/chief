@@ -210,26 +210,36 @@ export class Chief {
     return ns.get(ns.idFromName("global")) as unknown as {
       usage(): Promise<Record<string, { spent: number; reserved: number; cap: number }>>;
       record(kind: string, amount: number): Promise<void>;
-      recordFor(group: "visitor", kind: string, amount: number): Promise<void>;
-      usageFor(group: "visitor"): Promise<Record<string, number>>;
+      recordFor(group: "others", kind: string, amount: number): Promise<void>;
+      usageFor(group: "others"): Promise<Record<string, number>>;
     };
   }
 
   /**
-   * TEST-ONLY: uses up `n` of a per-person limit in the current window, through the SharedCache object's own counter
-   * (the same call a route makes), so a test can reach the last use without making every request before it.
+   * TEST-ONLY: uses up `n` of a limit in the current window, through the counter in the SharedCache object `shard`
+   * (limits.ts shardName; "global" for the day's new agents), the same call a route makes, so a test can reach the last
+   * use without making every request before it.
    */
-  async useUp(counterKey: string, limit: number, windowEndMs: number, n: number) {
-    const ns = (await this.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
-    const stub = ns.get(ns.idFromName("global")) as unknown as { countTake(k: string, l: number, e: number): Promise<{ ok: boolean; used: number }> };
+  async useUp(shard: string, counterKey: string, limit: number, windowEndMs: number, n: number) {
+    const stub = await this.sharedCache(shard);
     for (let i = 0; i < n; i++) await stub.countTake(counterKey, limit, windowEndMs);
+  }
+
+  /** TEST-ONLY: one counter's count as the SharedCache object `shard` holds it. */
+  async counter(shard: string, counterKey: string): Promise<number> {
+    return (await (await this.sharedCache(shard)).countRead([counterKey]))[0];
+  }
+
+  private async sharedCache(name: string) {
+    const ns = (await this.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
+    return ns.get(ns.idFromName(name)) as unknown as { countTake(k: string, l: number, e: number): Promise<{ ok: boolean; used: number }>; countRead(k: string[]): Promise<number[]> };
   }
 
   /** TEST-ONLY: the global Watcher object, through its own RPC methods. */
   async watcher() {
     const ns = (await this.mf.getDurableObjectNamespace("Watcher")) as unknown as DurableObjectNamespace;
     return ns.get(ns.idFromName("global")) as unknown as {
-      track(wallet: string, tokens: { mint: string; symbol?: string }[], visitedAt?: number): Promise<{ tokens: number; mode: string }>;
+      track(wallet: string, tokens: { mint: string; symbol?: string }[], visitedAt?: number, isPublic?: boolean): Promise<{ tokens: number; mode: string }>;
       status(wallet: string): Promise<{ tokens: number; mode: string }>;
     };
   }
@@ -298,6 +308,16 @@ export function cookieFrom(setCookie: string | null): string {
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Waits out the end of the UTC hour when it is less than `marginMs` away, so a test that fills a counter for this hour
+ * and then asks the Worker never straddles two windows (the day ends on an hour too). Tests that use it need a time
+ * limit of at least `marginMs` more than they take.
+ */
+export async function clearOfTheHour(marginMs = 60_000) {
+  const left = 3600_000 - (Date.now() % 3600_000);
+  if (left < marginMs) await sleep(left + 1_000);
+}
 
 type Frame = { type: string; state?: ChiefState; error?: string; id?: string; success?: boolean; result?: unknown };
 
