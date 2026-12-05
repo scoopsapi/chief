@@ -29,3 +29,19 @@ export function parseTokenPrices(body: unknown): Record<string, number> {
   return out;
 }
 
+
+/**
+ * Which watched tokens to keep when there are more than `max`: those of the wallets whose owners came back most
+ * recently (a token held by several wallets counts its most recent one). A wallet nobody visits, a sleeping one or a
+ * throwaway signed in once, so never holds a slot a returning owner needs. Ties keep the order tokens were added in.
+ */
+export function keepWatched(tokens: Record<string, { wallets: string[] }>, visited: Record<string, number>, max: number): string[] {
+  const mints = Object.keys(tokens);
+  if (mints.length <= max) return mints;
+  const rank = (m: string) => Math.max(0, ...tokens[m].wallets.map((w) => visited[w] ?? 0));
+  return mints
+    .map((m, i) => ({ m, i, r: rank(m) }))
+    .sort((a, b) => b.r - a.r || a.i - b.i)
+    .slice(0, max)
+    .map((x) => x.m);
+}

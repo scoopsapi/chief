@@ -8,7 +8,7 @@ import { getAgentByName } from "agents";
 import type { AppEnv } from "./env";
 import type { ChiefAgent } from "./agent";
 import type { Budget } from "./budget";
-import { detectMove, parseTokenPrices, type MoveEvent } from "./watcher.logic";
+import { detectMove, keepWatched, parseTokenPrices, type MoveEvent } from "./watcher.logic";
 export type { MoveEvent } from "./watcher.logic";
 
 import { WINDOW_MIN } from "./watcher.logic";
@@ -23,7 +23,8 @@ const STREAM_URL = "https://stream.coingecko.com/v1";
 
 export type WatchedToken = { mint: string; symbol?: string };
 type TokenState = { symbol?: string; wallets: string[]; history: [number, number][]; lastWake: Record<string, number> };
-type WatchState = { tokens: Record<string, TokenState>; viewers: Record<string, number>; lastEventAt?: string; lastEvent?: string; streamMessages: number };
+/** `visited`: each watched wallet's owner's last visit (ms), which decides whose tokens stay when the list is full. */
+type WatchState = { tokens: Record<string, TokenState>; viewers: Record<string, number>; visited?: Record<string, number>; lastEventAt?: string; lastEvent?: string; streamMessages: number };
 
 export class Watcher extends DurableObject<AppEnv> {
   private ws: WebSocket | null = null;
@@ -43,9 +44,15 @@ export class Watcher extends DurableObject<AppEnv> {
     if (!at || at > want) await this.ctx.storage.setAlarm(want);
   }
 
-  /** A wallet's agent reports what it holds after each run. An empty list stops watching that wallet. */
-  async track(wallet: string, tokens: WatchedToken[]) {
+  /**
+   * A wallet's agent reports what it holds after each run, and when its owner last visited. An empty list stops
+   * watching that wallet.
+   */
+  async track(wallet: string, tokens: WatchedToken[], visitedAt?: number) {
     const s = await this.load();
+    const visited = (s.visited ??= {});
+    if (!tokens.length) delete visited[wallet];
+    else if (visitedAt !== undefined) visited[wallet] = Math.max(visited[wallet] ?? 0, visitedAt);
     const want = new Set(tokens.map((t) => t.mint));
     for (const [mint, t] of Object.entries(s.tokens)) {
       if (!want.has(mint)) t.wallets = t.wallets.filter((w) => w !== wallet);
@@ -56,9 +63,9 @@ export class Watcher extends DurableObject<AppEnv> {
       if (tok.symbol) t.symbol = tok.symbol;
       if (!t.wallets.includes(wallet)) t.wallets.push(wallet);
     }
-    // Keep the global list within one batched call.
-    const mints = Object.keys(s.tokens);
-    if (mints.length > MAX_POLL_TOKENS) for (const m of mints.slice(MAX_POLL_TOKENS)) delete s.tokens[m];
+    // Keep the global list within one batched call: when it is full, the tokens of the owners who came back last stay.
+    const keep = new Set(keepWatched(s.tokens, visited, MAX_POLL_TOKENS));
+    for (const m of Object.keys(s.tokens)) if (!keep.has(m)) delete s.tokens[m];
     await this.save(s);
     if (Object.keys(s.tokens).length) await this.ensureAlarm(5);
     return this.statusFor(s, wallet);
@@ -68,6 +75,7 @@ export class Watcher extends DurableObject<AppEnv> {
   async viewing(wallet: string) {
     const s = await this.load();
     s.viewers[wallet] = Date.now();
+    if (s.visited?.[wallet] !== undefined) s.visited[wallet] = Date.now();
     await this.save(s);
     await this.ensureAlarm(2);
     return this.statusFor(s, wallet);
