@@ -21,7 +21,7 @@ export const WARNING: { head: string; text: string }[] = [
   },
   {
     head: "One Chief key can make swaps from the account.",
-    text: "This app holds one Chief key. It may make only Jupiter swaps whose output stays in your account. Buys are capped per day and per swap; sells back into USDC are not capped, so a copy can always be sold. The key can never withdraw.",
+    text: "This app holds one Chief key. It may make only Jupiter swaps whose output stays in your account. Buys are capped per day and per swap; sells back into USDC are not capped, so a copy can always be sold. The key can never withdraw. But if it were stolen, it could still drain money in practice: it may buy any token, so a thief could spend up to the daily cap every day (at most the per-swap maximum each time) buying a thin token they control at a bad price, and sell your holdings at a bad price, because nothing on chain sets a price floor. Raising the stop flag or revoking the key ends it at once.",
   },
   {
     head: "You can stop at any time.",
@@ -44,7 +44,7 @@ export const PLAN_WARNING: { head: string; text: string }[] = [
   },
   {
     head: "The plan has its own trading key.",
-    text: "Chief makes a trading key for this plan alone; you pay its fees by sending it about 0.02 SOL at setup. It may make only Jupiter swaps whose output stays in the plan's account, and buy only the tokens you list. Its buys are capped per day and per swap; sells back into USDC are not, so a holding can always be sold. It can never withdraw.",
+    text: "Chief makes a trading key for this plan alone; you pay its fees by sending it about 0.02 SOL at setup. It may make only Jupiter swaps whose output stays in the plan's account, and buy only the tokens you list. Its buys are capped per day and per swap; sells back into USDC are not, so a holding can always be sold. It can never withdraw. But if it were stolen, it could still lose you money: it can buy only the tokens you listed, yet a thief could buy them at a bad price, up to the daily cap every day and the per-swap maximum each time, and sell your holdings at a bad price, because nothing on chain sets a price floor. Raising the stop flag or revoking the key ends it at once.",
   },
   {
     head: "You can stop at any time.",

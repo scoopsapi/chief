@@ -4051,3 +4051,17 @@ input {
   display: grid;
   gap: 6px;
 }
+.dz-flagmissing {
+  border-color: color-mix(in srgb, var(--bad) 50%, var(--edge));
+}
+.dz-flag-halted {
+  color: var(--bad);
+}
+.dz-btn-big {
+  min-height: 52px;
+  font-size: 1.05rem;
+  padding: 0 24px;
+}
+.dz-gas-warn {
+  color: var(--bad);
+}

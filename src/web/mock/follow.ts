@@ -1,6 +1,7 @@
 // The Danger Zone's sample data for ?mock=1: every state the page can be in (see followScenario.ts), with made-up
 // addresses, signatures and tokens (GLINT, ZAPR, KELPY, PIXL, MOSSY and TUNDR are invented). Breakout only: plans have
-// their own mock (plan.ts), and rules live only on plans. Signing is simulated and
+// their own mock (plan.ts), and rules live only on plans. dzfail=inuse makes setup step 1 fail because an address it
+// creates is already in use. Signing is simulated and
 // nothing is sent. `dzfail=cancel|notsent|unknown` makes the next sign-and-send fail that way, for the outcome wording.
 import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type FollowAccount, type FollowSetupProgress, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
@@ -210,6 +211,7 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
   if (s === "reaccept") return { ...running, accepted: { at: iso(now - 8 * D), version: ACCEPT_VERSION - 1 } };
   if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
   if (s === "stopped") return { ...running, status: "stopped" };
+  if (s === "flag-missing") return { ...running, status: "problem", problem: "the stop flag is missing" };
   if (s === "problem")
     return {
       ...running,
@@ -238,6 +240,8 @@ const patch = (f: (s: FollowState) => FollowState) => {
 };
 
 /** dzfail=cancel|notsent|unknown: the next sign-and-send fails that way (the wording is what is being shown). */
+/** revokedat=1: the state carries the desk's revokedAt after a revoke (the server adds it soon); without it, as now. */
+export const revokedAtOn = () => new URLSearchParams(location.search).get("revokedat") === "1";
 const failMode = () => new URLSearchParams(location.search).get("dzfail");
 
 async function simulate(transactions: number, onStep: (s: FollowStep) => void, seed: string): Promise<FollowSent> {
@@ -295,6 +299,7 @@ export function mockFollowActions(): FollowActions {
       onStep({ kind: "wallet", n, of: progress.steps });
       await sleep(250);
       if (mode === "cancel" && n === at) throw Object.assign(new Error("User rejected the request."), { stage: "wallet", setupStep: n }) as FollowFail;
+      if (mode === "inuse" && n === 1) throw Object.assign(new Error("Transaction simulation failed: Allocate: account Address { address: 7aXyK3dPq9, base: None } already in use (sample data)"), { stage: "wallet", setupStep: 1 }) as FollowFail;
       if (mode === "simfail" && n === at) {
         // As Phantom answers when its simulation fails: an Error whose message lost the wallet's object.
         throw Object.assign(new Error("[object Object]"), { stage: "wallet", setupStep: n, error: { code: -32603, message: "Transaction simulation failed: AccountNotInitialized (sample data)" } }) as FollowFail;
@@ -328,8 +333,10 @@ export function mockFollowActions(): FollowActions {
       if (!sent.unknown)
         patch((s) => {
           if (o.kind === "stop") return { ...s, status: "stopped" };
+          if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "watching", problem: null };
           if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "watching" };
-          if (o.kind === "revoke") return { ...s, status: "stopped", problem: null };
+          // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
+          if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...(revokedAtOn() ? { revokedAt: new Date().toISOString() } : {}) };
           if (o.kind === "withdraw" && o.mint && o.amountRaw) {
             const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
             return {
