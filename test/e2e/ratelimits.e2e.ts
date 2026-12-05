@@ -487,6 +487,7 @@ describe("the watcher's 100 shared slots", SLOW, () => {
     await standardWallet(w2, DEMO_WALLET);
     expect((await own2.post<{ started: boolean }>("/api/peek", { address: DEMO_WALLET })).body.started).toBe(true);
     expect((await watcher.status(DEMO_WALLET)).tokens).toBe(0);
+    expect((await watcher.ranking(DEMO_WALLET)).isPublic).toBe(true);
     // A real owner signs in: their first run reports their holdings with their visit, and they are watched.
     const key = await newKey();
     await standardWallet(w2, key.address);
@@ -494,6 +495,13 @@ describe("the watcher's 100 shared slots", SLOW, () => {
     const s = await own2.call<{ tokens: number; mode: string }>(`/api/watch/status?wallet=${key.address}`, { cookie });
     expect(s.body.tokens).toBeGreaterThan(0);
     expect(s.body.mode).not.toBe("off");
+    // Its rank is its signed-in visit; opening the live connection (the watcher streams for it) doesn't move it.
+    const rank = (await watcher.ranking(key.address)).visited;
+    expect(rank).toBe(Number(await own2.agentKv(key.address, "ownerVisitAt")));
+    const ws = await own2.socket(key.address, cookie);
+    await new Promise((r) => setTimeout(r, 1500));
+    ws.close();
+    expect((await watcher.ranking(key.address)).visited).toBe(rank);
     // The oldest idle wallet gave way; the newest idle ones are still watched.
     expect((await watcher.status("idle-wallet-0")).tokens).toBeLessThan(10);
     expect((await watcher.status("idle-wallet-9")).tokens).toBe(10);

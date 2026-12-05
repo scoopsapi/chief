@@ -112,6 +112,12 @@ export class Watcher extends DurableObject<AppEnv> {
     return { stream: this.ws !== null, streamed: this.streamed.size, pendingStreamMessages: s.streamMessages, points: Object.fromEntries(Object.entries(s.tokens).map(([m, t]) => [t.symbol ?? m.slice(0, 4), t.history.length])) };
   }
 
+  /** What ranks a wallet's tokens when the list is full: its owner's signed-in visit, and whether it is a public wallet. No route reaches it: for tests and checks by hand. */
+  async ranking(wallet: string): Promise<{ visited: number | null; isPublic: boolean }> {
+    const s = await this.load();
+    return { visited: s.visited?.[wallet] ?? null, isPublic: s.publicWallets?.[wallet] === true };
+  }
+
   async status(wallet: string) {
     return this.statusFor(await this.load(), wallet);
   }

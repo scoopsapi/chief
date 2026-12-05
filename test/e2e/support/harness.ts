@@ -241,6 +241,7 @@ export class Chief {
     return ns.get(ns.idFromName("global")) as unknown as {
       track(wallet: string, tokens: { mint: string; symbol?: string }[], visitedAt?: number, isPublic?: boolean): Promise<{ tokens: number; mode: string }>;
       status(wallet: string): Promise<{ tokens: number; mode: string }>;
+      ranking(wallet: string): Promise<{ visited: number | null; isPublic: boolean }>;
     };
   }
 
