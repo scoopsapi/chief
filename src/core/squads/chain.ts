@@ -22,7 +22,7 @@ import {
 } from "@solana/kit";
 import { getRequestHeapFrameInstruction, getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction } from "@solana-program/memo";
-import { PLAN_MAX_BUY_MINTS, SETUP_STEPS, type FollowAccount, type FollowChain, type SetupParams } from "../follow/contract";
+import { PLAN_MAX_BUY_MINTS, SETUP_STEPS, type FollowAccount, type FollowChain, type OwnerActionKind, type SetupParams } from "../follow/contract";
 import { chainMinOut, decodeRouteArgs, parseBuild, SHARED_ACCOUNTS_ROUTE_V2, toKitInstruction, USDC_DECIMALS, type JupBuild } from "../jupiter";
 import { Reader, sameBytes } from "./bytes";
 import { DISC, GUARD, HOOK_AUTHORITY, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
@@ -501,7 +501,7 @@ export class SquadsFollowChain implements FollowChain {
     return { transaction, lookupTables: t.contents };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
+  async ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
     const a = o.account;
     const owner = address(a.owner);
     const d = await this.derive(a);
@@ -511,6 +511,14 @@ export class SquadsFollowChain implements FollowChain {
       if (!isPlan(a)) throw new Error("gas is for a plan's trading key only");
       if (typeof o.amountRaw !== "bigint" || o.amountRaw <= 0n) throw new Error("say how much SOL to send (lamports)");
       ixs = [transferSolIx({ from: owner, to: address(a.chiefKey), lamports: o.amountRaw })];
+    } else if (o.kind === "deposit") {
+      // Add money: USDC from the owner's own USDC account into the vault's, signed by the owner alone. Nothing else.
+      if (typeof o.amountRaw !== "bigint" || o.amountRaw <= 0n) throw new Error("say how much USDC to add");
+      const ownerUsdc = await ataOf(owner, USDC);
+      const held = await this.tokenAmount(ownerUsdc);
+      if (held === null || held < o.amountRaw) throw new Error("your wallet doesn't hold that much USDC");
+      if (!(await this.rpc.getAccountInfo(d.vaultUsdc, { encoding: "base64" }).send()).value) throw new Error("the account's USDC account is missing");
+      ixs = [transferCheckedIx({ source: ownerUsdc, mint: USDC, destination: d.vaultUsdc, authority: owner, amount: o.amountRaw, decimals: USDC_DECIMALS })];
     } else if (o.kind === "withdraw") {
       const mint = address(o.mint ?? USDC);
       const info = await this.rpc.getAccountInfo(mint, { encoding: "base64" }).send();

@@ -29,7 +29,8 @@ import { feedDesk, followAllowlist } from "./follow";
 import { countedJupiterLog, deskRpc } from "./counted";
 import { Desk, PLAN_CHECKS_PER_NETWORK_DAY, PLANS_NOT_CONFIGURED, type DeskKind } from "../core/follow/desk";
 import { planKeyRing, wrapKeyFrom } from "../core/follow/planKey";
-import { planOpenFor } from "../core/follow/planOpen";
+import { claimSeat, liveSeats, planAccountCap, planOpenFor, type PlanSeats } from "../core/follow/planOpen";
+import { PLAN_ACCOUNT_CAP_DEFAULT, PLAN_SEAT_HOLD_MS } from "../core/follow/contract";
 import { heliusRpcUrl, type AppEnv } from "./env";
 
 const toBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -167,6 +168,12 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
   };
 }
 
+/** The one object that keeps the plan account cap's seats. */
+export function planSeats(env: AppEnv) {
+  const ns = env.FollowDesk as unknown as DurableObjectNamespace<FollowDesk>;
+  return ns.get(ns.idFromName("plan-seats"));
+}
+
 /** The DO's own SQLite as the desk's key-value store (JSON text, so tests can read and patch it). */
 function sqlStore(sql: SqlStorage): DeskStore {
   sql.exec("CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
@@ -208,7 +215,9 @@ export class FollowDesk extends DurableObject<AppEnv> {
     if (kind === "plan") {
       // A plan trades with its own key, never Chief's: the io's own signer is never used.
       const none = { address: "", sign: async () => Promise.reject(new Error("a plan signs only with its own trading key")) };
-      this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => planOpenFor(this.env.PLAN_OPEN, owner) });
+      const seats = planSeats(this.env);
+      const planSeat = { claim: () => seats.claimSeat(owner, this.cap()), confirm: () => seats.confirmSeat(owner), release: () => seats.releaseSeat(owner) };
+      this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => planOpenFor(this.env.PLAN_OPEN, owner), planSeat });
       return this.desk;
     }
     const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);
@@ -233,11 +242,52 @@ export class FollowDesk extends DurableObject<AppEnv> {
   async state(owner: string) {
     return (await this.deskFor(owner)).state();
   }
-  /** The plan page's state; `open` and the problem come from the Worker's own settings. */
+  /** The plan page's state; `open`, `full` and the problem come from the Worker's own settings. */
   async planState(owner: string) {
     const desk = await this.deskFor(owner, "plan");
     const configured = (await wrapKeyFrom(this.env.PLAN_KEY_WRAP)) !== null;
-    return desk.planState(configured && planOpenFor(this.env.PLAN_OPEN, owner), configured ? null : PLANS_NOT_CONFIGURED);
+    const open = configured && planOpenFor(this.env.PLAN_OPEN, owner);
+    // Full only matters to a wallet with no plan and no setup under way; it never touches an existing plan.
+    const s = desk.state();
+    const mine = !!s.account || (s.setup?.done.length ?? 0) > 0;
+    const full = open && !mine ? await planSeats(this.env).seatsFull(owner, this.cap()).catch(() => false) : false;
+    return desk.planState(open, configured ? null : PLANS_NOT_CONFIGURED, full);
+  }
+  private cap() {
+    return planAccountCap(this.env.PLAN_ACCOUNT_CAP, PLAN_ACCOUNT_CAP_DEFAULT);
+  }
+
+  // ---------------------------------------------------------------------------------------------- the plan seats
+  // On the `plan-seats` instance only: who holds a seat under the plan account cap. One object, so two setups can never
+  // both take the last seat.
+  private seats(): PlanSeats {
+    return JSON.parse(this.store.get("seats") ?? "{}") as PlanSeats;
+  }
+  async claimSeat(owner: string, cap: number): Promise<boolean> {
+    const r = claimSeat(this.seats(), owner, cap, Date.now(), PLAN_SEAT_HOLD_MS);
+    this.store.put("seats", JSON.stringify(r.seats));
+    return r.ok;
+  }
+  /** The plan account exists: its seat is kept for good (taken even past the cap: the account is already there). */
+  async confirmSeat(owner: string): Promise<void> {
+    this.store.put("seats", JSON.stringify({ ...this.seats(), [owner]: { at: Date.now(), confirmed: true } }));
+  }
+  /** A setup refused before anything was built gives its seat back (never a confirmed one). */
+  async releaseSeat(owner: string): Promise<void> {
+    const seats = this.seats();
+    if (seats[owner] && !seats[owner].confirmed) {
+      delete seats[owner];
+      this.store.put("seats", JSON.stringify(seats));
+    }
+  }
+  async seatsFull(owner: string, cap: number): Promise<boolean> {
+    const live = liveSeats(this.seats(), Date.now(), PLAN_SEAT_HOLD_MS);
+    return !live[owner] && Object.keys(live).length >= cap;
+  }
+  /** How many seats are held now (for tests and the lead's checks). */
+  async seatCount(): Promise<{ held: number; confirmed: number }> {
+    const live = Object.values(liveSeats(this.seats(), Date.now(), PLAN_SEAT_HOLD_MS));
+    return { held: live.length, confirmed: live.filter((s) => s.confirmed).length };
   }
   async accept(owner: string, version: unknown, typed: unknown, kind: DeskKind = "breakout") {
     return (await this.deskFor(owner, kind)).accept(version, typed);
@@ -306,6 +356,11 @@ export class FollowDesk extends DurableObject<AppEnv> {
     if (kind === "breakout" && !this.store.get("registered") && desk.state().account) {
       await feedDesk(this.env).registerOwner(owner);
       this.store.put("registered", "1");
+    }
+    // A plan account holds a seat under the cap for good (plans set up before the cap existed are counted here).
+    if (kind === "plan" && !this.store.get("seat") && desk.state().account) {
+      await planSeats(this.env).confirmSeat(owner);
+      this.store.put("seat", "1");
     }
     if (r.next !== null) await this.ctx.storage.setAlarm(r.next);
     return r;
