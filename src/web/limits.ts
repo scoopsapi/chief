@@ -2,7 +2,7 @@
 // one that counts: the page only shows its numbers, refreshed after each limited action and when a window resets.
 import { useEffect, useSyncExternalStore } from "react";
 
-export type LimitKey = "looks" | "looked" | "network_looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
+export type LimitKey = "looks" | "looked" | "network_looks" | "sign_ins" | "wallet_sign_ins" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
 export type LimitStatus = { key: LimitKey; label: string; used: number; limit: number; window: "hour" | "day"; resetsAt: string };
 export type BudgetView = {
   usedUp: string[];

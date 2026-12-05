@@ -158,10 +158,15 @@ from 2:14 PM"). A refused request, or one that started no new work, is given bac
 | Trade quotes (not runs, so a trade never gets stuck) | 30 an hour | — |
 | Cards built to sign | 30 an hour | — |
 | Receipt checks | 60 an hour | 30 an hour |
+| Sign-ins | 10 a day per wallet; 20 an hour per network | 20 an hour per network |
+
+Signing in or opening the page starts a fresh look only when the last one is older than the wallet's check interval
+(`CHECK_INTERVAL_S` in `src/worker/schedule.ts`, now every hour); otherwise you see the saved look.
 
 - **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new hourly agents a day
-  in all; past that a new wallet still signs in, and its hourly checks start at the next 00:00 UTC (the page says when).
-  Until then it looks when you open the page or tap Run now. A wallet that signed in before is never held back.
+  in all; past that a new wallet still signs in, and its scheduled checks start at the next 00:00 UTC (the page says
+  when), taking from that day's 50; if that day is full too, it waits for the next. Until then it looks when you open
+  the page or tap Run now. A wallet that signed in before is never held back.
 - **The shared daily budget** (Claude $15, CoinGecko 15,000 credits, Helius 7,000 credits a day) is spent by everyone
   together. Looks at wallets other than your own (signed in or not, the demo and sample wallets too, and Why? on them)
   may use at most 40% of each, so your own wallet's runs, the hourly checks, cards and trades always keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, hourly checks,

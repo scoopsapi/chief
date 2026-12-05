@@ -32,6 +32,8 @@ import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
 import type { Connection, ConnectionContext } from "agents";
 import type { AppEnv } from "./env";
+import { CHECK_INTERVAL_MS, CHECK_INTERVAL_S } from "./schedule";
+import { takeNewAgent, windowOf } from "./limits";
 
 export type { ChiefState } from "../core/types";
 
@@ -45,7 +47,6 @@ const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs"
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
 const KEEP_DAYS = 30; // stored snapshots and runs
 const SAME_VISIT_MS = 30 * 60_000; // page opens within this long of the last count as one visit (a reload keeps the brief)
-const FRESH_RUN_MS = 10 * 60_000; // a visit after a run this old looks again before writing the brief
 const CLEANUP_MENTION_DAYS = 7; // the brief mentions housekeeping at most this often
 const SENDING_HOLD_MS = 3 * 60_000; // a sent card can't be sent again this long (a blockhash lives about 1 to 2 minutes)
 const MAX_ORDERS = 10;
@@ -343,23 +344,33 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         await this.schedule(new Date(deferred), "startHourly");
       }
     } else {
-      await this.scheduleEvery(HOUR, "tick");
-      nextRunAt = new Date(Date.now() + HOUR * 1000).toISOString();
+      await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+      nextRunAt = new Date(Date.now() + CHECK_INTERVAL_MS).toISOString();
     }
     this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt, hourlyFrom });
-    // A fresh look right away (without holding up sign-in) when there is none yet or the last is over 2 minutes old,
-    // so signing back in after a change in the wallet shows the wallet as it is now.
+    // A fresh look right away (without holding up sign-in) when there is none yet or the last is older than the check
+    // interval; otherwise the page shows the saved look. Signing in again is never a way to get a free run.
     const last = this.state.lastRun?.startedAt;
-    if (!last || Date.now() - Date.parse(last) > 2 * 60_000) await this.schedule(2, "tick");
+    if (!last || Date.now() - Date.parse(last) > CHECK_INTERVAL_MS) await this.schedule(2, "tick");
     return { wallet, nextRunAt, hourlyFrom };
   }
 
-  /** A deferred new agent's day has come: its hourly runs start now. */
+  /**
+   * A deferred new agent's day has come: its scheduled runs start now, if that day's new agents (NEW_AGENTS_PER_DAY,
+   * for everyone) have room. If not, it waits again until the next 00:00 UTC, and the page keeps saying when.
+   */
   async startHourly() {
     if (!this.state.wallet || this.hourlyFromMs()) return;
+    if (!(await takeNewAgent(this.env)).ok) {
+      const next = windowOf("day").end;
+      this.kvSet("hourlyFrom", String(next));
+      await this.schedule(new Date(next), "startHourly");
+      this.setState({ ...this.state, nextRunAt: null, hourlyFrom: new Date(next).toISOString() });
+      return;
+    }
     this.kvSet("hourlyFrom", "0");
-    await this.scheduleEvery(HOUR, "tick");
-    this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString(), hourlyFrom: null });
+    await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+    this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(Date.now() + CHECK_INTERVAL_MS).toISOString(), hourlyFrom: null });
   }
 
   /** The hourly run. A wallet nobody has visited for a week sleeps until its owner comes back. */
@@ -375,7 +386,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (this.state.status === "running") return;
     await this.run("schedule");
     // A new agent waiting for its hourly runs (enroll's deferHourlyUntil) has no next hourly run to show yet.
-    if (!this.hourlyFromMs()) this.setState({ ...this.state, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString() });
+    if (!this.hourlyFromMs()) this.setState({ ...this.state, nextRunAt: new Date(Date.now() + CHECK_INTERVAL_MS).toISOString() });
   }
 
   /** A run that died partway (an evicted object, a lost request) must not block every later run. */
@@ -854,8 +865,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.kvSet("lastVisit", new Date(now).toISOString()); // keeps the agent awake
     this.noteOwnerVisit(now);
     if (this.state.status === "sleeping" && !this.hourlyFromMs(now)) {
-      await this.scheduleEvery(HOUR, "tick");
-      this.setState({ ...this.state, status: "idle", nextRunAt: new Date(now + HOUR * 1000).toISOString() });
+      await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+      this.setState({ ...this.state, status: "idle", nextRunAt: new Date(now + CHECK_INTERVAL_MS).toISOString() });
     }
     const since = this.kvGet("visitSince") || null;
     this.setState({ ...this.state, lastSeenAt: since });
@@ -864,7 +875,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const briefIsCurrent = this.state.brief && !newVisit && now - Date.parse(this.state.brief.at) < SAME_VISIT_MS;
     if (briefIsCurrent) return { ok: true, since };
     const lastRunAt = this.state.lastRun?.finishedAt ?? this.state.lastRun?.startedAt;
-    if (this.state.status === "running" || !lastRunAt || now - Date.parse(lastRunAt) > FRESH_RUN_MS) {
+    if (this.state.status === "running" || !lastRunAt || now - Date.parse(lastRunAt) > CHECK_INTERVAL_MS) {
       // The next run writes the brief: the one under way, the first one sign-in scheduled, or one started now.
       this.kvSet("briefPending", "1");
       if (this.state.status !== "running" && lastRunAt) await this.schedule(1, "tick");
@@ -885,8 +896,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.kvSet("lastVisit", new Date(now).toISOString());
     if (!this.state.wallet) this.setState({ ...this.state, wallet });
     if (!this.state.nextRunAt || this.state.status === "sleeping") {
-      await this.scheduleEvery(HOUR, "tick");
-      this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(now + HOUR * 1000).toISOString() });
+      await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+      this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(now + CHECK_INTERVAL_MS).toISOString() });
     }
     this.clearStuckRun();
     const last = this.state.lastRun?.startedAt;

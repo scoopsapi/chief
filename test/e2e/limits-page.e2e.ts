@@ -78,13 +78,14 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     // Your limits, at the foot of the page: every limit for a visitor, their network's looks, the looks-at-others share.
     const list = page.locator("details.your-limits");
     await list.locator("summary").click();
-    await expect.poll(() => list.locator("li").count()).toBe(Object.keys(LIMITS.visitor).length + 3);
+    await expect.poll(() => list.locator("li").count()).toBe(Object.keys(LIMITS.visitor).length + 4);
     expect(await list.locator('li[data-limit="looks"]').innerText()).toBe(`Wallets looked at (not your own) Used today, ${resetsNy(dayEnd)}`);
     expect(await list.locator('li[data-limit="why"]').innerText()).toMatch(/^Why\? on different holdings 10 of 10 left today, resets (at|tomorrow at) /);
     expect(await list.locator('li[data-limit="new_wallets"]').innerText()).toMatch(/^New wallets signed in from your network 25 of 25 left today, resets (at|tomorrow at) /);
     expect(await list.locator('li[data-limit="network_looks"]').innerText()).toBe(`Looks from your network, everyone on it 74 of 75 left today, ${resetsNy(dayEnd)}`);
     expect(await list.locator('li[data-limit="look_others"]').innerText()).toMatch(/^Shared budget for looks at other wallets, everyone together \d+% of 40% used today, resets/);
     expect(await list.locator('li[data-limit="new_agents"]').count()).toBe(0);
+    expect(await list.locator('li[data-limit="sign_ins"]').innerText()).toMatch(/^Sign-ins from your network, everyone on it 20 of 20 left this hour, resets /);
     expect(await list.innerText()).toMatch(/Counted for your network \(you're not signed in\)/);
     await list.screenshot({ path: join(SHOTS, "2-your-limits-visitor.png") });
 
