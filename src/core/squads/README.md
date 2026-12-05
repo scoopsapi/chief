@@ -135,6 +135,21 @@ gas 269. The buy permission's step grows 32 bytes a token: 7 tokens fit (1,216),
 8 before step 1 (computed with the stand-in chain in `test/squads.plan.test.ts`). By the same arithmetic a token change
 fits one transaction up to 4 tokens (computed, not measured).
 
+## Review 2: the stop flag in the owner's wallet, and addresses others can fund
+
+- **Closed flag.** The flag is an empty token account in the owner's own wallet, so a "close empty accounts" tool can
+  close it. Then every trade, sells included, fails (the guard's error 6), `read()` says so in plain words
+  (`FLAG_MISSING`), stop and resume refuse, and the owner action `flag` puts it back at the same address, empty.
+- **Burned flag.** A "burn" tool can burn a raised flag: on chain that is the same as a resume (`read()` shows not
+  stopped, no problem). Only the desk, which knows the owner pressed stop, can tell.
+- **Funded stop-flag mint address.** Anyone may send SOL to it first; setup then makes the mint with AllocateWithSeed,
+  which only the owner can sign, so this never blocks a setup.
+- **Funded guard scratch address.** Anyone may send SOL to it first; the guard's init (CreateAccount) then always fails
+  there and the guard is immutable. The address depends only on Squads' next account index, so this blocks every Chief
+  setup at that index until anyone else makes a Squads account; step 1 refuses with `SCRATCH_BLOCKED` instead of a
+  failing transaction.
+- **Compute for steps 2 and 3** is 120,000 units (`GRANT_UNITS`): measured 44,799 to 59,799 against the old 60,000.
+
 ## Known limits
 
 - **Manifest**: the follow build found Manifest routes refused through a permission ("unauthorized signer or writable

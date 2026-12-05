@@ -2,11 +2,31 @@
 // rebuilds a Breakout setup (all at once and step by step) and both permissions with a fixed stand-in chain, and
 // compares every byte with the golden copy recorded from main c93b786, before plans were added
 // (test/fixtures/squads-breakout-golden.json; GOLDEN_WRITE=1 rewrites it, which a change to Breakout must never need).
+// One deliberate change since (review 2): steps 2 and 3 ask for 120,000 compute units instead of 60,000 (GRANT_UNITS);
+// the comparison allows exactly that value to differ, in exactly those two transactions, and nothing else.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { address } from "@solana/kit";
-import { DISC, encodePolicyCreation, hexOf, programConfigPda, SQUADS_PROGRAM, SquadsFollowChain, SYSTEM_PROGRAM, Writer } from "../src/core/squads";
+import { address, getBase64Decoder, getBase64Encoder } from "@solana/kit";
+import { DISC, encodePolicyCreation, GRANT_UNITS, hexOf, programConfigPda, SQUADS_PROGRAM, SquadsFollowChain, SYSTEM_PROGRAM, Writer } from "../src/core/squads";
+
+/** The SetComputeUnitLimit instruction's data (tag 2, u32 units), as it sits in the transaction's bytes. */
+const limitBytes = (units: number) => {
+  const b = new Uint8Array(5);
+  b[0] = 2;
+  new DataView(b.buffer).setUint32(1, units, true);
+  return b;
+};
+/** A step-2 or step-3 transaction as main built it: GRANT_UNITS put back to the 60,000 main asked for (once, exactly). */
+function asMainBuiltIt(wire: string): string {
+  const bytes = Uint8Array.from(getBase64Encoder().encode(wire));
+  const now = limitBytes(GRANT_UNITS);
+  const hits: number[] = [];
+  for (let i = 0; i + now.length <= bytes.length; i++) if (now.every((x, k) => bytes[i + k] === x)) hits.push(i);
+  expect(hits, "the compute limit appears once").toHaveLength(1);
+  bytes.set(limitBytes(60_000), hits[0]);
+  return getBase64Decoder().decode(bytes);
+}
 
 const FIXTURE = join(import.meta.dirname, "fixtures/squads-breakout-golden.json");
 const OWNER = address("6U91aKa8pmMxkJwBCfPTmUEfZi6dHe7DcFq2ALvB2tbB");
@@ -47,8 +67,9 @@ describe("Breakout accounts are unchanged by plans", () => {
     const now = JSON.parse(JSON.stringify(await build()));
     if (process.env.GOLDEN_WRITE === "1" || !existsSync(FIXTURE)) writeFileSync(FIXTURE, JSON.stringify(now, null, 2) + "\n");
     const golden = JSON.parse(readFileSync(FIXTURE, "utf8"));
-    expect(now.setup).toEqual(golden.setup);
-    expect(now.steps).toEqual(golden.steps);
+    const mainWay = (list: string[]) => list.map((t, i) => (i === 1 || i === 2 ? asMainBuiltIt(t) : t));
+    expect(mainWay(now.setup)).toEqual(golden.setup);
+    expect(mainWay(now.steps)).toEqual(golden.steps);
     expect(now.buy).toBe(golden.buy);
     expect(now.sell).toBe(golden.sell);
     expect(now.account).toEqual(golden.account);

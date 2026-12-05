@@ -38,6 +38,7 @@ import {
   hexOf,
   JUPITER,
   policyCreateAction,
+  programConfigPda,
   policyExecIx,
   policyProblems,
   policyRemoveAction,
@@ -491,12 +492,15 @@ describe("settingsProblems", () => {
   });
 });
 
+const CONFIG_ADDRESS = "GmY9kVi3FhrCUn2MJkzzpE6C5618YoHuGsgqHU78cKus";
 describe("SquadsFollowChain.setup (with a stand-in chain)", () => {
+  it("knows Squads' program config address", async () => expect(await programConfigPda()).toBe(CONFIG_ADDRESS));
   // Only what setup reads: Squads' program config, the rent for the stop flag's mint, a blockhash.
   const config = new Writer().bytes(DISC.programConfig).u128(41_000n).pubkey(SYSTEM_PROGRAM).u64(0n).pubkey(FLAG).done();
   const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
   const rpc = {
-    getAccountInfo: () => ({ send: async () => ({ value: { data: [b64(config), "base64"], owner: SQUADS_PROGRAM } }) }),
+    // Squads' config at its own address; every other address empty (no scratch or stop mint yet)
+    getAccountInfo: (a: string) => ({ send: async () => ({ value: a === CONFIG_ADDRESS ? { data: [b64(config), "base64"], owner: SQUADS_PROGRAM } : null }) }),
     getMinimumBalanceForRentExemption: () => ({ send: async () => 1_461_600n }),
     getSlot: () => ({ send: async () => 400_000_000n }),
     getLatestBlockhash: () => ({ send: async () => ({ value: { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1n } }) }),

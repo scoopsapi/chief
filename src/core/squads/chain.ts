@@ -73,6 +73,20 @@ export type SquadsChainOptions = {
 /** Dollars to raw USDC (6 decimals), rounded to the cent. */
 export const usdToRaw = (usd: number) => BigInt(Math.round(usd * 100)) * 10n ** BigInt(USDC_DECIMALS - 2);
 
+/** read()'s words for a closed stop flag, and what fixes it (owner action "flag"). */
+export const FLAG_MISSING =
+  "the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this): every trade, sells included, fails until you put it back (Put the stop flag back)";
+/** Setup can't go on: someone sent SOL to the guard's scratch address for this account. */
+export const SCRATCH_BLOCKED =
+  "this setup can't start: someone sent SOL to an address the setup needs, which blocks it (the guard program can't be changed). Nothing of yours moved. Try again later: a new try uses a new address once other Squads accounts are made";
+
+/**
+ * Compute for a permission's setup step (2 and 3). Squads' address derivations cost a different amount for each account
+ * (fixed once step 1 picked the address): measured on the copy, 44,799 to 59,799 units over 16 setups, so the old limit
+ * of 60,000 left some accounts unable ever to finish step 2 (seen: "Computational budget exceeded" on a plan).
+ */
+export const GRANT_UNITS = 120_000;
+
 const PLACEHOLDER_BLOCKHASH = { blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 0n };
 
 /** The least SOL a plan's trading key may be sent at setup: 0.001 SOL (a new account must hold about 0.00089). */
@@ -217,13 +231,22 @@ export class SquadsFollowChain implements FollowChain {
       // one may already exist; it is then used as it is (creating it again would fail the whole first transaction).
       const scratchInfo = (await this.rpc.getAccountInfo(d.guard.scratch, { encoding: "base64" }).send()).value;
       const scratchReady = !!scratchInfo && scratchInfo.owner === this.guardProgram && (getBase64Encoder().encode(scratchInfo.data[0]) as Uint8Array).length >= GUARD.scratchLen;
+      // Someone sent SOL to the scratch address without making it: the guard's init (CreateAccount) then always fails,
+      // and only the guard could fix that (it is immutable). Said plainly here instead of a transaction that fails.
+      if (scratchInfo && !scratchReady) throw new Error(SCRATCH_BLOCKED);
       const mintRent = await this.rpc.getMinimumBalanceForRentExemption(BigInt(STOP_MINT_SPACE)).send();
+      // The stop flag's mint address may hold SOL someone sent it (that would fail CreateAccountWithSeed): then it is
+      // made with AllocateWithSeed instead, which only the owner can sign. Any other state there is not ours to use.
+      const mintInfo = (await this.rpc.getAccountInfo(d.stopMint, { encoding: "base64" }).send()).value;
+      if (mintInfo && (mintInfo.owner !== SYSTEM_PROGRAM || (getBase64Encoder().encode(mintInfo.data[0]) as Uint8Array).length !== 0))
+        throw new Error("the stop flag's address is already in use; try the setup again");
+      const prefundedLamports = mintInfo ? BigInt(mintInfo.lamports) : 0n;
       return [
         createSmartAccountIx({ programConfig: next.configAddr, treasury: next.treasury, creator: owner, settings, signer: owner }),
         createAtaIx({ payer: owner, owner: d.vault, mint: USDC, ata: d.vaultUsdc }),
         transferCheckedIx({ source: ownerUsdc, mint: USDC, destination: d.vaultUsdc, authority: owner, amount: o.depositUsdcRaw, decimals: USDC_DECIMALS }),
         ...(scratchReady ? [] : [guardInitIx({ guardProgram: this.guardProgram, payer: owner, scratch: d.guard.scratch, bump: d.guard.bump, vault: d.vault })]),
-        ...stopFlagCreateIxs({ owner, mint: d.stopMint, flag: d.guard.stopFlag, seed: stopFlagSeed(d.vault), rentLamports: mintRent }),
+        ...stopFlagCreateIxs({ owner, mint: d.stopMint, flag: d.guard.stopFlag, seed: stopFlagSeed(d.vault), rentLamports: mintRent, prefundedLamports }),
         // Plans: the trading key's SOL for its fees, in the same transaction (step 1 on chain means it was sent).
         ...(isPlan(o) ? [transferSolIx({ from: owner, to: chiefKey, lamports: o.gasLamports! })] : []),
       ];
@@ -265,7 +288,7 @@ export class SquadsFollowChain implements FollowChain {
     // (else step 1 would take the deposit and step 2 could never be built).
     if (isPlan(o)) {
       try {
-        this.wire(owner, PLACEHOLDER_BLOCKHASH, [grant(BUY_POLICY_SEED, d.buy, buyPolicyAddr)], 60_000, this.ownerMicroLamports);
+        this.wire(owner, PLACEHOLDER_BLOCKHASH, [grant(BUY_POLICY_SEED, d.buy, buyPolicyAddr)], GRANT_UNITS, this.ownerMicroLamports);
       } catch (e) {
         if (/too large/.test((e as Error).message)) throw new Error(`a plan's buy permission with ${d.buyMints!.length} tokens does not fit one transaction: choose fewer tokens`);
         throw e;
@@ -285,8 +308,8 @@ export class SquadsFollowChain implements FollowChain {
     const t = await plan.table(recentSlot);
     const transactions = [
       this.wire(owner, blockhash, first, plan.unitsFirst, this.ownerMicroLamports),
-      this.wire(owner, blockhash, plan.grantBuy(), 60_000, this.ownerMicroLamports),
-      this.wire(owner, blockhash, plan.grantSell(), 60_000, this.ownerMicroLamports),
+      this.wire(owner, blockhash, plan.grantBuy(), GRANT_UNITS, this.ownerMicroLamports),
+      this.wire(owner, blockhash, plan.grantSell(), GRANT_UNITS, this.ownerMicroLamports),
       this.wire(owner, blockhash, t.ixs, 40_000, this.ownerMicroLamports),
     ];
     return { account: plan.account(t.lookupTable), transactions };
@@ -317,8 +340,8 @@ export class SquadsFollowChain implements FollowChain {
       if (same[k] !== a[k]) throw new Error(`the account does not match these setup inputs (${k})`);
     if ((same.feature ?? "breakout") !== (a.feature ?? "breakout") || JSON.stringify(same.buyMints ?? null) !== JSON.stringify(a.buyMints ?? null))
       throw new Error("the account does not match these setup inputs (feature or tokens)");
-    if (o.step === 2) return { account: a, transaction: this.wire(owner, blockhash, plan.grantBuy(), 60_000, this.ownerMicroLamports) };
-    if (o.step === 3) return { account: a, transaction: this.wire(owner, blockhash, plan.grantSell(), 60_000, this.ownerMicroLamports) };
+    if (o.step === 2) return { account: a, transaction: this.wire(owner, blockhash, plan.grantBuy(), GRANT_UNITS, this.ownerMicroLamports) };
+    if (o.step === 3) return { account: a, transaction: this.wire(owner, blockhash, plan.grantSell(), GRANT_UNITS, this.ownerMicroLamports) };
     const recentSlot = await this.rpc.getSlot({ commitment: "finalized" }).send();
     const t = await plan.table(recentSlot);
     return { account: { ...a, lookupTable: t.lookupTable }, transaction: this.wire(owner, blockhash, t.ixs, 40_000, this.ownerMicroLamports) };
@@ -476,7 +499,7 @@ export class SquadsFollowChain implements FollowChain {
     return { transaction, lookupTables: t.contents };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
+  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
     const a = o.account;
     const owner = address(a.owner);
     const d = await this.derive(a);
@@ -509,9 +532,16 @@ export class SquadsFollowChain implements FollowChain {
       const live = policies.filter((_, i) => found[i] !== null);
       if (!live.length) throw new Error("both permissions are already removed");
       ixs = [settingsSyncIx({ settings: address(a.settings), rentPayer: owner, signers: [owner], actions: live.map(policyRemoveAction), extra: live })];
+    } else if (o.kind === "flag") {
+      // The flag's token account was closed (a wallet's "close empty accounts" tool can: it is an empty account in the
+      // owner's wallet). Put back at the same address, empty; the mint can't be closed, so it is still there.
+      if ((await this.rpc.getAccountInfo(d.guard.stopFlag, { encoding: "base64" }).send()).value) throw new Error("the stop flag is in place: nothing to put back");
+      ixs = [createAtaIx({ payer: owner, owner, mint: d.stopMint, ata: d.guard.stopFlag })];
     } else if (o.kind === "stop") {
+      if (!(await this.rpc.getAccountInfo(d.guard.stopFlag, { encoding: "base64" }).send()).value) throw new Error(FLAG_MISSING);
       ixs = [stopFlagRaiseIx({ owner, mint: d.stopMint, flag: d.guard.stopFlag })];
     } else {
+      if (!(await this.rpc.getAccountInfo(d.guard.stopFlag, { encoding: "base64" }).send()).value) throw new Error(FLAG_MISSING);
       const held = await this.tokenAmount(d.guard.stopFlag);
       if (!held) throw new Error("the stop flag is not raised");
       ixs = [stopFlagLowerIx({ owner, mint: d.stopMint, flag: d.guard.stopFlag, amount: held })];
@@ -582,7 +612,7 @@ export class SquadsFollowChain implements FollowChain {
 
     let stopped = true;
     const flagData = bytes(flag);
-    if (!flag || flag.owner !== TOKEN_PROGRAM || !flagData || flagData.length < 72) problems.push("the stop flag is missing");
+    if (!flag || flag.owner !== TOKEN_PROGRAM || !flagData || flagData.length < 72) problems.push(FLAG_MISSING);
     else {
       const r = new Reader(flagData);
       const mint = r.pubkey();
