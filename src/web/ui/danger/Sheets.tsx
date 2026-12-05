@@ -7,7 +7,7 @@
 //   Add a rule  the rule form (or your own words) with the token's market panel and how far the trigger is from today.
 // Each flow inside runs Choose -> Review ("Are you sure?") -> Approve in your wallet -> Result, and a sheet can't be
 // closed while a signature is under way.
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ACCEPT_VERSION, PLAN_ACCEPT_VERSION, type FollowRule, type FollowState, type PlanState } from "../../../core/follow/contract";
 import type { FollowActions, PlanActions } from "../../live/types";
 import { Sheet } from "../kit";
@@ -106,7 +106,13 @@ export function ManageSheet(
         solUsd?: number | null;
       },
 ) {
-  const [busy, setBusy] = useState(false);
+  // Busy while any part is signing (the controls, the fees, a token change): the sheet then refuses to close.
+  const [busyParts, setBusyParts] = useState<Record<string, boolean>>({});
+  const busy = Object.values(busyParts).some(Boolean);
+  const busyOf = useMemo(() => {
+    const of = (k: string) => (b: boolean) => setBusyParts((p) => (p[k] === b ? p : { ...p, [k]: b }));
+    return { controls: of("controls"), gas: of("gas"), tokens: of("tokens") };
+  }, []);
   const { feature, open, onClose, start, reload } = props;
   const plan = props.feature === "plan";
   const value = plan ? planValue(props.state) : (props.state.money?.nowUsd ?? [...props.state.vaultValue].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).pop()?.usd ?? null);
@@ -129,7 +135,7 @@ export function ManageSheet(
         feature={feature}
         start={start}
         canAdd={accepted}
-        onBusy={setBusy}
+        onBusy={busyOf.controls}
         middle={
           <>
             {props.feature === "plan" ? (
@@ -148,8 +154,8 @@ export function ManageSheet(
             )}
             {props.feature === "plan" && (
               <>
-                <TokensPanel state={props.state} actions={props.actions} onChanged={reload} />
-                <GasPanel state={props.state} actions={props.actions} onChanged={reload} solUsd={props.solUsd} />
+                <TokensPanel state={props.state} actions={props.actions} onChanged={reload} onBusy={busyOf.tokens} />
+                <GasPanel state={props.state} actions={props.actions} onChanged={reload} solUsd={props.solUsd} onBusy={busyOf.gas} />
               </>
             )}
           </>

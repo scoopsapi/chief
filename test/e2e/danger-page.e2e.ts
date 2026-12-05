@@ -12,7 +12,7 @@ import { startChief, type Chief } from "./support/harness";
 import { newKey } from "./support/keys";
 import { standardWallet } from "./support/wallets";
 import { World } from "./support/world";
-import { dangerPage } from "./support/danger-page";
+import { dangerPage, SAFE_CLAIM } from "./support/danger-page";
 import { newChiefKey } from "./support/follow";
 
 const chrome = await openChrome("danger-page.e2e.ts");
@@ -143,8 +143,17 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.startSetup("breakout");
     const gate = page.locator(".dz-gate");
     await gate.waitFor();
-    // Five short lines; the full warning, word for word, one fold away.
-    for (const t of ["What it does:", "What it can't do:", "What you can lose:", "How to stop:", "Unaudited:"]) await gate.getByText(t).waitFor();
+    // Five short lines, as shown (the fold still closed): what a stolen key could do, in the words people read.
+    for (const t of ["What it does:", "If the key were stolen:", "What you can lose:", "How to stop:", "Unaudited:"]) await gate.getByText(t).waitFor();
+    expect(await gate.locator(".dz-warn").count()).toBe(0); // the full text isn't on the page until opened
+    const shown = (await gate.locator(".dz-five").textContent()) ?? "";
+    expect(shown).toContain("a thief could still drain this account");
+    expect(shown).toContain("spend up to your daily cap every day (at most your per-swap maximum each time) buying a thin token they control");
+    expect(shown).toContain("Nothing on chain sets a price.");
+    expect(shown).not.toMatch(SAFE_CLAIM);
+    // The old line, and its variants, are caught.
+    for (const bad of ["What it can't do: take money out.", "It can never withdraw your money.", "Chief cannot move your funds anywhere else.", "Your money is safe."]) expect(bad).toMatch(SAFE_CLAIM);
+    // The full warning, word for word, one fold away.
     await gate.getByText("Read the full warning").click();
     for (const t of ["Not financial advice.", "You can lose everything you put in.", "Chief trades without asking you each time.", "It follows one AI trader with a short record.", "Parts of this are unaudited.", "One Chief key can make swaps from the account.", "You can stop at any time."])
       await gate.getByText(t).waitFor();

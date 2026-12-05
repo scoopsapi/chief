@@ -54,25 +54,33 @@ export const PLAN_WARNING: { head: string; text: string }[] = [
 ];
 
 /**
- * The warning in five short lines, each true of what is on chain (src/core/squads/policy.ts): the buy permission is
- * Jupiter's shared-accounts swap only, paid from the vault's USDC, landing in a token account the vault owns, under a
- * daily spending limit and a per-swap maximum the guard checks (a plan's also names its tokens); the sell permission is
- * the same swap back into the vault's own USDC, never capped; neither lets the key move money out; the guard refuses
- * every swap while the stop flag is up. The full warning above stays one fold away, word for word.
+ * The warning in five short lines, each true of what is on chain (src/core/squads/policy.ts), the same substance as the
+ * full text: the buy permission is Jupiter's shared-accounts swap only, paid from the vault's USDC into a token account
+ * the vault owns, under a daily spending limit and a per-swap maximum the guard checks, with no token list for Breakout
+ * (any token) and the plan's list for a plan; the sell permission is the same swap back into the vault's USDC, never
+ * capped; nothing on chain sets a price, so a stolen key could still drain the account through bad trades (and a plan's
+ * key holds its own fee SOL); the guard refuses every swap while the stop flag is up. Never claim money can't leave:
+ * test/e2e/danger-page.e2e.ts checks these lines as shown. The full warning stays one fold away, word for word.
  */
 export const FIVE: Record<"breakout" | "plan", { head: string; text: string }[]> = {
   breakout: [
-    { head: "What it does:", text: "Chief's key buys and sells for you through Jupiter, copying Breakout, without asking each time." },
-    { head: "What it can't do:", text: "take money out. Every buy and sale lands back in your account; only your wallet can withdraw." },
-    { head: "What you can lose:", text: "everything you put in. Buys are capped per day and per swap on chain, but nothing on chain sets a price. Not financial advice." },
-    { head: "How to stop:", text: "pause, stop all trading on chain, withdraw, or remove Chief's key, from your wallet, at any time." },
+    { head: "What it does:", text: "Chief's key buys and sells for you through Jupiter, copying Breakout, without asking each time. Every swap lands back in your account." },
+    {
+      head: "If the key were stolen:",
+      text: "a thief could still drain this account. The key may buy any token, so they could spend up to your daily cap every day (at most your per-swap maximum each time) buying a thin token they control at a bad price, and sell what you hold cheaply. Nothing on chain sets a price.",
+    },
+    { head: "What you can lose:", text: "everything you put in, whether Breakout trades badly or the key is misused. Not financial advice." },
+    { head: "How to stop:", text: "pause, stop all trading on chain, withdraw, or remove Chief's key, from your wallet, at any time. Stopping or removing the key ends any trading at once." },
     { head: "Unaudited:", text: "the swap guard and Squads' permission feature haven't been audited." },
   ],
   plan: [
-    { head: "What it does:", text: "your plan's own key buys and sells by your rules through Jupiter, only the tokens you list, without asking each time." },
-    { head: "What it can't do:", text: "take money out of the plan's account. Everything lands back in it; only your wallet can withdraw. Its fee SOL is the key's own." },
-    { head: "What you can lose:", text: `everything you put in (at most $${PLAN_MAX_DEPOSIT_USD} during the beta). Buys are capped per day and per swap on chain, but nothing on chain sets a price. Not financial advice.` },
-    { head: "How to stop:", text: "pause, stop all trading on chain, withdraw, remove the key or take its fee SOL back, from your wallet, at any time." },
+    { head: "What it does:", text: "your plan's own key buys and sells by your rules through Jupiter, only the tokens you list, without asking each time. Every swap lands back in the plan's account." },
+    {
+      head: "If the key were stolen:",
+      text: "a thief could buy your listed tokens at any price, up to your daily cap every day (at most your per-swap maximum each time), and sell what the plan holds cheaply. They could also take the fee SOL you send the key outright (about 0.02 SOL at setup, up to 1 SOL per top-up). Nothing on chain sets a price.",
+    },
+    { head: "What you can lose:", text: `everything you put in (at most $${PLAN_MAX_DEPOSIT_USD} during the beta), whether a rule fires at a bad moment or the key is misused. Not financial advice.` },
+    { head: "How to stop:", text: "pause, stop all trading on chain, withdraw, remove the key or take its fee SOL back, from your wallet, at any time. Stopping or removing the key ends any trading at once." },
     { head: "Unaudited:", text: "the swap guard and Squads' permission feature haven't been audited." },
   ],
 };

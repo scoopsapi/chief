@@ -125,7 +125,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     if (path === "/api/public/breakout" && request.method === "GET") {
       // Breakout's published record for anyone (publicBreakout.ts): public data only, cached.
-      return publicBreakout(env, null);
+      return publicBreakout(env, null, networkOf(request.headers.get("cf-connecting-ip")));
     }
 
     if (path === "/api/health") {

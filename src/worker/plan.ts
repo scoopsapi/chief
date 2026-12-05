@@ -38,8 +38,11 @@ export async function handlePlan(request: Request, env: AppEnv, url: URL, json: 
   const network = networkOf(request.headers.get("cf-connecting-ip"));
   if (path === "/api/plan/state" && request.method === "GET") return json(await desk.planState(owner));
   if (path === "/api/plan/market" && request.method === "GET") {
-    // The rule form's market panel (market.ts): saved answers are free; new ones counted per wallet and in the budget.
-    const r = await marketPanel(env, owner, url.searchParams.get("mint"));
+    // The rule form's market panel (market.ts): for wallets plans are open to (or with a plan); saved answers are free;
+    // new ones need the plan's acceptance and are counted per wallet, per network and in the panels' own allowance.
+    const s = await desk.planState(owner);
+    const gate = { planWallet: s.open || s.account !== null, accepted: s.accepted?.version === PLAN_ACCEPT_VERSION };
+    const r = await marketPanel(env, owner, url.searchParams.get("mint"), gate, network);
     const res = json(r.body, r.status);
     for (const [k, v] of Object.entries(r.headers ?? {})) res.headers.set(k, v);
     return res;

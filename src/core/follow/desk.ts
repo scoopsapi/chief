@@ -503,6 +503,14 @@ export class Desk {
     const m = this.money(d);
     return m.putInUsd + m.pending.filter((p) => p.kind === "deposit").reduce((n, p) => n + p.usdPending, 0);
   }
+  /** Deposits built and not yet signed and sent (still fresh): they hold room too, so two tabs can't both build past
+   * the limit. */
+  private builtDeposits(d: Data): number {
+    const now = this.io.now();
+    return Object.values(d.actions)
+      .filter((a) => a.kind === "deposit" && !a.used && a.amountRaw && now - Date.parse(a.at) < BUILT_TTL_MS)
+      .reduce((n, a) => n + Number(big(a.amountRaw)) / 1e6, 0);
+  }
   /** A deposit or withdrawal that landed (or failed): the record, the journal row and, once landed, a fresh value point. */
   private settleTransfer(d: Data, t: Transfer & { signature: string }, ok: boolean, journal = true) {
     const m = (d.money = this.money(d));
@@ -1099,7 +1107,7 @@ export class Desk {
     const usd = Number(amountRaw) / 1e6;
     if (usd < 1) return { status: 400, body: { error: "add at least $1" } };
     const max = this.isPlan ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD;
-    const room = Math.floor((max - this.putInWithPending(d)) * 100) / 100;
+    const room = Math.floor((max - this.putInWithPending(d) - this.builtDeposits(d)) * 100) / 100;
     if (usd > room + 1e-9)
       return { status: 400, body: { error: room <= 0 ? `This account already has the most it may: $${max.toLocaleString("en-US")} put in${this.isPlan ? " while plans are in beta" : ""}.` : `You can add at most $${room.toFixed(2)} more: everything put in counts toward the $${max.toLocaleString("en-US")} limit${this.isPlan ? " while plans are in beta" : ""}.`, roomUsd: Math.max(0, room) } };
     return null;
@@ -1113,6 +1121,15 @@ export class Desk {
       if (typeof signed !== "string") return { status: 400, body: { error: "bad request", notSent: true } };
       const tx = this.checkOwnerSigned(a.transactions[0], signed);
       if (typeof tx === "string") return { status: 403, body: { error: tx, notSent: true } };
+      if (a.kind === "deposit" && a.amountRaw) {
+        // Checked again as it is sent: what landed and what is on its way, with this one, within the limit.
+        const max = this.isPlan ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD;
+        if (this.putInWithPending(d) + Number(big(a.amountRaw)) / 1e6 > max + 1e-9) {
+          a.used = true;
+          this.save(d);
+          return { status: 409, body: { error: `Not sent: with this, more than $${max.toLocaleString("en-US")} would be put in${this.isPlan ? " during the beta" : ""} (another deposit got there first). Nothing left your wallet.`, notSent: true } };
+        }
+      }
       a.used = true;
       this.save(d);
       const out = await this.io.send(tx.wire, tx.signature!);
@@ -1292,6 +1309,7 @@ export class Desk {
       revokedAt: s.revokedAt ?? null,
       money: s.money ?? null,
       transfers: s.transfers ?? [],
+      tokenChange: this.load().tokenChange ?? null,
       full,
     };
   }
