@@ -249,6 +249,8 @@ type Data = {
   actions: Record<string, Built & { kind: string; buyMints?: string[]; account?: FollowAccount; more?: boolean; mint?: string; amountRaw?: string }>;
   /** Put in, taken out, the transfers (see Money). Absent on desks from before deposits were recorded. */
   money?: Money;
+  /** When the setup's deposit was last looked for on Solana (for desks from before deposits were recorded). */
+  moneyLookedAt?: string | null;
   done: string[];
   /** What the desk knows of each mint the vault holds (decimals from the mint account), and the latest prices. */
   known?: Record<string, { decimals: number; symbol: string | null }>;
@@ -477,6 +479,25 @@ export class Desk {
     const r2 = (n: number) => Math.round(n * 100) / 100;
     return { putInUsd: r2(m.putInUsd), takenOutUsd: r2(m.takenOutUsd), nowUsd, gainUsd: nowUsd === null ? null : r2(nowUsd - m.putInUsd + m.takenOutUsd), estimated: m.estimated, unpricedOut: m.unpricedOut };
   }
+  /**
+   * A desk set up before deposits were recorded: its setup's deposit, read from the setup's first transaction on Solana
+   * (the vault's USDC after it, less before), so put in is exact. Looked for at most once an hour, never while the desks'
+   * Solana allowance is used up; until found, put in stays "estimated" from the first value.
+   */
+  private async backfillMoney(d: Data) {
+    if (d.money || !d.account || !this.io.setupDeposit || this.heliusOutNow) return;
+    const sig = d.account.createdSignatures[0];
+    if (!sig) return;
+    if (d.moneyLookedAt && this.io.now() - Date.parse(d.moneyLookedAt) < 3_600_000) return;
+    d.moneyLookedAt = iso(this.io.now());
+    const raw = await this.io.setupDeposit(sig, d.account.vault).catch(() => null);
+    if (raw === null || raw <= 0n) return;
+    const usd = Math.round((Number(raw) / 1e6) * 100) / 100;
+    // Withdrawals made before deposits were recorded aren't known: none were journaled; only those after count.
+    d.money = { putInUsd: 0, takenOutUsd: 0, estimated: false, unpricedOut: false, transfers: [], pending: [] };
+    this.settleTransfer(d, { at: d.account.createdAt, kind: "deposit", usd, mint: USDC_MINT, amountRaw: raw.toString(), signature: sig, state: "landed" }, true, false);
+  }
+
   /** Everything put in so far, deposits sent but not yet confirmed included (for the limits). */
   private putInWithPending(d: Data): number {
     const m = this.money(d);
@@ -1379,6 +1400,7 @@ export class Desk {
       }
     }
     if (d.money?.pending.length) await this.settlePending(d);
+    if (!d.money) await this.backfillMoney(d);
     if (d.tokensPending) {
       // A token change sent with no known end: Solana says whether it landed.
       try {

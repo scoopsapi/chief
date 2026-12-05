@@ -270,6 +270,13 @@ export class FakeDeskWorld implements DeskIo {
   async solBalance(address: string) {
     return this.lamports.get(address) ?? 0n;
   }
+  /** What the setup's first transaction (by signature) put into the vault, from what was sent; null when unknown. */
+  setupDepositReads = 0;
+  async setupDeposit(signature: string, vault: string) {
+    this.setupDepositReads++;
+    const e = this.sent.find((x) => x.signature === signature)?.effect;
+    return e?.kind === "setup" && e.vault === vault && e.deposit ? BigInt(e.deposit) : null;
+  }
 
   now() {
     return this.clock;

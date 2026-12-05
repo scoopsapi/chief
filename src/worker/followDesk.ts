@@ -10,7 +10,7 @@ import { type Base64EncodedWireTransaction, type Signature } from "@solana/kit";
 import { createTimedSolanaRpc } from "../core/follow/timedRpc";
 import { CallLog, noCache } from "../core/calls";
 import { CoinGecko } from "../core/cg";
-import { Jupiter } from "../core/jupiter";
+import { Jupiter, USDC_MINT } from "../core/jupiter";
 import { sendAndWatch } from "../core/solana";
 import { chiefSigner, type ChiefSigner } from "../core/follow/chief";
 import type { FollowChain, FollowEvent } from "../core/follow/contract";
@@ -90,6 +90,18 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       // The desks' own Solana allowance (budget.ts): when used up, no new buys and no scheduled reads; sales never ask.
       const u = await budget.usage();
       return u.helius_desk_credits.spent < u.helius_desk_credits.cap;
+    },
+    async setupDeposit(signature, vault) {
+      try {
+        type Bal = { owner?: string; mint?: string; uiTokenAmount?: { amount?: string } };
+        const tx = (await rpc.getTransaction(signature as Signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }).send()) as unknown as { meta?: { err: unknown; preTokenBalances?: Bal[]; postTokenBalances?: Bal[] } } | null;
+        if (!tx?.meta || tx.meta.err) return null;
+        const of = (list: Bal[] | undefined) => BigInt((list ?? []).find((b) => b.owner === vault && b.mint === USDC_MINT)?.uiTokenAmount?.amount ?? "0");
+        const put = of(tx.meta.postTokenBalances) - of(tx.meta.preTokenBalances);
+        return put > 0n ? put : null;
+      } catch {
+        return null;
+      }
     },
     async solBalance(address) {
       try {

@@ -201,12 +201,39 @@ describe("Add money", () => {
     expect(money(r).putInUsd).toBe(100);
   });
 
-  it("an account set up before deposits were recorded starts from its first value, marked estimated", async () => {
-    const r = await breakout();
+  it("an account set up before deposits were recorded gets its exact setup deposit from Solana; estimated only until then", async () => {
+    const r = await breakout({ depositUsd: 80 });
     const d = JSON.parse(r.store.get("desk")!);
     delete d.money;
     r.store.put("desk", JSON.stringify(d));
+    // Before a pass looks it up: the first recorded value, marked estimated.
+    expect(money(r)).toMatchObject({ putInUsd: 80, estimated: true });
+    r.w.clock += 31 * 60_000;
+    await r.desk.tick();
+    // Read from the setup's first transaction: exact, and marked on the chart's record as the setup's deposit.
+    expect(money(r)).toMatchObject({ putInUsd: 80, estimated: false, gainUsd: 0 });
+    expect(r.desk.state().transfers!.map((t) => [t.kind, t.usd, t.signature])).toEqual([["deposit", 80, r.desk.state().account!.createdSignatures[0]]]);
+    expect(r.desk.state().journal.filter((j) => j.transfer)).toEqual([]); // the setup's own steps are its journal
+    const reads = r.w.setupDepositReads;
+    await act(r, deposit(10));
+    r.w.clock += 31 * 60_000;
+    await r.desk.tick();
+    expect(money(r)).toMatchObject({ putInUsd: 90, estimated: false });
+    expect(r.w.setupDepositReads).toBe(reads); // looked up once
+  });
+
+  it("when Solana can't say, put in stays estimated from the first value, and it is looked for again at most once an hour", async () => {
+    const r = await breakout({ depositUsd: 100 });
+    const d = JSON.parse(r.store.get("desk")!);
+    delete d.money;
+    r.store.put("desk", JSON.stringify(d));
+    r.w.sent = []; // Solana no longer finds the setup's transaction
+    for (let i = 0; i < 2; i++) {
+      r.w.clock += 31 * 60_000; // a pass that reads the chain, twice within the hour
+      await r.desk.tick();
+    }
     expect(money(r)).toMatchObject({ putInUsd: 100, estimated: true, gainUsd: 0 });
+    expect(r.w.setupDepositReads).toBe(1);
     await act(r, deposit(10));
     expect(money(r)).toMatchObject({ putInUsd: 110, estimated: true });
   });
