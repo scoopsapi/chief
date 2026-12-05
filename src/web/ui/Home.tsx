@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
-import { DEMO_WALLET, SAMPLE_WALLETS } from "../config";
+import { DEMO_WALLET, SAMPLE_WALLETS, WALLET_LOGO, walletLogo } from "../config";
 import { isAddress } from "./format";
 import { LimitNote } from "./Limits";
 import { Icon } from "./icons";
@@ -48,7 +48,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
               <div className="wallet-btns">
                 {wallets.map((w, i) => (
                   <button key={w.name} type="button" className={`btn btn-lg btn-block ${i === 0 ? "btn-primary" : ""}`} onClick={() => onSignIn(w)} disabled={signingIn !== null}>
-                    {w.icon && <img src={w.icon} alt="" width={24} height={24} />}
+                    {walletLogo(w) && <img src={walletLogo(w)!} alt="" width={24} height={24} />}
                     {signingIn === w.name ? "Check your wallet…" : `Connect ${w.name}`}
                   </button>
                 ))}
@@ -56,10 +56,10 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
             ) : isTouch() ? (
               <div className="wallet-btns">
                 <a className="btn btn-lg btn-block btn-primary" href={links.phantom}>
-                  Open in Phantom
+                  <img src={WALLET_LOGO.phantom} alt="" width={24} height={24} />                  Open in Phantom
                 </a>
                 <a className="btn btn-lg btn-block" href={links.solflare}>
-                  Open in Solflare
+                  <img src={WALLET_LOGO.solflare} alt="" width={24} height={24} />                  Open in Solflare
                 </a>
               </div>
             ) : (

@@ -10,6 +10,12 @@ export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; sc
 ];
 
 export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";
+/** Phantom's and Solflare's official marks (Phantom's dapp icon from its "Logos and assets" page; Solflare's own site
+ * icon), shown only to say "works with". A wallet found in the browser shows the icon it hands over itself. */
+export const WALLET_LOGO: Record<"phantom" | "solflare", string> = { phantom: "/wallets/phantom.svg", solflare: "/wallets/solflare.svg" };
+/** The logo for a wallet found in the browser: its own icon, or ours by name when it gives none. */
+export const walletLogo = (w: { name: string; icon?: string }): string | null =>
+  w.icon || (/phantom/i.test(w.name) ? WALLET_LOGO.phantom : /solflare/i.test(w.name) ? WALLET_LOGO.solflare : null);
 export const solscanTx = (sig: string) => `https://solscan.io/tx/${sig}`;
 export const solscanAccount = (a: string) => `https://solscan.io/account/${a}`;
 export const solscanToken = (mint: string) => `https://solscan.io/token/${mint}`;

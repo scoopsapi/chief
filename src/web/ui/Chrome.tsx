@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
-import { solscanAccount } from "../config";
+import { solscanAccount, WALLET_LOGO, walletLogo } from "../config";
 import { isAddress, shortAddr } from "./format";
 import { Icon } from "./icons";
 import { Lockup, Sheet } from "./kit";
@@ -165,7 +165,7 @@ export function WalletButtons({ wallets, signingIn, onPick, verb }: { wallets: W
     <div className="wallet-btns">
       {wallets.map((w, i) => (
         <button key={w.name} type="button" className={`btn btn-lg btn-block ${i === 0 ? "btn-primary" : ""}`} onClick={() => onPick(w)} disabled={signingIn !== null} data-autofocus={i === 0 ? true : undefined}>
-          {w.icon && <img src={w.icon} alt="" width={24} height={24} />}
+          {walletLogo(w) && <img src={walletLogo(w)!} alt="" width={24} height={24} />}
           {signingIn === w.name ? "Check your wallet…" : `${verb} ${w.name}`}
         </button>
       ))}
@@ -180,10 +180,10 @@ export function NoWallet({ links }: { links: { phantom: string; solflare: string
       <p className="muted">No wallet in this browser. Open Chief inside your wallet app, where you can sign:</p>
       <div className="wallet-btns">
         <a className="btn btn-lg btn-block btn-primary" href={links.phantom}>
-          Open in Phantom
+          <img src={WALLET_LOGO.phantom} alt="" width={24} height={24} />          Open in Phantom
         </a>
         <a className="btn btn-lg btn-block" href={links.solflare}>
-          Open in Solflare
+          <img src={WALLET_LOGO.solflare} alt="" width={24} height={24} />          Open in Solflare
         </a>
       </div>
       {!isTouch() && (

@@ -2,6 +2,7 @@
 // works. Shown in the Connect sheet (a desktop with no wallet) and in Your account ("Open on your phone").
 import { useEffect, useState } from "react";
 import { inWalletLinks } from "../wallet";
+import { WALLET_LOGO } from "../config";
 
 type Target = "phantom" | "solflare";
 
@@ -28,6 +29,7 @@ export function PhoneQR() {
       <div className="seg" role="radiogroup" aria-label="Wallet app">
         {(["phantom", "solflare"] as const).map((t) => (
           <button key={t} type="button" role="radio" aria-checked={target === t} onClick={() => setTarget(t)}>
+            <img src={WALLET_LOGO[t]} alt="" width={16} height={16} className="seg-logo" />
             {t === "phantom" ? "Phantom" : "Solflare"}
           </button>
         ))}

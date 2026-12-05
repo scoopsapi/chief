@@ -1696,3 +1696,12 @@ textarea.input {
   font-family: var(--sans);
   letter-spacing: 0;
 }
+
+/* The wallet's mark inside the Phantom / Solflare switch of the phone QR. */
+.seg-logo {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  margin-right: 6px;
+  vertical-align: -3px;
+}
