@@ -22,6 +22,8 @@ export interface AppEnv extends Env {
   PriceWatch: DurableObjectNamespace<import("./priceWatch").PriceWatch>;
   /** "Set your plan": "1" opens new plan setups (existing plans always keep working). */
   PLAN_OPEN?: string;
+  /** How many plan accounts may exist (a whole number; unset: 25, contract PLAN_ACCOUNT_CAP_DEFAULT). No deploy needed. */
+  PLAN_ACCOUNT_CAP?: string;
   /** Secret: base64 of 32 bytes, the AES-GCM key each plan's trading key is stored encrypted under. Unset: no plans. */
   PLAN_KEY_WRAP?: string;
 }

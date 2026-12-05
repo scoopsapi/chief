@@ -42,9 +42,10 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
 
   it("return gas to my wallet: the amount, no wallet signature, a strong warning while anything is held", async () => {
     await d().openPlan("running");
+    await d().manage("plan");
     const gas = page.locator(".dz-gaspanel");
     // Running: offered, not pushed.
-    const back = gas.getByRole("button", { name: "Return gas to my wallet" });
+    const back = gas.getByRole("button", { name: "Return the fee SOL to my wallet" });
     expect(await back.getAttribute("class")).not.toContain("btn-primary");
     expect(await gas.getByText("You revoked the trading key", { exact: false }).count()).toBe(0);
     await back.click();
@@ -60,7 +61,7 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     await back.click();
     await sure().getByRole("button", { name: "Yes, return 0.0142 SOL" }).click();
     await gas.getByText("Done: 0.0142 SOL returned to your wallet").waitFor();
-    await expect.poll(() => gas.locator("h2").textContent()).toBe("The trading key's SOL: 0.0000");
+    await expect.poll(() => gas.locator("h3").textContent()).toMatch(/^Fees: 0\.0000 SOL/);
     expect(await back.count()).toBe(0); // nothing left to return
   });
 
@@ -69,12 +70,14 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     // outside Chief, or one whose answer was lost).
     for (const extra of ["", "&revokedat=1", "&revokedat=null"]) {
       await d().openPlan("running", extra);
+      await d().manage("plan");
       const gas = page.locator(".dz-gaspanel");
-      await page.locator(".dz-controls").getByRole("button", { name: "Revoke the trading key" }).click();
-      await sure().getByRole("button", { name: "Yes, revoke and sign" }).click();
-      await page.getByRole("heading", { name: "Problem" }).waitFor(); // as the server shows a revoked account
+      await d().emergency();
+      await page.locator(".dz-controls").getByRole("button", { name: "Remove the trading key" }).click();
+      await sure().getByRole("button", { name: "Yes, remove it and sign" }).click();
+      await d().chapter("plan").getByRole("heading", { name: "Key removed" }).waitFor(); // as the server shows a revoked account
       await gas.getByText("You revoked the trading key, so it can't trade any more and its SOL is no use to the plan: return it to your wallet.").waitFor();
-      const back = gas.getByRole("button", { name: "Return gas to my wallet" });
+      const back = gas.getByRole("button", { name: "Return the fee SOL to my wallet" });
       expect(await back.getAttribute("class")).toContain("btn-primary");
       await back.click();
       expect(await sure().textContent()).not.toContain("The plan still holds"); // a revoked key can't sell anyway
@@ -82,22 +85,25 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     }
     // Stopped by the stop flag is not a revoke: no hint, the return not pushed.
     await d().openPlan("stopped");
+    await d().manage("plan");
     expect(await page.locator(".dz-gaspanel").getByText("You revoked the trading key", { exact: false }).count()).toBe(0);
-    expect(await page.locator(".dz-gaspanel").getByRole("button", { name: "Return gas to my wallet" }).getAttribute("class")).not.toContain("btn-primary");
+    expect(await page.locator(".dz-gaspanel").getByRole("button", { name: "Return the fee SOL to my wallet" }).getAttribute("class")).not.toContain("btn-primary");
   });
 
   it("gas_back refused before sending says 'Not sent: nothing changed'; only a lost answer says it may have gone out", async () => {
     await d().openPlan("running", "&gasfail=refused");
+    await d().manage("plan");
     const gas = page.locator(".dz-gaspanel");
-    await gas.getByRole("button", { name: "Return gas to my wallet" }).click();
+    await gas.getByRole("button", { name: "Return the fee SOL to my wallet" }).click();
     await sure().getByRole("button", { name: /^Yes, return/ }).click();
     await gas.locator(".notsent").getByText("Not sent: nothing changed").waitFor();
     await gas.locator(".notsent").getByText("refused to sign", { exact: false }).waitFor();
     expect(await gas.getByText(/may have|couldn't confirm/i).count()).toBe(0);
-    expect(await gas.locator("h2").textContent()).toBe("The trading key's SOL: 0.0142");
+    expect(await gas.locator("h3").textContent()).toMatch(/^Fees: 0\.0142 SOL/);
 
     await d().openPlan("running", "&gasfail=lost");
-    await gas.getByRole("button", { name: "Return gas to my wallet" }).click();
+    await d().manage("plan");
+    await gas.getByRole("button", { name: "Return the fee SOL to my wallet" }).click();
     await sure().getByRole("button", { name: /^Yes, return/ }).click();
     await gas.getByText("We couldn't confirm it went out").waitFor();
     await gas.getByText("It may have gone through.", { exact: false }).waitFor();
@@ -117,7 +123,7 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     await sure().getByText("It comes back lowered, so sales, stop-losses and buys work again as soon as it lands", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Yes, recreate it and sign" }).click();
     await panel.getByText("Done: the stop flag is back").waitFor();
-    await page.getByRole("heading", { name: "Running" }).waitFor();
+    await expect.poll(() => d().chapter("plan").locator(".dz-ch-pill").textContent()).toBe("Running");
 
     await d().open("flag-missing");
     panel = page.locator(".dz-flagmissing");
@@ -126,10 +132,10 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     await panel.getByRole("button", { name: "Recreate the stop flag" }).click();
     await sure().getByRole("button", { name: "Yes, recreate it and sign" }).click();
     await panel.getByText("Done: the stop flag is back").waitFor();
-    await page.getByRole("heading", { name: "Watching Breakout" }).waitFor();
+    await expect.poll(() => d().chapter("breakout").locator(".dz-ch-pill").textContent()).toBe("Following");
     // Any other problem gets no such panel.
     await d().openPlan("problem");
-    await page.getByRole("heading", { name: "Problem" }).waitFor();
+    await d().chapter("plan").getByRole("heading", { name: "Needs a look" }).waitFor();
     expect(await page.locator(".dz-flagmissing").count()).toBe(0);
   });
 
@@ -146,11 +152,13 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
       expect(why).toMatch(/Your wallet said: ".*already in use.*"$/);
     };
     await d().open("setup", "&dzfail=inuse");
+    await d().startSetup("breakout");
     await page.locator(".dz-setup").getByLabel("Deposit in dollars of USDC").fill("20");
     await page.locator(".dz-setup").getByRole("button", { name: "Review what this sets up" }).click();
     await blocked();
 
     await d().openPlan("setup", "&planfail=inuse");
+    await d().startSetup("plan");
     const setup = page.locator(".dz-setup");
     await setup.getByLabel("Token addresses").fill(PLAN_TOKENS.ORBIT);
     await setup.getByRole("button", { name: "Check this token" }).click();
@@ -160,6 +168,9 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
 
   it("both warnings say plainly what a stolen trading key could do, as the chain's limits allow", async () => {
     await d().open("gate");
+    await d().startSetup("breakout");
+    await page.locator(".dz-gate").getByText("Read the full warning").click();
+    await page.locator(".dz-gate .dz-warn").waitFor();
     const breakout = (await page.locator(".dz-gate").textContent()) ?? "";
     // Breakout's buy permission names no token: a thief could buy a thin token they control, up to the daily cap.
     expect(breakout).toContain(
@@ -167,6 +178,9 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     );
     expect(breakout).not.toContain("couldn't take money out");
     await d().openPlan("gate");
+    await d().startSetup("plan");
+    await page.locator(".dz-gate").getByText("Read the full warning").click();
+    await page.locator(".dz-gate .dz-warn").waitFor();
     const plan = (await page.locator(".dz-gate").textContent()) ?? "";
     // The key can't withdraw from the account, but its own gas is its own: a thief could take it.
     expect(plan).toContain(
@@ -178,12 +192,14 @@ describe.skipIf(!chrome.available)("the second review's page fixes", () => {
     expect(plan).not.toContain("It can never withdraw.");
     // The top-up says the same.
     await d().openPlan("running");
-    await page.locator(".dz-gaspanel").getByRole("button", { name: "Top up gas" }).click();
+    await d().manage("plan");
+    await page.locator(".dz-gaspanel").getByRole("button", { name: "Top up fees" }).click();
     expect(await sure().textContent()).toContain("It belongs to that key: Chief spends it only on this plan's swaps and their accounts, but anyone who stole the key could take it, so keep the gas small (at most 1 SOL per top-up).");
   });
 
   it("a Token-2022 interest-bearing or scaled token is refused for a plan, with the server's reason", async () => {
     await d().openPlan("setup");
+    await d().startSetup("plan");
     const setup = page.locator(".dz-setup");
     await setup.getByLabel("Token addresses").fill([PLAN_TOKENS.ORBIT, PLAN_TOKENS.SCALED].join("\n"));
     await setup.getByRole("button", { name: "Check these 2 tokens" }).click();

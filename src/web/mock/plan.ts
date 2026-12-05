@@ -5,10 +5,11 @@
 // fail to build (once) after the first landed, and `tokfail=pending` leaves the first unconfirmed. `planfail=onchain` or
 // `planfail=pending` makes an owner action land and fail, or stay unconfirmed; `planfail=inuse` makes setup step 1 fail
 // because an address it creates is already in use.
-import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type PlanState } from "../../core/follow/contract";
+import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type MarketPanel, type PlanState } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
-import { fakeB58, MOCK_OWNER, revokedAtField } from "./follow";
+import { fakeB58, MOCK_HELIUS_OUT_WORDS, MOCK_OWNER, MOCK_REVOKED_WORDS, revokedAtField } from "./follow";
+import { moneyOf, withTransfer } from "./money";
 import { lastWeekday, previewMock, sampleRules, takePreview } from "./followRules";
 import { planScenario, type PlanScenario } from "./followScenario";
 
@@ -119,6 +120,8 @@ export function samplePlanState(s: PlanScenario, now = Date.now()): PlanState {
     trader: null,
   };
   if (s === "gate" || s === "setup" || s === "closed") return base;
+  // Plans are full: this wallet has none and every seat is taken (PLAN_ACCOUNT_CAP).
+  if (s === "full") return { ...base, full: true };
   const running: PlanState = {
     ...base,
     status: "running",
@@ -138,11 +141,29 @@ export function samplePlanState(s: PlanScenario, now = Date.now()): PlanState {
       { mint: mint("FERN"), symbol: "FERN", decimals: 6, amountRaw: "4710000", usd: 5.38 },
     ],
     trader: { address: fakeB58("plan-trader"), solLamports: "14200000" },
+    money: moneyOf(80, 0, vaultValue(now)),
+    transfers: [{ at: iso(now - 12 * D), kind: "deposit", usd: 80, mint: USDC_MINT, amountRaw: "80000000", signature: sig("setup-1"), state: "landed" }],
   };
+  // Set up a moment ago: only the deposit, no rule, nothing bought yet.
+  if (s === "empty")
+    return {
+      ...running,
+      account: { ...running.account!, createdAt: iso(now - 4 * 60_000) },
+      rules: [],
+      positions: [],
+      journal: [],
+      vaultValue: [{ at: iso(now - 4 * 60_000), usd: 40 }],
+      vaultBalances: [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: "40000000", usd: 40 }],
+      trader: { address: fakeB58("plan-trader"), solLamports: PLAN_GAS_LAMPORTS.toString() },
+      money: moneyOf(40, 0, [{ usd: 40 }]),
+      transfers: [{ at: iso(now - 4 * 60_000), kind: "deposit", usd: 40, mint: USDC_MINT, amountRaw: "40000000", signature: sig("setup-1"), state: "landed" }],
+    };
   if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
   if (s === "stopped") return { ...running, status: "stopped" };
   if (s === "reaccept") return { ...running, accepted: { at: iso(now - 12 * D), version: PLAN_ACCEPT_VERSION - 1 } };
   if (s === "flag-missing") return { ...running, status: "problem", problem: "the stop flag is missing" };
+  if (s === "revoked") return { ...running, status: "problem", problem: MOCK_REVOKED_WORDS, revokedAt: iso(now - 3 * H) };
+  if (s === "helius-out") return { ...running, problem: MOCK_HELIUS_OUT_WORDS };
   if (s === "problem") {
     const note: JournalEntry = { ticketId: "note:gas", tradeSeq: 0, action: "BUY", side: null, state: "note", at: iso(now - 25 * 60_000), mint: mint("ORBIT"), symbol: "ORBIT", usd: null, signature: null, why: "The plan's trading key has 0.0011 SOL left, too little for the next swap's fees. Top it up from your wallet." };
     return {
@@ -194,7 +215,8 @@ async function signOne(onStep: (s: FollowStep) => void, seed: string): Promise<F
 export function mockPlanActions(): PlanActions {
   return {
     async state() {
-      await sleep(120);
+      // slow=1: the answer takes a minute, to see the page while it loads.
+      await sleep(new URLSearchParams(location.search).get("slow") === "1" ? 60_000 : 120);
       return read();
     },
     async accept(version, typed) {
@@ -214,6 +236,7 @@ export function mockPlanActions(): PlanActions {
       const s = read();
       if (o) {
         if (!s.open) throw buildFail("New plans are closed during the beta. Nothing was signed.");
+        if (s.full) throw buildFail(PLANS_FULL);
         if (o.depositUsd > PLAN_MAX_DEPOSIT_USD) throw buildFail(`During the beta a plan takes at most $${PLAN_MAX_DEPOSIT_USD}. Nothing was signed.`);
         const mints = o.buyMints ?? [];
         if (mints.length < 1 || mints.length > PLAN_MAX_BUY_MINTS) throw buildFail(`List 1 to ${PLAN_MAX_BUY_MINTS} tokens the plan may buy.`);
@@ -244,6 +267,8 @@ export function mockPlanActions(): PlanActions {
           ...s,
           status: "running",
           account: a,
+          money: moneyOf(deposit, 0, [{ usd: deposit }]),
+          transfers: [{ at: iso(Date.now()), kind: "deposit", usd: deposit, mint: USDC_MINT, amountRaw: String(Math.round(deposit * 1e6)), signature, state: "landed" }],
           vaultValue: [{ at: iso(Date.now()), usd: deposit }],
           vaultBalances: [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: String(Math.round(deposit * 1e6)), usd: deposit }],
           trader: { address: a.chiefKey, solLamports: PLAN_GAS_LAMPORTS.toString() },
@@ -261,9 +286,16 @@ export function mockPlanActions(): PlanActions {
         // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
         if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
         if (o.kind === "gas" && s.trader && o.amountRaw) return { ...s, trader: { ...s.trader, solLamports: (BigInt(s.trader.solLamports) + BigInt(o.amountRaw)).toString() }, status: s.status === "problem" ? "running" : s.status, problem: s.status === "problem" ? null : s.problem };
+        if (o.kind === "deposit" && o.amountRaw) {
+          const usd = Number(o.amountRaw) / 1e6;
+          const balances = s.vaultBalances.some((b) => b.mint === USDC_MINT) ? s.vaultBalances.map((b) => (b.mint === USDC_MINT ? { ...b, amountRaw: (BigInt(b.amountRaw) + BigInt(o.amountRaw!)).toString(), usd: (b.usd ?? 0) + usd } : b)) : [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: o.amountRaw, usd }, ...s.vaultBalances];
+          return withTransfer({ ...s, vaultBalances: balances }, { kind: "deposit", usd, mint: USDC_MINT, amountRaw: o.amountRaw, signature: sent.signatures[0]!, symbol: "USDC" }, usd);
+        }
         if (o.kind === "withdraw" && o.mint && o.amountRaw) {
           const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
-          return { ...s, vaultBalances: s.vaultBalances.map((b) => (b.mint === o.mint ? { ...b, amountRaw: less(b.amountRaw), usd: b.usd === null ? null : (b.usd * Number(less(b.amountRaw))) / Number(b.amountRaw) } : b)) };
+          const b0 = s.vaultBalances.find((b) => b.mint === o.mint);
+          const usd = b0 && b0.usd !== null ? Math.round(((b0.usd * Number(o.amountRaw)) / Number(b0.amountRaw)) * 100) / 100 : null;
+          return withTransfer({ ...s, vaultBalances: s.vaultBalances.map((b) => (b.mint === o.mint ? { ...b, amountRaw: less(b.amountRaw), usd: b.usd === null ? null : (b.usd * Number(less(b.amountRaw))) / Number(b.amountRaw) } : b)) }, { kind: "withdrawal", usd, mint: o.mint, amountRaw: o.amountRaw, signature: sent.signatures[0]!, symbol: b0?.symbol ?? null }, -(usd ?? 0));
         }
         return s;
       });
@@ -333,5 +365,23 @@ export function mockPlanActions(): PlanActions {
       await sleep(350);
       return mints.map(check);
     },
+    async market(m) {
+      await sleep(300);
+      // marketfail=hour|budget: the server's refusals, in its words.
+      const mode = new URLSearchParams(location.search).get("marketfail");
+      if (mode === "hour") throw new Error("You've looked at 30 new tokens this hour; tokens already looked at still show. More at the top of the hour.");
+      if (mode === "budget") throw new Error("CoinGecko's daily allowance is used up, so the market panel is off until 00:00 UTC. Your rules and trades are not affected.");
+      return sampleMarket(m);
+    },
   };
+}
+
+/** The market panel's sample for a token (made-up prices on a gentle 7-day wave). */
+export function sampleMarket(m: string, now = Date.now()): MarketPanel {
+  const sol = m === "So11111111111111111111111111111111111111112";
+  const k = sol ? { symbol: "SOL", name: "Solana" } : KNOWN[m];
+  const base = sol ? 182.4 : m === PLAN_TOKENS.ORBIT ? 0.00105 : m === PLAN_TOKENS.LUMEN ? 0.47 : m === PLAN_TOKENS.FERN ? 1.14 : 0.25;
+  const chart = Array.from({ length: 168 }, (_, i) => ({ at: iso(now - (167 - i) * H), usd: Number((base * (1.18 - (0.3 * i) / 167 + 0.05 * Math.sin(i / 9))).toPrecision(4)) }));
+  const price = chart[chart.length - 1]!.usd;
+  return { mint: m, symbol: k?.symbol ?? null, name: k?.name ?? null, logoUrl: null, priceUsd: price, change24hPct: Math.round(((price - chart[143]!.usd) / chart[143]!.usd) * 1000) / 10, change7dPct: Math.round(((price - chart[0]!.usd) / chart[0]!.usd) * 1000) / 10, chart, at: iso(now - 90_000), saved: true };
 }

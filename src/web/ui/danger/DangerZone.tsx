@@ -1,29 +1,38 @@
-// The Danger Zone: /danger is its home for any signed-in wallet, with one card per feature, each with its own account:
-// "Follow Breakout" (allowlisted wallets only: /danger/breakout) and "Set your plan" (any signed-in wallet:
-// /danger/plan). The two never share an account, a page or a journal. Each talks only to its own routes (api.ts) or,
-// under ?mock=1, to its own mock.
-import { useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
-import { ACCEPT_VERSION, type FollowState, type PlanState } from "../../../core/follow/contract";
-import { liveFollowActions, livePlanActions } from "../../api";
-import type { DangerActions, FollowActions, PlanActions } from "../../live/types";
-import { mockFollowActions } from "../../mock/follow";
+// The Danger Zone: one page (plan B), /danger, with /danger/breakout and /danger/plan scrolling to a chapter.
+//   1. an amber band: real money, traded automatically inside limits on chain, not financial advice;
+//   2. the value first: "Money Chief trades for you" with what it made since you started (never counting money you
+//      added or took out), and a tile per account that jumps to its chapter;
+//   3. Follow Breakout (allowlisted wallets; anyone else sees Breakout's public record, following invite-only);
+//   4. Your plan (any signed-in wallet; plans can be closed or full for new owners, never for existing ones);
+//   5. one closing line.
+// Every control lives in a sheet (Set up, Manage, Add a rule). The two features never share an account, a sheet or a
+// journal. Each talks only to its own routes (api.ts) or, under ?mock=1, to its own mock.
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { type FollowState, type PlanState } from "../../../core/follow/contract";
+import { fetchBreakoutPublic, liveFollowActions, livePlanActions } from "../../api";
+import type { DangerActions, FollowActions, PlanActions, PublicRecordLoader } from "../../live/types";
+import { mockFollowActions, samplePublicRecord } from "../../mock/follow";
 import { MOCK_RULE_WORDS } from "../../mock/followRules";
 import { FOLLOW_SCENARIOS, PLAN_SCENARIOS, PLAN_SCENARIO_LABEL, SCENARIO_LABEL, setFollowScenario, setPlanScenario, useFollowScenario, usePlanScenario } from "../../mock/followScenario";
 import { mockPlanActions } from "../../mock/plan";
 import type { Signer } from "../../wallet";
 import { errorText } from "../../wallet";
-import { Gate } from "./Gate";
-import { FlagMissing, flagMissing, money } from "./parts";
-import { PlanPage, planValue } from "./Plan";
-import { Results } from "./Results";
-import { Controls, Journal, Positions, SettingsPanel, StatusPanel, VaultPanel } from "./Running";
-import { Setup } from "./Setup";
+import { Icon } from "../icons";
+import { BreakoutChapter, breakoutState, PublicBreakout } from "./Breakout";
+import { money, signedMoney, signedPct } from "./parts";
+import { planValue } from "./Plan";
+import { PlanChapter, planState } from "./PlanChapter";
+import { ManageSheet, RuleSheet, SetupSheet, type Feature, type ManageStart } from "./Sheets";
 
 export type DangerSub = "home" | "breakout" | "plan";
-export const DANGER_PATH: Record<DangerSub, string> = { home: "/danger", breakout: "/danger/breakout", plan: "/danger/plan" };
+export const DANGER_PATH: Record<DangerSub, string> = {
+  home: "/danger",
+  breakout: "/danger/breakout",
+  plan: "/danger/plan",
+};
 
 const REFRESH_MS = 30_000;
-export const NOT_AVAILABLE = "The Danger Zone isn't available for this wallet.";
+const WSOL = "So11111111111111111111111111111111111111112";
 
 function Chips<T extends string>({ label, title, list, names, on, set }: { label: string; title: string; list: readonly T[]; names: Record<T, string>; on: T | null; set: (s: T) => void }) {
   return (
@@ -38,7 +47,7 @@ function Chips<T extends string>({ label, title, list, names, on, set }: { label
   );
 }
 
-function MockBanner({ sub }: { sub: DangerSub }) {
+function MockBanner() {
   const follow = useFollowScenario();
   const plan = usePlanScenario();
   return (
@@ -46,8 +55,8 @@ function MockBanner({ sub }: { sub: DangerSub }) {
       <p>
         <strong>Sample data.</strong> Mock mode is on (?mock=1). Addresses, tokens and signatures are made up; signing is simulated and nothing is sent.
       </p>
-      {sub !== "plan" && <Chips label="Sample state" title="Breakout:" list={FOLLOW_SCENARIOS} names={SCENARIO_LABEL} on={follow} set={setFollowScenario} />}
-      {sub !== "breakout" && <Chips label="Plan sample" title="Plan:" list={PLAN_SCENARIOS} names={PLAN_SCENARIO_LABEL} on={plan} set={setPlanScenario} />}
+      <Chips label="Sample state" title="Breakout:" list={FOLLOW_SCENARIOS} names={SCENARIO_LABEL} on={follow} set={setFollowScenario} />
+      <Chips label="Plan sample" title="Plan:" list={PLAN_SCENARIOS} names={PLAN_SCENARIO_LABEL} on={plan} set={setPlanScenario} />
     </div>
   );
 }
@@ -66,7 +75,10 @@ function useFeature<S>(actions: DangerActions<S> | null, o: { mock: boolean; me:
     }
   }, [actions]);
   useEffect(() => {
-    if (!actions) return;
+    if (!actions) {
+      if (o.meKnown && !o.me && !o.mock) setState(null);
+      return;
+    }
     if (o.mock) {
       setState(undefined);
       void reload();
@@ -86,191 +98,333 @@ function useFeature<S>(actions: DangerActions<S> | null, o: { mock: boolean; me:
   return { state, loadError, reload };
 }
 
-function Loading({ error, retry }: { error: string | null; retry: () => void }) {
-  if (!error) return <div className="skeleton" aria-hidden="true" />;
+/** A chapter still loading (the shape of it), or that couldn't be loaded (and a way to try again). */
+function Loading({ id, title, error, retry }: { id: string; title: string; error: string | null; retry: () => void }) {
   return (
-    <p className="dz-na" role="alert">
-      This couldn't be loaded right now ({error}).{" "}
-      <button className="btn-link linklike" onClick={retry}>
-        Try again
-      </button>
-    </p>
+    <section id={id} className="dz-chapter" aria-label={title} aria-busy={!error}>
+      <h2 className="dz-ch-h">{title}</h2>
+      {!error ? (
+        <div className="skeleton dz-skel" aria-hidden="true" />
+      ) : (
+        <p className="dz-na" role="alert">
+          This couldn't be loaded right now ({error}).{" "}
+          <button className="btn-link linklike" onClick={retry}>
+            Try again
+          </button>
+        </p>
+      )}
+    </section>
   );
 }
 
-const FOLLOW_STATUS: Record<FollowState["status"], string> = { not_set_up: "Not set up", watching: "Running", paused: "Paused", stopped: "Stopped", problem: "Problem" };
-const PLAN_STATUS: Record<PlanState["status"], string> = { not_set_up: "Not set up", running: "Running", paused: "Paused", stopped: "Stopped", problem: "Problem" };
+const FOLLOW_STATUS: Record<FollowState["status"], string> = {
+  not_set_up: "Not set up",
+  watching: "Running",
+  paused: "Paused",
+  stopped: "Stopped",
+  problem: "Problem",
+};
+const PLAN_STATUS: Record<PlanState["status"], string> = {
+  not_set_up: "Not set up",
+  running: "Running",
+  paused: "Paused",
+  stopped: "Stopped",
+  problem: "Problem",
+};
+const toneOf = (status: string) => (status === "Running" ? "live" : status === "Paused" ? "paused" : status === "Stopped" || status === "Problem" || status === "Key removed" ? "stopped" : "plain");
 
-function FeatureCard(props: { id: DangerSub; title: string; line: string; status: string; tone: string; value: number | null; onOpen: (s: DangerSub) => void; note?: ReactNode }) {
+/** A tile for one account: its value, change and state; it jumps to the account's chapter. */
+function Tile(props: {
+  id: Exclude<DangerSub, "home">;
+  title: string;
+  status: string;
+  value: number | null;
+  change: number | null;
+  changePct: number | null;
+  note?: ReactNode;
+  onOpen: (s: DangerSub) => void;
+}) {
   const open = (e: MouseEvent) => {
     e.preventDefault();
     props.onOpen(props.id);
   };
   return (
-    <a className={`panel dz-card dz-card-${props.id}`} href={DANGER_PATH[props.id]} onClick={open} aria-label={`${props.title}: ${props.status}`}>
-      <span className="dz-card-title">{props.title}</span>
-      <span className="dz-card-line">{props.line}</span>
-      <span className="dz-card-facts">
-        <span className={`pill dz-card-status dz-pill-${props.tone}`}>{props.status}</span>
-        {props.value !== null && <span className="dz-card-value">{money(props.value)}</span>}
+    <a className={`c-card dz-card dz-card-${props.id}`} href={DANGER_PATH[props.id]} onClick={open} aria-label={`${props.title}: ${props.status}`}>
+      <span className="dz-card-top">
+        <span className="dz-card-title">{props.title}</span>
+        <span className={`pill dz-card-status dz-tone-${toneOf(props.status)}`}>{props.status}</span>
       </span>
+      {props.value !== null && <span className="dz-card-value">{money(props.value)}</span>}
+      {props.change !== null && (
+        <span className={`dz-card-change ${props.change > 0.005 ? "up" : props.change < -0.005 ? "down" : ""}`}>
+          {signedMoney(props.change)}
+          {props.changePct !== null ? ` (${signedPct(props.changePct)})` : ""} since you started
+        </span>
+      )}
       {props.note && <span className="dz-card-note">{props.note}</span>}
-      <span className="dz-card-open">Open ›</span>
+      <span className="dz-card-open" aria-hidden="true">
+        <Icon name="chevron" />
+      </span>
     </a>
   );
 }
 
-const toneOf = (status: string) => (status === "Running" ? "landed" : status === "Paused" ? "claimed" : status === "Stopped" || status === "Problem" ? "failed" : "plain");
-
-function Home({ follow, plan, onOpen }: { follow: FollowState | null; plan: PlanState | null; onOpen: (s: DangerSub) => void }) {
-  const followValue = follow ? ([...follow.vaultValue].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).pop()?.usd ?? null) : null;
-  // plan null: it couldn't be loaded (the card still opens the plan page, which says why and offers to try again).
+/** The value first: what Chief trades for you across both accounts, and a tile per account. */
+function Overview({ follow, plan, onOpen }: { follow: FollowState | null; plan: PlanState | null; onOpen: (s: DangerSub) => void }) {
+  const fSet = !!follow?.allowed && follow.status !== "not_set_up" && !!follow.account;
+  const pSet = !!plan && plan.status !== "not_set_up" && !!plan.account;
+  const fValue = fSet ? (follow!.money?.nowUsd ?? [...follow!.vaultValue].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).pop()?.usd ?? null) : null;
+  const pValue = pSet ? planValue(plan!) : null;
+  const gain = (m: FollowState["money"]) => (m && m.gainUsd !== null ? m.gainUsd : null);
+  const fGain = fSet ? gain(follow!.money) : null;
+  const pGain = pSet ? gain(plan!.money) : null;
+  const total = fValue === null && pValue === null ? null : (fValue ?? 0) + (pValue ?? 0);
+  const totalGain = fGain === null && pGain === null ? null : (fGain ?? 0) + (pGain ?? 0);
+  const putIn = (fSet ? (follow!.money?.putInUsd ?? 0) : 0) + (pSet ? (plan!.money?.putInUsd ?? 0) : 0);
+  const pctOf = (g: number | null, base: number | undefined) => (g === null || !base ? null : (g / base) * 100);
   const planClosed = plan !== null && !plan.open && plan.status === "not_set_up";
-  const planStatus = !plan ? "Not available right now" : planClosed ? "Closed during the beta" : PLAN_STATUS[plan.status];
+  const fStatus = follow ? (breakoutState(follow)?.head === "Key removed" ? "Key removed" : FOLLOW_STATUS[follow.status]) : "";
+  const pStatus = !plan
+    ? "Not available right now"
+    : planClosed
+      ? "Closed during the beta"
+      : plan.full && !pSet
+        ? "Full for now"
+        : planState(plan)?.head === "Key removed"
+          ? "Key removed"
+          : PLAN_STATUS[plan.status];
   return (
-    <>
-      <header className="dz-top">
-        <p className="kicker kicker-caution">Danger Zone · not financial advice · at your own risk</p>
-        <h1 className="dz-h">The Danger Zone</h1>
-        <p className="dz-text">Separate features, each with its own account that your wallet owns. You can lose everything you put in.</p>
-      </header>
+    <section className="dz-overview" aria-labelledby="dz-h1">
+      <h1 id="dz-h1" className="dz-h">
+        Danger Zone
+      </h1>
+      {total !== null ? (
+        <div className="dz-total-block">
+          <p className="dz-value-k">Money Chief trades for you</p>
+          <p className="dz-value-now big-num dz-total-now">{money(total)}</p>
+          {totalGain !== null && (
+            <p className={`dz-value-change ${totalGain > 0.005 ? "up" : totalGain < -0.005 ? "down" : ""}`}>
+              {signedMoney(totalGain)}
+              {putIn > 0 ? ` (${signedPct((totalGain / putIn) * 100)})` : ""} since you started
+            </p>
+          )}
+        </div>
+      ) : (
+        <ul className="dz-three">
+          <li>Chief trades for you, without asking each time, from accounts your wallet owns.</li>
+          <li>Limits per day and per trade are written on the blockchain; only your wallet can take money out.</li>
+          <li>You can lose everything you put in. Not financial advice.</li>
+        </ul>
+      )}
       <div className="dz-cards">
         {follow?.allowed && (
-          <FeatureCard
+          <Tile
             id="breakout"
             title="Follow Breakout"
-            line="Chief copies Bumpwise Traders' Breakout, an AI trader, automatically from an account you own. Allowlisted wallets only."
-            status={FOLLOW_STATUS[follow.status]}
-            tone={toneOf(FOLLOW_STATUS[follow.status])}
-            value={follow.status === "not_set_up" ? null : followValue}
+            status={fStatus}
+            value={fValue}
+            change={fGain}
+            changePct={pctOf(fGain, follow.money?.putInUsd)}
             onOpen={onOpen}
+            note={!fSet ? "Allowlisted wallets only." : undefined}
           />
         )}
-        <FeatureCard
-          id="plan"
-          title="Set your plan"
-          line="Your own rules (stop-loss, take-profit, dip buys, weekly buys and more), carried out automatically from an account you own."
-          status={planStatus}
-          tone={toneOf(planStatus)}
-          value={!plan || plan.status === "not_set_up" ? null : planValue(plan)}
-          onOpen={onOpen}
-          note={plan && !plan.open && !planClosed ? "New plans are closed during the beta; yours keeps working." : undefined}
-        />
-      </div>
-    </>
-  );
-}
-
-/** /danger/breakout: the Breakout follow, as before, without any owner rules (rules live only on plans). */
-function BreakoutView({ state, actions, reload }: { state: FollowState; actions: FollowActions; reload: () => void }) {
-  if (state.accepted?.version !== ACCEPT_VERSION) {
-    // Setup and following wait for acceptance; the controls that protect money never do.
-    const hasAccount = state.status !== "not_set_up" && state.account !== null;
-    return (
-      <>
-        <Gate accept={actions.accept} again={state.accepted !== null} hasAccount={hasAccount} onAccepted={reload} />
-        {hasAccount && state.account && (
-          <section className="dz-reaccept-controls" aria-labelledby="dz-keep-h">
-            <h2 id="dz-keep-h" className="section-h">
-              Your money controls stay open without accepting
-            </h2>
-            <p className="dz-text">Pausing, the stop flag, withdrawing and revoking only protect your money, so they never wait for the warning above.</p>
-            <div className="dz-grid">
-              <div className="dz-col">
-                <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
-                <StatusPanel state={state} waiting />
-                <Controls state={state} actions={actions} onChanged={reload} />
-              </div>
-              <div className="dz-col dz-side">
-                <VaultPanel account={state.account} />
-              </div>
-            </div>
-          </section>
+        {plan && (
+          <Tile
+            id="plan"
+            title="Set your plan"
+            status={pStatus}
+            value={pValue}
+            change={pGain}
+            changePct={pctOf(pGain, plan.money?.putInUsd)}
+            onOpen={onOpen}
+            note={!plan.open && pSet ? "New plans are closed during the beta; yours keeps working." : undefined}
+          />
         )}
-      </>
-    );
-  }
-  return (
-    <>
-      <header className="dz-top">
-        <p className="kicker kicker-caution">Danger Zone · not financial advice · at your own risk</p>
-        <h1 className="dz-h">{state.status === "not_set_up" ? "Follow Breakout from an account you own." : "Following Breakout, from an account you own."}</h1>
-        <p className="dz-text">You can lose everything in this account. Chief trades from it automatically, within your limits, without asking each time.</p>
-      </header>
-      {state.status === "not_set_up" || !state.account ? (
-        <Setup actions={actions} under={state.setup} onDone={reload} />
-      ) : (
-        <div className="dz-grid">
-          <div className="dz-col">
-            <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
-            <StatusPanel state={state} />
-            <Controls state={state} actions={actions} onChanged={reload} />
-            <Positions state={state} />
-            <Results state={state} />
-            <Journal state={state} />
-          </div>
-          <div className="dz-col dz-side">
-            <VaultPanel account={state.account} />
-            <SettingsPanel state={state} actions={actions} onSaved={reload} />
-          </div>
-        </div>
-      )}
-    </>
+      </div>
+    </section>
   );
 }
 
-export function DangerZone({ sub, me, meKnown, mock, getSigner, onOpen }: { sub: DangerSub; me: string | null; meKnown: boolean; mock: boolean; getSigner: () => Promise<Signer>; onOpen: (s: DangerSub) => void }) {
+type SheetOpen = { kind: "setup"; feature: Feature } | { kind: "manage"; feature: Feature; start: ManageStart } | { kind: "rule" } | null;
+
+export function DangerZone({
+  sub,
+  me,
+  meKnown,
+  mock,
+  getSigner,
+  onOpen,
+}: {
+  sub: DangerSub;
+  me: string | null;
+  meKnown: boolean;
+  mock: boolean;
+  getSigner: () => Promise<Signer>;
+  onOpen: (s: DangerSub) => void;
+}) {
   const followScenario = useFollowScenario(); // the samples only change under ?mock=1
   const planScenario = usePlanScenario();
-  const followActions = useMemo<FollowActions | null>(() => (sub === "plan" ? null : mock ? mockFollowActions() : me ? liveFollowActions(getSigner, me) : null), [sub, mock, me, getSigner]);
-  const planActions = useMemo<PlanActions | null>(() => (sub === "breakout" ? null : mock ? mockPlanActions() : me ? livePlanActions(getSigner, me) : null), [sub, mock, me, getSigner]);
-  const follow = useFeature(followActions, { mock, me, meKnown, sample: followScenario });
-  const plan = useFeature(planActions, { mock, me, meKnown, sample: planScenario });
+  const followActions = useMemo<FollowActions | null>(() => (mock ? mockFollowActions() : me ? liveFollowActions(getSigner, me) : null), [mock, me, getSigner]);
+  const planActions = useMemo<PlanActions | null>(() => (mock ? mockPlanActions() : me ? livePlanActions(getSigner, me) : null), [mock, me, getSigner]);
+  const publicRecord = useMemo<PublicRecordLoader>(() => (mock ? async () => samplePublicRecord() : fetchBreakoutPublic), [mock]);
+  const follow = useFeature(followActions, {
+    mock,
+    me,
+    meKnown,
+    sample: followScenario,
+  });
+  const plan = useFeature(planActions, {
+    mock,
+    me,
+    meKnown,
+    sample: planScenario,
+  });
+  const [sheet, setSheet] = useState<SheetOpen>(null);
+  const [added, setAdded] = useState<string | null>(null);
+  const [solUsd, setSolUsd] = useState<number | null>(null);
+  const demoWords = mock && planScenario ? MOCK_RULE_WORDS[planScenario] : undefined;
 
   useEffect(() => {
-    document.title = sub === "plan" ? "Set your plan · Chief of Staff" : sub === "breakout" ? "Follow Breakout · Chief of Staff" : "Danger Zone · Chief of Staff";
+    document.title = sub === "plan" ? "Your plan · Danger Zone · Chief by Bumpwise" : sub === "breakout" ? "Follow Breakout · Danger Zone · Chief by Bumpwise" : "Danger Zone · Chief by Bumpwise";
     return () => {
-      document.title = "Chief of Staff";
+      document.title = "Chief by Bumpwise";
     };
   }, [sub]);
 
-  const signedOut = !mock && meKnown && !me;
-  const back = (
-    <a
-      className="dz-backlink"
-      href={DANGER_PATH.home}
-      onClick={(e) => {
-        e.preventDefault();
-        onOpen("home");
-      }}
-    >
-      ‹ Danger Zone
-    </a>
-  );
+  // The mock's rule samples open the rule sheet at once, as if the owner had typed and sent their words.
+  useEffect(() => {
+    if (demoWords && plan.state?.account) setSheet({ kind: "rule" });
+  }, [demoWords, plan.state?.account]);
 
-  let body: ReactNode;
-  if (sub === "home") {
-    if (signedOut) body = <p className="dz-na">Sign in with your wallet to use the Danger Zone.</p>;
-    // Breakout failing to load never hides the plan card: its card only shows once the server says allowed.
-    // Neither feature failing to load hides the other's card; Breakout's shows only once the server says allowed.
-    else if ((plan.state === undefined && !plan.loadError) || (follow.state === undefined && !follow.loadError)) body = <div className="skeleton" aria-hidden="true" />;
-    else if (plan.state === null) body = <p className="dz-na">Sign in with your wallet to use the Danger Zone.</p>;
-    else body = <Home follow={follow.state ?? null} plan={plan.state ?? null} onOpen={onOpen} />;
-  } else if (sub === "breakout") {
-    if (signedOut || follow.state === null || (follow.state && !follow.state.allowed)) body = <p className="dz-na">{NOT_AVAILABLE}</p>;
-    else if (follow.state === undefined || !followActions) body = <Loading error={follow.loadError} retry={() => void follow.reload()} />;
-    else body = <BreakoutView state={follow.state} actions={followActions} reload={() => void follow.reload()} />;
-  } else {
-    if (signedOut || plan.state === null) body = <p className="dz-na">Sign in with your wallet to set a plan.</p>;
-    else if (plan.state === undefined || !planActions) body = <Loading error={plan.loadError} retry={() => void plan.reload()} />;
-    else body = <PlanPage key={planScenario ?? ""} state={plan.state} actions={planActions} reload={() => void plan.reload()} demoWords={mock && planScenario ? MOCK_RULE_WORDS[planScenario] : undefined} />;
-  }
+  // SOL in dollars for the plan's fees (CoinGecko, saved for everyone; a saved answer is free).
+  const trader = plan.state?.trader?.address ?? null;
+  useEffect(() => {
+    if (!trader || !planActions) return;
+    let live = true;
+    planActions.market(WSOL).then(
+      (p) => live && setSolUsd(p.priceUsd),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [trader, planActions]);
+
+  // /danger/breakout and /danger/plan scroll to their chapter once it has loaded.
+  const ready = follow.state !== undefined && plan.state !== undefined;
+  const scrolled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ready || sub === "home" || scrolled.current === sub) return;
+    scrolled.current = sub;
+    document.getElementById(`dz-${sub}`)?.scrollIntoView({ block: "start" });
+  }, [ready, sub]);
+  useEffect(() => {
+    if (sub === "home") scrolled.current = null;
+  }, [sub]);
+
+  const signedOut = !mock && meKnown && !me;
+  const close = () => setSheet(null);
+  const fState = follow.state;
+  const pState = plan.state;
+
+  let breakout: ReactNode;
+  if (signedOut || fState === null || (fState && !fState.allowed)) breakout = <PublicBreakout load={publicRecord} signedIn={!signedOut && fState !== null} />;
+  else if (fState === undefined || !followActions) breakout = <Loading id="dz-breakout" title="Follow Breakout" error={follow.loadError} retry={() => void follow.reload()} />;
+  else
+    breakout = (
+      <BreakoutChapter
+        state={fState}
+        actions={followActions}
+        reload={() => void follow.reload()}
+        onSetup={() => setSheet({ kind: "setup", feature: "breakout" })}
+        onManage={(start) => setSheet({ kind: "manage", feature: "breakout", start })}
+      />
+    );
+
+  let planNode: ReactNode;
+  if (signedOut || pState === null)
+    planNode = (
+      <section id="dz-plan" className="dz-chapter dz-chapter-plan" aria-labelledby="dz-ch-plan">
+        <h2 id="dz-ch-plan" className="dz-ch-h">
+          Set your plan
+        </h2>
+        <p className="dz-ch-line">Your own rules (stop-losses, take-profits, dip buys, weekly buys), carried out from an account your wallet owns.</p>
+        <p className="dz-na">Sign in with your wallet to set a plan.</p>
+      </section>
+    );
+  else if (pState === undefined || !planActions) planNode = <Loading id="dz-plan" title="Your plan" error={plan.loadError} retry={() => void plan.reload()} />;
+  else
+    planNode = (
+      <PlanChapter
+        key={planScenario ?? ""}
+        state={pState}
+        actions={planActions}
+        reload={() => void plan.reload()}
+        onSetup={() => setSheet({ kind: "setup", feature: "plan" })}
+        onManage={(start) => setSheet({ kind: "manage", feature: "plan", start })}
+        onAddRule={() => (setAdded(null), setSheet({ kind: "rule" }))}
+        added={added}
+        solUsd={solUsd}
+      />
+    );
 
   return (
     <main id="main" className="danger">
-      {mock && <MockBanner sub={sub} />}
-      {sub !== "home" && !signedOut && back}
-      {body}
+      {mock && <MockBanner />}
+      <div className="dz-band" role="note">
+        <Icon name="warning" />
+        <p>
+          <strong>Danger Zone</strong> · Real money, traded automatically inside limits on chain. Not financial advice.
+        </p>
+      </div>
+      {signedOut ? (
+        <section className="dz-overview" aria-labelledby="dz-h1">
+          <h1 id="dz-h1" className="dz-h">
+            Danger Zone
+          </h1>
+          <p className="dz-na">Sign in with your wallet to use the Danger Zone.</p>
+          <p className="dz-small muted">Breakout's public record is below; following it is invite-only for now.</p>
+        </section>
+      ) : fState === undefined || pState === undefined ? (
+        <section className="dz-overview" aria-busy="true">
+          <h1 className="dz-h">Danger Zone</h1>
+          <div className="skeleton dz-skel" aria-hidden="true" />
+        </section>
+      ) : (
+        <Overview follow={fState ?? null} plan={pState ?? null} onOpen={onOpen} />
+      )}
+      <div className="dz-chapters">
+        {breakout}
+        {planNode}
+      </div>
+      <p className="dz-closing">Each account is separate: its own money, its own key, its own limits. Your wallet owns both and is the only one that can take money out.</p>
+
+      {sheet?.kind === "setup" && sheet.feature === "breakout" && fState && followActions && (
+        <SetupSheet feature="breakout" open onClose={close} state={fState} actions={followActions} reload={() => void follow.reload()} />
+      )}
+      {sheet?.kind === "setup" && sheet.feature === "plan" && pState && planActions && (
+        <SetupSheet feature="plan" open onClose={close} state={pState} actions={planActions} reload={() => void plan.reload()} />
+      )}
+      {sheet?.kind === "manage" && sheet.feature === "breakout" && fState && followActions && (
+        <ManageSheet feature="breakout" open onClose={close} start={sheet.start} state={fState} actions={followActions} reload={() => void follow.reload()} />
+      )}
+      {sheet?.kind === "manage" && sheet.feature === "plan" && pState && planActions && (
+        <ManageSheet feature="plan" open onClose={close} start={sheet.start} state={pState} actions={planActions} reload={() => void plan.reload()} solUsd={solUsd} />
+      )}
+      {sheet?.kind === "rule" && pState && planActions && (
+        <RuleSheet
+          open
+          onClose={close}
+          state={pState}
+          actions={planActions}
+          demoWords={demoWords}
+          onAdded={(r) => {
+            setAdded(r.understood);
+            void plan.reload();
+          }}
+        />
+      )}
     </main>
   );
 }

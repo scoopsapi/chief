@@ -22,7 +22,9 @@ import {
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction, MEMO_PROGRAM_ADDRESS } from "@solana-program/memo";
 import type { JupBuild } from "../jupiter";
-import { SETUP_STEPS, type FollowAccount, type FollowChain, type SetupParams } from "./contract";
+import { SETUP_STEPS, type FollowAccount, type FollowChain, type OwnerActionKind, type SetupParams } from "./contract";
+
+const FAKE_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 import { FLAG_MISSING, permissionGone } from "../squads/chain";
 
 export const FAKE_TAG = "fake-follow-chain";
@@ -146,7 +148,7 @@ export class FakeFollowChain implements FollowChain {
     return { transaction: await this.tx(o.account.chiefKey, ixs), lookupTables: {} };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag"; mint?: string; amountRaw?: bigint; buyMints?: string[] }) {
+  async ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[] }) {
     // A closed stop flag (a wallet's "close empty accounts" tool): "flag" puts it back, empty, at the same address; stop
     // and resume refuse until it is back (as the real one).
     const closed = await fakeAddress(`${o.account.stopFlag}:closed`);
@@ -156,6 +158,13 @@ export class FakeFollowChain implements FollowChain {
       return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=flag vault=${o.account.vault} clear=${closed}` })]) };
     }
     if ((o.kind === "stop" || o.kind === "resume") && isClosed) throw new Error(FLAG_MISSING);
+    // Add money: the owner's USDC into the vault (the test worlds move it when it lands), refused past what the owner holds.
+    if (o.kind === "deposit") {
+      if (typeof o.amountRaw !== "bigint" || o.amountRaw <= 0n) throw new Error("say how much USDC to add");
+      const held = BigInt((await this.deps.balances(o.account.owner))[FAKE_USDC] ?? "0");
+      if (held < o.amountRaw) throw new Error("your wallet doesn't hold that much USDC");
+      return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=deposit vault=${o.account.vault} from=${o.account.owner} amount=${o.amountRaw}` })]) };
+    }
     // A plan's own actions: "gas" sends the owner's SOL to the plan's trading key; "tokens" replaces the buy list.
     if (o.kind === "gas") return { transaction: await this.tx(o.account.owner, [getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=gas vault=${o.account.vault} to=${o.account.chiefKey} amount=${o.amountRaw ?? 0n}` })]) };
     if (o.kind === "tokens") {

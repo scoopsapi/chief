@@ -18,3 +18,26 @@ export function planOpenFor(setting: string | undefined, wallet: string): boolea
   );
   return ADDRESS.test(wallet) && listed.has(wallet);
 }
+
+/** The plan account cap from the Worker variable PLAN_ACCOUNT_CAP (a whole number, 0 or more); unset or not a whole
+ * number: PLAN_ACCOUNT_CAP_DEFAULT. Changing the variable needs no deploy. */
+export function planAccountCap(setting: string | undefined, fallback: number): number {
+  const s = (setting ?? "").trim();
+  return /^\d{1,6}$/.test(s) ? Number(s) : fallback;
+}
+
+/** Who holds a seat under the cap: confirmed (the plan account exists) or held since `at` by a setup under way. */
+export type PlanSeats = Record<string, { at: number; confirmed: boolean }>;
+
+/** The seats still held: confirmed ones, and unconfirmed ones younger than `holdMs`. Pure. */
+export function liveSeats(seats: PlanSeats, now: number, holdMs: number): PlanSeats {
+  return Object.fromEntries(Object.entries(seats).filter(([, s]) => s.confirmed || now - s.at < holdMs));
+}
+
+/** A seat for `owner`: one it holds already (refreshed), or a free one under `cap`. Pure: returns the new seats. */
+export function claimSeat(seats: PlanSeats, owner: string, cap: number, now: number, holdMs: number): { ok: boolean; seats: PlanSeats } {
+  const live = liveSeats(seats, now, holdMs);
+  if (live[owner]) return { ok: true, seats: { ...live, [owner]: live[owner].confirmed ? live[owner] : { at: now, confirmed: false } } };
+  if (Object.keys(live).length >= cap) return { ok: false, seats: live };
+  return { ok: true, seats: { ...live, [owner]: { at: now, confirmed: false } } };
+}

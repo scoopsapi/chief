@@ -10,7 +10,7 @@ type Mine = NonNullable<FollowResultRow["mine"]>;
 const closedCopy = (m: Mine) => m.pnlPct !== null && m.realizedUsd !== null;
 const profitOf = (m: Mine) => (closedCopy(m) ? m.realizedUsd! - m.costUsd : null);
 
-function totals(rows: FollowResultRow[]) {
+export function totals(rows: FollowResultRow[]) {
   const bClosed = rows.filter((r) => r.closedAt !== null && r.breakout.pnlUsd !== null);
   const bIn = bClosed.reduce((n, r) => n + (r.breakout.inUsd ?? 0), 0);
   const bPnl = bClosed.reduce((n, r) => n + (r.breakout.pnlUsd ?? 0), 0);
@@ -47,7 +47,7 @@ export function Results({ state }: { state: FollowState }) {
   const rows = [...state.results].sort((a, b) => Date.parse(b.openedAt) - Date.parse(a.openedAt));
   const t = totals(rows);
   return (
-    <section className="panel dz-results" aria-labelledby="dz-results-h">
+    <section className="dz-results" aria-labelledby="dz-results-h">
       <p className="section-h">Results, side by side</p>
       <h2 id="dz-results-h" className="panel-h">
         Breakout's record and your real results
@@ -77,8 +77,6 @@ export function Results({ state }: { state: FollowState }) {
           </p>
         </div>
       </div>
-
-      {state.vaultValue.length > 0 && <VaultChart points={state.vaultValue} />}
 
       {rows.length === 0 ? (
         <p className="empty">No trades from Breakout since you started following.</p>
@@ -119,22 +117,22 @@ export function Results({ state }: { state: FollowState }) {
                         {r.closedAt ? ` to ${when(r.closedAt)}` : " · still open"}
                       </div>
                     </td>
-                    <td className="dz-col-paper">{r.breakout.inUsd !== null ? money(r.breakout.inUsd) : "—"}</td>
-                    <td className="dz-col-paper">
+                    <td className="dz-col-paper" data-label="Breakout: in">{r.breakout.inUsd !== null ? money(r.breakout.inUsd) : "—"}</td>
+                    <td className="dz-col-paper" data-label="Breakout: result (paper)">
                       <Result pnl={r.closedAt ? r.breakout.pnlUsd : null} pct={r.breakout.pnlPct} />
                     </td>
                     {!m ? (
-                      <td className="dz-col-real muted" colSpan={2}>
+                      <td className="dz-col-real muted" colSpan={2} data-label="Yours">
                         Before you followed
                       </td>
                     ) : m.missed ? (
-                      <td className="dz-col-real" colSpan={2}>
+                      <td className="dz-col-real" colSpan={2} data-label="Yours">
                         <strong className="dz-down-soft">Missed.</strong> {m.why ?? "No reason was recorded."}
                       </td>
                     ) : (
                       <>
-                        <td className="dz-col-real">{buy ? <Tx sig={buy}>{`${money(m.costUsd)} ↗`}</Tx> : money(m.costUsd)}</td>
-                        <td className="dz-col-real">
+                        <td className="dz-col-real" data-label="Yours: in">{buy ? <Tx sig={buy}>{`${money(m.costUsd)} ↗`}</Tx> : money(m.costUsd)}</td>
+                        <td className="dz-col-real" data-label="Yours: result (on chain)">
                           {closedCopy(m) && sell ? (
                             <Tx sig={sell}>
                               <Result pnl={profitOf(m)} pct={m.pnlPct} /> ↗
@@ -169,7 +167,7 @@ export function Results({ state }: { state: FollowState }) {
 }
 
 /** The vault's value over time, as a plain line: lowest and highest marked, first and last dates under it. */
-export function VaultChart({ points }: { points: { at: string; usd: number }[] }) {
+export function VaultChart({ points, marks = [] }: { points: { at: string; usd: number }[]; marks?: { at: string; kind: "deposit" | "withdrawal"; usd: number }[] }) {
   const pts = [...points].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const W = 640;
   const Hh = 180;
@@ -189,10 +187,11 @@ export function VaultChart({ points }: { points: { at: string; usd: number }[] }
   const line = pts.map((p, i) => `${i ? "L" : "M"}${x(xs[i]!).toFixed(1)},${y(p.usd).toFixed(1)}`).join(" ");
   const first = pts[0]!;
   const last = pts[pts.length - 1]!;
-  const label = `The vault's value: ${money(first.usd)} on ${when(first.at)}, ${money(last.usd)} on ${when(last.at)}; lowest ${money(Math.min(...ys))}, highest ${money(Math.max(...ys))}.`;
+  const shown = marks.length ? ` Marked: ${marks.map((m) => `${m.kind === "deposit" ? "you added" : "you took out"} ${money(m.usd)} on ${when(m.at)}`).join("; ")}.` : "";
+  const label = `The vault's value: ${money(first.usd)} on ${when(first.at)}, ${money(last.usd)} on ${when(last.at)}; lowest ${money(Math.min(...ys))}, highest ${money(Math.max(...ys))}.${shown}`;
   return (
     <figure className="dz-chart">
-      <figcaption className="dz-small muted">The vault's value over time (on chain, in dollars)</figcaption>
+      <figcaption className="dz-small muted">The account's value over time (on chain, in dollars){marks.length ? "; marks show money you added (+) or took out (−)" : ""}</figcaption>
       <svg viewBox={`0 0 ${W} ${Hh}`} role="img" aria-label={label} className="dz-chart-svg">
         {[y1, (y0 + y1) / 2, y0].map((v) => (
           <g key={v}>
@@ -205,6 +204,21 @@ export function VaultChart({ points }: { points: { at: string; usd: number }[] }
         <path d={line} className="dz-line" fill="none" />
         {pts.length === 1 && <circle cx={x(xs[0]!)} cy={y(first.usd)} r={4} className="dz-pt" />}
         <circle cx={x(xs[xs.length - 1]!)} cy={y(last.usd)} r={4} className="dz-pt" />
+        {/* Money you added or took out: marked, never part of the result. */}
+        {marks
+          .filter((m) => Date.parse(m.at) >= x0 && Date.parse(m.at) <= x1 + 60_000)
+          .map((m) => {
+            const mx = x(Math.min(Date.parse(m.at), x1));
+            return (
+              <g key={`${m.at}-${m.kind}`} className={`dz-mark dz-mark-${m.kind}`}>
+                <line x1={mx} x2={mx} y1={pad.t} y2={Hh - pad.b} />
+                <text x={mx} y={pad.t - 2} textAnchor="middle">
+                  {m.kind === "deposit" ? "+" : "−"}
+                  {money(m.usd)}
+                </text>
+              </g>
+            );
+          })}
         <text x={pad.l} y={Hh - 8} className="dz-axis">
           {when(first.at)}
         </text>

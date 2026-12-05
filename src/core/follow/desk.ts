@@ -30,6 +30,10 @@ import {
   PLAN_GAS_LAMPORTS,
   PLAN_MAX_BUY_MINTS,
   PLAN_MAX_DEPOSIT_USD,
+  BREAKOUT_MAX_PUT_IN_USD,
+  PLANS_FULL,
+  type AccountMoney,
+  type Transfer,
   type PlanState,
   type FollowSetupProgress,
   type FollowRule,
@@ -191,13 +195,24 @@ type Entry = JournalEntry & {
   buy?: { decimals: number; tokenProgram: string; cls: TokenClass; traderEntryUsd: number | null; plan: FollowPlan | null };
 };
 type Built = { at: string; used: boolean; transactions: string[] };
+/** The owner's money record: what was put in and taken out (landed only), the transfers for the chart, and any whose
+ * end isn't known yet (each pass asks Solana). Kept apart from the journal, which drops old rows. */
+type Money = { putInUsd: number; takenOutUsd: number; estimated: boolean; unpricedOut: boolean; transfers: Transfer[]; pending: (Transfer & { signature: string; usdPending: number })[] };
+const TRANSFERS_MAX = 200;
 type SetupAmounts = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number; buyMints?: string[] };
 
 /** Which Danger Zone feature a desk carries out: Breakout copies (no owner rules) or the owner's plan (rules only). */
 export type DeskKind = "breakout" | "plan";
 /** The key a desk trades with: Chief's for Breakout; for a plan, its own (made at setup start, kept encrypted). */
 export type KeyRing = { current(): Promise<ChiefSigner | null>; ensure(): Promise<ChiefSigner> };
-export type DeskOptions = { kind?: DeskKind; keys?: KeyRing; planOpen?: () => boolean; following?: () => boolean };
+export type DeskOptions = {
+  kind?: DeskKind;
+  keys?: KeyRing;
+  planOpen?: () => boolean;
+  following?: () => boolean;
+  /** Plans: a seat under the plan account cap for this owner (true: held or free), and telling the cap the account is real. */
+  planSeat?: { claim(): Promise<boolean>; confirm(): Promise<void>; release(): Promise<void> };
+};
 type SetupRun = {
   id: string;
   startedAt: string;
@@ -231,7 +246,11 @@ type Data = {
   sells: SellOrder[];
   positions: Position[];
   breakout: SiteTrade[];
-  actions: Record<string, Built & { kind: string; buyMints?: string[]; account?: FollowAccount; more?: boolean }>;
+  actions: Record<string, Built & { kind: string; buyMints?: string[]; account?: FollowAccount; more?: boolean; mint?: string; amountRaw?: string }>;
+  /** Put in, taken out, the transfers (see Money). Absent on desks from before deposits were recorded. */
+  money?: Money;
+  /** When the setup's deposit was last looked for on Solana (for desks from before deposits were recorded). */
+  moneyLookedAt?: string | null;
   done: string[];
   /** What the desk knows of each mint the vault holds (decimals from the mint account), and the latest prices. */
   known?: Record<string, { decimals: number; symbol: string | null }>;
@@ -305,6 +324,7 @@ export class Desk {
   private readonly planOpen: () => boolean;
   /** Breakout: the owner is still on the allowlist (taken off: no new copies; sells and backstops go on). */
   private readonly following: () => boolean;
+  private readonly planSeat: DeskOptions["planSeat"] | null;
   /** This pass found the desks' Solana allowance used up: no new buys (sales go on). */
   private heliusOutNow = false;
   /** This pass's price readings that are new (L7): hold checks and backstops count only these. */
@@ -322,6 +342,7 @@ export class Desk {
     this.keys = opts.keys ?? { current: async () => chief, ensure: async () => chief };
     this.planOpen = opts.planOpen ?? (() => false);
     this.following = opts.following ?? (() => true);
+    this.planSeat = opts.planSeat ?? null;
   }
 
   private get isPlan() {
@@ -415,7 +436,7 @@ export class Desk {
     // A closed stop flag reads as stopped on chain, but it is a problem to fix, not the owner's stop: said plainly.
     const status: FollowState["status"] = !d.account ? "not_set_up" : d.revokedAt || flagMissing ? "problem" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
     const pushing = d.feed.lastPushAt !== null && this.io.now() - Date.parse(d.feed.lastPushAt) < PUSH_FRESH_MS;
-    const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why, ...(e.source ? { source: e.source, ruleId: e.ruleId ?? null } : {}) });
+    const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why, ...(e.source ? { source: e.source, ruleId: e.ruleId ?? null } : {}), ...(e.transfer ? { transfer: e.transfer } : {}) });
     const journal = this.journal();
     return {
       allowed: true,
@@ -433,7 +454,95 @@ export class Desk {
       vaultBalances: this.vaultBalances(d),
       rules: [...(d.rules ?? [])].reverse(),
       setup: d.setupRun && !d.account ? (({ next: _n, ...p }) => p)(this.progress(d.setupRun)) : null,
+      money: this.moneyView(d),
+      transfers: d.account ? [...this.money(d).transfers, ...this.money(d).pending.map(({ usdPending: _u, ...t }) => t)] : [],
     };
+  }
+
+  // ---------------------------------------------------------------------------------------------- money in and out
+
+  /**
+   * The owner's money record. A desk from before deposits were recorded starts from the vault's first recorded value
+   * (marked `estimated`): before any trade that is the setup's deposit.
+   */
+  private money(d: Data): Money {
+    if (d.money) return d.money;
+    const series = JSON.parse(this.store.get("value") ?? "[]") as { at: string; usd: number }[];
+    const first = series[0] ?? null;
+    return { putInUsd: first?.usd ?? 0, takenOutUsd: 0, estimated: d.account !== null, unpricedOut: false, transfers: [], pending: [] };
+  }
+  private moneyView(d: Data): AccountMoney | null {
+    if (!d.account) return null;
+    const m = this.money(d);
+    const series = JSON.parse(this.store.get("value") ?? "[]") as { at: string; usd: number }[];
+    const nowUsd = series.length ? series[series.length - 1].usd : null;
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    return { putInUsd: r2(m.putInUsd), takenOutUsd: r2(m.takenOutUsd), nowUsd, gainUsd: nowUsd === null ? null : r2(nowUsd - m.putInUsd + m.takenOutUsd), estimated: m.estimated, unpricedOut: m.unpricedOut };
+  }
+  /**
+   * A desk set up before deposits were recorded: its setup's deposit, read from the setup's first transaction on Solana
+   * (the vault's USDC after it, less before), so put in is exact. Looked for at most once an hour, never while the desks'
+   * Solana allowance is used up; until found, put in stays "estimated" from the first value.
+   */
+  private async backfillMoney(d: Data) {
+    if (d.money || !d.account || !this.io.setupDeposit || this.heliusOutNow) return;
+    const sig = d.account.createdSignatures[0];
+    if (!sig) return;
+    if (d.moneyLookedAt && this.io.now() - Date.parse(d.moneyLookedAt) < 3_600_000) return;
+    d.moneyLookedAt = iso(this.io.now());
+    const raw = await this.io.setupDeposit(sig, d.account.vault).catch(() => null);
+    if (raw === null || raw <= 0n) return;
+    const usd = Math.round((Number(raw) / 1e6) * 100) / 100;
+    // Withdrawals made before deposits were recorded aren't known: none were journaled; only those after count.
+    d.money = { putInUsd: 0, takenOutUsd: 0, estimated: false, unpricedOut: false, transfers: [], pending: [] };
+    this.settleTransfer(d, { at: d.account.createdAt, kind: "deposit", usd, mint: USDC_MINT, amountRaw: raw.toString(), signature: sig, state: "landed" }, true, false);
+  }
+
+  /** Everything put in so far, deposits sent but not yet confirmed included (for the limits). */
+  private putInWithPending(d: Data): number {
+    const m = this.money(d);
+    return m.putInUsd + m.pending.filter((p) => p.kind === "deposit").reduce((n, p) => n + p.usdPending, 0);
+  }
+  /** A deposit or withdrawal that landed (or failed): the record, the journal row and, once landed, a fresh value point. */
+  private settleTransfer(d: Data, t: Transfer & { signature: string }, ok: boolean, journal = true) {
+    const m = (d.money = this.money(d));
+    m.pending = m.pending.filter((p) => p.signature !== t.signature);
+    if (m.transfers.some((x) => x.signature === t.signature)) return;
+    const done: Transfer = { ...t, state: ok ? "landed" : "failed" };
+    if (ok) {
+      if (t.kind === "deposit") m.putInUsd += t.usd ?? 0;
+      else if (t.usd === null) m.unpricedOut = true;
+      else m.takenOutUsd += t.usd;
+    }
+    m.transfers = [...m.transfers, done].slice(-TRANSFERS_MAX);
+    if (journal) this.write(this.transferRow(d, done));
+  }
+  private transferRow(d: Data, t: Transfer): Entry {
+    const k = t.mint === USDC_MINT ? { decimals: 6, symbol: "USDC" } : (d.known?.[t.mint] ?? null);
+    const amount = k ? Number(big(t.amountRaw)) / 10 ** k.decimals : null;
+    const what = t.mint === USDC_MINT ? `$${(amount ?? 0).toFixed(2)} of USDC` : `${amount === null ? "some" : amount.toLocaleString("en-US", { maximumFractionDigits: 6 })} ${k?.symbol ?? "tokens"}${t.usd === null ? "" : ` (about $${t.usd.toFixed(2)})`}`;
+    const why = t.state === "failed" ? `It failed on Solana: nothing moved.` : t.kind === "deposit" ? (t.state === "sent" ? `Adding ${what}: sent, waiting for Solana to confirm.` : `You added ${what}.`) : t.state === "sent" ? `Withdrawing ${what}: sent, waiting for Solana to confirm.` : `You withdrew ${what} to your wallet.`;
+    return { ticketId: `money:${t.kind}:${t.signature ?? t.at}`, tradeSeq: 0, action: "STORE", side: null, state: t.state === "sent" ? "unknown" : t.state, at: t.at, mint: t.mint, symbol: k?.symbol ?? null, usd: t.usd, signature: t.signature, why, transfer: t.kind, applied: true };
+  }
+  /** A raw amount's dollar value now: USDC exactly, a token at its last price (null when it has none). */
+  private usdOf(d: Data, mint: string, amountRaw: string): number | null {
+    if (mint === USDC_MINT) return Math.round((Number(big(amountRaw)) / 1e6) * 100) / 100;
+    const k = d.known?.[mint];
+    const price = d.lastPrices?.[mint];
+    if (!k || price === undefined) return null;
+    return Math.round((Number(big(amountRaw)) / 10 ** k.decimals) * price * 100) / 100;
+  }
+  /** Transfers sent whose end wasn't known: Solana says whether each landed (after 30 minutes unseen, it never did). */
+  private async settlePending(d: Data) {
+    for (const p of [...this.money(d).pending]) {
+      try {
+        const st = await this.io.status(p.signature);
+        if (st.found) this.settleTransfer(d, p, st.ok);
+        else if (this.io.now() - Date.parse(p.at) > 30 * 60_000) this.settleTransfer(d, p, false);
+      } catch {
+        /* the next pass asks again */
+      }
+    }
   }
 
   /** What the vault holds now (as last read from the chain), USDC first, each priced when a price is known. */
@@ -485,7 +594,7 @@ export class Desk {
   /** Whether this pass reads the chain: something to act on now, or the last read older than its cadence. */
   private chainDue(d: Data): boolean {
     // A raised (or missing) stop flag is looked at on every stopped pass (every STOPPED_PASS_MS), to see it come down.
-    if (!d.chain.checkedAt || d.chain.stopped || d.inbox.length || d.buys.length || d.sells.length || d.tokensPending || d.revokePending || d.setupRun?.unknownAt) return true;
+    if (!d.chain.checkedAt || d.chain.stopped || d.inbox.length || d.buys.length || d.sells.length || d.tokensPending || d.revokePending || d.money?.pending.length || d.setupRun?.unknownAt) return true;
     const every = this.somethingToWatch(d) ? CHAIN_WATCH_MS : IDLE_PASS_MS;
     return this.io.now() - Date.parse(d.chain.checkedAt) >= every - 5_000;
   }
@@ -670,10 +779,18 @@ export class Desk {
 
   /** Builds the first step not on chain (fresh), or, with every step on chain, makes the account the desk's. */
   private async advance(d: Data, run: SetupRun): Promise<FollowSetupProgress> {
+    // Once step 1 is on chain the owner has money in a plan account: its seat under the cap is kept for good.
+    if (this.isPlan && run.done.includes(1)) await this.planSeat?.confirm().catch(() => {});
     const next = Array.from({ length: SETUP_STEPS }, (_, i) => i + 1).find((i) => !run.done.includes(i));
     if (next === undefined) {
       const signatures = Object.keys(run.signatures).sort().map((k) => run.signatures[k]);
       d.account = { ...run.account!, createdSignatures: signatures };
+      // The setup's deposit is the first money put in (in the money record and the chart's marks; the setup's own
+      // steps are its journal).
+      if (!d.money) {
+        d.money = { putInUsd: 0, takenOutUsd: 0, estimated: false, unpricedOut: false, transfers: [], pending: [] };
+        this.settleTransfer(d, { at: iso(this.io.now()), kind: "deposit", usd: run.amounts.depositUsd, mint: USDC_MINT, amountRaw: (BigInt(Math.floor(run.amounts.depositUsd * 100)) * 10_000n).toString(), signature: run.signatures["1"] ?? `setup:${run.id}`, state: "landed" }, true, false);
+      }
       d.settings = clampSettings(d.settings, { perSwapMaxUsd: d.account.perSwapMaxUsd, usdcDailyCapUsd: d.account.usdcDailyCapUsd });
       d.setupRun = null;
       this.save(d);
@@ -708,14 +825,24 @@ export class Desk {
       if (this.isPlan && fresh) {
         // A new plan: only while plans are open, a few starts an hour per wallet, every token passing the token rules.
         if (!this.planOpen()) return { status: 403, body: { error: "Plans are closed during the beta. Plans already set up keep working." } };
+        // The plan account cap: a seat for this wallet (one it already holds counts), or "full". A wallet whose setup
+        // already has a step on chain never gets here (`fresh` is false), so existing owners are never affected.
+        if (this.planSeat && !(await this.planSeat.claim().catch(() => false))) return { status: 403, body: { error: PLANS_FULL, full: true } };
         const now = this.io.now();
         d.planStarts = (d.planStarts ?? []).filter((t) => now - t < 3_600_000);
-        if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
+        if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) {
+          if (!run) await this.planSeat?.release().catch(() => {});
+          return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
+        }
         d.planStarts.push(now);
         this.save(d);
         const bad = await this.checkBuyMints(given.buyMints ?? [], d, o.network);
         this.save(d);
-        if (bad) return this.refusedChecks(d, bad);
+        if (bad) {
+          // Refused before anything was built: the seat goes back (unless an earlier setup of this wallet is under way).
+          if (!run) await this.planSeat?.release().catch(() => {});
+          return this.refusedChecks(d, bad);
+        }
         const key = await this.keys.ensure();
         if (!d.trader || d.trader.address !== key.address) d.trader = { address: key.address, lamports: "0", at: iso(this.io.now()) };
       }
@@ -908,17 +1035,24 @@ export class Desk {
       if (kind === "gas_back") return this.isPlan ? this.gasBack(d) : { status: 400, body: { error: "unknown action" } };
       const planOnly = kind === "gas" || kind === "tokens";
       // "flag" (both kinds): puts a closed stop flag's account back, owner-signed, checked like every owner action.
-      if ((kind !== "withdraw" && kind !== "revoke" && kind !== "stop" && kind !== "resume" && kind !== "flag" && !planOnly) || (planOnly && !this.isPlan)) return { status: 400, body: { error: "unknown action" } };
+      if ((kind !== "withdraw" && kind !== "deposit" && kind !== "revoke" && kind !== "stop" && kind !== "resume" && kind !== "flag" && !planOnly) || (planOnly && !this.isPlan)) return { status: 400, body: { error: "unknown action" } };
       let mint: string | undefined;
       let amountRaw: bigint | undefined;
       let buyMints: string[] | undefined;
-      if (kind === "withdraw" || kind === "gas") {
+      if (kind === "withdraw" || kind === "gas" || kind === "deposit") {
         if (typeof o.amountRaw !== "string" || !/^\d{1,20}$/.test(o.amountRaw) || big(o.amountRaw) <= 0n) return { status: 400, body: { error: "give a whole-number amount (a decimal string)" } };
         amountRaw = big(o.amountRaw);
       }
       if (kind === "withdraw") {
         if (typeof o.mint !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(o.mint)) return { status: 400, body: { error: "a withdrawal needs a token and a whole-number amount" } };
         mint = o.mint;
+      }
+      if (kind === "deposit") {
+        // Add money: only into an account that can still trade, with the current warning accepted, and (Breakout) while
+        // the wallet is on the allowlist. Everything put in counts toward the limit, deposits under way included.
+        const refused = this.depositRefusal(d, amountRaw!);
+        if (refused) return refused;
+        mint = USDC_MINT;
       }
       if (kind === "gas" && amountRaw! > PLAN_MAX_GAS_TOPUP_LAMPORTS) return { status: 400, body: { error: "send at most 1 SOL to the trading key at a time" } };
       if (kind === "tokens") {
@@ -940,14 +1074,35 @@ export class Desk {
       }
       // "gas" and "tokens" are the plan's owner actions. "tokens" comes with the account as it will be once it lands,
       // or, when the removal and the new permission don't fit one transaction, `more` (the removal alone first).
-      const built = await this.chain.ownerAction({ account: d.account, kind, mint, amountRaw, ...(buyMints ? { buyMints } : {}) });
+      let built: Awaited<ReturnType<FollowChain["ownerAction"]>>;
+      try {
+        built = await this.chain.ownerAction({ account: d.account, kind, mint: kind === "deposit" ? undefined : mint, amountRaw, ...(buyMints ? { buyMints } : {}) });
+      } catch (e) {
+        // A deposit the chain can't build (the wallet holds too little USDC, say) is said plainly; nothing was sent.
+        if (kind === "deposit") return { status: 400, body: { error: String((e as Error).message).slice(0, 200), notSent: true } };
+        throw e;
+      }
       const id = crypto.randomUUID();
       const now = this.io.now();
       d.actions = Object.fromEntries(Object.entries(d.actions).filter(([, a]) => now - Date.parse(a.at) < BUILT_TTL_MS));
-      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}), ...(built.account ? { account: built.account } : {}), ...(built.more ? { more: true } : {}) };
+      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}), ...(built.account ? { account: built.account } : {}), ...(built.more ? { more: true } : {}), ...((kind === "withdraw" || kind === "deposit") && mint && amountRaw !== undefined ? { mint, amountRaw: amountRaw.toString() } : {}) };
       this.save(d);
       return { status: 200, body: { actionId: id, transaction: built.transaction, ...(built.more ? { more: true } : {}) } };
     });
+  }
+
+  /** Why a deposit of `amountRaw` USDC can't be added now (null: it can). */
+  private depositRefusal(d: Data, amountRaw: bigint): RouteResult | null {
+    if (d.revokedAt) return { status: 409, body: { error: "This account's permissions were revoked: nothing can trade from it again, so money can't be added. Withdraw what is left instead." } };
+    if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: this.isPlan ? "accept the plan's warning first" : "accept the Danger Zone warning first" } };
+    if (!this.isPlan && !this.following()) return { status: 403, body: { error: "Following Breakout is no longer open to this wallet, so money can't be added. Your sales and withdrawals go on." } };
+    const usd = Number(amountRaw) / 1e6;
+    if (usd < 1) return { status: 400, body: { error: "add at least $1" } };
+    const max = this.isPlan ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD;
+    const room = Math.floor((max - this.putInWithPending(d)) * 100) / 100;
+    if (usd > room + 1e-9)
+      return { status: 400, body: { error: room <= 0 ? `This account already has the most it may: $${max.toLocaleString("en-US")} put in${this.isPlan ? " while plans are in beta" : ""}.` : `You can add at most $${room.toFixed(2)} more: everything put in counts toward the $${max.toLocaleString("en-US")} limit${this.isPlan ? " while plans are in beta" : ""}.`, roomUsd: Math.max(0, room) } };
+    return null;
   }
 
   submitOwnerAction(actionId: unknown, signed: unknown): Promise<RouteResult> {
@@ -963,7 +1118,15 @@ export class Desk {
       const out = await this.io.send(tx.wire, tx.signature!);
       if (out.kind === "refused") return { status: 422, body: { error: `Solana refused it before sending (${out.why})`, notSent: true } };
       const tokens = a.kind === "tokens" && a.buyMints ? { signature: tx.signature!, buyMints: a.buyMints, account: a.account ?? null, more: a.more === true, at: iso(this.io.now()) } : null;
+      // Money moved by the owner: valued now (USDC exactly; a token at its last price), recorded once its end is known.
+      const transfer: (Transfer & { signature: string }) | null =
+        (a.kind === "deposit" || a.kind === "withdraw") && a.mint && a.amountRaw ? { at: iso(this.io.now()), kind: a.kind === "deposit" ? "deposit" : "withdrawal", usd: this.usdOf(this.load(), a.mint, a.amountRaw), mint: a.mint, amountRaw: a.amountRaw, signature: tx.signature!, state: "sent" } : null;
       if (out.kind === "landed") {
+        if (transfer) {
+          const dd = this.load();
+          this.settleTransfer(dd, transfer, out.ok);
+          this.save(dd);
+        }
         if (out.ok && a.kind === "revoke") {
           // Both permissions are gone: nothing can trade from here on, so the desk stops its passes.
           const dd = this.load();
@@ -976,12 +1139,26 @@ export class Desk {
           this.save(dd);
         }
         await this.refreshChain();
+        if (transfer && out.ok) {
+          // A fresh value point at once, so the money moved never shows as a gain or a loss in between.
+          const dd = this.load();
+          this.recordValue(dd, dd.lastPrices ?? {}, true);
+          this.save(dd);
+        }
         if (this.isPlan) {
           const dd = this.load();
           await this.readTrader(dd);
           this.save(dd);
         }
         return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true, ...(out.ok && tokens?.more ? { more: true } : {}) } };
+      }
+      if (transfer) {
+        // Sent, end unknown: shown as under way; each pass asks Solana until it is known (counted only once landed).
+        const dd = this.load();
+        const m = (dd.money = this.money(dd));
+        m.pending = [...m.pending, { ...transfer, usdPending: transfer.kind === "deposit" ? (transfer.usd ?? 0) : 0 }];
+        this.write(this.transferRow(dd, transfer));
+        this.save(dd);
       }
       if (tokens || a.kind === "revoke") {
         // Sent, end unknown: each pass asks Solana until the end is known (a token change: no buys meanwhile; a revoke:
@@ -1096,7 +1273,7 @@ export class Desk {
   }
 
   /** Everything the plan page shows (contract PlanState). `open`: new plan setups are open. */
-  planState(open: boolean, problem: string | null = null): PlanState {
+  planState(open: boolean, problem: string | null = null, full = false): PlanState {
     const s = this.state();
     return {
       open,
@@ -1113,6 +1290,9 @@ export class Desk {
       vaultBalances: s.vaultBalances,
       trader: this.load().trader ? { address: this.load().trader!.address, solLamports: this.load().trader!.lamports } : null,
       revokedAt: s.revokedAt ?? null,
+      money: s.money ?? null,
+      transfers: s.transfers ?? [],
+      full,
     };
   }
 
@@ -1219,6 +1399,8 @@ export class Desk {
         /* the next pass asks again */
       }
     }
+    if (d.money?.pending.length) await this.settlePending(d);
+    if (!d.money) await this.backfillMoney(d);
     if (d.tokensPending) {
       // A token change sent with no known end: Solana says whether it landed.
       try {
@@ -1352,7 +1534,8 @@ export class Desk {
 
   /** Every claim whose end isn't known is looked up on Solana: landed, failed, or (blockhash expired) never landed. */
   private async recover(d: Data) {
-    for (const e of this.journal().filter((x) => x.signature && ["claimed", "sent", "unknown"].includes(x.state))) {
+    // Deposits and withdrawals are the owner's, not trades: settled by settlePending, never here.
+    for (const e of this.journal().filter((x) => x.signature && !x.transfer && ["claimed", "sent", "unknown"].includes(x.state))) {
       let st;
       try {
         st = await this.io.status(e.signature!);
@@ -1368,7 +1551,7 @@ export class Desk {
       if (valid === false || (!e.blockhash && this.io.now() - Date.parse(e.at) > 10 * 60_000)) this.write({ ...e, state: "failed", why: "it never landed (its blockhash expired); nothing was resent" });
     }
     // Landed rows whose effect wasn't recorded yet (a restart between landing and reading the balances).
-    for (const e of this.journal().filter((x) => x.state === "landed" && x.signature && !x.applied)) await this.landed(d, e);
+    for (const e of this.journal().filter((x) => x.state === "landed" && x.signature && !x.applied && !x.transfer)) await this.landed(d, e);
   }
 
   /** Records what a landed swap did to the account, from the balances on chain. */
@@ -1902,29 +2085,35 @@ export class Desk {
       d.feed.quietNoted = true;
       this.write({ ticketId: `note:quiet:${iso(now)}`, tradeSeq: open[0].tradeSeq, action: "STORE", side: null, state: "note", at: iso(now), mint: open[0].mint, symbol: open[0].symbol, usd: null, signature: null, why: "Note: no word from Breakout's feed for 90 minutes; the backstops keep watching. Nothing was sold." });
     } else if (!quiet) d.feed.quietNoted = false;
-    // The vault's value: USDC plus each token at CoinGecko's price.
-    if (Object.keys(bal).length) {
-      // The desk's own amounts only (as the rules value them): open positions, never more than the vault holds; crumbs
-      // of closed ones and tokens sent in from outside are left out. A position with no price this minute is valued at
-      // its last price, else at its cost, so one unpriced token never stops the chart.
-      let value = Number(big(bal[USDC_MINT])) / 1e6;
-      for (const mint of new Set(open.map((p) => p.mint))) {
-        const mine = open.filter((p) => p.mint === mint);
-        const held = mine.reduce((n, p) => n + big(p.heldRaw), 0n);
-        const amount = held < big(bal[mint]) ? held : big(bal[mint]);
-        if (amount <= 0n) continue;
-        const pr = prices[mint] ?? d.lastPrices?.[mint];
-        if (pr !== undefined) value += (Number(amount) / 10 ** mine[0].decimals) * pr;
-        else value += mine.reduce((n, p) => n + p.costUsd * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1), 0) * (held > 0n ? Number(amount) / Number(held) : 0);
-      }
-      {
-        const series = JSON.parse(this.store.get("value") ?? "[]") as { at: string; usd: number }[];
-        const lastAt = series.length ? Date.parse(series[series.length - 1].at) : 0;
-        if (now - lastAt >= 55_000) {
-          series.push({ at: iso(now), usd: Math.round(value * 100) / 100 });
-          this.store.put("value", JSON.stringify(series.slice(-VALUE_MAX)));
-        }
-      }
+    this.recordValue(d, prices);
+  }
+
+  /**
+   * The vault's value: USDC plus each token at CoinGecko's price, one point a minute at most (or at once when `now` is
+   * set, after the owner moved money). The desk's own amounts only (as the rules value them): open positions, never more
+   * than the vault holds; crumbs of closed ones and tokens sent in from outside are left out. A position with no price
+   * this minute is valued at its last price, else at its cost, so one unpriced token never stops the chart.
+   */
+  private recordValue(d: Data, prices: Record<string, number>, force = false) {
+    const bal = d.chain.balances;
+    if (!Object.keys(bal).length) return;
+    const now = this.io.now();
+    const open = d.positions.filter((p) => p.status !== "closed");
+    let value = Number(big(bal[USDC_MINT])) / 1e6;
+    for (const mint of new Set(open.map((p) => p.mint))) {
+      const mine = open.filter((p) => p.mint === mint);
+      const held = mine.reduce((n, p) => n + big(p.heldRaw), 0n);
+      const amount = held < big(bal[mint]) ? held : big(bal[mint]);
+      if (amount <= 0n) continue;
+      const pr = prices[mint] ?? d.lastPrices?.[mint];
+      if (pr !== undefined) value += (Number(amount) / 10 ** mine[0].decimals) * pr;
+      else value += mine.reduce((n, p) => n + p.costUsd * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1), 0) * (held > 0n ? Number(amount) / Number(held) : 0);
+    }
+    const series = JSON.parse(this.store.get("value") ?? "[]") as { at: string; usd: number }[];
+    const lastAt = series.length ? Date.parse(series[series.length - 1].at) : 0;
+    if (force || now - lastAt >= 55_000) {
+      series.push({ at: iso(now), usd: Math.round(value * 100) / 100 });
+      this.store.put("value", JSON.stringify(series.slice(-VALUE_MAX)));
     }
   }
 }

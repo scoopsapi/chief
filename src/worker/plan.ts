@@ -6,6 +6,7 @@
 import { PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION } from "../core/follow/contract";
 import { sessionAddress } from "./session";
 import { networkOf } from "./limits";
+import { marketPanel } from "./market";
 import type { AppEnv } from "./env";
 import type { FollowDesk } from "./followDesk";
 
@@ -36,6 +37,13 @@ export async function handlePlan(request: Request, env: AppEnv, url: URL, json: 
   // The caller's network (limits.ts networkOf): token checks take from its daily share, every wallet on it together.
   const network = networkOf(request.headers.get("cf-connecting-ip"));
   if (path === "/api/plan/state" && request.method === "GET") return json(await desk.planState(owner));
+  if (path === "/api/plan/market" && request.method === "GET") {
+    // The rule form's market panel (market.ts): saved answers are free; new ones counted per wallet and in the budget.
+    const r = await marketPanel(env, owner, url.searchParams.get("mint"));
+    const res = json(r.body, r.status);
+    for (const [k, v] of Object.entries(r.headers ?? {})) res.headers.set(k, v);
+    return res;
+  }
   if (request.method !== "POST") return json({ error: "not found" }, 404);
   const body = (await readJson(request)) ?? {};
   const ruleMatch = path.match(/^\/api\/plan\/rules\/([A-Za-z0-9-]{1,40})\/(pause|resume|delete)$/);

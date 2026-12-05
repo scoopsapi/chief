@@ -5,6 +5,7 @@ import { useState } from "react";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD } from "../../../core/follow/contract";
 import { errorText } from "../../wallet";
 import { homeHref } from "./parts";
+import { Details } from "../kit";
 
 /** Breakout's warning, point by point. Changing these words means raising ACCEPT_VERSION in the contract. */
 export const WARNING: { head: string; text: string }[] = [
@@ -52,13 +53,37 @@ export const PLAN_WARNING: { head: string; text: string }[] = [
   },
 ];
 
+/**
+ * The warning in five short lines, each true of what is on chain (src/core/squads/policy.ts): the buy permission is
+ * Jupiter's shared-accounts swap only, paid from the vault's USDC, landing in a token account the vault owns, under a
+ * daily spending limit and a per-swap maximum the guard checks (a plan's also names its tokens); the sell permission is
+ * the same swap back into the vault's own USDC, never capped; neither lets the key move money out; the guard refuses
+ * every swap while the stop flag is up. The full warning above stays one fold away, word for word.
+ */
+export const FIVE: Record<"breakout" | "plan", { head: string; text: string }[]> = {
+  breakout: [
+    { head: "What it does:", text: "Chief's key buys and sells for you through Jupiter, copying Breakout, without asking each time." },
+    { head: "What it can't do:", text: "take money out. Every buy and sale lands back in your account; only your wallet can withdraw." },
+    { head: "What you can lose:", text: "everything you put in. Buys are capped per day and per swap on chain, but nothing on chain sets a price. Not financial advice." },
+    { head: "How to stop:", text: "pause, stop all trading on chain, withdraw, or remove Chief's key, from your wallet, at any time." },
+    { head: "Unaudited:", text: "the swap guard and Squads' permission feature haven't been audited." },
+  ],
+  plan: [
+    { head: "What it does:", text: "your plan's own key buys and sells by your rules through Jupiter, only the tokens you list, without asking each time." },
+    { head: "What it can't do:", text: "take money out of the plan's account. Everything lands back in it; only your wallet can withdraw. Its fee SOL is the key's own." },
+    { head: "What you can lose:", text: `everything you put in (at most $${PLAN_MAX_DEPOSIT_USD} during the beta). Buys are capped per day and per swap on chain, but nothing on chain sets a price. Not financial advice.` },
+    { head: "How to stop:", text: "pause, stop all trading on chain, withdraw, remove the key or take its fee SOL back, from your wallet, at any time." },
+    { head: "Unaudited:", text: "the swap guard and Squads' permission feature haven't been audited." },
+  ],
+};
+
 /** What differs between the two features' warnings. */
 export const GATES = {
-  breakout: { warning: WARNING, phrase: ACCEPT_PHRASE, version: ACCEPT_VERSION, title: "Beyond this point, Chief trades real money for you without asking each time.", waits: "setting up and following wait" },
-  plan: { warning: PLAN_WARNING, phrase: PLAN_ACCEPT_PHRASE, version: PLAN_ACCEPT_VERSION, title: "A plan trades real money by your rules, without asking each time.", waits: "setting up, adding rules and resuming them wait" },
+  breakout: { warning: WARNING, five: FIVE.breakout, phrase: ACCEPT_PHRASE, version: ACCEPT_VERSION, title: "Chief trades real money for you, without asking each time.", waits: "new copies wait" },
+  plan: { warning: PLAN_WARNING, five: FIVE.plan, phrase: PLAN_ACCEPT_PHRASE, version: PLAN_ACCEPT_VERSION, title: "A plan trades real money by your rules, without asking each time.", waits: "setting up, adding rules and resuming them wait" },
 } as const;
 
-export function Gate({ accept: send, feature = "breakout", again, hasAccount = false, onAccepted }: { accept: (version: number, typed: string) => Promise<void>; feature?: keyof typeof GATES; again: boolean; hasAccount?: boolean; onAccepted: () => void }) {
+export function Gate({ accept: send, feature = "breakout", again, hasAccount = false, onAccepted, onLeave }: { accept: (version: number, typed: string) => Promise<void>; feature?: keyof typeof GATES; again: boolean; hasAccount?: boolean; onAccepted: () => void; onLeave?: () => void }) {
   const g = GATES[feature];
   const [read, setRead] = useState(false);
   const [typed, setTyped] = useState("");
@@ -81,23 +106,32 @@ export function Gate({ accept: send, feature = "breakout", again, hasAccount = f
   }
 
   return (
-    <section className="panel dz-gate" aria-labelledby="dz-gate-h">
-      <p className="kicker kicker-caution">Danger Zone · read this first</p>
-      <h1 id="dz-gate-h" className="dz-h">
+    <section className="dz-gate" aria-labelledby="dz-gate-h">
+      <p className="kicker kicker-caution">Read this first</p>
+      <h3 id="dz-gate-h" className="dz-gate-h">
         {g.title}
-      </h1>
+      </h3>
       {again && (
         <p className="dz-again">
-          The wording below changed since you last accepted it. Please read it again{hasAccount ? `: ${g.waits} until you accept. Your money controls are below this warning and stay open either way` : ""}.
+          The wording below changed since you last accepted it. Please read it again{hasAccount ? `: ${g.waits} until you accept. Your money controls stay open either way, under Manage` : ""}.
         </p>
       )}
-      <ol className="dz-warn">
-        {g.warning.map((w) => (
+      <ul className="dz-five">
+        {g.five.map((w) => (
           <li key={w.head}>
             <strong>{w.head}</strong> {w.text}
           </li>
         ))}
-      </ol>
+      </ul>
+      <Details summary="Read the full warning" sum={`${g.warning.length} points`} className="dz-fullwarn">
+        <ol className="dz-warn">
+          {g.warning.map((w) => (
+            <li key={w.head}>
+              <strong>{w.head}</strong> {w.text}
+            </li>
+          ))}
+        </ol>
+      </Details>
       <div className="dz-accept">
         <label className="dz-check">
           <input type="checkbox" checked={read} onChange={(e) => setRead(e.target.checked)} />
@@ -107,7 +141,7 @@ export function Gate({ accept: send, feature = "breakout", again, hasAccount = f
           <span>
             To continue, type this sentence exactly: <q className="dz-phrase">{g.phrase}</q>
           </span>
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} aria-label="Type the sentence exactly" />
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} aria-label="Type the sentence exactly" />
         </label>
         {typed !== "" && !exact && <p className="dz-hint">Not exact yet: it must match the sentence word for word.</p>}
         {error && <p className="err">{error}</p>}
@@ -115,9 +149,15 @@ export function Gate({ accept: send, feature = "breakout", again, hasAccount = f
           <button className="btn btn-primary" disabled={!read || !exact || busy} onClick={accept}>
             {busy ? "Saving…" : "Accept"}
           </button>
-          <a className="btn btn-ghost" href={homeHref()}>
-            Leave
-          </a>
+          {onLeave ? (
+            <button className="btn btn-ghost" onClick={onLeave}>
+              Leave
+            </button>
+          ) : (
+            <a className="btn btn-ghost" href={homeHref()}>
+              Leave
+            </a>
+          )}
         </div>
       </div>
     </section>

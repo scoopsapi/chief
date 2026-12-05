@@ -332,6 +332,19 @@ describe("only the owner controls the account", () => {
     expect(r.error).toBe(null);
     expect(await tokenAmount(mine)).toBe(before + usdc(1));
   });
+  it("the owner adds money alone: USDC from the owner's own account into the vault's, nothing else", async () => {
+    const mine = await ataOf(owner.address, USDC);
+    const before = (await tokenAmount(mine))!;
+    const vaultBefore = (await tokenAmount(vaultUsdc))!;
+    const t = await chain.ownerAction({ account, kind: "deposit", amountRaw: usdc(1) });
+    const r = await signAndSend(t.transaction, [owner]);
+    sizes["owner deposit"] = r.size;
+    expect(r.error).toBe(null);
+    expect(await tokenAmount(mine)).toBe(before - usdc(1));
+    expect(await tokenAmount(vaultUsdc)).toBe(vaultBefore + usdc(1));
+    // More than the wallet holds is refused before anything is built.
+    await expect(chain.ownerAction({ account, kind: "deposit", amountRaw: before + usdc(1_000_000) })).rejects.toThrow("your wallet doesn't hold that much USDC");
+  });
   it("a lookup table changed after setup is a problem in read(); swaps are then built without it", async () => {
     const extra = (await generateKeyPairSigner()).address;
     const changed = await sendIxs(owner, [extendLookupTableIx({ table: address(account.lookupTable), authority: owner.address, payer: owner.address, addresses: [extra] })]);

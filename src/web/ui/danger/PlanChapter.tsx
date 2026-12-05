@@ -1,0 +1,208 @@
+// The plan chapter ("Set your plan"): its state, the value first, what it holds, your rules as sentences with how near
+// each is to firing, the latest activity, and the account's details (folded). A banner for fees only when they run
+// low. Before a plan exists: what a plan does and "Set up a plan", or, plainly, that plans are closed or full.
+import { PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, type FollowRule, type PlanState } from "../../../core/follow/contract";
+import type { PlanActions } from "../../live/types";
+import { Notice } from "../kit";
+import { Icon } from "../icons";
+import { Activity, AccountDetails, ChapterBody, ChapterHead, StateLine, ValueBlock, type ChapterState } from "./chapter";
+import { Addr, FlagMissing, flagMissing, money, wasRevoked } from "./parts";
+import { Holdings, LOW_GAS, solDollars } from "./Plan";
+import { RulesPanel } from "./Rules";
+import type { ManageStart } from "./Sheets";
+
+/** How a plan reads now (the pill and the state line). */
+export function planState(s: PlanState): ChapterState | null {
+  if (s.status === "not_set_up" || !s.account) return null;
+  if (wasRevoked(s))
+    return {
+      head: "Key removed",
+      tone: "revoked",
+      text: "You removed the plan's trading key: no rule can trade again. Withdraw what is left, and take the key's fee SOL back, under Manage.",
+    };
+  if (flagMissing(s.problem))
+    return {
+      head: "Halted",
+      tone: "problem",
+      text: s.problem ?? "The stop flag is missing.",
+    };
+  switch (s.status) {
+    case "running":
+      return {
+        head: "Running",
+        tone: "live",
+        text: "Chief carries out your rules from the plan's account, automatically, within its limits.",
+      };
+    case "paused":
+      return {
+        head: "Paused",
+        tone: "paused",
+        text: "You paused the plan: no rule buys anything. Rules that sell still run.",
+      };
+    case "stopped":
+      return {
+        head: "Stopped",
+        tone: "stopped",
+        text: "All trading is stopped on chain: no rule buys or sells until you resume trading under Manage → Emergency.",
+      };
+    default:
+      return {
+        head: "Needs a look",
+        tone: "problem",
+        text: s.problem ?? "Something needs a look.",
+      };
+  }
+}
+
+const EXAMPLES = ["Sell all of JUP if it trades at or under $0.18.", "Take profit: sell half of a token when it's up 40% from what the plan paid.", "Buy $5 of JTO every Monday at 9:00 AM."];
+
+export function PlanChapter({
+  state,
+  actions,
+  reload,
+  onSetup,
+  onManage,
+  onAddRule,
+  added,
+  solUsd,
+}: {
+  state: PlanState;
+  actions: PlanActions;
+  reload: () => void;
+  onSetup: () => void;
+  onManage: (start: ManageStart) => void;
+  onAddRule: () => void;
+  added?: string | null;
+  solUsd?: number | null;
+}) {
+  const st = planState(state);
+  const has = state.status !== "not_set_up" && !!state.account;
+  const accepted = state.accepted?.version === PLAN_ACCEPT_VERSION;
+  const revoked = wasRevoked(state);
+  const low = !!state.trader && BigInt(state.trader.solLamports) < LOW_GAS && !revoked;
+  const quietProblem = st && st.tone === "live" && state.problem ? state.problem : null;
+  const closed = !state.open && !has;
+  const full = !has && state.open && state.full === true;
+  return (
+    <section id="dz-plan" className="dz-chapter dz-chapter-plan" aria-labelledby="dz-ch-plan">
+      <ChapterHead
+        id="dz-ch-plan"
+        title={has ? "Your plan" : "Set your plan"}
+        line="Your own rules (stop-losses, take-profits, dip buys, weekly buys), carried out from an account your wallet owns."
+        state={st}
+        actions={
+          has ? (
+            <>
+              <button className="btn btn-primary" onClick={() => onManage(null)}>
+                Manage
+              </button>
+              <button className="btn" onClick={() => onManage("deposit")} disabled={revoked} aria-label="Add money to your plan">
+                <Icon name="coins" /> Add money
+              </button>
+            </>
+          ) : closed || full ? undefined : (
+            <button className="btn btn-primary" onClick={onSetup}>
+              {state.setup && state.setup.done.length ? "Carry on setting up" : `Set up a plan · up to $${PLAN_MAX_DEPOSIT_USD} during the beta`}
+            </button>
+          )
+        }
+      />
+      {closed && <p className="dz-na">Plans are closed during the beta.</p>}
+      {full && <p className="dz-na">{PLANS_FULL}</p>}
+      {!has && !closed && !full && (
+        <div className="dz-intro">
+          {state.setup && state.setup.done.length ? (
+            <p className="dz-text">
+              Your setup is under way: {state.setup.done.length} of {state.setup.steps} steps are on Solana. Carry on from the next one.
+            </p>
+          ) : (
+            <>
+              <p className="dz-small muted">Rules like these, written in a form or in your own words:</p>
+              <ul className="c-card flush dz-examples">
+                {EXAMPLES.map((e) => (
+                  <li key={e}>{e}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+      {has && (
+        <>
+          {!state.open && <p className="dz-again">New plans are closed during the beta; yours keeps working.</p>}
+          {!accepted && (
+            <Notice
+              tone="warn"
+              title="The warning's wording changed"
+              action={
+                <button className="btn btn-small" onClick={onSetup}>
+                  Read it again
+                </button>
+              }
+            >
+              No rule buys anything until you read it again and accept. Your money controls stay open under Manage; pausing and deleting a rule do too.
+            </Notice>
+          )}
+          <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
+          {st && st.tone !== "live" && <StateLine state={st} />}
+          {quietProblem && <Notice tone="rest">{quietProblem}</Notice>}
+          {low && state.trader && (
+            <Notice
+              tone="warn"
+              title="Trading fees running low"
+              action={
+                <button className="btn btn-small btn-primary" onClick={() => onManage(null)}>
+                  Top up fees
+                </button>
+              }
+            >
+              The plan's trading key has {(Number(BigInt(state.trader.solLamports)) / 1e9).toFixed(4)} SOL
+              {solDollars(state.trader.solLamports, solUsd)} left for fees. Buys wait until you top it up; sales keep trying.
+            </Notice>
+          )}
+          <ChapterBody
+            main={
+              <>
+                <ValueBlock label="Money in your plan" money={state.money} series={state.vaultValue} transfers={state.transfers} since={state.account!.createdAt} />
+                <Holdings state={state} />
+                <RulesPanel state={state} actions={actions} canAdd={accepted && !revoked} onChanged={reload} onAdd={onAddRule} added={added} />
+              </>
+            }
+            side={
+              <>
+                <Activity journal={state.journal} rules={state.rules as FollowRule[]} empty="Nothing yet. The first entry appears when one of your rules fires." />
+                <AccountDetails
+                  account={state.account!}
+                  keyName="Trading key"
+                  extra={
+                    <>
+                      <div>
+                        <dt>Tokens it may buy</dt>
+                        <dd>
+                          {(state.account!.buyMints ?? []).length
+                            ? (state.account!.buyMints ?? []).map((m) => state.vaultBalances.find((b) => b.mint === m)?.symbol ?? `${m.slice(0, 4)}…`).join(", ")
+                            : "none right now"}
+                        </dd>
+                      </div>
+                      {state.trader && (
+                        <div>
+                          <dt>Trading fees left</dt>
+                          <dd>
+                            {(Number(BigInt(state.trader.solLamports)) / 1e9).toFixed(4)} SOL{solDollars(state.trader.solLamports, solUsd)}
+                            <small>
+                              Paid by the plan's key, <Addr a={state.trader.address} />
+                            </small>
+                          </dd>
+                        </div>
+                      )}
+                    </>
+                  }
+                />
+              </>
+            }
+          />
+        </>
+      )}
+    </section>
+  );
+}

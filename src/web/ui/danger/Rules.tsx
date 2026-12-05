@@ -88,7 +88,10 @@ function draftOf(f: Form, tokens: { mint: string; symbol: string | null }[]): { 
 type Form = { kind: Kind; token: string; pct: string; share: string; price: string; trimTo: string; date: string; weekday: string; hour: string; usd: string; once: boolean };
 const EMPTY: Form = { kind: "stop_loss", token: ANY, pct: "", share: "100", price: "", trimTo: "", date: "", weekday: "1", hour: "14", usd: "", once: false };
 
-function RuleForm({ state, busy, onPreview }: { state: RulesState; busy: boolean; onPreview: (d: RuleDraft) => void }) {
+/** What the market panel needs from the form: the one token (null for "every token") and the trigger price, if any. */
+export type RulePick = { mint: string | null; symbol: string | null; triggerUsd: number | null; side: "buy" | "sell"; kind: string };
+
+function RuleForm({ state, busy, onPreview, onPick }: { state: RulesState; busy: boolean; onPreview: (d: RuleDraft) => void; onPick?: (p: RulePick) => void }) {
   const [f, setF] = useState<Form>(EMPTY);
   const [shown, setShown] = useState<string | null>(null);
   const k = KINDS.find((x) => x.id === f.kind)!;
@@ -105,6 +108,15 @@ function RuleForm({ state, busy, onPreview }: { state: RulesState; busy: boolean
     setShown(null);
   };
   const { draft, problem } = draftOf(f, tokens);
+  const pickedMint = f.token !== ANY && f.token ? f.token : null;
+  const triggerUsd = f.kind === "price_below" || f.kind === "price_above" || f.kind === "dip_buy" ? num(f.price) : NaN;
+  const pickedSym = tokens.find((t) => t.mint === pickedMint)?.symbol ?? null;
+  useEffect(() => {
+    onPick?.({ mint: pickedMint, symbol: pickedSym, triggerUsd: Number.isFinite(triggerUsd) && triggerUsd > 0 ? triggerUsd : null, side: k.buy ? "buy" : "sell", kind: k.label });
+  }, [pickedMint, pickedSym, triggerUsd, k.buy, k.label]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A sell's share in dollars, for one held token at today's value.
+  const heldUsd = pickedMint ? (state.vaultBalances.find((b) => b.mint === pickedMint)?.usd ?? null) : null;
+  const shareUsd = heldUsd !== null && Number.isFinite(num(f.share)) ? (heldUsd * Math.min(100, num(f.share))) / 100 : null;
   const field = (label: string, value: string, key: keyof Form, hint?: string, mode: "decimal" | "numeric" = "decimal") => (
     <label className="dz-field">
       <span>{label}</span>
@@ -159,7 +171,7 @@ function RuleForm({ state, busy, onPreview }: { state: RulesState; busy: boolean
             {field("Hour (0 to 23, UTC)", f.hour, "hour", undefined, "numeric")}
           </>
         )}
-        {k.buy ? field("Buy ($ of USDC)", f.usd, "usd", `Within your $${state.settings.perTradeUsd} per trade`) : f.kind !== "trim" && field("Sell (% of the holding)", f.share, "share", "100 sells all of it")}
+        {k.buy ? field("Buy ($ of USDC)", f.usd, "usd", `Within your $${state.settings.perTradeUsd} per trade`) : f.kind !== "trim" && field("Sell (% of the holding)", f.share, "share", shareUsd !== null ? `100 sells all of it · about $${shareUsd.toFixed(2)} today` : "100 sells all of it")}
       </div>
       {f.kind !== "sell_by" && (
         <label className="dz-check dz-once">
@@ -190,7 +202,7 @@ function ExactRule({ rule }: { rule: RuleDraft }) {
   );
 }
 
-function AddRule({ state, actions, onAdded, demoWords }: { state: RulesState; actions: RuleActions; onAdded: (r: FollowRule) => void; demoWords?: string }) {
+export function AddRule({ state, actions, onAdded, demoWords, onPick }: { state: RulesState; actions: RuleActions; onAdded: (r: FollowRule) => void; demoWords?: string; onPick?: (p: RulePick | null) => void }) {
   const [how, setHow] = useState<"form" | "words">(demoWords ? "words" : "form");
   const [words, setWords] = useState(demoWords ?? "");
   const [busy, setBusy] = useState(false);
@@ -238,18 +250,17 @@ function AddRule({ state, actions, onAdded, demoWords }: { state: RulesState; ac
   }
 
   return (
-    <div className="pick dz-addrule" aria-label="Add a rule">
-      <p className="pick-q">Add a rule</p>
+    <div className="dz-addrule" aria-label="Add a rule">
       <div className="chips" role="tablist" aria-label="How to add it">
         <button role="tab" aria-selected={how === "form"} className={`chip ${how === "form" ? "chip-on" : ""}`} onClick={() => (setHow("form"), setPreview(null))}>
           Fill in a form
         </button>
-        <button role="tab" aria-selected={how === "words"} className={`chip ${how === "words" ? "chip-on" : ""}`} onClick={() => (setHow("words"), setPreview(null))}>
+        <button role="tab" aria-selected={how === "words"} className={`chip ${how === "words" ? "chip-on" : ""}`} onClick={() => (setHow("words"), setPreview(null), onPick?.(null))}>
           In your own words
         </button>
       </div>
       {how === "form" ? (
-        <RuleForm state={state} busy={busy} onPreview={(d) => void ask({ rule: d })} />
+        <RuleForm state={state} busy={busy} onPreview={(d) => void ask({ rule: d })} onPick={onPick} />
       ) : (
         <div className="dz-words">
           <label className="dz-field">
@@ -300,7 +311,33 @@ function AddRule({ state, actions, onAdded, demoWords }: { state: RulesState; ac
   );
 }
 
-function RuleRow({ rule, actions, canResume, onChanged }: { rule: FollowRule; actions: RuleActions; canResume: boolean; onChanged: () => void }) {
+/** How near a rule is to firing, from what the plan holds today (prices and costs), in a few words; null when unknown. */
+export function nearTrigger(rule: FollowRule, state: RulesState & { positions?: PlanState["positions"] }): { text: string; pct: number | null } | null {
+  if (!rule.active) return null;
+  const t = rule.trigger;
+  const mint = rule.scope.kind === "token" ? rule.scope.mint : null;
+  const bal = mint ? state.vaultBalances.find((b) => b.mint === mint) : null;
+  const amount = bal ? Number(bal.amountRaw) / 10 ** bal.decimals : 0;
+  const price = bal && bal.usd !== null && amount > 0 ? bal.usd / amount : null;
+  const fmt = (n: number) => (n >= 1 ? n.toFixed(2) : n.toPrecision(3));
+  if ((t.kind === "price_below" || t.kind === "price_above") && price !== null) {
+    const away = t.kind === "price_below" ? ((price - t.usd) / price) * 100 : ((t.usd - price) / price) * 100;
+    return away <= 0 ? { text: `Today $${fmt(price)} · at the trigger`, pct: 100 } : { text: `Today $${fmt(price)} · ${away.toFixed(0)}% from the trigger`, pct: Math.max(0, 100 - away) };
+  }
+  if ((t.kind === "drawdown_from_cost" || t.kind === "gain_from_cost") && bal && mint) {
+    const pos = (state.positions ?? []).find((p) => p.mint === mint && p.status !== "closed");
+    if (!pos || !(pos.costUsd > 0) || bal.usd === null) return null;
+    const change = ((bal.usd - pos.costUsd) / pos.costUsd) * 100;
+    const want = t.kind === "drawdown_from_cost" ? -t.pct : t.pct;
+    const away = Math.abs(want - change);
+    return { text: `${change >= 0 ? "Up" : "Down"} ${Math.abs(change).toFixed(0)}% from cost · ${away.toFixed(0)}% from the trigger`, pct: Math.max(0, 100 - (away / Math.max(1, Math.abs(want))) * 100) };
+  }
+  if (t.kind === "weekly") return { text: `Every ${WEEKDAYS[t.weekday]} at ${t.hourUtc}:00 UTC`, pct: null };
+  if (t.kind === "at_time") return { text: `On ${new Date(t.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`, pct: null };
+  return null;
+}
+
+function RuleRow({ rule, actions, canResume, onChanged, near }: { rule: FollowRule; actions: RuleActions; canResume: boolean; onChanged: () => void; near?: { text: string; pct: number | null } | null }) {
   const now = useNow(60_000);
   const [asking, setAsking] = useState<"pause" | "resume" | "delete" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -337,6 +374,16 @@ function RuleRow({ rule, actions, canResume, onChanged }: { rule: FollowRule; ac
           {open ? "Hide the exact rule" : "The exact rule"}
         </button>
       </p>
+      {near && (
+        <p className="dz-rule-near">
+          <span>{near.text}</span>
+          {near.pct !== null && (
+            <span className="dz-near" aria-hidden="true">
+              <i style={{ width: `${Math.min(100, near.pct)}%` }} />
+            </span>
+          )}
+        </p>
+      )}
       {open && (
         <>
           <ExactRule rule={rule} />
@@ -369,28 +416,42 @@ function RuleRow({ rule, actions, canResume, onChanged }: { rule: FollowRule; ac
   );
 }
 
-/** The section: the plain line, the list, and adding (only with the current acceptance). */
-export function RulesPanel({ state, actions, canAdd, onChanged, demoWords }: { state: RulesState; actions: RuleActions; canAdd: boolean; onChanged: () => void; demoWords?: string }) {
-  const [adding, setAdding] = useState(Boolean(demoWords));
-  const [added, setAdded] = useState<string | null>(null);
+/** The section: one line, the rules as sentences with their state, and "Add a rule" (it opens the rule sheet). */
+export function RulesPanel({ state, actions, canAdd, onChanged, onAdd, added }: { state: RulesState & { positions?: PlanState["positions"] }; actions: RuleActions; canAdd: boolean; onChanged: () => void; onAdd?: () => void; added?: string | null }) {
   const rules = state.rules ?? [];
   const full = rules.length >= MAX_RULES;
+  const on = rules.filter((r) => r.active).length;
   return (
-    <section className="panel dz-rules" aria-labelledby="dz-rules-h">
-      <p className="section-h">Your rules</p>
-      <h2 id="dz-rules-h" className="panel-h">
-        Your own rules, carried out from your plan's account
-      </h2>
-      <p className="dz-text dz-rules-line">
-        Rules act only on what this plan's account holds, inside the limits its contract enforces on chain: the daily cap, the most per swap, and the tokens it may buy. Pausing the plan, the stop flag,
-        withdrawing and revoking stop them too.
+    <section className="dz-rules" aria-labelledby="dz-rules-h">
+      <div className="sec-h">
+        <h3 id="dz-rules-h">Your rules</h3>
+        <span className="sec-aside">
+          {on} on · {rules.length} of {MAX_RULES}
+        </span>
+      </div>
+      <p className="dz-small muted dz-rules-line">
+        Rules act only on what this plan's account holds, inside the limits its contract enforces on chain: the daily cap, the most per swap, and the tokens it may buy. Pausing the plan, stopping all
+        trading, withdrawing and removing the key stop them too.
       </p>
-      {rules.length === 0 ? (
-        <p className="empty">No rules yet.</p>
+      {!canAdd ? (
+        <p className="dz-again">Adding or resuming a rule waits until you accept the warning. Pausing and deleting don't.</p>
+      ) : full ? (
+        <p className="dz-again">That's the most rules an account can have. Delete one to add another.</p>
       ) : (
-        <ul className="dz-rulelist">
+        onAdd && (
+          <div className="card-actions">
+            <button className="btn btn-primary" onClick={onAdd}>
+              Add a rule
+            </button>
+          </div>
+        )
+      )}
+      {rules.length === 0 ? (
+        <p className="empty-block dz-empty">No rules yet. Add one: a stop-loss, a take-profit, a dip buy or a weekly buy.</p>
+      ) : (
+        <ul className="c-card flush dz-rulelist">
           {rules.map((r) => (
-            <RuleRow key={r.id} rule={r} actions={actions} canResume={canAdd} onChanged={onChanged} />
+            <RuleRow key={r.id} rule={r} actions={actions} canResume={canAdd} onChanged={onChanged} near={nearTrigger(r, state)} />
           ))}
         </ul>
       )}
@@ -401,28 +462,6 @@ export function RulesPanel({ state, actions, canAdd, onChanged, demoWords }: { s
         <p className="dz-note" role="status">
           Rule on: {added}
         </p>
-      )}
-      {!canAdd ? (
-        <p className="dz-again">Adding or resuming a rule waits until you accept the warning above. Pausing and deleting don't.</p>
-      ) : full ? (
-        <p className="dz-again">That's the most rules an account can have. Delete one to add another.</p>
-      ) : adding ? (
-        <AddRule
-          state={state}
-          actions={actions}
-          demoWords={demoWords}
-          onAdded={(r) => {
-            setAdded(r.understood);
-            setAdding(false);
-            onChanged();
-          }}
-        />
-      ) : (
-        <div className="card-actions">
-          <button className="btn btn-primary" onClick={() => (setAdding(true), setAdded(null))}>
-            Add a rule
-          </button>
-        </div>
       )}
     </section>
   );

@@ -1,8 +1,9 @@
-// "Set your plan" and the Danger Zone home, in Chrome, on the mocks (?mock=1&dz=<Breakout sample>&plan=<plan sample>):
-// the home's cards per kind of wallet, the plan's own warning, "closed during the beta", setup with the tokens it may
-// buy (each named by the server's check) and the gas for its own trading key, one step at a time; the running plan with
-// its holdings, rules (buys only into its tokens), journal and controls (pause, stop flag, withdraw, revoke, gas,
-// tokens); a low-gas problem; and a new wording that keeps the money controls open.
+// "Set your plan" and the top of the Danger Zone, in Chrome, on the mocks (?mock=1&dz=<Breakout sample>&plan=<plan
+// sample>): the tiles per kind of wallet and the combined total, the plan's own warning, "closed during the beta" and
+// "full", setup with the tokens it may buy (each named by the server's check) and the gas for its own trading key, one
+// step at a time; the running plan with its holdings, rules (buys only into its tokens; the rule sheet's market panel),
+// journal and controls (Add money within the beta limit, pause, stop all trading, withdraw, remove the key, fees,
+// tokens); low fees; and a new wording that keeps the money controls open.
 // Same Chrome setup as the other browser files (support/chrome.ts; skipped without Chrome).
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -43,8 +44,10 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
 
   const d = () => dangerPage(page, chief);
   const rules = () => page.locator(".dz-rules");
+  const ruleSheet = () => d().sheet("rule");
   const row = (text: string) => rules().getByRole("listitem", { name: `Rule: ${text}` });
   const sure = () => page.getByRole("alertdialog", { name: /^Are you sure\?/ });
+  const plan = () => d().chapter("plan");
   /** Opens "Change tokens", pastes the list, checks it and reviews: the "Are you sure?" is showing. */
   async function changeTokens(list: string[]) {
     const tokens = page.locator(".dz-planTokens");
@@ -54,14 +57,19 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await tokens.getByRole("button", { name: "Review" }).click();
   }
   const status = (title: "Follow Breakout" | "Set your plan") => d().card(title).locator(".dz-card-status").textContent();
+  const fees = () => page.locator(".dz-gaspanel h3");
 
-  it("the home: two separate cards for an allowlisted wallet, the plan's alone for any other, each with its status and value", async () => {
+  it("the top: a tile per account for an allowlisted wallet, the plan's alone for any other, each with its status, value and change", async () => {
     await d().openHome("running", "running");
     expect(await page.locator("a.dz-card .dz-card-title").allTextContents()).toEqual(["Follow Breakout", "Set your plan"]);
     expect(await status("Follow Breakout")).toBe("Running");
     expect(await d().card("Follow Breakout").locator(".dz-card-value").textContent()).toBe("$49.12");
+    expect(await d().card("Follow Breakout").locator(".dz-card-change").textContent()).toBe("−$0.88 (−1.8%) since you started");
     expect(await status("Set your plan")).toBe("Running");
     expect(await d().card("Set your plan").locator(".dz-card-value").textContent()).toBe("$78.41");
+    // The combined total: what Chief trades for you, and what it made (money put in never counts).
+    expect(await page.locator(".dz-total-now").textContent()).toBe("$127.53");
+    await d().openHome("setup", "running");
     await d().card("Follow Breakout").getByText("Allowlisted wallets only.", { exact: false }).waitFor();
 
     await d().openHome("denied", "setup");
@@ -74,24 +82,34 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     expect(await status("Set your plan")).toBe("Stopped");
     await d().openHome("denied", "closed");
     expect(await status("Set your plan")).toBe("Closed during the beta");
+    await d().openHome("denied", "full");
+    expect(await status("Set your plan")).toBe("Full for now");
     await d().openHome("denied", "closed-running");
     expect(await status("Set your plan")).toBe("Running");
     await d().card("Set your plan").getByText("New plans are closed during the beta; yours keeps working.").waitFor();
 
     await d().card("Set your plan").click();
     await page.waitForURL((u) => u.pathname === "/danger/plan" && u.searchParams.get("plan") === "closed-running");
-    await page.getByText("New plans are closed during the beta; yours keeps working.").waitFor();
+    await plan().getByText("New plans are closed during the beta; yours keeps working.").waitFor();
   });
 
-  it("closed during the beta with no plan: one line and nothing else", async () => {
-    await d().openPlan("closed");
-    await page.getByText("Plans are closed during the beta.").waitFor();
-    await d().nothingElse();
+  it("closed during the beta with no plan, or plans full: one line in the plan's chapter and nothing else", async () => {
+    for (const [s, line] of [
+      ["closed", "Plans are closed during the beta."],
+      ["full", "Plans are full for now, check back soon."],
+    ] as const) {
+      await d().openPlan(s);
+      await plan().getByText(line).waitFor();
+      expect(await plan().getByRole("button").count()).toBe(0);
+      expect(await plan().locator("input, textarea, select, .dz-gate, .dz-setup, .dz-rules, .dz-controls, table, svg").count()).toBe(0);
+    }
   });
 
   it("the plan's own warning blocks everything until its own sentence is typed exactly (not Breakout's)", async () => {
     await d().openPlan("gate");
+    await d().startSetup("plan");
     const gate = page.locator(".dz-gate");
+    await gate.getByText("Read the full warning").click();
     for (const t of ["Not financial advice.", "You can lose everything you put in.", "Chief carries out your rules without asking each time.", "This is a beta.", "Parts of this are unaudited.", "The plan has its own trading key.", "You can stop at any time."])
       await gate.getByText(t).waitFor();
     const text = (await gate.textContent()) ?? "";
@@ -115,6 +133,7 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
 
   it("setup: the $100 beta cap, the tokens it may buy (named, or refused by the checks), the gas, then each step signed in turn", async () => {
     await d().openPlan("setup");
+    await d().startSetup("plan");
     const setup = page.locator(".dz-setup");
     const deposit = setup.getByLabel("Deposit in dollars of USDC");
     expect(await deposit.inputValue()).toBe("20"); // PLAN_DEFAULTS
@@ -165,57 +184,63 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     for (let n = 2; n <= SETUP_STEPS; n++) await setup.getByRole("button", { name: new RegExp(`^Sign step ${n} of ${SETUP_STEPS}`) }).click();
     await setup.getByText("Done: your plan is set up on Solana").waitFor();
     await setup.getByRole("button", { name: "Go to your plan" }).click();
-    await page.getByRole("heading", { name: "Running" }).waitFor();
-    expect(await page.locator(".dz-status").textContent()).toMatch(/Value\$50\.00.*Gas left0\.0200 SOL/);
-    await rules().getByText("No rules yet.").waitFor();
+    await expect.poll(() => plan().locator(".dz-ch-pill").textContent()).toBe("Running");
+    expect(await plan().locator(".dz-value .dz-value-now").textContent()).toBe("$50.00");
+    await rules().getByText("No rules yet.", { exact: false }).waitFor();
+    await d().manage("plan");
+    expect(await fees().textContent()).toMatch(/^Fees: 0\.0200 SOL/);
     expect(await page.locator(".dz-planTokens .dz-tokenlist li").count()).toBe(3);
   });
 
   it("running: holdings and value, the rules (buys only into the plan's tokens), and the journal naming each rule", async () => {
     await d().openPlan("running");
-    expect(await page.locator(".dz-holdings h2").textContent()).toBe("What the plan holds: $78.41");
-    expect(await page.locator(".dz-holdings tbody tr td:first-child strong").allTextContents()).toEqual(["USDC", "ORBIT", "LUMEN", "FERN"]);
-    expect(await page.locator(".dz-holdings tbody tr", { hasText: "ORBIT" }).textContent()).toContain("$6.02$6.00");
-    expect(await page.locator(".dz-status").textContent()).toMatch(/Rules4 active of 6/);
-    // The rules: the plain line, the list.
+    expect(await page.locator(".dz-holdings .sec-aside").textContent()).toBe("$78.41");
+    expect(await page.locator(".dz-holdings .dz-hold-sym").allTextContents()).toEqual(["USDC", "ORBIT", "LUMEN", "FERN"]);
+    expect(await page.locator(".dz-holdings .dz-hold", { hasText: "ORBIT" }).textContent()).toMatch(/cost \$6\.00.*\$6\.02/);
+    expect(await rules().locator(".sec-aside").textContent()).toBe("4 on · 6 of 10");
+    // The rules: the plain line, the list, how near each is.
     await rules().getByText("Rules act only on what this plan's account holds", { exact: false }).waitFor();
     expect(await rules().textContent()).not.toContain("Breakout");
     expect(await rules().getByRole("listitem").count()).toBe(6);
     expect(await row(R3).locator(".dz-rule-meta").textContent()).toMatch(/^active repeats Fired 2 times, last \d+ (d|h) ago/);
     expect(await row(R4).locator(".dz-rule-meta").textContent()).toMatch(/^paused repeats Fired 1 time/);
+    expect(await row(R3).locator(".dz-rule-near").textContent()).toBe("Every Monday at 14:00 UTC");
     // A buy rule can name only the plan's tokens: no other token, no pasted address.
-    await rules().getByRole("button", { name: "Add a rule" }).click();
-    const form = rules().getByLabel("Rule form");
+    await d().addRule();
+    const form = ruleSheet().getByLabel("Rule form");
     await form.getByRole("radio", { name: "Dip buy" }).click();
     expect(await form.getByLabel("Token", { exact: true }).locator("option").allTextContents()).toEqual(["ORBIT", "LUMEN", "FERN"]);
     await form.getByText("Only the tokens listed for this plan", { exact: false }).waitFor();
     await form.getByLabel("Price at or under ($)").fill("0.4");
     await form.getByLabel("Buy ($ of USDC)").fill("10");
     await form.getByRole("button", { name: "Check this rule" }).click();
-    await rules().locator(".dz-refused").getByText("A rule's buy can't be more than your $5 limit per trade", { exact: false }).waitFor();
+    await ruleSheet().locator(".dz-refused").getByText("A rule's buy can't be more than your $5 limit per trade", { exact: false }).waitFor();
     await form.getByLabel("Buy ($ of USDC)").fill("4");
     await form.getByRole("button", { name: "Check this rule" }).click();
-    const reading = rules().getByLabel("Chief's reading");
+    const reading = ruleSheet().getByLabel("Chief's reading");
     await reading.locator(".dz-understood").getByText("When ORBIT trades at or under $0.4, buy $4 of it.").waitFor();
     expect(await reading.locator(".dz-exact").textContent()).toContain("only a token listed for the plan");
     await reading.getByRole("button", { name: "Turn this rule on" }).click();
     await sure().getByText("within the plan's limits", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Yes, turn it on" }).click();
     await expect.poll(() => rules().getByRole("listitem").count()).toBe(7);
+    await rules().getByText("Rule on: When ORBIT trades at or under $0.4, buy $4 of it.").waitFor();
     // Every kind of sell rule reads too; "every token" means the plan's.
-    await rules().getByRole("button", { name: "Add a rule" }).click();
-    await form.getByRole("radio", { name: "Stop-loss from cost" }).click();
-    await form.getByLabel("Down at least (%) from cost").fill("30");
-    await form.getByRole("button", { name: "Check this rule" }).click();
+    await d().addRule();
+    await ruleSheet().getByLabel("Rule form").getByRole("radio", { name: "Stop-loss from cost" }).click();
+    await ruleSheet().getByLabel("Down at least (%) from cost").fill("30");
+    await ruleSheet().getByRole("button", { name: "Check this rule" }).click();
     await reading.waitFor();
     expect(await reading.locator(".dz-exact").textContent()).toContain("WatchesEvery token the plan's account holds");
     // In your own words.
-    await rules().getByRole("tab", { name: "In your own words" }).click();
-    await rules().getByLabel("The rule in your own words").fill("sell half of anything that's up 40% from what I paid");
-    await rules().getByRole("button", { name: "Read it" }).click();
+    await ruleSheet().getByRole("tab", { name: "In your own words" }).click();
+    await ruleSheet().getByLabel("The rule in your own words").fill("sell half of anything that's up 40% from what I paid");
+    await ruleSheet().getByRole("button", { name: "Read it" }).click();
     await reading.locator(".dz-understood").getByText(R5).waitFor();
+    await d().closeSheet();
 
     // The journal: each entry names its rule; a deleted rule says so.
+    await d().fold("plan", "All activity");
     const log = page.locator(".dz-journal .dz-log-row");
     expect(await log.filter({ hasText: "Sell all PEBL" }).locator(".dz-log-rule").textContent()).toBe(`Rule: ${R1}`);
     expect(await log.filter({ hasText: "Buy ORBIT" }).first().locator(".dz-log-rule").textContent()).toBe(`Rule: ${R3}`);
@@ -223,36 +248,63 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     expect(await page.locator(".dz-journal .dz-src").count()).toBe(0);
   });
 
-  it("the mock's rule samples: one waiting to be confirmed, one refused", async () => {
-    await d().openPlan("rule-preview");
-    await rules().getByLabel("Chief's reading").locator(".dz-understood").getByText("When LUMEN is up 30% or more from what the account paid, sell 33% of it.").waitFor();
-    await d().openPlan("rule-refused");
-    await rules().locator(".dz-refused").getByText("Chief can't take that rule").waitFor();
+  it("the rule sheet's market panel: the token's price, 24 hours and 7 days, the chart with the trigger, and how far the trigger is; refusals in plain words", async () => {
+    await d().openPlan("running");
+    await d().addRule();
+    await ruleSheet().getByLabel("Rule form").getByRole("radio", { name: "Sell under a price" }).click();
+    const panel = ruleSheet().locator(".dz-market");
+    await panel.getByText("Orbit Protocol").waitFor();
+    await panel.getByText("24 hours", { exact: true }).waitFor();
+    await panel.getByText("7 days", { exact: true }).waitFor();
+    expect(await panel.locator(".dz-market-px").textContent()).toMatch(/^\$0\.000\d+$/);
+    await ruleSheet().getByLabel("Price at or under ($)").fill("0.0006");
+    await expect.poll(() => panel.locator(".dz-market-gap").textContent()).toMatch(/^ ?Your trigger is \d+% below today's price\./);
+    expect(await panel.locator(".dz-market-chart").getAttribute("aria-label")).toMatch(/with your trigger at \$0\.000600\.$/);
+    // Another token: its own panel.
+    await ruleSheet().getByLabel("Token", { exact: true }).selectOption({ label: "LUMEN" });
+    await panel.getByText("Lumen Network").waitFor();
+    // The hour's new tokens used up: said plainly; the rule can still be checked.
+    await d().openPlan("running", "&marketfail=hour");
+    await d().addRule();
+    await ruleSheet().getByLabel("Rule form").getByRole("radio", { name: "Sell under a price" }).click();
+    await ruleSheet().locator(".dz-market-off").getByText("You've looked at 30 new tokens this hour", { exact: false }).waitFor();
+    await ruleSheet().getByRole("button", { name: "Check this rule" }).waitFor();
   });
 
-  it("the controls: pause, stop flag, withdraw, revoke, gas and tokens, each with its own 'Are you sure?'", async () => {
+  it("the mock's rule samples: one waiting to be confirmed, one refused", async () => {
+    await d().openPlan("rule-preview");
+    await ruleSheet().getByLabel("Chief's reading").locator(".dz-understood").getByText("When LUMEN is up 30% or more from what the account paid, sell 33% of it.").waitFor();
+    await d().openPlan("rule-refused");
+    await ruleSheet().locator(".dz-refused").getByText("Chief can't take that rule").waitFor();
+  });
+
+  it("the controls: pause, stop all trading, withdraw, remove the key, fees and tokens, each with its own 'Are you sure?'", async () => {
     await d().openPlan("running");
+    await d().manage("plan");
     const controls = page.locator(".dz-controls");
-    for (const b of ["Pause the plan", "Raise the stop flag", "Withdraw", "Revoke the trading key"]) await controls.getByRole("button", { name: b }).waitFor();
+    for (const b of ["Add money", "Withdraw", "Pause the plan"]) await controls.getByRole("button", { name: b }).waitFor();
+    await d().emergency();
+    for (const b of ["Stop all trading", "Remove the trading key"]) await controls.getByRole("button", { name: b }).waitFor();
     await controls.getByRole("button", { name: "Pause the plan" }).click();
     await sure().getByText("No rule buys anything while the plan is paused. Rules that sell still run", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Yes, pause the plan" }).click();
-    await page.getByRole("heading", { name: "Paused" }).waitFor();
-    await controls.getByRole("button", { name: "Revoke the trading key" }).click();
+    await plan().getByRole("heading", { name: "Paused" }).waitFor();
+    await d().emergency();
+    await controls.getByRole("button", { name: "Remove the trading key" }).click();
     await sure().getByText("your rules stop", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Go back" }).click();
     await controls.getByRole("button", { name: "Withdraw" }).click();
     expect(await controls.getByRole("radiogroup", { name: "Token to withdraw" }).getByRole("radio").allTextContents()).toEqual(["USDC", "ORBIT", "LUMEN", "FERN"]);
     await controls.getByRole("button", { name: "Cancel" }).click();
 
-    // Gas: top up the plan's own trading key.
+    // Fees: top up the plan's own trading key (in SOL and dollars).
     const gas = page.locator(".dz-gaspanel");
-    expect(await gas.locator("h2").textContent()).toBe("The trading key's SOL: 0.0142");
-    await gas.getByRole("button", { name: "Top up gas" }).click();
-    await sure().getByText("Your wallet sends 0.02 SOL to the plan's trading key", { exact: false }).waitFor();
+    expect(await fees().textContent()).toMatch(/^Fees: 0\.0142 SOL \(\$\d+\.\d\d\)$/);
+    await gas.getByRole("button", { name: "Top up fees" }).click();
+    await sure().getByText("Your wallet sends 0.02 SOL", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Yes, send 0.02 SOL and sign" }).click();
     await gas.getByText("Done: 0.02 SOL sent to the plan's trading key").waitFor();
-    await expect.poll(() => gas.locator("h2").textContent()).toBe("The trading key's SOL: 0.0342");
+    await expect.poll(() => fees().textContent()).toMatch(/^Fees: 0\.0342 SOL/);
 
     // Tokens: a new list, checked, confirmed, in two steps (remove the old list, then the new list); then a buy rule
     // for a token no longer listed is refused.
@@ -263,11 +315,13 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await tokens.getByText("Done: the plan may now buy only ORBIT, LUMEN.").waitFor();
     expect(await tokens.getByLabel("Token change steps").locator("li").allTextContents()).toEqual(["1 of 2: remove the old list Confirmed", "2 of 2: the new list Confirmed"]);
     await expect.poll(() => tokens.locator(".dz-tokenlist li").count()).toBe(2);
-    await rules().getByRole("button", { name: "Add a rule" }).click();
-    await rules().getByRole("tab", { name: "In your own words" }).click();
-    await rules().getByLabel("The rule in your own words").fill("buy $3 of FERN every monday");
-    await rules().getByRole("button", { name: "Read it" }).click();
-    await rules().locator(".dz-refused").getByText("This plan may only buy the tokens you listed for it (ORBIT, LUMEN)", { exact: false }).waitFor();
+    await d().closeSheet();
+    await d().addRule();
+    await ruleSheet().getByRole("tab", { name: "In your own words" }).click();
+    await ruleSheet().getByLabel("The rule in your own words").fill("buy $3 of FERN every monday");
+    await ruleSheet().getByRole("button", { name: "Read it" }).click();
+    await ruleSheet().locator(".dz-refused").getByText("This plan may only buy the tokens you listed for it (ORBIT, LUMEN)", { exact: false }).waitFor();
+    await d().closeSheet();
 
     // A rule's own controls.
     await row(R1).getByRole("button", { name: "Pause" }).click();
@@ -278,8 +332,27 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await expect.poll(() => row(R5).count()).toBe(0);
   });
 
+  it("Add money on a plan: the $100 beta limit counts everything put in, said before anything is signed", async () => {
+    await d().openPlan("running"); // $80 put in
+    await d().manage("plan", true);
+    const controls = page.locator(".dz-controls");
+    await controls.getByText("You can add up to $20.00 more during the beta: everything put in counts.").waitFor();
+    expect(await controls.getByRole("group", { name: "Quick amounts" }).getByRole("button").allTextContents()).toEqual(["$10.00"]);
+    await controls.getByLabel("Amount in dollars of USDC").fill("30");
+    await controls.getByText("You can add at most $20.00 more: everything put in counts toward the $100 limit during the beta.").waitFor();
+    expect(await controls.getByRole("button", { name: "Review" }).isEnabled()).toBe(false);
+    await controls.getByLabel("Amount in dollars of USDC").fill("20");
+    await controls.getByRole("button", { name: "Review" }).click();
+    await sure().getByRole("button", { name: "Yes, add $20.00 and sign" }).click();
+    await controls.getByText("Done: $20.00 of USDC added to the account").waitFor();
+    // Now at the limit: Add money says so, plainly.
+    await controls.getByRole("button", { name: "Add money" }).click();
+    await controls.locator(".dz-deposit").getByText("This account already has the most it may: $100 put in during the beta.").waitFor();
+  });
+
   it("changing tokens: between the two steps the plan can't buy but can sell, and the page says so until the new list lands", async () => {
     await d().openPlan("running", "&tokfail=2");
+    await d().manage("plan");
     const tokens = page.locator(".dz-planTokens");
     await changeTokens([PLAN_TOKENS.ORBIT]);
     await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
@@ -298,6 +371,7 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
 
     // The first step sent but not confirmed: never shown as done, and step 2 isn't started.
     await d().openPlan("running", "&tokfail=pending");
+    await d().manage("plan");
     await changeTokens([PLAN_TOKENS.LUMEN]);
     await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
     await tokens.getByText("Sent: waiting for Solana to confirm").waitFor();
@@ -307,21 +381,25 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
 
   it("an owner action that lands and fails on chain, or isn't confirmed yet, is never shown as done", async () => {
     await d().openPlan("running", "&planfail=onchain");
+    await d().manage("plan");
     const gas = page.locator(".dz-gaspanel");
-    await gas.getByRole("button", { name: "Top up gas" }).click();
+    await gas.getByRole("button", { name: "Top up fees" }).click();
     await sure().getByRole("button", { name: "Yes, send 0.02 SOL and sign" }).click();
     await gas.getByText("It reached Solana but failed: nothing changed").waitFor();
     expect(await gas.getByText(/^Done:/).count()).toBe(0);
-    expect(await gas.locator("h2").textContent()).toBe("The trading key's SOL: 0.0142");
+    expect(await fees().textContent()).toMatch(/^Fees: 0\.0142 SOL/);
     await d().openPlan("running", "&planfail=pending");
-    await page.locator(".dz-controls").getByRole("button", { name: "Raise the stop flag" }).click();
-    await sure().getByRole("button", { name: "Yes, raise it and sign" }).click();
+    await d().manage("plan");
+    await d().emergency();
+    await page.locator(".dz-controls").getByRole("button", { name: "Stop all trading" }).click();
+    await sure().getByRole("button", { name: "Yes, stop all trading and sign" }).click();
     await page.locator(".dz-controls").getByText("Sent: waiting for Solana to confirm").waitFor();
     expect(await page.locator(".dz-controls").getByText(/^Done:/).count()).toBe(0);
   });
 
   it("the limits panel: the plan's own sizing, saved and clamped by the server, and rule buys follow it", async () => {
     await d().openPlan("running");
+    await d().manage("plan");
     const limits = page.locator(".dz-planLimits");
     expect(await limits.getByLabel("Most per buy ($)").inputValue()).toBe("5");
     expect(await limits.getByLabel("Most bought in any 24 hours ($)").inputValue()).toBe("10");
@@ -338,41 +416,67 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await limits.getByLabel("Most bought in any 24 hours ($)").fill("8");
     await limits.getByRole("button", { name: "Save limits" }).click();
     await limits.getByText("Saved.").waitFor();
+    await d().closeSheet();
     // A rule's buy now follows the new $3 limit.
-    await rules().getByRole("button", { name: "Add a rule" }).click();
-    const form = rules().getByLabel("Rule form");
+    await d().addRule();
+    const form = ruleSheet().getByLabel("Rule form");
     await form.getByRole("radio", { name: "Weekly buy" }).click();
     await form.getByLabel("Buy ($ of USDC)").fill("4");
     await form.getByRole("button", { name: "Check this rule" }).click();
-    await rules().locator(".dz-refused").getByText("A rule's buy can't be more than your $3 limit per trade", { exact: false }).waitFor();
+    await ruleSheet().locator(".dz-refused").getByText("A rule's buy can't be more than your $3 limit per trade", { exact: false }).waitFor();
   });
 
-  it("low on gas: the problem says so, and a top-up clears it", async () => {
+  it("low on fees: the problem says so, a banner offers the top-up, and a top-up clears it", async () => {
     await d().openPlan("problem");
-    await page.getByRole("heading", { name: "Problem" }).waitFor();
+    await plan().getByRole("heading", { name: "Needs a look" }).waitFor();
     await page.getByText("out of SOL for fees", { exact: false }).waitFor();
+    await plan().getByText("Trading fees running low").waitFor();
+    await d().fold("plan", "All activity");
+    await page.locator(".dz-log-row.dz-log-note").getByText("too little for the next swap's fees", { exact: false }).waitFor();
+    await plan().getByRole("button", { name: "Top up fees" }).click(); // the banner's button opens Manage
     const gas = page.locator(".dz-gaspanel");
     await gas.getByText("It's running low: top it up so your rules can keep trading.").waitFor();
-    await page.locator(".dz-log-row.dz-log-note").getByText("too little for the next swap's fees", { exact: false }).waitFor();
-    await gas.getByRole("button", { name: "Top up gas" }).click();
+    await gas.getByRole("button", { name: "Top up fees" }).click();
     await sure().getByRole("button", { name: "Yes, send 0.02 SOL and sign" }).click();
-    await page.getByRole("heading", { name: "Running" }).waitFor();
+    await expect.poll(() => plan().locator(".dz-ch-pill").textContent()).toBe("Running");
+    await d().closeSheet();
+    expect(await plan().getByText("Trading fees running low").count()).toBe(0);
   });
 
-  it("a new wording: setup and adding rules wait; pause, stop flag, withdraw, revoke, gas, and pausing or deleting a rule don't", async () => {
+  it("a new wording: setup, adding money and adding rules wait; pause, stop, withdraw, remove the key, fees, and pausing or deleting a rule don't", async () => {
     await d().openPlan("reaccept");
-    const gate = page.locator(".dz-gate");
-    await gate.getByText("setting up, adding rules and resuming them wait until you accept", { exact: false }).waitFor();
-    await page.locator(".dz-status").getByText("No rule buys anything until you accept the new wording above.").waitFor();
-    for (const b of ["Pause the plan", "Raise the stop flag", "Withdraw", "Revoke the trading key"]) await page.locator(".dz-controls").getByRole("button", { name: b }).waitFor();
-    await page.locator(".dz-gaspanel").getByRole("button", { name: "Top up gas" }).waitFor();
-    await rules().getByText("Adding or resuming a rule waits until you accept the warning above.", { exact: false }).waitFor();
+    await plan().getByText("No rule buys anything until you read it again and accept.", { exact: false }).waitFor();
+    await plan().getByRole("button", { name: "Read it again" }).click();
+    await page.locator(".dz-gate").getByText("setting up, adding rules and resuming them wait until you accept", { exact: false }).waitFor();
+    await d().closeSheet();
+    await d().manage("plan");
+    for (const b of ["Pause the plan", "Withdraw"]) await page.locator(".dz-controls").getByRole("button", { name: b }).waitFor();
+    await d().emergency();
+    for (const b of ["Stop all trading", "Remove the trading key"]) await page.locator(".dz-controls").getByRole("button", { name: b }).waitFor();
+    await page.locator(".dz-gaspanel").getByRole("button", { name: "Top up fees" }).waitFor();
+    await d().closeSheet();
+    await rules().getByText("Adding or resuming a rule waits until you accept the warning.", { exact: false }).waitFor();
     expect(await rules().getByRole("button", { name: "Add a rule" }).count()).toBe(0);
     expect(await row(R4).getByRole("button", { name: "Resume" }).isDisabled()).toBe(true);
     await row(R3).getByRole("button", { name: "Pause" }).click();
     await sure().getByRole("button", { name: "Yes, pause it" }).click();
     await expect.poll(() => row(R3).locator(".dz-rule-meta").textContent()).toMatch(/^paused/);
-    expect(await page.locator(".dz-holdings, .dz-journal, .dz-planTokens").count()).toBe(0);
+    // Only new buying waits: what the plan holds and its activity stay in view.
+    await plan().locator(".dz-holdings").waitFor();
+    await plan().locator(".dz-activity").waitFor();
+  });
+
+  it("the plan's other states read plainly: key removed, the Solana allowance used up, set up with nothing yet", async () => {
+    await d().openPlan("revoked");
+    await plan().getByRole("heading", { name: "Key removed" }).waitFor();
+    expect(await plan().getByRole("button", { name: "Add money to your plan" }).isDisabled()).toBe(true);
+    await d().openPlan("helius-out");
+    await expect.poll(() => plan().locator(".dz-ch-pill").textContent()).toBe("Running");
+    await plan().getByText("The desks' daily Solana allowance is used up", { exact: false }).waitFor();
+    await d().openPlan("empty");
+    await plan().getByText("No rules yet.", { exact: false }).waitFor();
+    await plan().getByText("Nothing yet. The first entry appears when one of your rules fires.").waitFor();
+    expect(await plan().locator(".dz-hold-sym").allTextContents()).toEqual(["USDC"]);
   });
 
   it("raised no page errors", () => {

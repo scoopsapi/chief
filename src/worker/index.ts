@@ -12,6 +12,7 @@ import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySi
 import type { SharedCache } from "./sharedCache";
 import { handleFollow } from "./follow";
 import { handlePlan } from "./plan";
+import { publicBreakout } from "./publicBreakout";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
@@ -120,6 +121,11 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     if (isCrossSite(request, url)) {
       return json({ error: "this request came from another site and was refused" }, 403);
+    }
+
+    if (path === "/api/public/breakout" && request.method === "GET") {
+      // Breakout's published record for anyone (publicBreakout.ts): public data only, cached.
+      return publicBreakout(env, null);
     }
 
     if (path === "/api/health") {

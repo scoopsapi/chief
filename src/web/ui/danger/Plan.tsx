@@ -1,30 +1,21 @@
-// /danger/plan: "Set your plan", a Danger Zone feature of its own, apart from Breakout: its own account, warning,
-// setup, rules, journal and controls. Open to any signed-in wallet. While new plans are closed (beta) and there is no
-// plan, the page says only that.
+// "Set your plan": the plan chapter's own pieces. What the plan holds (each token with its logo, amount, value and what
+// the plan paid), its fees (the trading key's SOL: a banner only when low; top up and return in the Manage sheet), the
+// tokens it may buy and its limits (both in the Manage sheet). The chapter itself is PlanChapter.tsx.
 import { useState } from "react";
-import { PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, type PlanState } from "../../../core/follow/contract";
+import { PLAN_GAS_LAMPORTS, type PlanState } from "../../../core/follow/contract";
 import { USDC_MINT } from "../../../core/jupiter";
 import type { FollowSent, FollowStep, PlanActions, TokenChangeStep, TokenCheck } from "../../live/types";
 import { errorText } from "../../wallet";
-import { ago, shortAddr } from "../format";
-import { useNow } from "../shared";
-import { Gate } from "./Gate";
-import { Addr, AreYouSure, Failure, FlagMissing, flagMissing, money, Sent, uiAmount, wasRevoked } from "./parts";
+import { shortAddr } from "../format";
+import { TokenLogo } from "../kit";
+import { Addr, AreYouSure, Failure, money, Sent, uiAmount, wasRevoked } from "./parts";
 import { PlanTokens, type TokenPick } from "./PlanTokens";
-import { VaultChart } from "./Results";
-import { RulesPanel } from "./Rules";
-import { Controls, Journal, VaultPanel } from "./Running";
-import { Setup } from "./Setup";
 
 const sol = (lamports: string | bigint) => Number(BigInt(lamports)) / 1e9;
-const LOW_GAS = 5_000_000n; // under 0.005 SOL the page asks for a top-up (our rule)
-
-const STATUS: Record<Exclude<PlanState["status"], "not_set_up">, { label: string; text: string }> = {
-  running: { label: "Running", text: "Chief carries out your rules from the plan's account, automatically, within its limits." },
-  paused: { label: "Paused", text: "You paused the plan: no rule buys anything. Rules that sell still run." },
-  stopped: { label: "Stopped", text: "The plan's trading key can't swap. If you raised the stop flag, no rule buys or sells until you lower it." },
-  problem: { label: "Problem", text: "Something needs a look." },
-};
+/** Under 0.005 SOL the page asks for a top-up (our rule). */
+export const LOW_GAS = 5_000_000n;
+/** SOL in dollars, when its price is known. */
+export const solDollars = (lamports: string | bigint, solUsd: number | null | undefined) => (solUsd ? ` (${money(sol(lamports) * solUsd)})` : "");
 
 /** The plan's value now: the latest snapshot, else what its balances are worth. */
 export function planValue(s: Pick<PlanState, "vaultValue" | "vaultBalances">): number | null {
@@ -34,84 +25,44 @@ export function planValue(s: Pick<PlanState, "vaultValue" | "vaultBalances">): n
   return known.length ? known.reduce((n, b) => n + b.usd!, 0) : null;
 }
 
-function PlanStatus({ state, waiting = false }: { state: PlanState; waiting?: boolean }) {
-  if (state.status === "not_set_up") return null;
-  const s = STATUS[state.status];
-  const v = planValue(state);
-  return (
-    <section className={`panel dz-status dz-status-${state.status === "running" ? "watching" : state.status}`} aria-labelledby="dz-plan-status-h">
-      <p className="section-h">Status</p>
-      <h2 id="dz-plan-status-h" className="panel-h">
-        <span className="dz-dot" aria-hidden="true" /> {s.label}
-      </h2>
-      <p className="dz-text">{state.status === "problem" && state.problem ? state.problem : s.text}</p>
-      {waiting && <p className="dz-again">No rule buys anything until you accept the new wording above.</p>}
-      <dl className="dz-facts">
-        <div>
-          <dt>Value</dt>
-          <dd>{v === null ? "unknown" : money(v)}</dd>
-        </div>
-        <div>
-          <dt>Rules</dt>
-          <dd>
-            {state.rules.filter((r) => r.active).length} active of {state.rules.length}
-          </dd>
-        </div>
-        <div>
-          <dt>Gas left</dt>
-          <dd>{state.trader ? `${sol(state.trader.solLamports).toFixed(4)} SOL` : "unknown"}</dd>
-        </div>
-      </dl>
-    </section>
-  );
-}
-
-/** What the plan's account holds now, with what each holding cost (from the plan's own buys). */
-function Holdings({ state }: { state: PlanState }) {
+/** What the plan's account holds now: USDC ready to buy with, then each token with what the plan paid for it. */
+export function Holdings({ state }: { state: PlanState }) {
   const total = planValue(state);
+  const rows = [...state.vaultBalances].sort((a, b) => (a.mint === USDC_MINT ? -1 : b.mint === USDC_MINT ? 1 : (b.usd ?? -1) - (a.usd ?? -1)));
   return (
-    <section className="panel dz-holdings" aria-labelledby="dz-holdings-h">
-      <p className="section-h">Holdings</p>
-      <h2 id="dz-holdings-h" className="panel-h">
-        What the plan holds{total !== null ? `: ${money(total)}` : ""}
-      </h2>
-      {state.vaultBalances.length === 0 ? (
-        <p className="empty">Nothing yet.</p>
+    <section className="dz-holdings" aria-labelledby="dz-holdings-h">
+      <div className="sec-h">
+        <h3 id="dz-holdings-h">What the plan holds</h3>
+        <span className="sec-aside">{total !== null ? money(total) : ""}</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="empty-block dz-empty">Nothing yet.</p>
       ) : (
-        <div className="dz-scroll">
-          <table className="dz-table">
-            <thead>
-              <tr>
-                <th scope="col">Token</th>
-                <th scope="col">Amount</th>
-                <th scope="col">Value</th>
-                <th scope="col">Cost</th>
-              </tr>
-            </thead>
-            <tbody>
-              {state.vaultBalances.map((b) => {
-                const p = state.positions.find((x) => x.mint === b.mint && x.status !== "closed");
-                return (
-                  <tr key={b.mint}>
-                    <td>
-                      <strong>{b.symbol ?? shortAddr(b.mint)}</strong>
-                      {b.mint !== USDC_MINT && (
-                        <div className="muted dz-small">
-                          <Addr a={b.mint} />
-                        </div>
-                      )}
-                    </td>
-                    <td>{uiAmount(b.amountRaw, b.decimals)}</td>
-                    <td>{b.usd === null ? "—" : money(b.usd)}</td>
-                    <td>{p ? money(p.costUsd) : b.mint === USDC_MINT ? "" : "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ul className="c-card flush dz-holdlist">
+          {rows.map((b) => {
+            const p = state.positions.find((x) => x.mint === b.mint && x.status !== "closed");
+            const usdc = b.mint === USDC_MINT;
+            const sym = b.symbol ?? shortAddr(b.mint);
+            const change = p && b.usd !== null && p.costUsd > 0 ? ((b.usd - p.costUsd) / p.costUsd) * 100 : null;
+            return (
+              <li key={b.mint} className="dz-hold" aria-label={`Holding ${sym}`}>
+                <TokenLogo symbol={b.symbol} mint={b.mint} />
+                <span className="dz-hold-t">
+                  <span className="dz-hold-sym">{sym}</span>
+                  <span className="dz-hold-sub">
+                    {uiAmount(b.amountRaw, b.decimals)} {sym}
+                    {usdc ? " · ready to buy with" : p ? ` · cost ${money(p.costUsd)}` : " · not bought by your rules"}
+                  </span>
+                </span>
+                <span className="dz-hold-r">
+                  <span className="dz-hold-v">{b.usd === null ? "no price" : money(b.usd)}</span>
+                  <span className={`dz-hold-c ${change === null ? "faint" : change > 0 ? "up" : change < 0 ? "down" : ""}`}>{change === null ? (usdc ? "" : "—") : `${change > 0 ? "+" : change < 0 ? "−" : ""}${Math.abs(change).toFixed(1)}%`}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
       )}
-      {state.vaultValue.length > 1 && <VaultChart points={state.vaultValue} />}
     </section>
   );
 }
@@ -143,7 +94,7 @@ function useOwnerAction(actions: PlanActions, onChanged: () => void) {
 /** About what a plain SOL transfer costs the trading key (the server sends everything above it). */
 const TRANSFER_FEE_LAMPORTS = 5_000n;
 
-function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: PlanActions; onChanged: () => void }) {
+export function GasPanel({ state, actions, onChanged, solUsd }: { state: PlanState; actions: PlanActions; onChanged: () => void; solUsd?: number | null }) {
   const [asking, setAsking] = useState<"top" | "back" | null>(null);
   const a = useOwnerAction(actions, onChanged);
   const [backBusy, setBackBusy] = useState(false);
@@ -176,11 +127,10 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
   }
 
   return (
-    <section className={`panel dz-gaspanel${low && !revoked ? " dz-low" : ""}`} aria-labelledby="dz-gas-h">
-      <p className="section-h">Gas</p>
-      <h2 id="dz-gas-h" className="panel-h">
-        The trading key's SOL: {sol(state.trader.solLamports).toFixed(4)}
-      </h2>
+    <section className={`dz-msec dz-gaspanel${low && !revoked ? " dz-low" : ""}`} aria-labelledby="dz-gas-h">
+      <h3 id="dz-gas-h" className="dz-sec-h">
+        Fees: {sol(state.trader.solLamports).toFixed(4)} SOL{solDollars(state.trader.solLamports, solUsd)}
+      </h3>
       <p className="dz-text">
         The plan's own trading key, <Addr a={state.trader.address} n={6} />, pays the fees of every swap your rules make from this SOL. Chief never pays them.
         {low && !revoked && <strong> It's running low: top it up so your rules can keep trading.</strong>}
@@ -188,28 +138,30 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
       {revoked && returnable > 0n && <p className="dz-again">You revoked the trading key, so it can't trade any more and its SOL is no use to the plan: return it to your wallet.</p>}
       {!asking && (
         <div className="card-actions">
-          <button className="btn" onClick={() => (setAsking("top"), a.setSent(null), setBack(null))}>
-            Top up gas
+          <button className={`btn${low && !revoked ? " btn-primary" : ""}`} onClick={() => (setAsking("top"), a.setSent(null), setBack(null))}>
+            Top up fees
           </button>
           {returnable > 0n && (
             <button className={`btn${revoked ? " btn-primary" : ""}`} onClick={() => (setAsking("back"), a.setSent(null), setBack(null), setBackError(null))}>
-              Return gas to my wallet
+              Return the fee SOL to my wallet
             </button>
           )}
         </div>
       )}
       {asking === "top" && (
-        <AreYouSure label="Top up gas" yes={`Yes, send ${add} SOL and sign`} busy={a.busy} step={a.step} onYes={() => void a.run({ kind: "gas", amountRaw: PLAN_GAS_LAMPORTS.toString() }, `${add} SOL sent to the plan's trading key`, () => setAsking(null))} onBack={() => setAsking(null)}>
+        <AreYouSure label="Top up fees" yes={`Yes, send ${add} SOL and sign`} busy={a.busy} step={a.step} onYes={() => void a.run({ kind: "gas", amountRaw: PLAN_GAS_LAMPORTS.toString() }, `${add} SOL sent to the plan's trading key`, () => setAsking(null))} onBack={() => setAsking(null)}>
           <p className="confirm-sum">
-            Your wallet sends <strong>{add} SOL</strong> to the plan's trading key, for its fees. It belongs to that key: Chief spends it only on this plan's swaps and their accounts, but anyone who
+            Your wallet sends <strong>{add} SOL</strong>
+            {solDollars(PLAN_GAS_LAMPORTS, solUsd)} to the plan's trading key, for its fees. It belongs to that key: Chief spends it only on this plan's swaps and their accounts, but anyone who
             stole the key could take it, so keep the gas small (at most {topUpMax} SOL per top-up). You can return it to your wallet any time.
           </p>
         </AreYouSure>
       )}
       {asking === "back" && (
-        <AreYouSure label="Return gas to my wallet" yes={`Yes, return ${sol(returnable).toFixed(4)} SOL`} busy={backBusy} onYes={() => void returnGas()} onBack={() => setAsking(null)}>
+        <AreYouSure label="Return the fee SOL to my wallet" yes={`Yes, return ${sol(returnable).toFixed(4)} SOL`} busy={backBusy} onYes={() => void returnGas()} onBack={() => setAsking(null)}>
           <p className="confirm-sum">
             About <strong>{sol(returnable).toFixed(4)} SOL</strong>, everything the trading key holds less the fee for this transfer, goes back to your wallet
+            {solDollars(returnable, solUsd)}
             {state.account ? (
               <>
                 , <Addr a={state.account.owner} />
@@ -241,7 +193,7 @@ function GasPanel({ state, actions, onChanged }: { state: PlanState; actions: Pl
 const PART_NAME = ["remove the old list", "the new list"];
 const done = (x: FollowSent) => !x.unknown && !x.pending && !x.failed;
 
-function TokensPanel({ state, actions, onChanged }: { state: PlanState; actions: PlanActions; onChanged: () => void }) {
+export function TokensPanel({ state, actions, onChanged }: { state: PlanState; actions: PlanActions; onChanged: () => void }) {
   const [changing, setChanging] = useState(false);
   const [pick, setPick] = useState<TokenPick>({ mints: [], ready: false, checks: null });
   const [asking, setAsking] = useState(false);
@@ -283,11 +235,10 @@ function TokensPanel({ state, actions, onChanged }: { state: PlanState; actions:
   };
 
   return (
-    <section className="panel dz-planTokens" aria-labelledby="dz-tokens-h">
-      <p className="section-h">Tokens it may buy</p>
-      <h2 id="dz-tokens-h" className="panel-h">
-        The plan buys only these
-      </h2>
+    <section className="dz-msec dz-planTokens" aria-labelledby="dz-tokens-h">
+      <h3 id="dz-tokens-h" className="dz-sec-h">
+        Tokens this plan may buy
+      </h3>
       <p className="dz-text">Its buy permission allows nothing else, on chain. Rules can still sell anything the plan holds.</p>
       {mints.length === 0 ? (
         <p className="dz-again">None right now: the plan can't buy until a new list is in place. It can still sell.</p>
@@ -377,7 +328,7 @@ function TokensPanel({ state, actions, onChanged }: { state: PlanState; actions:
 }
 
 /** The plan's own sizing: Chief's limits on rule buys, saved through /api/plan/settings (the server clamps them). */
-function PlanLimits({ state, actions, onSaved }: { state: PlanState; actions: PlanActions; onSaved: () => void }) {
+export function PlanLimits({ state, actions, onSaved }: { state: PlanState; actions: PlanActions; onSaved: () => void }) {
   const s = state.settings;
   const [perTrade, setPerTrade] = useState(String(s.perTradeUsd));
   const [perDay, setPerDay] = useState(String(s.perDayUsd));
@@ -416,11 +367,10 @@ function PlanLimits({ state, actions, onSaved }: { state: PlanState; actions: Pl
     </label>
   );
   return (
-    <section className="panel dz-planLimits" aria-labelledby="dz-limits-h">
-      <p className="section-h">Limits</p>
-      <h2 id="dz-limits-h" className="panel-h">
+    <section className="dz-msec dz-planLimits" aria-labelledby="dz-limits-h">
+      <h3 id="dz-limits-h" className="dz-sec-h">
         How much your rules may buy
-      </h2>
+      </h3>
       <p className="panel-sub">
         Chief's own limits on every rule's buy, in dollars. The plan's on-chain caps{state.account ? ` (${money(state.account.usdcDailyCapUsd)} a day, ${money(state.account.perSwapMaxUsd)} per swap)` : ""} bound
         them whatever is saved here. Sells are never limited.
@@ -443,70 +393,5 @@ function PlanLimits({ state, actions, onSaved }: { state: PlanState; actions: Pl
         </button>
       </div>
     </section>
-  );
-}
-
-export function PlanPage({ state, actions, reload, demoWords }: { state: PlanState; actions: PlanActions; reload: () => void; demoWords?: string }) {
-  const now = useNow(60_000);
-  const hasPlan = state.status !== "not_set_up" && state.account !== null;
-  if (!state.open && !hasPlan) return <p className="dz-na">Plans are closed during the beta.</p>;
-  if (state.accepted?.version !== PLAN_ACCEPT_VERSION) {
-    // Setup, adding and resuming rules wait for acceptance; the controls that protect money never do.
-    return (
-      <>
-        <Gate accept={actions.accept} feature="plan" again={state.accepted !== null} hasAccount={hasPlan} onAccepted={reload} />
-        {hasPlan && state.account && (
-          <section className="dz-reaccept-controls" aria-labelledby="dz-keep-h">
-            <h2 id="dz-keep-h" className="section-h">
-              Your money controls stay open without accepting
-            </h2>
-            <p className="dz-text">Pausing, the stop flag, withdrawing, revoking and topping up gas only protect your money, so they never wait for the warning above. Pausing and deleting a rule don't either.</p>
-            <div className="dz-grid">
-              <div className="dz-col">
-                <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
-                <PlanStatus state={state} waiting />
-                <Controls state={state} actions={actions} onChanged={reload} feature="plan" />
-                <RulesPanel state={state} actions={actions} canAdd={false} onChanged={reload} />
-              </div>
-              <div className="dz-col dz-side">
-                <VaultPanel account={state.account} />
-                <GasPanel state={state} actions={actions} onChanged={reload} />
-              </div>
-            </div>
-          </section>
-        )}
-      </>
-    );
-  }
-  return (
-    <>
-      <header className="dz-top">
-        <p className="kicker kicker-caution">Danger Zone · Set your plan · not financial advice · at your own risk</p>
-        <h1 className="dz-h">{hasPlan ? "Your plan, carried out from an account you own." : "Set your plan: your own rules, carried out from an account you own."}</h1>
-        <p className="dz-text">You can lose everything in this account. Chief carries out your rules from it automatically, inside the limits its contract enforces, without asking each time.</p>
-        {!state.open && hasPlan && <p className="dz-again">New plans are closed during the beta; yours keeps working.</p>}
-      </header>
-      {!hasPlan ? (
-        <Setup actions={actions} under={state.setup} onDone={reload} feature="plan" />
-      ) : (
-        <div className="dz-grid">
-          <div className="dz-col">
-            <FlagMissing missing={flagMissing(state.problem)} owner={actions.owner} onChanged={reload} />
-            <PlanStatus state={state} />
-            <Holdings state={state} />
-            <RulesPanel state={state} actions={actions} canAdd onChanged={reload} demoWords={demoWords} />
-            <Controls state={state} actions={actions} onChanged={reload} feature="plan" />
-            <Journal state={state} empty="Nothing yet. The first entry appears when one of your rules fires." />
-          </div>
-          <div className="dz-col dz-side">
-            <VaultPanel account={state.account!} />
-            <GasPanel state={state} actions={actions} onChanged={reload} />
-            <TokensPanel state={state} actions={actions} onChanged={reload} />
-            <PlanLimits state={state} actions={actions} onSaved={reload} />
-            <p className="dz-small muted">Set up {ago(state.account!.createdAt, now)}.</p>
-          </div>
-        </div>
-      )}
-    </>
   );
 }

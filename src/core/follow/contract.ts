@@ -160,6 +160,9 @@ export type SetupParams = {
   gasLamports?: bigint;
 };
 
+/** The owner-signed actions (see FollowChain.ownerAction). */
+export type OwnerActionKind = "withdraw" | "deposit" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag";
+
 /** What the on-chain part offers the desk and the routes. Implemented in src/core/squads/; faked in tests. */
 export interface FollowChain {
   /** All the setup transactions at once (base64 wire, in order), with the addresses. For scripts and tests only: the
@@ -185,13 +188,14 @@ export interface FollowChain {
    * simulates this before every buy of a token the account doesn't hold: no working sell, no buy. Both are `JupBuild`s.
    * May throw when the two swaps don't fit one transaction (the desk then refuses the buy). */
   policyProbe(o: { account: FollowAccount; buy: unknown; sell: unknown; memo: string; computeUnits: number }): Promise<{ transaction: string; lookupTables: Record<string, readonly string[]> }>;
-  /** Owner-signed actions: withdraw a token to the owner's wallet, revoke both permissions, raise or lower the stop flag.
+  /** Owner-signed actions: withdraw a token to the owner's wallet, add money ("deposit": `amountRaw` of USDC from the
+   * owner's own USDC account into the vault's USDC account, nothing else), revoke both permissions, raise or lower the stop flag.
    * Plans only: "gas" sends `amountRaw` lamports of SOL from the owner to the plan's trading key; "tokens" replaces the
    * buy permission with one allowing `buyMints` (1 to PLAN_MAX_BUY_MINTS). A new buy permission has a new address, so
    * "tokens" returns `account`, the account as it is once that transaction lands (the desk stores it then). When the
    * removal and the new permission don't fit one transaction, the first call returns the removal with `more: true`;
    * once it lands, the same call (same buyMints) returns the new permission with `account`. */
-  ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
+  ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
   /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances
    * (`balancesRaw`: mint address → raw amount as a decimal string, USDC included, a mint the vault has no account for
    * left out). */
@@ -222,6 +226,9 @@ export type JournalEntry = {
   source?: "breakout" | "rule";
   /** source "rule": the rule that fired (FollowRule.id). */
   ruleId?: string | null;
+  /** Money the owner moved (action "STORE", side null): "deposit" (Add money, or the setup's deposit) or "withdrawal".
+   * `usd` is its dollar value then (USDC exactly; a token at its last price, null when it had none). Never a gain or a loss. */
+  transfer?: "deposit" | "withdrawal";
 };
 
 export type FollowPosition = {
@@ -280,7 +287,23 @@ export type FollowState = {
   vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
   /** The owner's own rules ("Your rules"), newest first. */
   rules: FollowRule[];
+  /** Put in, taken out and now worth (see AccountMoney). Absent before the account exists. */
+  money?: AccountMoney | null;
+  /** The owner's deposits and withdrawals, oldest first, for the chart's marks (never counted as gains). */
+  transfers?: Transfer[];
 };
+
+/**
+ * What the owner put in and took out, and what the account is worth now: the gain is nowUsd − putInUsd + takenOutUsd,
+ * so money added or withdrawn never shows as a gain or a loss. putInUsd counts the setup's deposit and every Add money
+ * that landed. `estimated`: the account was set up before deposits were recorded, so putInUsd is the vault's first
+ * recorded value and withdrawals before then are unknown. `unpricedOut`: a token withdrawn had no price (not counted).
+ */
+export type AccountMoney = { putInUsd: number; takenOutUsd: number; nowUsd: number | null; gainUsd: number | null; estimated: boolean; unpricedOut: boolean };
+export type Transfer = { at: string; kind: "deposit" | "withdrawal"; usd: number | null; mint: string; amountRaw: string; signature: string | null; state: "sent" | "landed" | "failed" };
+
+/** The most a Breakout account may have put in, all deposits together (the setup's included). */
+export const BREAKOUT_MAX_PUT_IN_USD = 10_000;
 
 /** Where a setup stands: the step numbers on chain, and the next step's transaction for the wallet (null when done). */
 export type FollowSetupProgress = {
@@ -437,7 +460,20 @@ export type PlanState = {
   trader: { address: string; solLamports: string } | null;
   /** As FollowState.revokedAt. */
   revokedAt?: string | null;
+  /** As FollowState.money and .transfers. The plan's beta limit (PLAN_MAX_DEPOSIT_USD) counts everything put in. */
+  money?: AccountMoney | null;
+  transfers?: Transfer[];
+  /** Plans are full: PLAN_ACCOUNT_CAP plan accounts exist (or are being set up), and this wallet holds none of them.
+   * New setups are refused with PLANS_FULL; a wallet that already has a plan (or one under way) is never affected. */
+  full?: boolean;
 };
+
+/** How many plan accounts may exist, unless the Worker variable PLAN_ACCOUNT_CAP says otherwise (a whole number;
+ * changing it needs no deploy). A setup holds a seat from its start; one that never got its first step on chain gives it
+ * back after PLAN_SEAT_HOLD_MS. */
+export const PLAN_ACCOUNT_CAP_DEFAULT = 25;
+export const PLAN_SEAT_HOLD_MS = 24 * 3600_000;
+export const PLANS_FULL = "Plans are full for now, check back soon.";
 
 /**
  * Plan routes (owner only, any signed-in wallet, under the cross-site check). Shapes as the follow routes unless said:
@@ -478,3 +514,60 @@ export type PlanState = {
 //     price watcher keeps an allowance only it may use, so previews can never starve the price protections.
 //   Desks pass every minute only while there is something to watch (open positions, active rules, a vault balance);
 //     otherwise rarely; never after a revoke.
+
+// ------------------------------------------------------------------------------------------------ the redesign (Dec 5)
+
+// Add money: owner action "deposit" on both features (POST /api/follow/owner and /api/plan/owner { kind: "deposit",
+//   amountRaw }, USDC raw as a decimal string), signed by the owner and checked with matchesBuilt like every owner action.
+//   Only for an account that can still trade (not revoked), with the current warning accepted; for Breakout, only while
+//   the wallet is on the allowlist. Everything put in counts toward the limit (PLAN_MAX_DEPOSIT_USD for a plan,
+//   BREAKOUT_MAX_PUT_IN_USD for Breakout), deposits under way included. The on-chain caps stay as set at setup.
+//   The journal gets a row with `transfer: "deposit"` (withdrawals get `transfer: "withdrawal"`).
+//
+// The public Breakout record: GET /api/public/breakout, no session, cached. Built only from bumpwise.dev's public
+//   site.json: Breakout's published trades and their totals. Nothing about any owner, account or follow result.
+export type BreakoutPublicTrade = {
+  seq: number;
+  mint: string;
+  symbol: string | null;
+  open: boolean;
+  openedAt: string;
+  closedAt: string | null;
+  inUsd: number | null;
+  pnlUsd: number | null;
+  pnlPct: number | null;
+  exitReason: string | null;
+  plan: FollowPlan;
+};
+export type BreakoutPublic = {
+  updatedAt: string | null;
+  /** When Chief read the site (the answer is cached). */
+  readAt: string;
+  trades: BreakoutPublicTrade[];
+  /** Closed trades only. winRatePct null when none closed. pnlUsd is the sum of the closed trades' published dollars. */
+  totals: { closed: number; open: number; wins: number; winRatePct: number | null; pnlUsd: number; inUsd: number };
+};
+/** How long a public record is reused before site.json is read again. */
+export const BREAKOUT_PUBLIC_TTL_S = 300;
+
+// The rule form's market panel: GET /api/plan/market?mint=<address>, signed in. One token's name, logo, price, 24-hour
+//   and 7-day change and a 7-day hourly chart from CoinGecko. Saved for MARKET_PANEL_TTL_S per token for everyone (a
+//   saved answer is free); a new one is counted against the day's CoinGecko budget and the wallet's hourly allowance
+//   (MARKET_PANELS_PER_HOUR), and refused (429/503) in plain words past either. How far a rule's trigger is from today's
+//   price is worked out on the page from `priceUsd`.
+export type MarketPanel = {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  logoUrl: string | null;
+  priceUsd: number | null;
+  change24hPct: number | null;
+  change7dPct: number | null;
+  /** Hourly closes, oldest first (at most 7 days). */
+  chart: { at: string; usd: number }[];
+  /** When this answer was made; `saved` when it was reused. */
+  at: string;
+  saved: boolean;
+};
+export const MARKET_PANEL_TTL_S = 600;
+export const MARKET_PANELS_PER_HOUR = 30;

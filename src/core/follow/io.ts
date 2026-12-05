@@ -41,4 +41,7 @@ export interface DeskIo {
   /** The Chief key's public address, and its signature on a transaction (base64 wire in, signed wire out). */
   readonly chiefKey: string;
   sign(wireBase64: string): Promise<{ wire: string; signature: string }>;
+  /** How much USDC (raw) the setup's first transaction (`signature`) put into `vault`'s USDC account, read from that
+   * transaction on Solana; null when it can't be read. For accounts set up before deposits were recorded. */
+  setupDeposit?(signature: string, vault: string): Promise<bigint | null>;
 }
