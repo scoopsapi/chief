@@ -1,16 +1,19 @@
 // The limits, shown where they apply: a count under each limited button, a "Your limits" list anyone can open, and a
 // plain notice when the day's shared budget is used up. Every number comes from GET /api/limits (src/web/limits.ts).
 import { useEffect } from "react";
-import { DATA_KINDS, limitLine, localTime, refreshLimits, resetsPhrase, useLimits, type LimitKey } from "../limits";
+import { DATA_KINDS, limitLine, limitWorthShowing, localTime, refreshLimits, resetsPhrase, useLimits, type LimitKey } from "../limits";
 import { useNow } from "./shared";
 import { Icon } from "./icons";
 
-/** "4 of 10 left this hour, resets at 3:00 PM" for one limited action; nothing when this person has no such limit. */
+/**
+ * "4 of 10 left this hour, resets at 3:00 PM" beside one limited action, when it matters (limitWorthShowing): a
+ * once-a-day action, a low count, or used up. Nothing when the allowance is comfortable or there is no such limit.
+ */
 export function LimitNote({ k, className = "" }: { k: LimitKey; className?: string }) {
   const v = useLimits();
   const now = useNow(30_000);
   const l = v?.limits.find((x) => x.key === k);
-  if (!l) return null;
+  if (!l || !limitWorthShowing(l, now)) return null;
   return (
     <p className={`limit-note ${l.used >= l.limit ? "limit-out" : ""} ${className}`} data-limit={k}>
       {limitLine(l, now)}

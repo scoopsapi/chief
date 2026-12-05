@@ -12,6 +12,7 @@ import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
 import { solscanToken } from "../config";
+import { tidyMints } from "./labels";
 import { splitHoldings } from "./spam";
 
 const SHOW_FIRST = 8;
@@ -23,14 +24,15 @@ function mintOf(c: Card): string | undefined {
 }
 
 /** What Chief found about why one holding moved, and every question it asked behind a fold. */
-function WhyAnswer({ why, h }: { why: HoldingWhy; h: HoldingRow }) {
+function WhyAnswer({ why, h, all }: { why: HoldingWhy; h: HoldingRow; all: HoldingRow[] }) {
+  const tidy = (t: string) => tidyMints(t, all);
   return (
     <div className="h-why">
-      <p className="h-why-main">{why.verdict}</p>
+      <p className="h-why-main">{tidy(why.verdict)}</p>
       {why.also.length > 0 && (
         <ul className="h-why-also">
           {why.also.map((a, i) => (
-            <li key={i}>{a}</li>
+            <li key={i}>{tidy(a)}</li>
           ))}
         </ul>
       )}
@@ -54,7 +56,7 @@ function WhyAnswer({ why, h }: { why: HoldingWhy; h: HoldingRow }) {
           <ul className="checked">
             {why.checked.map((c, i) => (
               <li key={i} className={c.status !== "ok" ? "muted" : ""}>
-                <strong>{c.title}:</strong> {c.finding}
+                <strong>{c.title}:</strong> {tidy(c.finding)}
               </li>
             ))}
           </ul>
@@ -163,7 +165,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                 </span>
               </span>
               <p className="h-line">
-                {recent && <span className="h-why-peek">{w!.verdict}</span>}
+                {recent && <span className="h-why-peek">{tidyMints(w!.verdict, [...listed, ...spam])}</span>}
                 <span className="h-links">
                   <button type="button" className="linklike h-why-btn" onClick={() => void why(h.mint)} aria-expanded={!!open[h.mint]}>
                     {open[h.mint] ? "Hide" : w ? "Why it moved" : "Why?"}
@@ -175,7 +177,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                   )}
                 </span>
               </p>
-              {open[h.mint] && (w ? <WhyAnswer why={w} h={h} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
+              {open[h.mint] && (w ? <WhyAnswer why={w} h={h} all={[...listed, ...spam]} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
             </li>
           );
         })}

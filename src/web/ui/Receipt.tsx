@@ -273,19 +273,19 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
               </div>
               <div>
                 <dt>Took</dt>
-                <dd>{run.finishedAt ? ms(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : "unfinished"}</dd>
+                <dd className="num">{run.finishedAt ? ms(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : "unfinished"}</dd>
               </div>
               <div>
                 <dt>Cards</dt>
-                <dd>{run.cardIds.length}</dd>
+                <dd className="num">{run.cardIds.length}</dd>
               </div>
               <div>
                 <dt>Held back by Chief's rules</dt>
-                <dd>{run.blocks.length} tokens</dd>
+                <dd className="num">{run.blocks.length} tokens</dd>
               </div>
               <div>
                 <dt>When</dt>
-                <dd>{ago(run.startedAt, now)}</dd>
+                <dd className="num">{ago(run.startedAt, now)}</dd>
               </div>
             </dl>
           )}

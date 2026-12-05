@@ -18,6 +18,7 @@ import { cardMoney, lamportsUsd, solPriceOf } from "./cardMoney";
 import { money } from "./format";
 import { Details, SheetBusy } from "./kit";
 import { maskSpam, spamSymbols } from "./spam";
+import { tidyMints } from "./labels";
 import { Icon } from "./icons";
 
 const KIND: Record<Card["kind"], { word: string; done: string }> = {
@@ -91,7 +92,9 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   const pickable = card.action.type === "close_accounts";
   const info = isInfoOnly(card);
   const spam = spamSymbols(state);
+  const all = [...(state?.portfolio?.holdings ?? []), ...(state?.portfolio?.hidden ?? [])];
   const { parts, unplaced } = useFactText(maskSpam(card.body, spam), card.facts);
+  const tidy = (t: string) => tidyMints(t, all);
   const ids = useId();
   const drawerId = `${ids}-why`;
   const rejectId = `${ids}-reject`;
@@ -225,7 +228,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         {maskSpam(card.title, spam)}
       </h3>
       {card.kind === "order" && <OrderQuote card={card} />}
-      <p className="card-body">{parts.map((p, i) => (typeof p === "string" ? <span key={i}>{p}</span> : <FactChip key={i} fact={p} onOpen={() => setWhy(true)} />))}</p>
+      <p className="card-body">{parts.map((p, i) => (typeof p === "string" ? <span key={i}>{tidy(p)}</span> : <FactChip key={i} fact={{ ...p, display: tidy(p.display) }} onOpen={() => setWhy(true)} />))}</p>
       {m && (
         <div className="gets">
           <span className="gets-k">{m.k}</span>
@@ -305,12 +308,15 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         </div>
       )}
 
-      {why && <WhyDrawer id={drawerId} card={card} facts={facts} caseFile={caseFile} />}
+      {why && <WhyDrawer id={drawerId} card={card} facts={facts} caseFile={caseFile} tidy={tidy} />}
     </article>
   );
 }
 
-function WhyDrawer({ id, card, facts, caseFile }: { id: string; card: Card; facts: Fact[]; caseFile: Card["caseFile"] }) {
+/** Numbers, prices, percentages and amounts with a unit never wrap; words may. */
+const NUMERIC = new Set<Fact["unit"]>(["usd", "pct", "count", "tokens", "sol", "x"]);
+
+function WhyDrawer({ id, card, facts, caseFile, tidy }: { id: string; card: Card; facts: Fact[]; caseFile: Card["caseFile"]; tidy: (t: string) => string }) {
   const calls = useCalls();
   const { focusCall } = useView();
   const now = useNow(5000);
@@ -326,8 +332,8 @@ function WhyDrawer({ id, card, facts, caseFile }: { id: string; card: Card; fact
         <dl className="facts why-facts">
           {own.map((f) => (
             <div key={`${f.id}|${f.display}`}>
-              <dt>{f.label.replace(/\s*\(([^)]*)\)\s*$/, "")}</dt>
-              <dd>{f.display}</dd>
+              <dt>{tidy(f.label).replace(/\s*\(([^)]*)\)\s*$/, "")}</dt>
+              <dd className={NUMERIC.has(f.unit) || /^[−+-]?[$\d]/.test(f.display) ? "num" : undefined}>{tidy(f.display)}</dd>
             </div>
           ))}
         </dl>
@@ -343,7 +349,7 @@ function WhyDrawer({ id, card, facts, caseFile }: { id: string; card: Card; fact
           {rules.map(({ f, name }, i) => (
             <span key={f.id}>
               {i > 0 ? "; " : ""}
-              {name} {f.display}
+              {tidy(name)} <span className="nowrap">{f.display}</span>
             </span>
           ))}
         </p>

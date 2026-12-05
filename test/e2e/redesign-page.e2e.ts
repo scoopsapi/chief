@@ -94,6 +94,38 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await noOverflow("How Chief works");
   });
 
+  for (const width of [360, 390])
+    it(`at ${width} px, numbers in facts lists never wrap, and a unique symbol drops its short mint`, async () => {
+      await fresh(width, 800);
+      const k = await key();
+      await signIn(k);
+      await page.locator("#inbox-h").waitFor({ timeout: 30_000 });
+      for (const b of await page.locator(".card-why").all()) await b.click();
+      await page.locator(".why-facts").first().waitFor();
+      /** Every value marked as a number sits on one line. */
+      const wrapped = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>(".facts dd.num")]
+            .filter((el) => el.getClientRects().length > 1 || el.offsetHeight > parseFloat(getComputedStyle(el).lineHeight || "20") * 1.5)
+            .map((el) => el.textContent),
+        );
+      expect(await page.locator(".facts dd.num").count()).toBeGreaterThan(0);
+      expect(await wrapped()).toEqual([]);
+      // JUP is the only JUP in this wallet: "what your JUP is worth", not "JUP (JUPy…DvCN)".
+      expect(await page.locator(".why-facts").first().innerText()).not.toMatch(/JUP \(JUPy/);
+      await noOverflow(`cards' Why? at ${width}`);
+      // The receipt's facts too.
+      await page.locator(".qa", { hasText: "Clean up" }).click();
+      await page.getByRole("button", { name: "Review and pick" }).click();
+      await page.getByRole("button", { name: /^Review \d+ of \d+$/ }).click();
+      await page.getByRole("button", { name: /^Yes, / }).click();
+      await page.locator('article[aria-label^="Signed:"]').getByRole("link", { name: "Receipt" }).click({ timeout: 30_000 });
+      await page.locator(".rcpt-badges").getByText("Verified ✓").waitFor({ timeout: 20_000 });
+      await page.locator("details.fold > summary", { hasText: "How this is verified" }).click();
+      expect(await wrapped()).toEqual([]);
+      await noOverflow(`receipt at ${width}`);
+    });
+
   it("a sheet: opens over the page with its own #address, Back closes it, focus goes back to what opened it", async () => {
     await fresh(1280, 900);
     const k = await key();

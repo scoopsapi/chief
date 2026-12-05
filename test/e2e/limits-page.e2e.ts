@@ -109,11 +109,17 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     const dayEnd = new Date(windowOf("day").end).toISOString();
     const run = page.locator('.check-now .limit-note[data-limit="run_now"]');
     await expect.poll(() => run.textContent()).toBe("1 left today");
-    await expect.poll(() => page.locator('.limit-note[data-limit="why"]').textContent()).toMatch(/^30 of 30 left today, resets (at|tomorrow at) /);
-    // The alert reading count sits in the Add alert sheet, next to Preview.
+    // A full allowance isn't shown beside its button (only once it runs low); "Your limits" still lists it, with
+    // the reset in local time.
     await page.locator(".qa", { hasText: "Add alert" }).click();
-    await expect.poll(() => page.locator('[data-sheet="alerts"] .limit-note[data-limit="order_preview"]').textContent()).toMatch(/^20 of 20 left today, resets/);
+    await page.locator('[data-sheet="alerts"]').getByRole("button", { name: "Preview" }).waitFor();
+    expect(await page.locator('.limit-note[data-limit="order_preview"]').count()).toBe(0);
     await page.keyboard.press("Escape");
+    expect(await page.locator('.limit-note[data-limit="why"]').count()).toBe(0);
+    await page.locator("details.your-limits > summary").click();
+    await expect.poll(() => page.locator('details.your-limits li[data-limit="why"]').innerText()).toMatch(/^Why\? on different holdings 30 of 30 left today, resets (at|tomorrow at) /);
+    await expect.poll(() => page.locator('details.your-limits li[data-limit="order_preview"]').innerText()).toMatch(/20 of 20 left today, resets/);
+    await page.locator("details.your-limits > summary").click();
     // Run now right after sign-in's own first run: not started (the agent's 30-second gap), so it isn't counted.
     await openConsole();
     const runNow = page.getByRole("button", { name: "Check now" });

@@ -188,3 +188,32 @@ describe("refusals by the program that raised them", () => {
     expect(u.code).toMatch(/0x1771$/);
   });
 });
+
+describe("a limit beside a button shows only when it matters", async () => {
+  const { limitWorthShowing } = await import("../src/web/limits");
+  const at = (used: number, limit: number) => ({ key: "why" as const, label: "", used, limit, window: "day" as const, resetsAt: new Date(Date.now() + 3600_000).toISOString() });
+  it("a once-a-day action always; otherwise 5 or fewer left, or 20% or less, or used up", () => {
+    expect(limitWorthShowing(at(0, 1))).toBe(true); // "1 left today"
+    expect(limitWorthShowing(at(0, 30))).toBe(false); // 30 of 30: noise
+    expect(limitWorthShowing(at(23, 30))).toBe(false); // 7 left
+    expect(limitWorthShowing(at(24, 30))).toBe(true); // 6 left = 20% of 30
+    expect(limitWorthShowing(at(15, 20))).toBe(true); // 5 left
+    expect(limitWorthShowing(at(14, 20))).toBe(false);
+    expect(limitWorthShowing(at(60, 60))).toBe(true); // used up
+    expect(limitWorthShowing(at(48, 60))).toBe(true); // 12 left = 20% of 60
+  });
+});
+
+describe("token names on the page", async () => {
+  const { tidyMints } = await import("../src/web/ui/labels");
+  const row = (mint: string, symbol: string) => ({ mint, symbol, name: null, amount: 1, priceUsd: 1, valueUsd: 1, change24hPct: null, avgBuyUsd: null, vsBuyPct: null });
+  it("drop the short mint when the symbol is unique in the wallet, keep it when two share it", () => {
+    const jup = row("JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP");
+    expect(tidyMints("what your JUP (JUPy...DvCN) is worth now", [jup])).toBe("what your JUP is worth now");
+    expect(tidyMints("100 JUP (JUPy…DvCN)", [jup])).toBe("100 JUP");
+    const twin = row("JUPfake1111111111111111111111111111111DvCN", "JUP");
+    expect(tidyMints("what your JUP (JUPy...DvCN) is worth now", [jup, twin])).toBe("what your JUP (JUPy...DvCN) is worth now");
+    // A mint that isn't the holding's own stays.
+    expect(tidyMints("JUP (AAAA...BBBB)", [jup])).toBe("JUP (AAAA...BBBB)");
+  });
+});
