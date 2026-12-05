@@ -4,7 +4,7 @@
 // public demo stays as it was); on /danger pages both start at their warning.
 import { useSyncExternalStore } from "react";
 
-export const FOLLOW_SCENARIOS = ["denied", "gate", "setup", "running", "paused", "stopped", "problem", "flag-missing", "reaccept"] as const;
+export const FOLLOW_SCENARIOS = ["denied", "gate", "setup", "running", "paused", "stopped", "problem", "flag-missing", "revoked", "helius-out", "reaccept"] as const;
 export type FollowScenario = (typeof FOLLOW_SCENARIOS)[number];
 
 export const SCENARIO_LABEL: Record<FollowScenario, string> = {
@@ -16,10 +16,12 @@ export const SCENARIO_LABEL: Record<FollowScenario, string> = {
   stopped: "Stopped",
   problem: "Problem",
   "flag-missing": "Stop flag missing",
+  revoked: "Key removed",
+  "helius-out": "Solana allowance used up",
   reaccept: "New wording",
 };
 
-export const PLAN_SCENARIOS = ["gate", "setup", "running", "paused", "stopped", "problem", "flag-missing", "reaccept", "closed", "closed-running", "rule-preview", "rule-refused"] as const;
+export const PLAN_SCENARIOS = ["gate", "setup", "running", "paused", "stopped", "problem", "flag-missing", "revoked", "helius-out", "reaccept", "closed", "closed-running", "full", "empty", "rule-preview", "rule-refused"] as const;
 export type PlanScenario = (typeof PLAN_SCENARIOS)[number];
 
 export const PLAN_SCENARIO_LABEL: Record<PlanScenario, string> = {
@@ -30,9 +32,13 @@ export const PLAN_SCENARIO_LABEL: Record<PlanScenario, string> = {
   stopped: "Stopped",
   problem: "Problem (low gas)",
   "flag-missing": "Stop flag missing",
+  revoked: "Key removed",
+  "helius-out": "Solana allowance used up",
   reaccept: "New wording",
   closed: "Closed, no plan",
   "closed-running": "Closed, plan running",
+  full: "Plans full",
+  empty: "Set up, nothing yet",
   "rule-preview": "A rule to confirm",
   "rule-refused": "A refused rule",
 };

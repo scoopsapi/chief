@@ -2,7 +2,7 @@
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
 import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
-import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState, PlanState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
+import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
@@ -84,7 +84,8 @@ export type FollowSetupInput = { depositUsd: number; usdcDailyCapUsd: number; pe
 export type FollowSetupStepDone = FollowSetupProgress & { signature: string; unknown?: boolean };
 /** Owner-signed actions. "flag" recreates a stop flag that was closed (both features). "gas" and "tokens" are plan
  * only: SOL to the plan's trading key (amountRaw in lamports), and a new buy permission for a new list of tokens. */
-export type FollowOwnerKind = "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag";
+/** "deposit" (Add money, both features): `amountRaw` of USDC from the owner's wallet into the account (raw, 6 decimals). */
+export type FollowOwnerKind = "withdraw" | "deposit" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag";
 export type OwnerRequest = { kind: FollowOwnerKind; mint?: string; amountRaw?: string; buyMints?: string[] };
 
 /** What a Danger Zone feature's page can ask for (Breakout: /api/follow/*, a plan: /api/plan/*). One implementation
@@ -131,7 +132,13 @@ export interface PlanActions extends DangerActions<PlanState>, RuleActions {
   /** Sends the trading key's SOL (all but the fee for this transfer) back to the owner's wallet. The server signs it with
    * the plan's own trading key; the owner's wallet doesn't sign. `lamports`: what was sent, when the server says. */
   gasBack(): Promise<FollowSent & { lamports?: string }>;
+  /** The rule form's market panel for one token (name, logo, price, 24 h and 7 d, a 7-day chart). Throws with the
+   * server's plain words when refused (the hour's new tokens used up, CoinGecko's allowance out, an unknown token). */
+  market(mint: string): Promise<MarketPanel>;
 }
+
+/** Breakout's public record (anyone, no session): GET /api/public/breakout, or the mock's sample. */
+export type PublicRecordLoader = () => Promise<BreakoutPublic>;
 
 /** A rule as the form builds it, before the server reads and validates it. */
 export type RuleDraft = { scope: RuleScope; trigger: RuleTrigger; action: RuleAction; once: boolean };

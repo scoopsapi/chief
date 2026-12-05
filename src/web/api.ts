@@ -2,7 +2,7 @@
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
 import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
-import type { FollowRule, FollowSettings, FollowSetupProgress, FollowState, PlanState } from "../core/follow/contract";
+import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState } from "../core/follow/contract";
 import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
@@ -372,6 +372,7 @@ export function livePlanActions(getSigner: () => Promise<Signer>, owner: string)
       await post(`/api/plan/rules/${encodeURIComponent(id)}/${kind}`);
     },
     checkTokens,
+    market: fetchMarketPanel,
     async gasBack() {
       // No wallet signature: the plan desk signs with the plan's trading key, to the owner's wallet only.
       let r: { ok?: boolean; signature?: string; confirmed?: boolean; lamports?: string };
@@ -413,6 +414,37 @@ export function livePlanActions(getSigner: () => Promise<Signer>, owner: string)
       return { parts, of };
     },
   };
+}
+
+/** The rule form's market panel (GET /api/plan/market): the server's plain words when refused. */
+async function fetchMarketPanel(mint: string): Promise<MarketPanel> {
+  let r: Response;
+  try {
+    r = await fetch(`/api/plan/market?mint=${encodeURIComponent(mint)}`);
+  } catch {
+    throw new Error("The market couldn't be reached just now. Try again in a minute.");
+  }
+  let body: (MarketPanel & { error?: string }) | null = null;
+  try {
+    body = (await r.json()) as MarketPanel & { error?: string };
+  } catch {
+    /* not JSON */
+  }
+  if (r.ok && body && !body.error) return body;
+  throw new Error(body?.error ?? "The market couldn't be loaded just now. Try again in a minute.");
+}
+
+/** Breakout's public record (anyone; no session). */
+export async function fetchBreakoutPublic(): Promise<BreakoutPublic> {
+  let r: Response;
+  try {
+    r = await fetch("/api/public/breakout");
+  } catch {
+    throw new Error("Breakout's record couldn't be reached just now. Try again in a minute.");
+  }
+  const body = (await r.json().catch(() => null)) as (BreakoutPublic & { error?: string }) | null;
+  if (r.ok && body && Array.isArray(body.trades)) return body;
+  throw new Error(body?.error ?? "Breakout's record couldn't be read just now. Try again in a minute.");
 }
 
 /** The plan desk's own words for a gas_back it stopped before sending (src/core/follow/desk.ts gasBack). */

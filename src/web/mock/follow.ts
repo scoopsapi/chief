@@ -3,10 +3,11 @@
 // their own mock (plan.ts), and rules live only on plans. dzfail=inuse makes setup step 1 fail because an address it
 // creates is already in use. Signing is simulated and
 // nothing is sent. `dzfail=cancel|notsent|unknown` makes the next sign-and-send fail that way, for the outcome wording.
-import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type FollowAccount, type FollowSetupProgress, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
+import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type BreakoutPublic, type FollowAccount, type FollowSetupProgress, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowActions, FollowFail, FollowSent, FollowStep } from "../live/types";
 import { followScenario, type FollowScenario } from "./followScenario";
+import { moneyOf, withTransfer } from "./money";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 /** A made-up base58 string (an address at 44, a signature at 88), the same for the same seed. */
@@ -173,7 +174,24 @@ function vaultValue(now: number): FollowState["vaultValue"] {
   return pts.map((usd, i) => ({ at: iso(now - 7 * D + (i * 7 * D) / (pts.length - 1)), usd }));
 }
 
-/** The sample state for one scenario; null for "denied" (the page shows only that it isn't available). */
+/** The words the desk uses (src/core/follow/desk.ts REVOKED_WORDS, HELIUS_OUT_WORDS), copied so the page bundle stays small. */
+export const MOCK_REVOKED_WORDS = "You revoked both permissions: nothing can trade from this account again. Withdraw what is left whenever you like.";
+export const MOCK_HELIUS_OUT_WORDS = "The desks' daily Solana allowance is used up: no new buys, and the account is read only for sales, until 00:00 UTC. Sales, stop-losses and your controls (withdraw, stop, revoke) go on.";
+
+/** Breakout's public record (GET /api/public/breakout) as the sample shows it: its own trades, on paper. */
+export function samplePublicRecord(now = Date.now()): BreakoutPublic {
+  const list = [...trades(now)].reverse();
+  const closed = list.filter((t) => t.closed !== null);
+  const wins = closed.filter((t) => (t.bPnl ?? 0) > 0).length;
+  return {
+    updatedAt: iso(now - 4 * 60_000),
+    readAt: iso(now - 60_000),
+    trades: list.map((t) => ({ seq: t.seq, mint: mint(t.sym), symbol: t.sym, open: t.closed === null, openedAt: iso(t.opened), closedAt: t.closed === null ? null : iso(t.closed), inUsd: t.bIn, pnlUsd: t.bPnl, pnlPct: t.bPnl === null ? null : Math.round((t.bPnl / t.bIn) * 1000) / 10, exitReason: t.closed === null ? null : (t.bPnl ?? 0) > 0 ? "take_profit" : "stop", plan: { stopUsd: 0.0036, targetUsd: 0.0055, exitBy: null, trailBps: null } })),
+    totals: { closed: closed.length, open: list.length - closed.length, wins, winRatePct: closed.length ? Math.round((wins / closed.length) * 1000) / 10 : null, pnlUsd: closed.reduce((n, t) => n + (t.bPnl ?? 0), 0), inUsd: closed.reduce((n, t) => n + t.bIn, 0) },
+  };
+}
+
+/** The sample state for one scenario; null for "denied" (the page shows Breakout's public record, following locked). */
 export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowState | null {
   if (s === "denied") return null;
   const base: FollowState = {
@@ -206,12 +224,16 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
       { mint: mint("TUNDR"), symbol: "TUNDR", decimals: 6, amountRaw: "1873420113", usd: 4.61 },
       { mint: mint("MOSSY"), symbol: "MOSSY", decimals: 6, amountRaw: "600886002", usd: 4.2 },
     ],
+    money: moneyOf(50, 0, vaultValue(now)),
+    transfers: [{ at: iso(now - 7 * D), kind: "deposit", usd: 50, mint: USDC_MINT, amountRaw: "50000000", signature: sig("create"), state: "landed" }],
   };
   // A new wording since the owner last accepted: setup and following wait, the money controls don't.
   if (s === "reaccept") return { ...running, accepted: { at: iso(now - 8 * D), version: ACCEPT_VERSION - 1 } };
   if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
   if (s === "stopped") return { ...running, status: "stopped" };
   if (s === "flag-missing") return { ...running, status: "problem", problem: "the stop flag is missing" };
+  if (s === "revoked") return { ...running, status: "problem", problem: MOCK_REVOKED_WORDS, revokedAt: iso(now - 2 * H), positions: [] };
+  if (s === "helius-out") return { ...running, problem: MOCK_HELIUS_OUT_WORDS };
   if (s === "problem")
     return {
       ...running,
@@ -324,6 +346,8 @@ export function mockFollowActions(): FollowActions {
           setup: null,
           account: { ...progress.account!, createdAt: iso(now), createdSignatures: [signature] },
           vaultValue: [{ at: iso(now), usd: lastDeposit }],
+          money: moneyOf(lastDeposit, 0, [{ usd: lastDeposit }]),
+          transfers: [{ at: iso(now), kind: "deposit", usd: lastDeposit, mint: USDC_MINT, amountRaw: String(Math.round(lastDeposit * 1e6)), signature, state: "landed" }],
           vaultBalances: [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: String(Math.round(lastDeposit * 1e6)), usd: lastDeposit }],
         }));
         mockSetup = null;
@@ -341,13 +365,21 @@ export function mockFollowActions(): FollowActions {
           if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "watching" };
           // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
           if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
+          if (o.kind === "deposit" && o.amountRaw) {
+            const usd = Number(o.amountRaw) / 1e6;
+            const usdc = s.vaultBalances.find((b) => b.mint === USDC_MINT);
+            const balances = usdc ? s.vaultBalances.map((b) => (b.mint === USDC_MINT ? { ...b, amountRaw: (BigInt(b.amountRaw) + BigInt(o.amountRaw!)).toString(), usd: (b.usd ?? 0) + usd } : b)) : [{ mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: o.amountRaw, usd }, ...s.vaultBalances];
+            return withTransfer({ ...s, vaultBalances: balances }, { kind: "deposit", usd, mint: USDC_MINT, amountRaw: o.amountRaw, signature: sent.signatures[0]!, symbol: "USDC" }, usd);
+          }
           if (o.kind === "withdraw" && o.mint && o.amountRaw) {
             const less = (raw: string) => (BigInt(raw) > BigInt(o.amountRaw!) ? BigInt(raw) - BigInt(o.amountRaw!) : 0n).toString();
-            return {
+            const b0 = s.vaultBalances.find((b) => b.mint === o.mint);
+            const usd = b0 && b0.usd !== null ? Math.round(((b0.usd * Number(o.amountRaw)) / Number(b0.amountRaw)) * 100) / 100 : null;
+            return withTransfer({
               ...s,
               vaultBalances: s.vaultBalances.map((b) => (b.mint === o.mint ? { ...b, amountRaw: less(b.amountRaw), usd: b.usd === null ? null : (b.usd * Number(less(b.amountRaw))) / Number(b.amountRaw) } : b)),
               positions: s.positions.map((p) => (p.mint === o.mint ? { ...p, heldRaw: less(p.heldRaw) } : p)),
-            };
+            }, { kind: "withdrawal", usd, mint: o.mint, amountRaw: o.amountRaw, signature: sent.signatures[0]!, symbol: b0?.symbol ?? null }, -(usd ?? 0));
           }
           return s;
         });
