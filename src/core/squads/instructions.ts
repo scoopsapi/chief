@@ -193,9 +193,30 @@ export function createAccountWithSeedIx(o: { payer: Address; created: Address; b
   const data = new Writer().u32(3).pubkey(o.base).u64(seed.length).bytes(seed).u64(o.lamports).u64(o.space).pubkey(o.owner).done();
   return { programAddress: SYSTEM_PROGRAM, accounts: [ws(o.payer), w(o.created), rs(o.base)], data };
 }
-export function stopFlagCreateIxs(o: { owner: Address; mint: Address; flag: Address; seed: string; rentLamports: bigint }): Instruction[] {
+/** System program AllocateWithSeed (tag 9): gives an existing, empty, system-owned address its space and new owner
+ * program; only the base (the owner) can sign for it. */
+export function allocateWithSeedIx(o: { account: Address; base: Address; seed: string; space: number; owner: Address }): Instruction {
+  const seed = utf8.encode(o.seed);
+  if (seed.length > 32) throw new Error("seed longer than 32 bytes");
+  const data = new Writer().u32(9).pubkey(o.base).u64(seed.length).bytes(seed).u64(o.space).pubkey(o.owner).done();
+  return { programAddress: SYSTEM_PROGRAM, accounts: [w(o.account), rs(o.base)], data };
+}
+/**
+ * The stop flag's mint and the owner's account for it. `prefundedLamports`: SOL someone already sent to the mint's
+ * address (anyone can, and CreateAccountWithSeed then fails); the mint is then made with a top-up and AllocateWithSeed,
+ * which only the owner can sign, so a pre-funded address never blocks a setup.
+ */
+export function stopFlagCreateIxs(o: { owner: Address; mint: Address; flag: Address; seed: string; rentLamports: bigint; prefundedLamports?: bigint }): Instruction[] {
+  const pre = o.prefundedLamports ?? 0n;
+  const make: Instruction[] =
+    pre > 0n
+      ? [
+          ...(pre < o.rentLamports ? [transferSolIx({ from: o.owner, to: o.mint, lamports: o.rentLamports - pre })] : []),
+          allocateWithSeedIx({ account: o.mint, base: o.owner, seed: o.seed, space: STOP_MINT_SPACE, owner: TOKEN_PROGRAM }),
+        ]
+      : [createAccountWithSeedIx({ payer: o.owner, created: o.mint, base: o.owner, seed: o.seed, lamports: o.rentLamports, space: STOP_MINT_SPACE, owner: TOKEN_PROGRAM })];
   return [
-    createAccountWithSeedIx({ payer: o.owner, created: o.mint, base: o.owner, seed: o.seed, lamports: o.rentLamports, space: STOP_MINT_SPACE, owner: TOKEN_PROGRAM }),
+    ...make,
     plain(getInitializeMint2Instruction({ mint: o.mint, decimals: 0, mintAuthority: o.owner, freezeAuthority: null })),
     createAtaIx({ payer: o.owner, owner: o.owner, mint: o.mint, ata: o.flag }),
   ];

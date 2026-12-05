@@ -11,10 +11,25 @@ import type { TestProject } from "vitest/node";
 
 export const SURFPOOL_IMAGE = "surfpool/surfpool@sha256:88d8c8a938cd41780caf1b52ecd6b97e863580aa97d52b9964ed4544631bf445";
 const ROOT = join(import.meta.dirname, "../../..");
-const NAME = "longtail-chain-surfpool";
-const NET = "longtail-chain-net";
+// Per run: several sessions may run the chain tests at once on this machine, and a fixed name made each run remove the
+// other's copy of mainnet half way (seen: "fetch failed", "Internal JSON-RPC error" across unrelated suites).
+const RUN = `${process.pid}-${Date.now().toString(36)}`;
+const NAME = `longtail-chain-surfpool-${RUN}`;
+const NET = `longtail-chain-net-${RUN}`;
 const LABEL = "longtail=chain-test";
-const PORT = Number(process.env.CHAIN_RPC_PORT ?? 18899);
+/** A free port on this machine, chosen by the system (or CHAIN_RPC_PORT). */
+async function freePort(): Promise<number> {
+  if (process.env.CHAIN_RPC_PORT) return Number(process.env.CHAIN_RPC_PORT);
+  const { createServer } = await import("node:net");
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const port = (srv.address() as { port: number }).port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
 export const GUARD_SO = join(ROOT, "programs/swap-guard/target/deploy/swap_guard.so");
 
 const docker = (...args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -40,8 +55,7 @@ export default async function setup(project: TestProject) {
   if (!existsSync(GUARD_SO) || sum() !== want) execFileSync("bash", [join(ROOT, "scripts/guard-build.sh")], { cwd: ROOT, stdio: "inherit" });
   if (sum() !== want) throw new Error("the guard build does not match programs/swap-guard/swap_guard.so.sha256");
 
-  quiet("rm", "-f", NAME);
-  quiet("network", "rm", NET);
+  const PORT = await freePort();
   docker("network", "create", "--label", LABEL, NET);
   docker(
     "run", "-d", "--name", NAME, "--label", LABEL, "--network", NET, "-p", `127.0.0.1:${PORT}:8899`,
