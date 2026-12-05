@@ -48,6 +48,8 @@ type Progress = { setupId: string; done: number[]; next: { index: number; transa
 const stateOf = async (cookie: string) => (await chief.call<FollowState>("/api/follow/state", { cookie })).body;
 const row = (s: FollowState, ticket: string) => s.journal.find((e) => e.ticketId.startsWith(ticket));
 async function pass(key: TestKey) {
+  // Each pass stands for a new minute: the shared price watcher reads afresh (a reading counts once, desk.ts).
+  await (await chief.priceWatch()).age(60_000);
   const ns = (await chief.mf.getDurableObjectNamespace("FollowDesk")) as unknown as DurableObjectNamespace;
   await (ns.get(ns.idFromName(`follow-${key.address}`)) as unknown as { tick(): Promise<unknown> }).tick();
 }

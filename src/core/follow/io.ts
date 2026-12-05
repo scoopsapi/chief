@@ -14,7 +14,7 @@ export interface DeskIo {
   /** Bumpwise's public site.json, read fresh. Throws when it can't be read. */
   fetchSite(): Promise<unknown>;
   /** Dollar prices for tokens (CoinGecko). `budgetOut` when the day's CoinGecko budget is used up (then no call). */
-  prices(mints: string[]): Promise<{ prices: Record<string, number>; budgetOut: boolean }>;
+  prices(mints: string[]): Promise<{ prices: Record<string, number>; budgetOut: boolean; at?: Record<string, number> }>;
   /** CoinGecko's facts about one token, and its price. Null facts when CoinGecko has none. */
   marketFacts(mint: string): Promise<{ facts: MarketFacts | null; priceUsd: number | null; symbol: string | null; name?: string | null; budgetOut: boolean }>;
   /** The mint account from Solana: authorities, decimals, token program, Token-2022 features. */
@@ -25,8 +25,12 @@ export interface DeskIo {
   /** Sends a signed transaction and watches for it (sendAndWatch). */
   send(wireBase64: string, signature: string): Promise<SendOutcome>;
   status(signature: string): Promise<SigStatus>;
+  /** A recent blockhash (for a transaction the desk builds itself: a plan's gas sent back). */
+  latestBlockhash?(): Promise<{ blockhash: string; lastValidBlockHeight: bigint }>;
   /** Whether a blockhash can still land a transaction; null when Solana didn't answer. */
   blockhashValid(blockhash: string): Promise<boolean | null>;
+  /** Plans: takes `n` token checks from the global daily cap (all wallets); false when today's are used up. */
+  planChecks?(n: number): Promise<boolean>;
   /** An address's SOL balance in lamports (plans: the trading key's gas); null when it couldn't be read. */
   solBalance?(address: string): Promise<bigint | null>;
   /** Reads an owner's rule written in words (Claude, within the per-wallet and global Claude caps). Absent: words can't be read. */

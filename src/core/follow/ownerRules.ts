@@ -347,7 +347,9 @@ export function isoWeek(ms: number): string {
  * re-arms when the price is back RULE_REARM_PCT% above its line; a weekly buy fires once per ISO week. Holdings the desk
  * did not buy itself are not traded (one note); cost-based triggers need a known cost (one note).
  */
-export function evaluateRule(rule: FollowRule, mem: RuleMemory, ctx: { holdings: RuleHolding[]; accountValueUsd: number | null; prices: Record<string, number>; now: number }): { mem: RuleMemory; firings: RuleFiring[]; notes: RuleNote[] } {
+export function evaluateRule(rule: FollowRule, mem: RuleMemory, ctx: { holdings: RuleHolding[]; accountValueUsd: number | null; prices: Record<string, number>; now: number; fresh?: (mint: string) => boolean }): { mem: RuleMemory; firings: RuleFiring[]; notes: RuleNote[] } {
+  // Hold checks count distinct readings: a price the watcher handed out before is not another minute's check.
+  const isFresh = (mint: string) => !ctx.fresh || ctx.fresh(mint);
   const m: RuleMemory = { hold: { ...mem.hold }, fired: { ...mem.fired }, noted: { ...mem.noted }, armed: mem.armed, week: mem.week };
   const firings: RuleFiring[] = [];
   const notes: RuleNote[] = [];
@@ -386,6 +388,7 @@ export function evaluateRule(rule: FollowRule, mem: RuleMemory, ctx: { holdings:
       return { mem: m, firings, notes };
     }
     if (price <= t.usd) {
+      if (!isFresh(mint)) return { mem: m, firings, notes };
       m.hold[mint] = (m.hold[mint] ?? 0) + 1;
       if (m.hold[mint] < RULE_HOLD_CHECKS) {
         noteOnce(`wait:${mint}`, mint, `rule waiting: the price must hold ${RULE_HOLD_CHECKS - m.hold[mint] === 1 ? "one more minute" : `${RULE_HOLD_CHECKS - m.hold[mint]} more minutes`}`);
@@ -449,6 +452,7 @@ export function evaluateRule(rule: FollowRule, mem: RuleMemory, ctx: { holdings:
       continue;
     }
     if (isPriceBased(t)) {
+      if (!isFresh(h.mint)) continue;
       m.hold[h.mint] = (m.hold[h.mint] ?? 0) + 1;
       if (m.hold[h.mint] < RULE_HOLD_CHECKS) {
         noteOnce(`wait:${h.mint}`, h.mint, `rule waiting: the price must hold ${RULE_HOLD_CHECKS - m.hold[h.mint] === 1 ? "one more minute" : `${RULE_HOLD_CHECKS - m.hold[h.mint]} more minutes`}`);

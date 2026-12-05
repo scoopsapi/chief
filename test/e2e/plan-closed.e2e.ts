@@ -56,6 +56,8 @@ afterAll(async () => {
 type Progress = { setupId: string; next: { index: number; transaction: string } | null };
 const name = (key: TestKey) => `plan-${key.address}`;
 async function pass(chief: Chief, key: TestKey) {
+  // Each pass stands for a new minute: the shared price watcher reads afresh (a reading counts once, desk.ts).
+  await (await chief.priceWatch()).age(60_000);
   const ns = (await chief.mf.getDurableObjectNamespace("FollowDesk")) as unknown as DurableObjectNamespace;
   await (ns.get(ns.idFromName(name(key))) as unknown as { tick(): Promise<unknown> }).tick();
 }

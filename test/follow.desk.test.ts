@@ -3,7 +3,7 @@
 // really built, checked and signed by a throwaway Chief key; "sending" moves the fake balances.
 import { describe, expect, it } from "vitest";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, type FollowAccount, type FollowEvent, type FollowState } from "../src/core/follow/contract";
-import { Desk, DESK_PASS_MS, STOPPED_PASS_MS, type DeskStore } from "../src/core/follow/desk";
+import { CHAIN_WATCH_MS, Desk, DESK_PASS_MS, STOPPED_PASS_MS, type DeskStore } from "../src/core/follow/desk";
 import { USDC_MINT } from "../src/core/jupiter";
 import { BREAKOUT_MINT, FakeDeskWorld, mintData, pushEvent, setUpOneByOne, siteBody, siteCard } from "./e2e/support/follow";
 import { newKey, signWire, type TestKey } from "./e2e/support/keys";
@@ -435,6 +435,7 @@ describe("the follow desk", () => {
     const gift = "Gift1111111111111111111111111111111111111111";
     r.w.setBal(r.account.vault, gift, 7_000_000_000n);
     r.w.mint = mintData({ decimals: 9 });
+    r.w.clock += CHAIN_WATCH_MS; // the next chain read while a position is open
     await r.desk.tick();
     expect(r.desk.state().vaultBalances).toEqual([
       { mint: USDC_MINT, symbol: "USDC", decimals: 6, amountRaw: "95000000", usd: 95 },

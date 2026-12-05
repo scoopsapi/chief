@@ -77,7 +77,9 @@ async function get<T = Record<string, unknown>>(path: string, cookie: string | n
 type Progress = { setupId: string; done: number[]; next: { index: number; transaction: string } | null };
 const planOf = async (cookie: string) => (await get<PlanState>("/api/plan/state", cookie)).body;
 const deskName = (key: TestKey) => `plan-${key.address}`;
-async function pass(key: TestKey) {
+async function pass(key: TestKey, sameMinute = false) {
+  // Each pass stands for a new minute: the shared price watcher reads afresh (a reading counts once, desk.ts).
+  if (!sameMinute) await (await chief.priceWatch()).age(60_000);
   const ns = (await chief.mf.getDurableObjectNamespace("FollowDesk")) as unknown as DurableObjectNamespace;
   await (ns.get(ns.idFromName(deskName(key))) as unknown as { tick(): Promise<unknown> }).tick();
 }
@@ -259,9 +261,14 @@ describe("plans, through the Worker", () => {
   it("tokens/preview names each token and runs the buy token rules, counted against the Budget; needs a session", async () => {
     expect((await post("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT] }, null)).status).toBe(401);
     const { cookie } = await chief.signIn(planners[2]);
+    // Only after the plan's warning is accepted (checks cost outside reads).
+    expect((await post("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT] }, cookie)).status).toBe(409);
+    expect((await post("/api/plan/accept", { version: PLAN_ACCEPT_VERSION, typed: PLAN_ACCEPT_PHRASE }, cookie)).status).toBe(200);
     const budget = await chief.budget();
     const spent = (await budget.usage()).coingecko_credits.spent;
+    const checks = (await budget.usage()).plan_checks.spent;
     await chief.purgeCache();
+    const from = world.mark();
     const r = await post<{ tokens: { mint: string; ok: boolean; symbol: string | null; why: string | null }[] }>("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT, USDC_MINT, "nope"] }, cookie);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.tokens.map((t) => [t.mint, t.ok, t.symbol])).toEqual([
@@ -269,7 +276,11 @@ describe("plans, through the Worker", () => {
       [USDC_MINT, false, "USDC"],
       ["nope", false, null],
     ]);
-    expect((await budget.usage()).coingecko_credits.spent).toBeGreaterThan(spent);
+    // Every CoinGecko call the check made is counted, the token info read included (one credit each here).
+    const cgCalls = world.since(from, "coingecko").length;
+    expect(cgCalls).toBeGreaterThanOrEqual(3);
+    expect((await budget.usage()).coingecko_credits.spent - spent).toBe(cgCalls);
+    expect((await budget.usage()).plan_checks.spent - checks).toBe(1); // one token really looked up
     // Nothing saved: this wallet still has no plan, no key.
     expect((await planOf(cookie)).trader).toBeNull();
     expect((await storedRows(deskName(planners[2]))).some((x) => x.k === "planKey")).toBe(false);
@@ -306,7 +317,7 @@ describe("plans, through the Worker", () => {
     const desks = Array.from({ length: 25 }, (_, i) => `plan-load-${i}`);
     const answers = await Promise.all(desks.map((d, i) => pw.read(d, i % 2 ? [BREAKOUT_MINT] : [BREAKOUT_MINT, OTHER_MINT])));
     // And the real desks ask too, within the same minute.
-    for (const key of planners.slice(0, 2)) await pass(key);
+    for (const key of planners.slice(0, 2)) await pass(key, true);
     for (const d of desks) await pw.read(d, [BREAKOUT_MINT]);
     const calls = world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"));
     expect(calls).toHaveLength(1);
@@ -318,5 +329,62 @@ describe("plans, through the Worker", () => {
     await pw.age(60_000);
     await Promise.all(desks.map((d) => pw.read(d, [BREAKOUT_MINT])));
     expect(world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"))).toHaveLength(2);
+  });
+
+  it("each price reading counts once (the real watcher's reading times); every desk RPC request and Jupiter call is counted as made", async () => {
+    const key = planners[1];
+    const { cookie } = await chief.signIn(key);
+    const id = await addRule(cookie, { ...BUY_BRK, action: { kind: "buy", usd: 2 } });
+    await pass(key); // a new minute: the first check of the price
+    expect((await planOf(cookie)).journal.find((e) => e.ruleId === id)).toMatchObject({ state: "note", why: "rule waiting: the price must hold one more minute" });
+    for (let i = 0; i < 3; i++) await pass(key, true); // the same reading handed out again: not another check
+    expect((await planOf(cookie)).journal.some((e) => e.ruleId === id && e.side === "buy")).toBe(false);
+    // The next minute's reading: the rule fires and buys. Everything the desk asks Solana and Jupiter is counted.
+    const budget = await chief.budget();
+    const u0 = await budget.usage();
+    const from = world.mark();
+    await pass(key);
+    await waitFor(cookie, (x) => x.journal.some((e) => e.ruleId === id && e.side === "buy" && e.state === "landed"));
+    const u1 = await budget.usage();
+    const helius = world.since(from, "helius").length;
+    const jupiter = world.since(from, "jupiter").length;
+    expect(helius).toBeGreaterThan(0);
+    expect(jupiter).toBeGreaterThan(0);
+    // Every Helius request is counted once, in the desks' own allowance or (an agent's run meanwhile) the agents'.
+    const desk = u1.helius_desk_credits.spent - u0.helius_desk_credits.spent;
+    expect(desk).toBeGreaterThan(0);
+    expect(desk + (u1.helius_credits.spent - u0.helius_credits.spent)).toBe(helius);
+    expect(u1.jupiter_calls.spent - u0.jupiter_calls.spent).toBe(jupiter);
+  });
+
+  it("gas_back: the plan's trading key sends its SOL above the fee to the owner's wallet, and only there", async () => {
+    const key = planners[1];
+    const { cookie } = await chief.signIn(key);
+    const trader = (await planOf(cookie)).trader!.address;
+    const ownerBefore = world.wallets.get(key.address)?.lamports ?? 0;
+    const traderBefore = world.wallets.get(trader)!.lamports;
+    const r = await post<{ ok: boolean; lamports: string; signature: string }>("/api/plan/owner", { kind: "gas_back", to: planners[0].address }, cookie);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ ok: true, lamports: String(traderBefore - 5000) });
+    expect(world.wallets.get(key.address)!.lamports).toBe(ownerBefore + traderBefore - 5000);
+    expect(world.wallets.get(trader)!.lamports).toBe(5000);
+    expect((await post("/api/plan/owner", { kind: "gas_back" }, cookie)).status).toBe(400); // nothing left above the fee
+  });
+
+  it("the price watcher keeps a CoinGecko allowance of its own: when everything else is used up, token checks stop, prices go on", async () => {
+    // Last in this file: it uses up the day's CoinGecko credits for everyone but the watcher.
+    const budget = await chief.budget();
+    const u = await budget.usage();
+    await budget.record("coingecko_credits", u.coingecko_credits.cap - u.coingecko_credits.spent);
+    const { cookie } = await chief.signIn(planners[2]);
+    await chief.purgeCache();
+    const r = await post<{ tokens: { why: string | null }[] }>("/api/plan/tokens/preview", { mints: [OTHER_MINT] }, cookie);
+    expect(r.body.tokens[0].why).toMatch(/budget is used up/);
+    const pw = await chief.priceWatch();
+    await pw.forget();
+    const before = (await pw.stats()).calls;
+    const read = await pw.read("plan-reserve-check", [BREAKOUT_MINT]);
+    expect(read).toMatchObject({ prices: { [BREAKOUT_MINT]: BREAKOUT_PRICE }, budgetOut: false });
+    expect((await pw.stats()).calls).toBe(before + 1);
   });
 });

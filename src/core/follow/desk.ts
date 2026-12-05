@@ -14,7 +14,8 @@
 //
 // Every outside thing comes in through `DeskIo` and `FollowChain`, and storage through `DeskStore`, so this runs the
 // same in the Durable Object and in Node tests.
-import { getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
+import { address, appendTransactionMessageInstructions, compileTransaction, createTransactionMessage, getBase64EncodedWireTransaction, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder, pipe, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash, type Blockhash } from "@solana/kit";
+import { transferSolIx } from "../squads/instructions";
 import { matchesBuilt } from "../compare";
 import { MAX_PRICE_GAP } from "../policy";
 import { USDC_MINT, type JupBuild } from "../jupiter";
@@ -85,6 +86,32 @@ export interface DeskStore {
 /** A pass every minute while an account exists; every 5 minutes while its stop flag is raised (a push still wakes it). */
 export const DESK_PASS_MS = 60_000;
 export const STOPPED_PASS_MS = 5 * 60_000;
+/** After a confirmed revoke nothing can trade: the desk only refreshes the vault's balances this often (so tokens that
+ * arrive later show and can be withdrawn). */
+export const REVOKED_PASS_MS = 60 * 60_000;
+/** How read() (src/core/squads/chain.ts FLAG_MISSING) starts its words for a closed stop flag. */
+export const FLAG_MISSING_PREFIX = "the stop flag's account was closed";
+/** What the owner is told while the stop flag's account is missing. */
+export const FLAG_HALTED =
+  "Sales and stop-losses are halted: the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this), and every trade, sells included, fails until it is back. Put the stop flag back (the \"flag\" control) to resume.";
+/** What the owner is told after a revoke landed. */
+export const REVOKED_WORDS = "You revoked both permissions: nothing can trade from this account again. Withdraw what is left whenever you like.";
+/** A desk with nothing to watch (no open position, no rule, nothing in the vault to act on) looks in this often. */
+export const IDLE_PASS_MS = 30 * 60_000;
+/** While a desk watches something (an open position, an active rule) it reads the chain this often; sales and buys
+ * always read it fresh themselves, and owner actions refresh it at once. Idle, every IDLE_PASS_MS. */
+export const CHAIN_WATCH_MS = 5 * 60_000;
+/** Each wallet's share of the global daily plan_checks cap (token checks, setups, token changes), so one wallet can
+ * never use up everyone's. */
+export const PLAN_CHECKS_PER_WALLET_DAY = 30;
+/** This wallet's daily share of token checks is used up. */
+export const PLAN_CHECKS_WALLET_FULL = "You've used today's token checks for this wallet; try again tomorrow.";
+/** The most tokens a desk asks the shared price watcher for (its active rules' tokens first, then open positions). */
+export const DESK_PRICE_TOKENS = 20;
+/** Breakout events a removed owner's desk still takes, for the trades it holds. */
+const HELD_TRADE_EVENTS = new Set<FollowEvent["kind"]>(["plan_changed", "exit_started", "exit_partial", "closed"]);
+/** The network fee the trading key keeps when its SOL is sent back (one signature, no priority fee). */
+export const GAS_BACK_FEE_LAMPORTS = 5_000n;
 /** "Set your plan": a buy needs at least this much SOL on the plan's trading key (fees and a new token account). */
 export const PLAN_GAS_MIN_BUY_LAMPORTS = 5_000_000n;
 /** A sale needs at least this much for its fee; under it the sale still tries, and a note says why it may not land. */
@@ -97,6 +124,8 @@ export const WORD_NAME_LOOKUPS = 10;
 export const PLAN_TOKEN_PREVIEWS_PER_HOUR = 20;
 /** The most SOL the owner can send the trading key in one "gas" action. */
 export const PLAN_MAX_GAS_TOPUP_LAMPORTS = 1_000_000_000n;
+/** Every wallet's plan token checks for the day are used up (Budget kind plan_checks). */
+export const PLAN_CHECKS_FULL = "Token checks are at today's limit for everyone; try again tomorrow.";
 export const PLANS_NOT_CONFIGURED = "Plans aren't configured on this server yet.";
 
 /** What the desk says when the Worker has no on-chain part (FOLLOW_GUARD_PROGRAM unset). */
@@ -161,7 +190,7 @@ type SetupAmounts = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd
 export type DeskKind = "breakout" | "plan";
 /** The key a desk trades with: Chief's for Breakout; for a plan, its own (made at setup start, kept encrypted). */
 export type KeyRing = { current(): Promise<ChiefSigner | null>; ensure(): Promise<ChiefSigner> };
-export type DeskOptions = { kind?: DeskKind; keys?: KeyRing; planOpen?: () => boolean };
+export type DeskOptions = { kind?: DeskKind; keys?: KeyRing; planOpen?: () => boolean; following?: () => boolean };
 type SetupRun = {
   id: string;
   startedAt: string;
@@ -217,6 +246,16 @@ type Data = {
   tokensPending?: { signature: string; buyMints: string[]; account: FollowAccount | null; more: boolean; at: string } | null;
   /** Plans: recent token-check previews (rate limit). */
   tokenPreviews?: number[];
+  /** Plans: token checks used today by this wallet (its share of the global cap). */
+  checksDay?: { day: string; used: number };
+  /** When the owner's revoke landed: no more trading passes, only a slow balance refresh. */
+  revokedAt?: string | null;
+  /** A revoke sent whose end wasn't known: each pass asks Solana until it is. */
+  revokePending?: { signature: string; at: string } | null;
+  /** Per token, the time of the last price reading a hold check or backstop counted (each reading counts once). */
+  priceAt?: Record<string, number>;
+  /** The day the desk last said it asks for more tokens' prices than it may. */
+  priceCapNotedDay?: string | null;
   /** Plans: what CoinGecko called each token the plan checked or lists (for reading rules in words). */
   tokenNames?: Record<string, { symbol: string | null; name: string | null }>;
 };
@@ -255,6 +294,10 @@ export class Desk {
   readonly kind: DeskKind;
   private readonly keys: KeyRing;
   private readonly planOpen: () => boolean;
+  /** Breakout: the owner is still on the allowlist (taken off: no new copies; sells and backstops go on). */
+  private readonly following: () => boolean;
+  /** This pass's price readings that are new (L7): hold checks and backstops count only these. */
+  private freshPrices: Set<string> | null = null;
 
   constructor(
     private readonly store: DeskStore,
@@ -267,6 +310,7 @@ export class Desk {
     const chief: ChiefSigner = { address: io.chiefKey, sign: (w) => io.sign(w) };
     this.keys = opts.keys ?? { current: async () => chief, ensure: async () => chief };
     this.planOpen = opts.planOpen ?? (() => false);
+    this.following = opts.following ?? (() => true);
   }
 
   private get isPlan() {
@@ -355,7 +399,9 @@ export class Desk {
 
   state(): FollowState {
     const d = this.load();
-    const status: FollowState["status"] = !d.account ? "not_set_up" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
+    const flagMissing = d.chain.problems.some((p) => p.startsWith(FLAG_MISSING_PREFIX));
+    // A closed stop flag reads as stopped on chain, but it is a problem to fix, not the owner's stop: said plainly.
+    const status: FollowState["status"] = !d.account ? "not_set_up" : d.revokedAt || flagMissing ? "problem" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
     const pushing = d.feed.lastPushAt !== null && this.io.now() - Date.parse(d.feed.lastPushAt) < PUSH_FRESH_MS;
     const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why, ...(e.source ? { source: e.source, ruleId: e.ruleId ?? null } : {}) });
     const journal = this.journal();
@@ -363,7 +409,8 @@ export class Desk {
       allowed: true,
       accepted: d.accepted,
       status,
-      problem: d.chain.ok ? null : d.chain.problems.join(" ") || "the follow account could not be read",
+      problem: d.revokedAt ? REVOKED_WORDS : flagMissing ? FLAG_HALTED : d.chain.ok ? null : d.chain.problems.join(" ") || "the follow account could not be read",
+      revokedAt: d.revokedAt ?? null,
       account: d.account,
       settings: d.settings,
       feed: { source: pushing ? "push" : "site", lastEventAt: d.feed.lastEventAt, lastCheckedAt: d.feed.lastCheckedAt },
@@ -412,6 +459,25 @@ export class Desk {
     return d.account !== null || !!d.setupRun?.unknownAt;
   }
 
+  /** Something a pass every minute is for: an open position or a sale or buy under way, an active rule, a token change
+   * under way, or (Breakout) a balance to copy with, or (plan) a token to act on. Otherwise passes are rare. */
+  private somethingToWatch(d: Data): boolean {
+    if (d.positions.some((p) => p.status !== "closed") || d.buys.length || d.sells.length || d.tokensPending || d.tokenChange || d.setupRun?.unknownAt) return true;
+    // A plan watches its active rules and the tokens it can act on (its listed tokens); a dust token sent to the vault
+    // is not one of them. A Breakout desk with nothing open has only Breakout's next trade to wait for (the site, read
+    // every minute for free, and pushes wake it).
+    if (this.isPlan) return (d.rules ?? []).some((r) => r.active) || (d.account?.buyMints ?? []).some((m) => big(d.chain.balances[m]) > 0n);
+    return false;
+  }
+
+  /** Whether this pass reads the chain: something to act on now, or the last read older than its cadence. */
+  private chainDue(d: Data): boolean {
+    // A raised (or missing) stop flag is looked at on every stopped pass (every STOPPED_PASS_MS), to see it come down.
+    if (!d.chain.checkedAt || d.chain.stopped || d.inbox.length || d.buys.length || d.sells.length || d.tokensPending || d.revokePending || d.setupRun?.unknownAt) return true;
+    const every = this.somethingToWatch(d) ? CHAIN_WATCH_MS : IDLE_PASS_MS;
+    return this.io.now() - Date.parse(d.chain.checkedAt) >= every - 5_000;
+  }
+
   // ---------------------------------------------------------------------------------------------- the owner's choices
 
   accept(version: unknown, typed: unknown): Promise<RouteResult> {
@@ -444,6 +510,9 @@ export class Desk {
     return this.serial(async () => {
       if (this.isPlan) return { accepted: 0 }; // a plan never follows Breakout
       const d = this.load();
+      // An owner taken off the list still gets Breakout's exits (and stop changes) for the trades it holds: its sales
+      // go on; nothing else is taken in.
+      if (!this.following()) events = events.filter((e) => HELD_TRADE_EVENTS.has(e.kind) && d.positions.some((p) => p.tradeSeq === e.tradeSeq && p.status !== "closed"));
       const now = iso(this.io.now());
       d.feed.lastPushAt = now;
       d.feed.lastEventAt = now;
@@ -487,13 +556,32 @@ export class Desk {
   }
 
   /** Each token a plan may buy must pass the same token rules as any buy, now. A string says which and why not. */
+  /** Takes `n` token checks from this wallet's daily share and the global cap: null, or the refusal. */
+  private async takeChecks(d: Data, n: number): Promise<string | null> {
+    const day = iso(this.io.now()).slice(0, 10);
+    const mine = d.checksDay?.day === day ? d.checksDay.used : 0;
+    if (mine + n > PLAN_CHECKS_PER_WALLET_DAY) return PLAN_CHECKS_WALLET_FULL;
+    if (this.io.planChecks && !(await this.io.planChecks(n))) return PLAN_CHECKS_FULL;
+    d.checksDay = { day, used: mine + n };
+    return null;
+  }
+  /** A refused token check: what this wallet used is kept, and the refusal said (429 for a used-up cap). */
+  private refusedChecks(d: Data, bad: string): RouteResult {
+    this.save(d);
+    return { status: bad === PLAN_CHECKS_FULL || bad === PLAN_CHECKS_WALLET_FULL ? 429 : 400, body: { error: bad } };
+  }
+
   private async checkBuyMints(mints: string[], d?: Data): Promise<string | null> {
+    if (mints.length && d) {
+      const full = await this.takeChecks(d, mints.length);
+      if (full) return full;
+    }
     for (const mint of mints) {
       const chainFacts = await this.io.mintAccount(mint);
       const market = await this.io.marketFacts(mint);
       if (d && !market.budgetOut && (market.symbol || market.name)) (d.tokenNames ??= {})[mint] = { symbol: market.symbol, name: market.name ?? null };
       if (market.budgetOut) return "the day's CoinGecko budget is used up, so the tokens can't be checked; try again tomorrow";
-      const v = judgeToken(mint, chainFacts, market.facts, this.io.now());
+      const v = judgeToken(mint, chainFacts, market.facts, this.io.now(), { plan: true });
       if (!v.ok) return `${market.symbol ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`} can't be bought by a plan: ${v.refusals.join("; ")}`;
     }
     return null;
@@ -506,13 +594,20 @@ export class Desk {
   previewTokens(mints: unknown): Promise<RouteResult> {
     return this.serial(async () => {
       if (!this.isPlan) return { status: 404, body: { error: "not found" } };
-      if (!Array.isArray(mints) || mints.length < 1 || mints.length > PLAN_MAX_BUY_MINTS) return { status: 400, body: { error: `name 1 to ${PLAN_MAX_BUY_MINTS} tokens` } };
+      // Only for a wallet plans are open to, after it accepted the plan's warning: checks cost outside reads.
+      if (!this.planOpen()) return { status: 403, body: { error: "Plans are closed during the beta." } };
       const d = this.load();
+      if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: "accept the plan's warning first" } };
+      if (!Array.isArray(mints) || mints.length < 1 || mints.length > PLAN_MAX_BUY_MINTS) return { status: 400, body: { error: `name 1 to ${PLAN_MAX_BUY_MINTS} tokens` } };
       const now = this.io.now();
       d.tokenPreviews = (d.tokenPreviews ?? []).filter((t) => now - t < 3_600_000);
       if (d.tokenPreviews.length >= PLAN_TOKEN_PREVIEWS_PER_HOUR) return { status: 429, body: { error: "Too many token checks this hour; try again later." } };
       d.tokenPreviews.push(now);
+      // This wallet's daily share, then the global daily cap (all wallets), for the addresses that will really be looked up.
+      const toCheck = new Set(mints.filter((m): m is string => typeof m === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m.trim()) && m.trim() !== USDC_MINT).map((m) => m.trim())).size;
+      const full = toCheck ? await this.takeChecks(d, toCheck) : null;
       this.save(d);
+      if (full) return { status: 429, body: { error: full } };
       const tokens: { mint: string; ok: boolean; symbol: string | null; name: string | null; why: string | null }[] = [];
       for (const raw of mints) {
         const mint = typeof raw === "string" ? raw.trim() : "";
@@ -534,7 +629,7 @@ export class Desk {
           tokens.push({ mint, ok: false, symbol: market.symbol, name: market.name ?? null, why: "the day's CoinGecko budget is used up, so it can't be checked; try again tomorrow" });
           continue;
         }
-        const v = judgeToken(mint, chainFacts, market.facts, now);
+        const v = judgeToken(mint, chainFacts, market.facts, now, { plan: true });
         tokens.push({ mint, ok: v.ok, symbol: market.symbol, name: market.name ?? null, why: v.ok ? null : v.refusals.join("; ") });
         if (market.symbol || market.name) (d.tokenNames ??= {})[mint] = { symbol: market.symbol, name: market.name ?? null };
       }
@@ -603,7 +698,7 @@ export class Desk {
         this.save(d);
         const bad = await this.checkBuyMints(given.buyMints ?? [], d);
         this.save(d);
-        if (bad) return { status: 400, body: { error: bad } };
+        if (bad) return this.refusedChecks(d, bad);
         const key = await this.keys.ensure();
         if (!d.trader || d.trader.address !== key.address) d.trader = { address: key.address, lamports: "0", at: iso(this.io.now()) };
       }
@@ -793,8 +888,10 @@ export class Desk {
       if (!d.account) return { status: 409, body: { error: this.isPlan ? "there is no plan account yet" : "there is no follow account yet" } };
       if (!this.chain) return { status: 503, body: { error: NO_CHAIN } };
       const kind = o.kind;
+      if (kind === "gas_back") return this.isPlan ? this.gasBack(d) : { status: 400, body: { error: "unknown action" } };
       const planOnly = kind === "gas" || kind === "tokens";
-      if ((kind !== "withdraw" && kind !== "revoke" && kind !== "stop" && kind !== "resume" && !planOnly) || (planOnly && !this.isPlan)) return { status: 400, body: { error: "unknown action" } };
+      // "flag" (both kinds): puts a closed stop flag's account back, owner-signed, checked like every owner action.
+      if ((kind !== "withdraw" && kind !== "revoke" && kind !== "stop" && kind !== "resume" && kind !== "flag" && !planOnly) || (planOnly && !this.isPlan)) return { status: 400, body: { error: "unknown action" } };
       let mint: string | undefined;
       let amountRaw: bigint | undefined;
       let buyMints: string[] | undefined;
@@ -808,7 +905,11 @@ export class Desk {
       }
       if (kind === "gas" && amountRaw! > PLAN_MAX_GAS_TOPUP_LAMPORTS) return { status: 400, body: { error: "send at most 1 SOL to the trading key at a time" } };
       if (kind === "tokens") {
-        // A new list of tokens the plan may buy (a new buy permission, owner-signed): the same checks as at setup.
+        // A new list of tokens the plan may buy (a new buy permission, owner-signed): the same checks as at setup, and,
+        // as every path that spends token checks, only while plans are open to this wallet and its warning is accepted
+        // (the second step of a change already under way excepted: it spends none).
+        if (!this.planOpen() && !d.tokenChange) return { status: 403, body: { error: "Plans are closed during the beta: the token list can't be changed now." } };
+        if (d.accepted?.version !== this.acceptVersion && !d.tokenChange) return { status: 409, body: { error: "accept the plan's warning first" } };
         const v = this.setupAmounts({ depositUsd: PLAN_MAX_DEPOSIT_USD, usdcDailyCapUsd: d.account.usdcDailyCapUsd, perSwapMaxUsd: d.account.perSwapMaxUsd, buyMints: o.buyMints });
         if (typeof v === "string" || !v) return { status: 400, body: { error: typeof v === "string" ? v : "name the tokens" } };
         // Half done (the old permission removed, the new one not yet in place): only the same list may finish it.
@@ -816,7 +917,7 @@ export class Desk {
         if (d.tokensPending) return { status: 409, body: { error: "the last token change was sent and its end isn't known yet: try again in a minute" } };
         if (!d.tokenChange) {
           const bad = await this.checkBuyMints(v.buyMints ?? [], d);
-          if (bad) return { status: 400, body: { error: bad } };
+          if (bad) return this.refusedChecks(d, bad);
         }
         buyMints = v.buyMints;
       }
@@ -846,6 +947,12 @@ export class Desk {
       if (out.kind === "refused") return { status: 422, body: { error: `Solana refused it before sending (${out.why})`, notSent: true } };
       const tokens = a.kind === "tokens" && a.buyMints ? { signature: tx.signature!, buyMints: a.buyMints, account: a.account ?? null, more: a.more === true, at: iso(this.io.now()) } : null;
       if (out.kind === "landed") {
+        if (out.ok && a.kind === "revoke") {
+          // Both permissions are gone: nothing can trade from here on, so the desk stops its passes.
+          const dd = this.load();
+          dd.revokedAt = iso(this.io.now());
+          this.save(dd);
+        }
         if (out.ok && tokens) {
           const dd = this.load();
           this.tokensLanded(dd, tokens);
@@ -859,10 +966,12 @@ export class Desk {
         }
         return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true, ...(out.ok && tokens?.more ? { more: true } : {}) } };
       }
-      if (tokens) {
-        // Sent, end unknown: no buys until each pass has asked Solana and the end is known.
+      if (tokens || a.kind === "revoke") {
+        // Sent, end unknown: each pass asks Solana until the end is known (a token change: no buys meanwhile; a revoke:
+        // the passes stop once it is confirmed).
         const dd = this.load();
-        dd.tokensPending = tokens;
+        if (tokens) dd.tokensPending = tokens;
+        else dd.revokePending = { signature: tx.signature!, at: iso(this.io.now()) };
         this.save(dd);
       }
       return { status: 202, body: { ok: false, signature: tx.signature, confirmed: false } };
@@ -884,6 +993,44 @@ export class Desk {
       d.tokenChange = { buyMints: t.buyMints, removedAt: iso(this.io.now()) };
       this.write({ ticketId: `note:tokens:${t.signature}`, tradeSeq: 0, action: "STORE", side: "buy", state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why: "Step 1 of 2 of your token change landed (the old buy permission is removed). Sign step 2 with the same tokens to put the new one in place; no buys until then, sells go on." });
     }
+  }
+
+  /**
+   * "gas_back" (plans): the plan's trading key sends all its SOL above the fee for this one transfer back to the owner's
+   * wallet, and only there (the destination is the account's owner, fixed here; no owner signature is needed). Signed
+   * by the plan's own key, checked before signing: one System transfer, from the key, to the owner.
+   */
+  private async gasBack(d: Data): Promise<RouteResult> {
+    // Everything before the send is refused as "not sent" (4xx, notSent): never anything the page reads as maybe sent.
+    const notSent = (error: string, status = 409): RouteResult => ({ status, body: { error, notSent: true } });
+    const key = await this.keys.current();
+    if (!key || !d.account) return notSent("this plan has no trading key");
+    if (!this.io.solBalance || !this.io.latestBlockhash) return notSent("Solana can't be reached here right now; nothing was sent");
+    const balance = await this.io.solBalance(key.address).catch(() => null);
+    if (balance === null) return notSent("the trading key's SOL could not be read; nothing was sent, try again");
+    const lamports = balance - GAS_BACK_FEE_LAMPORTS;
+    if (lamports <= 0n) return notSent("the trading key has no SOL to send back", 400);
+    const owner = d.account.owner;
+    const hash = await this.io.latestBlockhash().catch(() => null);
+    if (!hash) return notSent("Solana didn't give a recent blockhash; nothing was sent, try again");
+    const { blockhash, lastValidBlockHeight } = hash;
+    const msg = pipe(
+      createTransactionMessage({ version: 0 }),
+      (m) => setTransactionMessageFeePayer(address(key.address), m),
+      (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash as Blockhash, lastValidBlockHeight }, m),
+      (m) => appendTransactionMessageInstructions([transferSolIx({ from: address(key.address), to: address(owner), lamports })], m),
+    );
+    const wire = getBase64EncodedWireTransaction(compileTransaction(msg));
+    const ok = gasBackOnly(wire, key.address, owner);
+    if (ok !== true) return notSent(`refused to sign (${ok}); nothing was sent`);
+    const signed = await key.sign(wire);
+    const out = await this.io.send(signed.wire, signed.signature);
+    const dd = this.load();
+    await this.readTrader(dd);
+    this.save(dd);
+    if (out.kind === "refused") return { status: 422, body: { error: `Solana refused it before sending (${out.why})`, notSent: true } };
+    if (out.kind === "landed") return { status: 200, body: { ok: out.ok, signature: signed.signature, confirmed: true, lamports: lamports.toString() } };
+    return { status: 202, body: { ok: false, signature: signed.signature, confirmed: false, lamports: lamports.toString() } };
   }
 
   /** The signed copy must be the owner's, fully signed, and exactly what was built. A string says why not. */
@@ -948,6 +1095,7 @@ export class Desk {
       vaultValue: s.vaultValue,
       vaultBalances: s.vaultBalances,
       trader: this.load().trader ? { address: this.load().trader!.address, solLamports: this.load().trader!.lamports } : null,
+      revokedAt: s.revokedAt ?? null,
     };
   }
 
@@ -955,11 +1103,22 @@ export class Desk {
   tick(): Promise<{ next: number | null }> {
     return this.serial(async () => {
       const d = this.load();
+      if (d.revokedAt && d.account) {
+        // Revoked: nothing can trade. Only the vault's balances are refreshed, slowly, for withdrawals.
+        await this.readChain(d);
+        await this.learnDecimals(d);
+        this.save(d);
+        return { next: this.io.now() + REVOKED_PASS_MS };
+      }
       await this.recover(d);
-      await this.readChain(d);
+      // The chain is read when due (counted Helius credits); the site is read every pass (free).
+      const chainRead = this.chainDue(d);
+      if (chainRead) await this.readChain(d);
       // A plan has no Breakout feed: only the owner's rules act on it.
       if (!this.isPlan) await this.readFeed(d);
-      else await this.readTrader(d);
+      else if (chainRead) await this.readTrader(d);
+      // Something to do came in (Breakout's site): read the account first.
+      if (!chainRead && (d.buys.length || d.sells.length)) await this.readChain(d);
       if (d.account && !d.chain.stopped) {
         await this.runSells(d);
         await this.runBuys(d);
@@ -978,7 +1137,9 @@ export class Desk {
       }
       this.save(d);
       if (!this.wantsPasses()) return { next: null };
-      return { next: this.io.now() + (d.chain.stopped ? STOPPED_PASS_MS : DESK_PASS_MS) };
+      // A Breakout desk passes every minute (its site read is free; its chain reads follow chainDue); a plan with
+      // nothing to watch rarely.
+      return { next: this.io.now() + (d.chain.stopped ? STOPPED_PASS_MS : !this.isPlan || this.somethingToWatch(d) ? DESK_PASS_MS : IDLE_PASS_MS) };
     });
   }
 
@@ -1004,6 +1165,16 @@ export class Desk {
     if (!this.chain) {
       d.chain = { ...d.chain, ok: false, problems: [NO_CHAIN], checkedAt: iso(this.io.now()) };
       return;
+    }
+    if (d.revokePending) {
+      // A revoke sent with no known end: Solana says whether it landed.
+      try {
+        const st = await this.io.status(d.revokePending.signature);
+        if (st.found && st.ok) d.revokedAt = iso(this.io.now());
+        if (st.found || this.io.now() - Date.parse(d.revokePending.at) > 30 * 60_000) d.revokePending = null;
+      } catch {
+        /* the next pass asks again */
+      }
     }
     if (d.tokensPending) {
       // A token change sent with no known end: Solana says whether it landed.
@@ -1249,9 +1420,11 @@ export class Desk {
     if (d.accepted?.version !== this.acceptVersion) throw new Refused("skipped", this.isPlan ? "the plan's warning has new wording to accept: no new buys until you accept it; sells go on" : "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
     if (d.settings.paused) throw new Refused("skipped", this.isPlan ? "you paused the plan: no rule buys; rules that sell keep running" : "you paused following: no new buys; sells and backstops go on");
     if (d.traderPaused && !o.rule) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
+    if (!this.isPlan && !o.rule && !this.following()) throw new Refused("skipped", "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on");
     if (this.isPlan) {
       if (d.tokenChange || d.tokensPending) throw new Refused("skipped", "the plan's token list is being changed: no buys until the change is in place; sells go on");
       if (!(d.account?.buyMints ?? []).includes(e.mint)) throw new Refused("refused", "this plan can only buy the tokens it lists");
+      await this.readTrader(d); // the trading key's SOL, read fresh before a buy (passes read it only with the chain)
       const lamports = big(d.trader?.lamports);
       if (lamports < PLAN_GAS_MIN_BUY_LAMPORTS) {
         this.gasNote(d, "buy");
@@ -1268,7 +1441,7 @@ export class Desk {
     const chainFacts = await this.io.mintAccount(e.mint);
     const market = await this.io.marketFacts(e.mint);
     if (market.budgetOut) throw new Refused("skipped", "the day's CoinGecko budget is used up, so the token can't be checked");
-    const verdict = judgeToken(e.mint, chainFacts, market.facts, now);
+    const verdict = judgeToken(e.mint, chainFacts, market.facts, now, { plan: this.isPlan });
     if (!verdict.ok) throw new Refused("refused", `token rules: ${verdict.refusals.join("; ")}`);
     const decimals = chainFacts!.decimals;
     const tokenProgram = chainFacts!.program;
@@ -1432,6 +1605,7 @@ export class Desk {
       o.urgentNoted = true;
       this.write(this.row(this.sellRef(o), "sell", "note", `URGENT: this sale has not landed in ${Math.round((now - Date.parse(o.startedAt)) / 60_000)} minutes; still trying`));
     }
+    if (this.isPlan) await this.readTrader(d); // the trading key's SOL, fresh before a sale
     if (this.isPlan && big(d.trader?.lamports) < PLAN_GAS_MIN_SELL_LAMPORTS) this.gasNote(d, "sell");
     const bal = await this.balances(d);
     if (!bal) throw new Error("the account's balances could not be read");
@@ -1523,17 +1697,24 @@ export class Desk {
       if (!mine.length && d.positions.some((p) => p.mint === mint)) continue;
       const decimals = mine[0]?.decimals ?? known[mint]?.decimals;
       const price = prices[mint];
-      const valueUsd = price !== undefined && decimals !== undefined ? (Number(big(raw)) / 10 ** decimals) * price : null;
-      if (valueUsd === null) accountValue = null;
-      else if (accountValue !== null) accountValue += valueUsd;
-      // What the account's own buys of it cost, for what is still held (null when it holds some it didn't buy).
+      // A bought token is the desk's own amount (its positions' held, never more than the vault has): anything sent in
+      // from outside (an airdrop, a top-up) is left out, so it can't hide the cost and stop a cost rule from firing.
       const heldByPositions = mine.reduce((n, p) => n + big(p.heldRaw), 0n);
-      const cost = mine.length && heldByPositions >= big(raw) - big(raw) / 200n ? mine.reduce((n, p) => n + p.costUsd * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1), 0) : null;
+      const amount = mine.length ? (heldByPositions < big(raw) ? heldByPositions : big(raw)) : big(raw);
+      const valueUsd = price !== undefined && decimals !== undefined ? (Number(amount) / 10 ** decimals) * price : null;
+      // A never-bought token with no price is left out of the account's value (so max_share keeps working); a bought
+      // one with no price leaves the value unknown.
+      if (valueUsd === null) {
+        if (mine.length) accountValue = null;
+      } else if (accountValue !== null) accountValue += valueUsd;
+      // What the account's own buys cost, for what they still hold.
+      const cost = mine.length ? mine.reduce((n, p) => n + p.costUsd * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1), 0) * (heldByPositions > 0n && amount < heldByPositions ? Number(amount) / Number(heldByPositions) : 1) : null;
       holdings.push({ mint, symbol: mine[0]?.symbol ?? known[mint]?.symbol ?? null, valueUsd, priceUsd: price ?? null, costUsd: cost, bought: mine.length > 0 });
     }
     d.ruleMem ??= {};
     for (const rule of rules) {
-      const r = evaluateRule(rule, d.ruleMem[rule.id] ?? freshMemory(), { holdings, accountValueUsd: accountValue, prices, now });
+      const fresh = this.freshPrices;
+      const r = evaluateRule(rule, d.ruleMem[rule.id] ?? freshMemory(), { holdings, accountValueUsd: accountValue, prices, now, ...(fresh ? { fresh: (m: string) => fresh.has(m) } : {}) });
       d.ruleMem[rule.id] = r.mem;
       for (const n of r.notes) this.write(this.row({ id: `rule:${rule.id}:note:${n.key}`, action: "STORE", tradeSeq: 0, mint: n.mint, symbol: holdings.find((h) => h.mint === n.mint)?.symbol ?? null }, null, "note", n.why));
       let fired = false;
@@ -1595,17 +1776,46 @@ export class Desk {
   private async readPrices(d: Data): Promise<Record<string, number>> {
     const now = this.io.now();
     const bal = d.chain.balances;
+    // Only what the desk acts on: its active rules' tokens first, then its open positions; never every vault balance.
     const ruleMints = (d.rules ?? []).filter((r) => r.active && r.scope.kind === "token").map((r) => (r.scope as { mint: string }).mint);
-    const mints = [...new Set([...d.positions.filter((p) => p.status !== "closed").map((p) => p.mint), ...Object.keys(bal).filter((m) => m !== USDC_MINT && big(bal[m]) > 0n), ...ruleMints])];
-    if (!mints.length && !Object.keys(bal).length) return {};
-    const r = await this.io.prices(mints).catch(() => ({ prices: {} as Record<string, number>, budgetOut: false }));
-    d.lastPrices = { ...(d.lastPrices ?? {}), ...r.prices };
+    const wanted = [...new Set([...ruleMints, ...d.positions.filter((p) => p.status !== "closed").map((p) => p.mint)])].filter((m) => m !== USDC_MINT);
+    const mints = wanted.slice(0, DESK_PRICE_TOKENS);
     const day = iso(now).slice(0, 10);
+    if (wanted.length > mints.length && d.priceCapNotedDay !== day) {
+      d.priceCapNotedDay = day;
+      console.warn(JSON.stringify({ event: "desk_price_tokens_over", wanted: wanted.length, kept: mints.length }));
+      this.write({ ticketId: `note:prices:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: `Note: prices are read for ${DESK_PRICE_TOKENS} tokens at most (your rules' tokens first); ${wanted.length - mints.length} more wait without a price, so rules and backstops on them don't act.` });
+    }
+    this.freshPrices = new Set();
+    if (!mints.length && !Object.keys(bal).length) return {};
+    const r = await this.io.prices(mints).catch(() => ({ prices: {} as Record<string, number>, budgetOut: false, at: undefined }));
+    // Each reading counts once: a reading the watcher gave out before (same time) isn't a new check.
+    d.priceAt ??= {};
+    for (const m of Object.keys(r.prices)) {
+      const at = r.at?.[m];
+      if (at === undefined) this.freshPrices.add(m);
+      else if (at > (d.priceAt[m] ?? 0)) {
+        this.freshPrices.add(m);
+        d.priceAt[m] = at;
+      }
+    }
+    d.lastPrices = { ...(d.lastPrices ?? {}), ...r.prices };
     if (r.budgetOut && d.feed.budgetNotedDay !== day) {
       d.feed.budgetNotedDay = day;
       this.write({ ticketId: `note:budget:${day}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Note: the day's CoinGecko budget is used up: the price backstop, your price-based rules and the vault's value wait; sells and the time backstop go on." });
     }
     return r.prices;
+  }
+
+  /** Decimals of anything the vault holds that the desk didn't buy itself (sent in by the owner, say), from its mint. */
+  private async learnDecimals(d: Data) {
+    const known = (d.known ??= {});
+    for (const p of d.positions) known[p.mint] ??= { decimals: p.decimals, symbol: p.symbol };
+    for (const [mint, raw] of Object.entries(d.chain.balances)) {
+      if (mint === USDC_MINT || known[mint] || big(raw) <= 0n) continue;
+      const facts = await this.io.mintAccount(mint).catch(() => null);
+      if (facts) known[mint] = { decimals: facts.decimals, symbol: null };
+    }
   }
 
   private async backstops(d: Data, prices: Record<string, number>) {
@@ -1615,8 +1825,10 @@ export class Desk {
     for (const p of open) {
       if (d.sells.some((o) => o.tradeSeq === p.tradeSeq)) continue;
       const price = prices[p.mint];
-      if (price !== undefined && underStop(price, p.plan)) p.underStopChecks += 1;
-      else if (price !== undefined) p.underStopChecks = 0;
+      const fresh = !this.freshPrices || this.freshPrices.has(p.mint);
+      if (price !== undefined && underStop(price, p.plan)) {
+        if (fresh) p.underStopChecks += 1; // the same reading again is not another check
+      } else if (price !== undefined) p.underStopChecks = 0;
       const exitSeen = !!d.tickets.trades[String(p.tradeSeq)]?.exitTicket;
       let why: string | null = null;
       let kind: "stop" | "time" = "stop";
@@ -1632,14 +1844,7 @@ export class Desk {
         await this.runSells(d);
       }
     }
-    // Decimals of anything the vault holds that the desk didn't buy itself (sent in by the owner, say), from its mint.
-    const known = (d.known ??= {});
-    for (const p of d.positions) known[p.mint] ??= { decimals: p.decimals, symbol: p.symbol };
-    for (const mint of Object.keys(bal)) {
-      if (mint === USDC_MINT || known[mint] || big(bal[mint]) <= 0n) continue;
-      const facts = await this.io.mintAccount(mint).catch(() => null);
-      if (facts) known[mint] = { decimals: facts.decimals, symbol: null };
-    }
+    await this.learnDecimals(d);
     // The feed's silence is a note only.
     const last = Math.max(d.feed.lastEventAt ? Date.parse(d.feed.lastEventAt) : 0, d.feed.lastPushAt ? Date.parse(d.feed.lastPushAt) : 0);
     const quiet = last > 0 && now - last > BACKSTOP.silenceMs;
@@ -1649,19 +1854,20 @@ export class Desk {
     } else if (!quiet) d.feed.quietNoted = false;
     // The vault's value: USDC plus each token at CoinGecko's price.
     if (Object.keys(bal).length) {
+      // The desk's own amounts only (as the rules value them): open positions, never more than the vault holds; crumbs
+      // of closed ones and tokens sent in from outside are left out. A position with no price this minute is valued at
+      // its last price, else at its cost, so one unpriced token never stops the chart.
       let value = Number(big(bal[USDC_MINT])) / 1e6;
-      let priced = true;
-      for (const [mint, raw] of Object.entries(bal)) {
-        if (mint === USDC_MINT || big(raw) <= 0n) continue;
-        const p = d.positions.find((x) => x.mint === mint);
-        const pr = prices[mint];
-        if (pr === undefined || !p) {
-          priced = priced && !p;
-          continue;
-        }
-        value += (Number(big(raw)) / 10 ** p.decimals) * pr;
+      for (const mint of new Set(open.map((p) => p.mint))) {
+        const mine = open.filter((p) => p.mint === mint);
+        const held = mine.reduce((n, p) => n + big(p.heldRaw), 0n);
+        const amount = held < big(bal[mint]) ? held : big(bal[mint]);
+        if (amount <= 0n) continue;
+        const pr = prices[mint] ?? d.lastPrices?.[mint];
+        if (pr !== undefined) value += (Number(amount) / 10 ** mine[0].decimals) * pr;
+        else value += mine.reduce((n, p) => n + p.costUsd * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1), 0) * (held > 0n ? Number(amount) / Number(held) : 0);
       }
-      if (priced) {
+      {
         const series = JSON.parse(this.store.get("value") ?? "[]") as { at: string; usd: number }[];
         const lastAt = series.length ? Date.parse(series[series.length - 1].at) : 0;
         if (now - lastAt >= 55_000) {
@@ -1686,4 +1892,18 @@ const tooLarge = (err: unknown): never => {
 /** The same tokens, in any order. */
 function sameList(a: readonly string[], b: readonly string[]) {
   return a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
+}
+
+/** A gas_back transaction is exactly one System transfer, paid by and from the trading key, to the owner: true, or why not. */
+export function gasBackOnly(wire: string, key: string, owner: string): true | string {
+  const m = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(wire)).messageBytes);
+  if (m.version !== 0 || m.staticAccounts[0] !== key) return "not paid by the trading key";
+  if (m.instructions.length !== 1) return "more than one instruction";
+  const ix = m.instructions[0];
+  if (m.staticAccounts[ix.programAddressIndex] !== "11111111111111111111111111111111") return "not a SOL transfer";
+  const data = ix.data ?? new Uint8Array();
+  if (data.length !== 12 || new DataView(data.buffer, data.byteOffset).getUint32(0, true) !== 2) return "not a SOL transfer";
+  const accs = (ix.accountIndices ?? []).map((i) => m.staticAccounts[i]);
+  if (accs[0] !== key || accs[1] !== owner || accs.length !== 2) return "not from the trading key to the owner";
+  return true;
 }

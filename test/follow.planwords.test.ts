@@ -5,7 +5,7 @@
 // token by symbol and answers a buy even for a token it can't buy (token "" when not in the list).
 import { describe, expect, it } from "vitest";
 import { PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, type FollowRule } from "../src/core/follow/contract";
-import { Desk, type DeskStore } from "../src/core/follow/desk";
+import { Desk, IDLE_PASS_MS, type DeskStore } from "../src/core/follow/desk";
 import { planKeyRing } from "../src/core/follow/planKey";
 import { FakeDeskWorld, fakeRuleReader, setUpOneByOne, testWrapSecret, type WordsToken } from "./e2e/support/follow";
 import { newKey, signWire } from "./e2e/support/keys";
@@ -70,6 +70,7 @@ describe("a plan's rules in words", () => {
   it("an unlisted token the account happens to hold can be sold in words, but not bought", async () => {
     const { w, desk, asked } = await newPlan();
     w.setBal(desk.state().account!.vault, BONK, 1_000_000_000n); // someone sent the vault some Bonk
+    w.clock += IDLE_PASS_MS; // the next chain read of a plan with nothing to watch
     await desk.tick();
     const buy = await desk.previewRule({ text: "buy $1 of Bonk every Monday at 14:00 UTC" });
     expect(tokensAsked(asked.at(-1)!).map((t) => [t.address, t.symbol, t.held, t.buyable])).toEqual([

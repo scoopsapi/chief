@@ -18,15 +18,19 @@ const isTimeout = (e: unknown) => {
 };
 
 /** Wraps a transport so every request without a signal of its own gets one with a time limit. */
-export function timedTransport(inner: RpcTransport, o: { timeoutMs?: number; tries?: number } = {}): RpcTransport {
+export function timedTransport(inner: RpcTransport, o: { timeoutMs?: number; tries?: number; onRequest?: (method: string) => void } = {}): RpcTransport {
   const timeoutMs = o.timeoutMs ?? RPC_TIMEOUT_MS;
   const readTries = o.tries ?? RPC_READ_TRIES;
   const timed = async (config: Parameters<RpcTransport>[0]) => {
-    if (config.signal) return inner(config);
+    if (config.signal) {
+      o.onRequest?.(String((config.payload as { method?: unknown } | null)?.method ?? "unknown"));
+      return inner(config);
+    }
     const method = (config.payload as { method?: unknown } | null)?.method;
     const tries = method === "sendTransaction" ? 1 : readTries;
     for (let i = 1; ; i++) {
       try {
+        o.onRequest?.(String(method ?? "unknown")); // each request sent is counted (a retry too)
         return await inner({ ...config, signal: AbortSignal.timeout(timeoutMs) });
       } catch (e) {
         if (i >= tries || !isTimeout(e)) {
@@ -40,6 +44,6 @@ export function timedTransport(inner: RpcTransport, o: { timeoutMs?: number; tri
 }
 
 /** createSolanaRpc, with every request limited (see above). */
-export function createTimedSolanaRpc(url: string, o: { timeoutMs?: number; tries?: number } = {}): ReturnType<typeof createSolanaRpc<string>> {
+export function createTimedSolanaRpc(url: string, o: { timeoutMs?: number; tries?: number; onRequest?: (method: string) => void } = {}): ReturnType<typeof createSolanaRpc<string>> {
   return createSolanaRpcFromTransport(timedTransport(createDefaultRpcTransport({ url }), o)) as unknown as ReturnType<typeof createSolanaRpc<string>>;
 }

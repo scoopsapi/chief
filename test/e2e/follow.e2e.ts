@@ -5,7 +5,9 @@
 // forged or replayed pushes, rule failures; and a restart with a signature whose end isn't known.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PUSH_MAX_BYTES, type FollowEvent, type FollowState } from "../../src/core/follow/contract";
-import { fakeEffect } from "../../src/core/follow/fakeChain";
+import { BAD_PUSHES_PER_MIN, IP_PUSHES_PER_MIN, PUSH_RATE_PER_MIN } from "../../src/core/follow/push";
+import { FLAG_HALTED } from "../../src/core/follow/desk";
+import { fakeAddress, fakeEffect } from "../../src/core/follow/fakeChain";
 import { USDC_MINT } from "../../src/core/jupiter";
 import { addr } from "../support/wallet";
 import { BREAKOUT_MINT, BREAKOUT_PRICE, installFollowWorld, mintData, newChiefKey, newPushKey, pushBody, pushEvent, siteBody, siteCard, type FollowWorld, type PushKey } from "./support/follow";
@@ -27,7 +29,7 @@ const DIRTY_MINT = addr("mint:DIRTY");
 const jupPrice: Record<string, number> = {};
 
 beforeAll(async () => {
-  for (let i = 0; i < 7; i++) owners.push(await newKey());
+  for (let i = 0; i < 8; i++) owners.push(await newKey());
   outsider = await newKey();
   pushKey = await newPushKey();
   const ck = await newChiefKey();
@@ -123,6 +125,8 @@ async function sendPush(events: FollowEvent[], o: { key?: PushKey; sentAt?: stri
 
 /** TEST-ONLY: one pass of an owner's desk now (what its minute alarm runs), through the Durable Object binding. */
 async function pass(key: TestKey) {
+  // Each pass stands for a new minute: the shared price watcher reads afresh (a reading counts once, desk.ts).
+  await (await chief.priceWatch()).age(60_000);
   const ns = (await chief.mf.getDurableObjectNamespace("FollowDesk")) as unknown as DurableObjectNamespace;
   await (ns.get(ns.idFromName(`follow-${key.address}`)) as unknown as { tick(): Promise<unknown> }).tick();
 }
@@ -179,6 +183,33 @@ describe("the Danger Zone routes", () => {
     expect(after.setup).toBeNull();
     expect(after.account).toMatchObject({ owner: key.address, chiefKey: chiefAddress, usdcDailyCapUsd: 50, perSwapMaxUsd: 25 });
     expect(after.account!.createdSignatures).toHaveLength(4);
+  });
+});
+
+describe("the stop flag's account closed", () => {
+  // Before the desk tests: the budget test there uses up the day's CoinGecko credits.
+  it("halts sales, said plainly; the owner puts it back through the real route and the waiting sale goes", async () => {
+    const key = owners[7];
+    const { cookie, vault } = await setUp(key);
+    await sendPush([pushEvent("opened", 1700)]);
+    await waitFor(key, (x) => row(x, "tk:1700:opened")?.state === "landed");
+    // A wallet's "close empty accounts" tool closes the empty stop flag (the fake chain's marker for it).
+    const flag = (await chief.call<FollowState>("/api/follow/state", { cookie })).body.account!.stopFlag;
+    const closed = await fakeAddress(`${flag}:closed`);
+    world.setWallet(closed, [{ label: `${closed}:closed`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: closed }]);
+    // Breakout's exit comes: the desk reads the account for it, finds the flag closed, and holds the sale.
+    await sendPush([pushEvent("closed", 1700)]);
+    await pass(key);
+    let s = await waitFor(key, (x) => x.problem === FLAG_HALTED);
+    expect(s.status).toBe("problem");
+    expect(swapsSent(vault).map((x) => x.effect!.side)).toEqual(["buy"]); // the sale waits
+    const built = await chief.post<{ actionId: string; transaction: string }>("/api/follow/owner", { kind: "flag" }, cookie);
+    expect(built.status, JSON.stringify(built.body)).toBe(200);
+    expect((await chief.post("/api/follow/owner/submit", { actionId: built.body.actionId, signedTransaction: await signWire(built.body.transaction, key) }, cookie)).status).toBe(200);
+    await pass(key);
+    s = await waitFor(key, (x) => row(x, "tk:1700:closed")?.state === "landed");
+    expect(s.status).toBe("watching");
+    expect(swapsSent(vault).map((x) => x.effect!.side)).toEqual(["buy", "sell"]);
   });
 });
 
@@ -406,3 +437,31 @@ describe("the desk", () => {
     expect(world.since(from, "coingecko")).toEqual([]);
   });
 });
+
+describe("pushes and their limits", () => {
+  // Last in this file: it sends a minute's worth of forged pushes.
+  it("only verified pushes count toward the push rate: a flood of forged ones is answered 429 and never blocks Bumpwise", async () => {
+    const forger = await newPushKey(pushKey.keyId);
+    const statuses: number[] = [];
+    for (let i = 0; i < PUSH_RATE_PER_MIN + 5; i++) statuses.push((await sendPush([pushEvent("plan_changed", 700)], { key: forger })).status);
+    expect(statuses.slice(0, BAD_PUSHES_PER_MIN)).toEqual(Array(BAD_PUSHES_PER_MIN).fill(401));
+    expect(statuses.slice(BAD_PUSHES_PER_MIN).every((x) => x === 429)).toBe(true);
+    expect((await sendPush([pushEvent("plan_changed", 700)])).status).toBe(200);
+  });
+
+  it("one address sending too many is cut before any signature is checked; another address is not", async () => {
+    const statuses: number[] = [];
+    let last: { error?: string } = {};
+    for (let i = 0; i <= IP_PUSHES_PER_MIN; i++) {
+      const r = await chief.call<{ error?: string }>("/api/follow/events", { method: "POST", body: "{}", headers: { "x-chief-signature": "AAAA", "cf-connecting-ip": "203.0.113.9" } });
+      statuses.push(r.status);
+      last = r.body;
+    }
+    expect(statuses.at(-1)).toBe(429);
+    expect(last.error).toBe("too many pushes from this address");
+    const body = pushBody([pushEvent("plan_changed", 701)], pushKey.keyId);
+    const ok = await chief.call("/api/follow/events", { method: "POST", body, headers: { "x-chief-signature": await pushKey.sign(body), "cf-connecting-ip": "198.51.100.7" } });
+    expect(ok.status).toBe(200);
+  });
+});
+
