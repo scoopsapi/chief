@@ -414,8 +414,10 @@ export const PLAN_ACCEPT_PHRASE = "I understand this is not financial advice and
 
 /** Everything the plan page shows. `GET /api/plan/state`, for the signed-in owner (any wallet). */
 export type PlanState = {
-  /** New plan setups are open (Worker variable PLAN_OPEN = "1"). Closed: existing plans keep working, sells are never
-   * blocked, but no new plan can be set up. */
+  /** New plan setups are open for THIS signed-in wallet. Worker variable PLAN_OPEN: "1" opens plans to every signed-in
+   * wallet; a comma-separated list of wallet addresses opens them only to those (spaces allowed; entries that aren't
+   * addresses are ignored, never read as "open to all"); unset or anything else: closed to everyone. Closed: existing
+   * plans keep working, sells are never blocked, but no new plan can be set up ("Plans are closed during the beta"). */
   open: boolean;
   accepted: { at: string; version: number } | null;
   status: "not_set_up" | "running" | "paused" | "stopped" | "problem";
@@ -438,7 +440,7 @@ export type PlanState = {
  *   POST /api/plan/accept      { version, typed }                      typed must equal PLAN_ACCEPT_PHRASE
  *   POST /api/plan/settings    { settings }                            clamped; pause/resume here
  *   POST /api/plan/setup       { depositUsd, usdcDailyCapUsd, perSwapMaxUsd, buyMints } (or {} to resume)
- *        → FollowSetupProgress; refused when PLAN_OPEN isn't "1", over PLAN_MAX_DEPOSIT_USD, or a mint fails the token
+ *        → FollowSetupProgress; refused (403) when PLAN_OPEN doesn't open plans to this wallet, over PLAN_MAX_DEPOSIT_USD, or a mint fails the token
  *          checks (each buyMint must pass the same token rules as any buy)
  *   POST /api/plan/setup/step  { setupId, index, signedTransaction }   as /api/follow/setup/step
  *   POST /api/plan/owner, /api/plan/owner/submit                       as the follow owner actions (withdraw, revoke,
