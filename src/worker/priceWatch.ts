@@ -92,7 +92,7 @@ export class PriceWatch extends DurableObject<AppEnv> {
     const mints = [...new Set(Object.values(s.desks).flatMap((d) => d.mints))].slice(0, MAX_TOKENS);
     if (!mints.length) return;
     const budget = budgetStub(this.env);
-    const usage = await budget.usage();
+    const usage = await budget.usage({ for: "price_watch" }); // its own reserve included
     s.budgetOut = usage.coingecko_credits.spent + usage.coingecko_credits.reserved >= usage.coingecko_credits.cap;
     if (s.budgetOut) return;
     for (let i = 0; i < mints.length; i += BATCH) {

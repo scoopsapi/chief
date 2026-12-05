@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getBase58Decoder, getBase64Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, type FollowRule } from "../src/core/follow/contract";
-import { Desk, PLAN_GAS_MIN_BUY_LAMPORTS, PLAN_GAS_MIN_SELL_LAMPORTS, PLAN_SETUP_STARTS_PER_HOUR, PLAN_TOKEN_PREVIEWS_PER_HOUR, PLANS_NOT_CONFIGURED, type DeskStore } from "../src/core/follow/desk";
+import { Desk, PLAN_GAS_MIN_BUY_LAMPORTS, PLAN_GAS_MIN_SELL_LAMPORTS, PLAN_SETUP_STARTS_PER_HOUR, PLAN_CHECKS_FULL, PLAN_TOKEN_PREVIEWS_PER_HOUR, PLANS_NOT_CONFIGURED, type DeskStore } from "../src/core/follow/desk";
 import { openPlanKey, planKeyRing, wrapKeyFrom, type WrappedKey } from "../src/core/follow/planKey";
 import { USDC_MINT } from "../src/core/jupiter";
 import { BREAKOUT_MINT, FakeDeskWorld, mintData, OTHER_MINT, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
@@ -399,8 +399,36 @@ describe("a paused plan", () => {
 });
 
 describe("checking tokens before a plan (tokens/preview)", () => {
+  it("only for a wallet plans are open to, after it accepted the warning; nothing is looked up otherwise", async () => {
+    const closed = await planDesk({ open: false });
+    await closed.desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
+    const cg0 = closed.w.calls.cg;
+    expect((await closed.desk.previewTokens([BREAKOUT_MINT])).body).toEqual({ error: "Plans are closed during the beta." });
+    const fresh = await planDesk();
+    expect((await fresh.desk.previewTokens([BREAKOUT_MINT])).status).toBe(409); // not accepted yet
+    expect(closed.w.calls.cg).toBe(cg0);
+    expect(fresh.w.calls.cg).toBe(0);
+  });
+
+  it("a global daily cap on token checks across all wallets: previews, setups and token changes share it", async () => {
+    const w = await FakeDeskWorld.create();
+    w.checksLeft = 3;
+    const a = await planDesk({ w });
+    await a.desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
+    expect((await a.desk.previewTokens([BREAKOUT_MINT, OTHER_MINT])).status).toBe(200); // 2 used
+    const b = await planDesk({ w }); // another wallet, the same day
+    await b.desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
+    const cg0 = w.calls.cg;
+    const full = await b.desk.previewTokens([BREAKOUT_MINT, OTHER_MINT]);
+    expect(full).toEqual({ status: 429, body: { error: PLAN_CHECKS_FULL } });
+    expect(w.calls.cg).toBe(cg0); // nothing looked up
+    expect((await b.desk.startSetup({ ...AMOUNTS, buyMints: [BREAKOUT_MINT, OTHER_MINT] })).status).toBe(429);
+    expect((await b.desk.startSetup(AMOUNTS)).status).toBe(200); // the last one
+  });
+
   it("names each token and runs the buy token rules; refuses bad addresses, USDC and repeats; saves nothing", async () => {
     const r = await planDesk();
+    await r.desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
     const before = JSON.stringify([...r.store.m.entries()].filter(([k]) => k !== "desk"));
     const out = await r.desk.previewTokens([BREAKOUT_MINT, "not-a-mint", USDC_MINT, BREAKOUT_MINT]);
     expect(out.status).toBe(200);
@@ -422,6 +450,7 @@ describe("checking tokens before a plan (tokens/preview)", () => {
 
   it("a few an hour per wallet; plans only", async () => {
     const r = await planDesk();
+    await r.desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
     for (let i = 0; i < PLAN_TOKEN_PREVIEWS_PER_HOUR; i++) expect((await r.desk.previewTokens([BREAKOUT_MINT])).status).toBe(200);
     expect((await r.desk.previewTokens([BREAKOUT_MINT])).status).toBe(429);
     r.w.clock += 3_600_001;

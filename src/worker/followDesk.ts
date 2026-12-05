@@ -45,12 +45,12 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
   const jupiter = new Jupiter(new CallLog(2), env.JUPITER_API_KEY);
   const helius = (n = 1) => budget.record("helius_credits", n).catch(() => {});
   /** A CoinGecko read, only while the day's cap has room; its credits are recorded after. */
-  async function cg<T>(fn: (c: CoinGecko) => Promise<T>): Promise<{ value: T | null; budgetOut: boolean }> {
+  async function cg<T>(fn: (c: CoinGecko, log: CallLog) => Promise<T>): Promise<{ value: T | null; budgetOut: boolean }> {
     const usage = await budget.usage();
     if (usage.coingecko_credits.spent + usage.coingecko_credits.reserved >= usage.coingecko_credits.cap) return { value: null, budgetOut: true };
     const log = new CallLog(3);
     try {
-      return { value: await fn(new CoinGecko(env.COINGECKO_API_KEY, log, noCache)), budgetOut: false };
+      return { value: await fn(new CoinGecko(env.COINGECKO_API_KEY, log, noCache), log), budgetOut: false };
     } catch {
       return { value: null, budgetOut: false };
     } finally {
@@ -69,6 +69,13 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       const ns = env.PriceWatch as unknown as DurableObjectNamespace<PriceWatch>;
       return ns.get(ns.idFromName("global")).read(deskName, mints);
     },
+    async planChecks(n) {
+      // The global daily cap on plan token checks (all wallets together).
+      const r = await budget.reserve("plan_checks", n);
+      if (!r.ok) return false;
+      await budget.settle(r.ticket, n);
+      return true;
+    },
     async solBalance(address) {
       await helius();
       try {
@@ -79,9 +86,9 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       }
     },
     async marketFacts(mint) {
-      const r = await cg(async (c) => {
-        const cache = workersCache(env);
-        const shared = new CoinGecko(env.COINGECKO_API_KEY, new CallLog(3), cache);
+      const r = await cg(async (c, log) => {
+        // The cached token info is counted too (same log): a cache hit costs nothing, a miss its credits.
+        const shared = new CoinGecko(env.COINGECKO_API_KEY, log, workersCache(env));
         const [markets, info] = await Promise.all([c.tokensMulti([mint], 1), shared.tokenInfo(mint).catch(() => null)]);
         const m = markets.tokens.find((t) => t.mint === mint) ?? null;
         const pools = m?.topPool ? await c.poolsMulti([m.topPool]).catch(() => null) : null;

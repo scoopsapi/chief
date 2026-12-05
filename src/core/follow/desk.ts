@@ -97,6 +97,8 @@ export const WORD_NAME_LOOKUPS = 10;
 export const PLAN_TOKEN_PREVIEWS_PER_HOUR = 20;
 /** The most SOL the owner can send the trading key in one "gas" action. */
 export const PLAN_MAX_GAS_TOPUP_LAMPORTS = 1_000_000_000n;
+/** Every wallet's plan token checks for the day are used up (Budget kind plan_checks). */
+export const PLAN_CHECKS_FULL = "Token checks are at today's limit for everyone; try again tomorrow.";
 export const PLANS_NOT_CONFIGURED = "Plans aren't configured on this server yet.";
 
 /** What the desk says when the Worker has no on-chain part (FOLLOW_GUARD_PROGRAM unset). */
@@ -488,6 +490,7 @@ export class Desk {
 
   /** Each token a plan may buy must pass the same token rules as any buy, now. A string says which and why not. */
   private async checkBuyMints(mints: string[], d?: Data): Promise<string | null> {
+    if (mints.length && this.io.planChecks && !(await this.io.planChecks(mints.length))) return PLAN_CHECKS_FULL;
     for (const mint of mints) {
       const chainFacts = await this.io.mintAccount(mint);
       const market = await this.io.marketFacts(mint);
@@ -506,13 +509,19 @@ export class Desk {
   previewTokens(mints: unknown): Promise<RouteResult> {
     return this.serial(async () => {
       if (!this.isPlan) return { status: 404, body: { error: "not found" } };
-      if (!Array.isArray(mints) || mints.length < 1 || mints.length > PLAN_MAX_BUY_MINTS) return { status: 400, body: { error: `name 1 to ${PLAN_MAX_BUY_MINTS} tokens` } };
+      // Only for a wallet plans are open to, after it accepted the plan's warning: checks cost outside reads.
+      if (!this.planOpen()) return { status: 403, body: { error: "Plans are closed during the beta." } };
       const d = this.load();
+      if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: "accept the plan's warning first" } };
+      if (!Array.isArray(mints) || mints.length < 1 || mints.length > PLAN_MAX_BUY_MINTS) return { status: 400, body: { error: `name 1 to ${PLAN_MAX_BUY_MINTS} tokens` } };
       const now = this.io.now();
       d.tokenPreviews = (d.tokenPreviews ?? []).filter((t) => now - t < 3_600_000);
       if (d.tokenPreviews.length >= PLAN_TOKEN_PREVIEWS_PER_HOUR) return { status: 429, body: { error: "Too many token checks this hour; try again later." } };
       d.tokenPreviews.push(now);
       this.save(d);
+      // The global daily cap (all wallets), for the addresses that will really be looked up.
+      const toCheck = new Set(mints.filter((m): m is string => typeof m === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m.trim()) && m.trim() !== USDC_MINT).map((m) => m.trim())).size;
+      if (toCheck && this.io.planChecks && !(await this.io.planChecks(toCheck))) return { status: 429, body: { error: PLAN_CHECKS_FULL } };
       const tokens: { mint: string; ok: boolean; symbol: string | null; name: string | null; why: string | null }[] = [];
       for (const raw of mints) {
         const mint = typeof raw === "string" ? raw.trim() : "";
@@ -603,7 +612,7 @@ export class Desk {
         this.save(d);
         const bad = await this.checkBuyMints(given.buyMints ?? [], d);
         this.save(d);
-        if (bad) return { status: 400, body: { error: bad } };
+        if (bad) return { status: bad === PLAN_CHECKS_FULL ? 429 : 400, body: { error: bad } };
         const key = await this.keys.ensure();
         if (!d.trader || d.trader.address !== key.address) d.trader = { address: key.address, lamports: "0", at: iso(this.io.now()) };
       }
@@ -816,7 +825,7 @@ export class Desk {
         if (d.tokensPending) return { status: 409, body: { error: "the last token change was sent and its end isn't known yet: try again in a minute" } };
         if (!d.tokenChange) {
           const bad = await this.checkBuyMints(v.buyMints ?? [], d);
-          if (bad) return { status: 400, body: { error: bad } };
+          if (bad) return { status: bad === PLAN_CHECKS_FULL ? 429 : 400, body: { error: bad } };
         }
         buyMints = v.buyMints;
       }

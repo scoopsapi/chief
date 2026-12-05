@@ -234,6 +234,13 @@ export class FakeDeskWorld implements DeskIo {
     }
   }
 
+  /** The global daily cap on plan token checks (Budget plan_checks): how many are left today. */
+  checksLeft = Number.POSITIVE_INFINITY;
+  async planChecks(n: number) {
+    if (n > this.checksLeft) return false;
+    this.checksLeft -= n;
+    return true;
+  }
   /** SOL by address (a plan's trading key's gas); unknown addresses have none. */
   lamports = new Map<string, bigint>();
   async solBalance(address: string) {

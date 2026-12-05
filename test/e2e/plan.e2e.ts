@@ -259,9 +259,14 @@ describe("plans, through the Worker", () => {
   it("tokens/preview names each token and runs the buy token rules, counted against the Budget; needs a session", async () => {
     expect((await post("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT] }, null)).status).toBe(401);
     const { cookie } = await chief.signIn(planners[2]);
+    // Only after the plan's warning is accepted (checks cost outside reads).
+    expect((await post("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT] }, cookie)).status).toBe(409);
+    expect((await post("/api/plan/accept", { version: PLAN_ACCEPT_VERSION, typed: PLAN_ACCEPT_PHRASE }, cookie)).status).toBe(200);
     const budget = await chief.budget();
     const spent = (await budget.usage()).coingecko_credits.spent;
+    const checks = (await budget.usage()).plan_checks.spent;
     await chief.purgeCache();
+    const from = world.mark();
     const r = await post<{ tokens: { mint: string; ok: boolean; symbol: string | null; why: string | null }[] }>("/api/plan/tokens/preview", { mints: [BREAKOUT_MINT, USDC_MINT, "nope"] }, cookie);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.tokens.map((t) => [t.mint, t.ok, t.symbol])).toEqual([
@@ -269,7 +274,11 @@ describe("plans, through the Worker", () => {
       [USDC_MINT, false, "USDC"],
       ["nope", false, null],
     ]);
-    expect((await budget.usage()).coingecko_credits.spent).toBeGreaterThan(spent);
+    // Every CoinGecko call the check made is counted, the token info read included (one credit each here).
+    const cgCalls = world.since(from, "coingecko").length;
+    expect(cgCalls).toBeGreaterThanOrEqual(3);
+    expect((await budget.usage()).coingecko_credits.spent - spent).toBe(cgCalls);
+    expect((await budget.usage()).plan_checks.spent - checks).toBe(1); // one token really looked up
     // Nothing saved: this wallet still has no plan, no key.
     expect((await planOf(cookie)).trader).toBeNull();
     expect((await storedRows(deskName(planners[2]))).some((x) => x.k === "planKey")).toBe(false);
@@ -318,5 +327,22 @@ describe("plans, through the Worker", () => {
     await pw.age(60_000);
     await Promise.all(desks.map((d) => pw.read(d, [BREAKOUT_MINT])));
     expect(world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"))).toHaveLength(2);
+  });
+
+  it("the price watcher keeps a CoinGecko allowance of its own: when everything else is used up, token checks stop, prices go on", async () => {
+    // Last in this file: it uses up the day's CoinGecko credits for everyone but the watcher.
+    const budget = await chief.budget();
+    const u = await budget.usage();
+    await budget.record("coingecko_credits", u.coingecko_credits.cap - u.coingecko_credits.spent);
+    const { cookie } = await chief.signIn(planners[2]);
+    await chief.purgeCache();
+    const r = await post<{ tokens: { why: string | null }[] }>("/api/plan/tokens/preview", { mints: [OTHER_MINT] }, cookie);
+    expect(r.body.tokens[0].why).toMatch(/budget is used up/);
+    const pw = await chief.priceWatch();
+    await pw.forget();
+    const before = (await pw.stats()).calls;
+    const read = await pw.read("plan-reserve-check", [BREAKOUT_MINT]);
+    expect(read).toEqual({ prices: { [BREAKOUT_MINT]: BREAKOUT_PRICE }, budgetOut: false });
+    expect((await pw.stats()).calls).toBe(before + 1);
   });
 });

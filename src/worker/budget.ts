@@ -3,13 +3,23 @@
 // by calls running at the same time. Helius's cap protects the plan this key shares with another project.
 import { DurableObject } from "cloudflare:workers";
 
-export type BudgetKind = "claude_usd" | "coingecko_credits" | "helius_credits";
+export type BudgetKind = "claude_usd" | "coingecko_credits" | "helius_credits" | "plan_checks";
 
 export const DAILY_CAPS: Record<BudgetKind, number> = {
   claude_usd: 15, // dollars per UTC day across all users
   coingecko_credits: 15_000, // the 500k monthly plan is about 16k a day
   helius_credits: 10_000, // keeps the shared Helius plan safe
+  plan_checks: 300, // tokens checked for plans (token checks, setups, token changes) per UTC day across all wallets
 };
+
+/**
+ * Part of a cap only the shared price watcher (priceWatch.ts) may spend: everyone else sees the cap less this, so the
+ * price protections (stops, rules) keep their CoinGecko reads whatever else uses the day's credits. One read a minute
+ * all day is 1,440 credits.
+ */
+export const PRICE_WATCH_RESERVE: Partial<Record<BudgetKind, number>> = { coingecko_credits: 2_000 };
+export type Spender = { for?: "price_watch" };
+const capFor = (kind: BudgetKind, o: Spender = {}) => DAILY_CAPS[kind] - (o.for === "price_watch" ? 0 : (PRICE_WATCH_RESERVE[kind] ?? 0));
 
 type Day = { spent: number; reserved: number; tickets: Record<string, number> };
 
@@ -25,9 +35,9 @@ export class Budget extends DurableObject {
   }
 
   /** Reserve `amount` against today's cap. Returns a ticket to settle, or ok=false when the cap would be crossed. */
-  async reserve(kind: BudgetKind, amount: number): Promise<{ ok: true; ticket: string } | { ok: false; left: number }> {
+  async reserve(kind: BudgetKind, amount: number, o: Spender = {}): Promise<{ ok: true; ticket: string } | { ok: false; left: number }> {
     const d = await this.day(kind);
-    const left = DAILY_CAPS[kind] - d.spent - d.reserved;
+    const left = capFor(kind, o) - d.spent - d.reserved;
     if (amount > left) return { ok: false, left: Math.max(0, left) };
     const ticket = `${today()}:${kind}:${crypto.randomUUID()}`;
     d.reserved += amount;
@@ -55,11 +65,12 @@ export class Budget extends DurableObject {
     await this.save(kind, d);
   }
 
-  async usage(): Promise<Record<BudgetKind, { spent: number; reserved: number; cap: number }>> {
+  /** Today's spend per kind; `cap` is what the asker may use (the price watcher's reserve left out for everyone else). */
+  async usage(o: Spender = {}): Promise<Record<BudgetKind, { spent: number; reserved: number; cap: number }>> {
     const out = {} as Record<BudgetKind, { spent: number; reserved: number; cap: number }>;
     for (const kind of Object.keys(DAILY_CAPS) as BudgetKind[]) {
       const d = await this.day(kind);
-      out[kind] = { spent: Math.round(d.spent * 1e4) / 1e4, reserved: d.reserved, cap: DAILY_CAPS[kind] };
+      out[kind] = { spent: Math.round(d.spent * 1e4) / 1e4, reserved: d.reserved, cap: capFor(kind, o) };
     }
     return out;
   }

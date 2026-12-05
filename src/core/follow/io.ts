@@ -27,6 +27,8 @@ export interface DeskIo {
   status(signature: string): Promise<SigStatus>;
   /** Whether a blockhash can still land a transaction; null when Solana didn't answer. */
   blockhashValid(blockhash: string): Promise<boolean | null>;
+  /** Plans: takes `n` token checks from the global daily cap (all wallets); false when today's are used up. */
+  planChecks?(n: number): Promise<boolean>;
   /** An address's SOL balance in lamports (plans: the trading key's gas); null when it couldn't be read. */
   solBalance?(address: string): Promise<bigint | null>;
   /** Reads an owner's rule written in words (Claude, within the per-wallet and global Claude caps). Absent: words can't be read. */
