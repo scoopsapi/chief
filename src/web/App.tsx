@@ -7,21 +7,22 @@ import { WalletView } from "./ui/WalletView";
 const Receipt = lazy(() => import("./ui/Receipt").then((m) => ({ default: m.Receipt })));
 // The Danger Zone loads only when a /danger page is opened (and shows anything only to a signed-in wallet).
 const DangerZone = lazy(() => import("./ui/danger/DangerZone").then((m) => ({ default: m.DangerZone })));
-import { PhoneQR } from "./ui/PhoneQR";
-import { BudgetNotice, YourLimits } from "./ui/Limits";
-import { CgAttribution, PoweredByCoinGecko, useView, ViewProvider } from "./ui/shared";
+import { BudgetNotice } from "./ui/Limits";
+import { ViewProvider } from "./ui/shared";
+import { AccountSheet, ConnectSheet, Footer, Header, WhichWalletSheet, type Theme } from "./ui/Chrome";
 import { fetchMe, logout } from "./api";
 import { followScenarioChanged, useMockDangerOn } from "./mock/followScenario";
 import { useAccountWatch, type Mismatch } from "./live/accountWatch";
-import { connect, errorText, onWalletsChange, rememberWallet, sharedAddresses, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
+import { connect, errorText, onWalletsChange, rememberedWallet, rememberWallet, sharedAddresses, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "./config";
 import { isAddress, shortAddr } from "./ui/format";
 
 type Route = { wallet: string; kind: ViewKind } | null;
-type Theme = "auto" | "light" | "dark";
 
 const params = () => new URLSearchParams(location.search);
 const FORCE_MOCK = params().get("mock") === "1";
+/** ?inside=1: the internals (the run console, "Show the sources") for judges and developers; kept as you move around. */
+const INSIDE = params().get("inside") === "1";
 
 function kindOf(wallet: string, given: string | null, me: string | null): ViewKind {
   if (wallet === DEMO_WALLET) return "demo";
@@ -61,68 +62,25 @@ function readRoute(me: string | null): Route {
   return w && isAddress(w) ? { wallet: w, kind: kindOf(w, p.get("k"), me) } : null;
 }
 
-function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem("chief-theme") as Theme) || "auto");
+function useTheme(): [Theme, (t: Theme) => void] {
+  const [theme, setTheme] = useState<Theme>(() => {
+    try {
+      return (localStorage.getItem("chief-theme") as Theme) || "auto";
+    } catch {
+      return "auto";
+    }
+  });
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "auto") root.removeAttribute("data-theme");
     else root.setAttribute("data-theme", theme);
-    localStorage.setItem("chief-theme", theme);
+    try {
+      localStorage.setItem("chief-theme", theme);
+    } catch {
+      /* private mode: the choice lasts this visit */
+    }
   }, [theme]);
-  const cycle = () =>
-    setTheme((t) => {
-      const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-      return dark ? "light" : "dark";
-    });
-  return [theme, cycle];
-}
-
-function Header({ route, onHome, onTheme, onDanger }: { route: Route; onHome: () => void; onTheme: () => void; onDanger: (() => void) | null }) {
-  const { sources, setSources } = useView();
-  return (
-    <header className="top">
-      <a href="#main" className="skip">
-        Skip to content
-      </a>
-      <button className="mark" onClick={onHome} aria-label="Chief of Staff, home">
-        <span className="mark-seal" aria-hidden="true">
-          C
-        </span>
-        <span className="mark-word">Chief of Staff</span>
-      </button>
-      <PoweredByCoinGecko className="top-powered" />
-      <div className="top-tools">
-        {onDanger && (
-          <a
-            className="dz-link"
-            href="/danger"
-            onClick={(e) => {
-              e.preventDefault();
-              onDanger();
-            }}
-          >
-            Danger Zone
-          </a>
-        )}
-        <PhoneQR />
-        {route && (
-          <label className="switch">
-            <input type="checkbox" checked={sources} onChange={(e) => setSources(e.target.checked)} />
-            <span className="switch-ui" aria-hidden="true" />
-            <span className="switch-label">
-              <span className="sl-long">Show the sources</span>
-              <span className="sl-short">Sources</span>
-            </span>
-          </label>
-        )}
-        <button className="icon-btn" onClick={onTheme} aria-label="Switch light or dark theme" title="Light / dark">
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z" fill="currentColor" />
-          </svg>
-        </button>
-      </div>
-    </header>
-  );
+  return [theme, setTheme];
 }
 
 type Prompt = { wallet: Wallet; address: string | null; inbox?: string };
@@ -174,7 +132,9 @@ export function App() {
   const [receipt, setReceipt] = useState<ReceiptRoute>(() => readReceipt());
   const [danger, setDanger] = useState<DangerSub | null>(readDanger);
   const [wallets, setWallets] = useState<Wallet[]>(() => solanaWallets());
-  const [, cycleTheme] = useTheme();
+  const [theme, setTheme] = useTheme();
+  const [connectOpen, setConnectOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const signer = useRef<Signer | null>(null);
   const [signingIn, setSigningIn] = useState<string | null>(null);
   const [signInError, setSignInError] = useState<string | null>(null);
@@ -214,6 +174,7 @@ export function App() {
   const go = useCallback((r: Route) => {
     const p = new URLSearchParams();
     if (FORCE_MOCK) p.set("mock", "1");
+    if (INSIDE) p.set("inside", "1");
     // The Danger Zone mocks' samples stay with the sample-data switch.
     for (const k of ["dz", "plan"]) {
       const v = params().get(k);
@@ -235,6 +196,7 @@ export function App() {
   // To a Danger Zone page, keeping the sample-data switch and its samples when they are on.
   const goDanger = useCallback((sub: DangerSub = "home") => {
     const p = new URLSearchParams();
+    if (INSIDE) p.set("inside", "1");
     if (FORCE_MOCK) {
       p.set("mock", "1");
       for (const k of ["dz", "plan"]) {
@@ -279,6 +241,7 @@ export function App() {
     signer.current = null;
     setPrompt(null);
     setMe(null);
+    setAccountOpen(false);
     await logout();
   }
 
@@ -291,6 +254,7 @@ export function App() {
       rememberWallet(w);
       setPrompt(null);
       setMe(s.address);
+      setConnectOpen(false);
       go({ wallet: s.address, kind: "own" });
     } catch (e) {
       setSignInError(`Sign-in failed: ${errorText(e)}`);
@@ -326,7 +290,19 @@ export function App() {
 
   return (
     <ViewProvider>
-      <Header route={route} onHome={() => go(null)} onTheme={cycleTheme} onDanger={dangerLink ? () => goDanger("home") : null} />
+      <Header
+        me={me}
+        onHome={() => go(null)}
+        onDanger={dangerLink ? () => goDanger("home") : null}
+        inDanger={danger !== null}
+        onAccount={() => setAccountOpen(true)}
+        onConnect={() => {
+          setSignInError(null);
+          setConnectOpen(true);
+        }}
+        inside={INSIDE}
+        onWallet={route !== null}
+      />
       <AccountPrompt
         prompt={!route ? null : (prompt ?? (connected && route.wallet === connected.address && me !== connected.address ? { wallet: connected.wallet, address: connected.address } : null))}
         signingIn={signingIn}
@@ -357,42 +333,26 @@ export function App() {
       ) : (
         <Landing wallets={wallets} me={me} onOpen={(wallet, kind) => go({ wallet, kind })} onSignIn={doSignIn} onSignOut={doSignOut} signInError={signInError} signingIn={signingIn} />
       )}
-      {picker && (
-        <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="pick-h">
-          <div className="sheet">
-            <h2 id="pick-h" className="panel-h">
-              Which wallet signs?
-            </h2>
-            <div className="wallet-btns">
-              {wallets.map((w) => (
-                <button key={w.name} className="btn btn-wallet" onClick={() => picker.resolve(w)} autoFocus={w === wallets[0]}>
-                  {w.icon && <img src={w.icon} alt="" width={20} height={20} />} {w.name}
-                </button>
-              ))}
-            </div>
-            <button className="btn btn-link" onClick={() => picker.resolve(null)}>
-              Cancel
-            </button>
-          </div>
-        </div>
+      {picker && <WhichWalletSheet wallets={wallets} onPick={(w) => picker.resolve(w)} />}
+      <ConnectSheet open={connectOpen && !me} onClose={() => setConnectOpen(false)} wallets={wallets} signingIn={signingIn} error={signInError} onSignIn={doSignIn} />
+      {me && (
+        <AccountSheet
+          open={accountOpen}
+          onClose={() => setAccountOpen(false)}
+          me={me}
+          walletName={signer.current?.wallet.name ?? rememberedWallet()}
+          theme={theme}
+          onTheme={setTheme}
+          onLookUp={(a) => {
+            setAccountOpen(false);
+            go({ wallet: a, kind: a === me ? "own" : "pasted" });
+          }}
+          onSignOut={() => {
+            void doSignOut().then(() => go(null));
+          }}
+        />
       )}
-      <footer className="foot">
-        <p className="foot-powered">
-          <PoweredByCoinGecko />
-          <a className="built-by" href="https://bumpwise.dev" target="_blank" rel="noreferrer">
-            <img src="/bumpwise-logo.png" alt="" width={16} height={16} />
-            <span>Built by Bumpwise Traders</span>
-          </a>
-        </p>
-        <p>
-          <CgAttribution /> · Wallet data via Helius · Swaps quoted by Jupiter · Wording by Claude
-        </p>
-        {!FORCE_MOCK && <YourLimits me={me} />}
-        <p className="foot-small">
-          Thresholds, labels and anything marked "our rule" are Chief of Staff's own judgments, not CoinGecko's. Prices, pools and profit and loss come from CoinGecko, token accounts from
-          Helius; every number links to the call it came from.
-        </p>
-      </footer>
+      <Footer me={me} mock={FORCE_MOCK} onDanger={() => goDanger("home")} theme={theme} onTheme={setTheme} />
     </ViewProvider>
   );
 }

@@ -115,13 +115,13 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     await signInFromLanding(A);
     expect(wallet.signIns).toEqual(["siws"]);
     await expect.poll(() => page.locator(".brief-kicker").textContent()).toContain("Your wallet");
-    await page.getByRole("button", { name: "Chief of Staff, home" }).click();
+    await page.getByRole("link", { name: "Chief by Bumpwise, home" }).click();
     await page.getByText(`Signed in as ${short(A.address)}`).waitFor();
     await page.getByRole("button", { name: "Open my wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === A.address && u.searchParams.get("k") === "own");
     await openHousekeeping();
     await page.getByRole("button", { name: "Review and pick" }).waitFor();
-    await page.getByRole("button", { name: "Chief of Staff, home" }).click();
+    await page.getByRole("link", { name: "Chief by Bumpwise, home" }).click();
     await page.getByRole("button", { name: "Not you? Sign out" }).click();
     await page.getByRole("button", { name: "Sign in with Test Wallet" }).waitFor();
     await expect.poll(me).toBeNull();

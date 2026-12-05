@@ -66,17 +66,17 @@ export function useNow(intervalMs = 1000, active = true) {
 export function CgAttribution({ className = "" }: { className?: string }) {
   return (
     <a className={`cg-attr ${className}`} href={COINGECKO_API_URL} target="_blank" rel="noreferrer">
-      Data by Coingecko API
+      Data by CoinGecko API
     </a>
   );
 }
 
-/** "Powered by Coingecko API" with Coingecko's own logo, unaltered and linked, as their attribution guide asks. */
+/** "Powered by CoinGecko API" with CoinGecko's own logo, unaltered and linked, as their attribution guide asks. */
 export function PoweredByCoinGecko({ className = "" }: { className?: string }) {
   return (
-    <a className={`cg-powered ${className}`} href={`${COINGECKO_API_URL}?utm_source=chief-of-staff&utm_medium=referral`} target="_blank" rel="noreferrer" aria-label="Powered by Coingecko API">
-      <img src="/coingecko-symbol.svg" alt="" width={16} height={16} />
-      <span className="cg-powered-text">Powered by Coingecko API</span>
+    <a className={`cg-powered ${className}`} href={`${COINGECKO_API_URL}?utm_source=chief-by-bumpwise&utm_medium=referral`} target="_blank" rel="noreferrer">
+      <img src="/coingecko-symbol.svg" alt="" width={18} height={18} />
+      <span className="cg-powered-text">Powered by CoinGecko API</span>
     </a>
   );
 }
