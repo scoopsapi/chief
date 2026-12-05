@@ -1,0 +1,176 @@
+// The Danger Zone's sheets, one at a time, each with its own #hash so Back closes it:
+//   Set up    the warning (five short lines, the full text a fold away, the typed sentence), then the amounts (and the
+//             tokens, for a plan) and the four signing steps, one at a time.
+//   Manage    one per account, named with its value so the two can't be confused: Add money, Withdraw, Pause up front;
+//             how much it buys; for a plan, the tokens it may buy and its fees; under Emergency, stop all trading and
+//             remove the key. Usable whatever the warning's wording: these protect money.
+//   Add a rule  the rule form (or your own words) with the token's market panel and how far the trigger is from today.
+// Each flow inside runs Choose -> Review ("Are you sure?") -> Approve in your wallet -> Result, and a sheet can't be
+// closed while a signature is under way.
+import { useCallback, useState } from "react";
+import { ACCEPT_VERSION, PLAN_ACCEPT_VERSION, type FollowRule, type FollowState, type PlanState } from "../../../core/follow/contract";
+import type { FollowActions, PlanActions } from "../../live/types";
+import { Sheet } from "../kit";
+import { Gate } from "./Gate";
+import { MarketPanel } from "./MarketPanel";
+import { money } from "./parts";
+import { GasPanel, PlanLimits, planValue, TokensPanel } from "./Plan";
+import { AddRule, type RulePick } from "./Rules";
+import { Controls, SettingsPanel } from "./Running";
+import { Setup } from "./Setup";
+
+export type Feature = "breakout" | "plan";
+export type ManageStart = "deposit" | "withdraw" | "pause" | "stop" | "revoke" | null;
+
+/** The setup: the warning first (until it is accepted at the current wording), then the amounts and the four steps. */
+export function SetupSheet({
+  feature,
+  open,
+  onClose,
+  state,
+  actions,
+  reload,
+}: {
+  feature: Feature;
+  open: boolean;
+  onClose: () => void;
+  state: FollowState | PlanState;
+  actions: FollowActions | PlanActions;
+  reload: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const version = feature === "plan" ? PLAN_ACCEPT_VERSION : ACCEPT_VERSION;
+  const accepted = state.accepted?.version === version;
+  const hasAccount = state.status !== "not_set_up" && state.account !== null;
+  const title = feature === "plan" ? (hasAccount ? "Your plan's warning" : "Set up your plan") : hasAccount ? "Breakout's warning" : "Follow Breakout";
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={title}
+      sub={accepted ? "Signed by your wallet, one step at a time." : "Read this first. Nothing is set up until you accept."}
+      hash={`setup-${feature}`}
+      busy={busy}
+      className="dz-sheet"
+    >
+      {!accepted ? (
+        <Gate
+          accept={actions.accept}
+          feature={feature}
+          again={state.accepted !== null}
+          hasAccount={hasAccount}
+          onLeave={onClose}
+          onAccepted={() => {
+            reload();
+            if (hasAccount) onClose(); // a new wording accepted: back to the chapter
+          }}
+        />
+      ) : hasAccount ? (
+        <p className="dz-text">You've accepted the current wording. Everything is open again.</p>
+      ) : (
+        <Setup
+          actions={actions}
+          under={state.setup}
+          feature={feature}
+          onBusy={setBusy}
+          onDone={() => {
+            reload();
+            onClose();
+          }}
+        />
+      )}
+    </Sheet>
+  );
+}
+
+/** One account's controls, all in one sheet. `start` opens one flow at once (the chapter's Add money). */
+export function ManageSheet(
+  props:
+    | {
+        feature: "breakout";
+        open: boolean;
+        onClose: () => void;
+        start: ManageStart;
+        state: FollowState;
+        actions: FollowActions;
+        reload: () => void;
+      }
+    | {
+        feature: "plan";
+        open: boolean;
+        onClose: () => void;
+        start: ManageStart;
+        state: PlanState;
+        actions: PlanActions;
+        reload: () => void;
+        solUsd?: number | null;
+      },
+) {
+  const [busy, setBusy] = useState(false);
+  const { feature, open, onClose, start, reload } = props;
+  const plan = props.feature === "plan";
+  const value = plan ? planValue(props.state) : (props.state.money?.nowUsd ?? [...props.state.vaultValue].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).pop()?.usd ?? null);
+  const accepted = props.state.accepted?.version === (plan ? PLAN_ACCEPT_VERSION : ACCEPT_VERSION);
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={`Manage ${plan ? "your plan" : "Breakout"}${value !== null ? ` · ${money(value)}` : ""}`}
+      sub={plan ? "Your plan's own account. Your wallet owns it." : "Your Breakout account. Your wallet owns it."}
+      hash={`manage-${feature}`}
+      busy={busy}
+      className="dz-sheet dz-manage"
+    >
+      <Controls key={`${feature}-${start ?? ""}`} state={props.state} actions={props.actions} onChanged={reload} feature={feature} start={start} canAdd={accepted} onBusy={setBusy} />
+      {props.feature === "plan" ? (
+        <>
+          <PlanLimits state={props.state} actions={props.actions} onSaved={reload} />
+          <TokensPanel state={props.state} actions={props.actions} onChanged={reload} />
+          <GasPanel state={props.state} actions={props.actions} onChanged={reload} solUsd={props.solUsd} />
+        </>
+      ) : (
+        accepted && <SettingsPanel state={props.state} actions={props.actions} onSaved={reload} />
+      )}
+    </Sheet>
+  );
+}
+
+/** Adding a rule: the form or your own words, with the chosen token's market panel above the form. */
+export function RuleSheet({
+  open,
+  onClose,
+  state,
+  actions,
+  onAdded,
+  demoWords,
+}: {
+  open: boolean;
+  onClose: () => void;
+  state: PlanState;
+  actions: PlanActions;
+  onAdded: (r: FollowRule) => void;
+  demoWords?: string;
+}) {
+  const [pick, setPick] = useState<RulePick | null>(null);
+  const load = useCallback((m: string) => actions.market(m), [actions]);
+  const held = pick?.mint ? (state.vaultBalances.find((b) => b.mint === pick.mint)?.usd ?? null) : null;
+  const pos = pick?.mint ? state.positions.find((p) => p.mint === pick.mint && p.status !== "closed") : undefined;
+  const bal = pick?.mint ? state.vaultBalances.find((b) => b.mint === pick.mint) : undefined;
+  const paid = pos && bal && Number(bal.amountRaw) > 0 ? pos.costUsd / (Number(pos.heldRaw) / 10 ** pos.decimals) : null;
+  return (
+    <Sheet open={open} onClose={onClose} title="Add a rule" sub="Chief reads it back to you before it turns on." hash="rule" wide className="dz-sheet dz-rule-sheet">
+      {pick?.mint && <MarketPanel key={pick.mint} mint={pick.mint} symbol={pick.symbol} triggerUsd={pick.triggerUsd} side={pick.side} load={load} heldUsd={held} paidUsd={paid} />}
+      <AddRule
+        state={state}
+        actions={actions}
+        demoWords={demoWords}
+        onPick={setPick}
+        onAdded={(r) => {
+          onAdded(r);
+          onClose();
+        }}
+      />
+      <p className="reassure dz-small">Rules work only inside your plan's account and its limits.</p>
+    </Sheet>
+  );
+}

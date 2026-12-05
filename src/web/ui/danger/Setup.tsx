@@ -4,7 +4,7 @@
 // signs (Phantom does) needs the earlier steps on chain first: signing all four up front failed there. A setup left
 // part way carries on from the first step not yet on chain (the server reads the chain to decide). The same steps set
 // up a plan ("Set your plan"): its own account, the tokens it may buy, and gas SOL for its own trading key.
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { FOLLOW_DEFAULTS, PLAN_DEFAULTS, PLAN_GAS_LAMPORTS, PLAN_MAX_DEPOSIT_USD, SETUP_STEPS, type FollowSetupProgress } from "../../../core/follow/contract";
 import type { DangerActions, FollowFail, FollowSent, FollowStep, PlanActions } from "../../live/types";
 import { PlanTokens, type TokenPick } from "./PlanTokens";
@@ -23,7 +23,7 @@ const FRESH_MS = 40_000;
 
 const num = (s: string) => (/^\d+(\.\d+)?$/.test(s.trim()) ? Number(s.trim()) : NaN);
 
-export function Setup({ actions, under, onDone, feature = "breakout" }: { actions: DangerActions<unknown> & Partial<Pick<PlanActions, "checkTokens">>; under?: Omit<FollowSetupProgress, "next"> | null; onDone: () => void; feature?: "breakout" | "plan" }) {
+export function Setup({ actions, under, onDone, feature = "breakout", onBusy }: { actions: DangerActions<unknown> & Partial<Pick<PlanActions, "checkTokens">>; under?: Omit<FollowSetupProgress, "next"> | null; onDone: () => void; feature?: "breakout" | "plan"; onBusy?: (busy: boolean) => void }) {
   const plan = feature === "plan";
   const [deposit, setDeposit] = useState(plan ? String(PLAN_DEFAULTS.depositUsd) : "");
   const [dailyCap, setDailyCap] = useState(String(plan ? PLAN_DEFAULTS.usdcDailyCapUsd : FOLLOW_DEFAULTS.perDayUsd));
@@ -39,6 +39,8 @@ export function Setup({ actions, under, onDone, feature = "breakout" }: { action
   const [sigs, setSigs] = useState<Record<number, string>>({});
   const [unknownStep, setUnknownStep] = useState<{ n: number; sent: FollowSent } | null>(null);
   const [finished, setFinished] = useState<FollowSent | null>(null);
+  // A signature under way: the sheet around this refuses to close until it is done.
+  useEffect(() => onBusy?.(busy), [busy, onBusy]);
 
   const d = num(deposit);
   const cap = num(dailyCap);
@@ -126,10 +128,10 @@ export function Setup({ actions, under, onDone, feature = "breakout" }: { action
 
   if (finished) {
     return (
-      <section className="panel dz-setup" aria-labelledby="dz-setup-h">
-        <h2 id="dz-setup-h" className="panel-h">
+      <section className="dz-setup" aria-labelledby="dz-setup-h">
+        <h3 id="dz-setup-h" className="dz-sec-h">
           Set up
-        </h2>
+        </h3>
         <Sent sent={finished} what={plan ? "your plan is set up on Solana" : "your follow account is set up on Solana"} />
         <div className="card-actions">
           <button className="btn btn-primary" onClick={onDone}>
@@ -145,10 +147,10 @@ export function Setup({ actions, under, onDone, feature = "breakout" }: { action
   const nextN = progress ? (Array.from({ length: SETUP_STEPS }, (_, i) => i + 1).find((i) => !progress.done.includes(i)) ?? null) : null;
   const failedStep = (error as FollowFail | null)?.setupStep ?? null;
   return (
-    <section className="panel dz-setup" aria-labelledby="dz-setup-h">
-      <h2 id="dz-setup-h" className="panel-h">
+    <section className="dz-setup" aria-labelledby="dz-setup-h">
+      <h3 id="dz-setup-h" className="dz-sec-h">
         {plan ? "Set up your plan" : "Set up your follow account"}
-      </h2>
+      </h3>
       {plan ? (
         <p className="panel-sub">
           Your wallet creates a Squads smart account it owns, just for this plan, moves the USDC you choose into it (at most ${PLAN_MAX_DEPOSIT_USD} during the beta), and gives the plan's own trading

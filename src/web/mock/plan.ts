@@ -377,8 +377,9 @@ export function mockPlanActions(): PlanActions {
 
 /** The market panel's sample for a token (made-up prices on a gentle 7-day wave). */
 export function sampleMarket(m: string, now = Date.now()): MarketPanel {
-  const k = KNOWN[m];
-  const base = m === PLAN_TOKENS.ORBIT ? 0.00105 : m === PLAN_TOKENS.LUMEN ? 0.47 : m === PLAN_TOKENS.FERN ? 1.14 : 0.25;
+  const sol = m === "So11111111111111111111111111111111111111112";
+  const k = sol ? { symbol: "SOL", name: "Solana" } : KNOWN[m];
+  const base = sol ? 182.4 : m === PLAN_TOKENS.ORBIT ? 0.00105 : m === PLAN_TOKENS.LUMEN ? 0.47 : m === PLAN_TOKENS.FERN ? 1.14 : 0.25;
   const chart = Array.from({ length: 168 }, (_, i) => ({ at: iso(now - (167 - i) * H), usd: Number((base * (1.18 - (0.3 * i) / 167 + 0.05 * Math.sin(i / 9))).toPrecision(4)) }));
   const price = chart[chart.length - 1]!.usd;
   return { mint: m, symbol: k?.symbol ?? null, name: k?.name ?? null, logoUrl: null, priceUsd: price, change24hPct: Math.round(((price - chart[143]!.usd) / chart[143]!.usd) * 1000) / 10, change7dPct: Math.round(((price - chart[0]!.usd) / chart[0]!.usd) * 1000) / 10, chart, at: iso(now - 90_000), saved: true };

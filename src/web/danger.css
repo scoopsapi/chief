@@ -1,24 +1,25 @@
-/* The Danger Zone's own styles (/danger). Owned by the Danger Zone; the shared pieces (tokens, buttons, cards,
-   sheets, folds, money, states) come from brand.css. */
+/* The Danger Zone's own styles (/danger), on the brand tokens (brand.css). Phone first (360 to 390 px, nothing wider
+   than the screen), then a desktop layout from 1000 px. Green and red only for gains and losses (red also for
+   Emergency); amber for caution: the band, a changed warning, low fees. */
 
-/* ---------- danger zone (/danger): plain on purpose; the redesign comes later ---------- */
+/* ---------- the page ---------- */
 .danger {
-  width: min(1260px, 100%);
+  width: min(1180px, 100%);
   margin: 0 auto;
-  padding: 22px 20px 40px;
+  padding: 16px 16px 40px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-content: start;
 }
 .danger > *,
-.dz-col > * {
+.dz-chapter > * {
   min-width: 0;
 }
 .dz-na {
-  margin: 40px 0;
+  margin: 6px 0;
   color: var(--ink-2);
-  font-size: 1.05rem;
+  font-size: 1.02rem;
 }
 .dz-banner {
   display: grid;
@@ -28,125 +29,284 @@
 .dz-banner p {
   margin: 0;
 }
+.dz-banner .chips {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  padding-bottom: 2px;
+}
+.dz-chips-k {
+  align-self: center;
+  font-size: 0.78rem;
+  font-weight: 650;
+  color: var(--muted);
+  min-width: 64px;
+}
+
+/* The amber band: what this place is, always first. */
+.dz-band {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+.dz-band svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--amber);
+  margin-top: 1px;
+}
+.dz-band p {
+  margin: 0;
+}
+.dz-band strong {
+  color: var(--amber-ink);
+}
+
 .dz-h {
-  margin: 8px 0 10px;
-  font: 680 clamp(1.5rem, 3.6vw, 2.2rem) / 1.12 var(--display);
-  letter-spacing: -0.02em;
-  max-width: 30ch;
+  margin: 0 0 6px;
+  font: 750 clamp(1.7rem, 6vw, 2.4rem) / 1.08 var(--display);
+  letter-spacing: -0.03em;
 }
 .dz-text {
   margin: 0 0 10px;
   color: var(--ink-2);
   line-height: 1.5;
 }
-.dz-gate {
-  border-color: color-mix(in srgb, var(--bad) 45%, var(--edge));
-  max-width: 860px;
+.dz-small {
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
-.dz-warn {
-  margin: 0 0 18px;
-  padding-left: 22px;
-  display: grid;
-  gap: 10px;
-  line-height: 1.5;
+.dz-skel {
+  min-height: 160px;
+  border-radius: var(--r);
 }
-.dz-warn strong {
-  color: var(--ink);
-}
-.dz-again {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid color-mix(in srgb, var(--med) 50%, transparent);
-  color: var(--med);
-}
-.dz-accept {
+
+/* ---------- the value first: the total and a tile per account ---------- */
+.dz-overview {
   display: grid;
   gap: 12px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line-2);
 }
-.dz-check {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  font-weight: 600;
-}
-.dz-check input {
-  width: 20px;
-  height: 20px;
-  accent-color: var(--accent);
-}
-.dz-type {
-  display: grid;
-  gap: 8px;
-}
-.dz-phrase {
+.dz-value-k {
+  margin: 0;
+  font-size: 0.9rem;
   font-weight: 650;
-  color: var(--ink);
+  color: var(--muted);
 }
-.dz-type input,
-.dz-field input {
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 12px;
-  border: 1px solid var(--line-2);
-  background: var(--well);
+.dz-value-now {
+  margin: 2px 0;
+  font: 760 clamp(2.2rem, 10vw, 3rem) / 1.04 var(--display);
+  letter-spacing: -0.035em;
   font-variant-numeric: tabular-nums;
 }
-.dz-hint {
+.dz-value-change {
   margin: 0;
-  color: var(--muted);
-  font-size: 0.86rem;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
 }
-.dz-form {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 12px;
-  margin: 0 0 12px;
+.dz-value-flow {
+  margin: 6px 0 0;
 }
-.dz-field {
+.dz-three {
+  margin: 0;
+  padding: 0 0 0 18px;
   display: grid;
   gap: 6px;
-  font-size: 0.86rem;
   color: var(--ink-2);
+  line-height: 1.45;
 }
-.dz-field small {
-  color: var(--muted);
+.dz-cards {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
 }
-.dz-modes {
+.dz-card {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 14px 44px 14px 16px;
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color 0.15s, transform 0.12s;
+}
+.dz-card:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+}
+.dz-card:active {
+  transform: translateY(1px);
+}
+.dz-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dz-card-top {
   display: flex;
   gap: 8px;
+  align-items: center;
   flex-wrap: wrap;
-  margin: 0 0 12px;
 }
-.dz-summary {
-  margin-top: 12px;
+.dz-card-title {
+  font: 700 1.05rem/1.25 var(--display);
+}
+.dz-card-value {
+  font: 750 1.6rem/1.1 var(--display);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+}
+.dz-card-change {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.dz-card-note {
+  font-size: 0.84rem;
+  color: var(--amber-ink);
+}
+.dz-card-open {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--faint);
+}
+.dz-card-open svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* status pills (tiles and chapter titles) */
+.dz-tone-live::before,
+.dz-tone-paused::before,
+.dz-tone-stopped::before,
+.dz-tone-problem::before,
+.dz-tone-revoked::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--up);
+}
+.dz-tone-paused::before {
+  background: var(--amber);
+}
+.dz-tone-stopped::before,
+.dz-tone-problem::before,
+.dz-tone-revoked::before {
+  background: var(--down);
+}
+
+/* ---------- a chapter ---------- */
+.dz-chapters {
+  display: grid;
+  gap: 28px;
+}
+.dz-chapter {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
+  scroll-margin-top: 76px;
+}
+.dz-ch-head {
+  display: grid;
+  gap: 6px;
+}
+.dz-ch-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dz-ch-h {
+  margin: 0;
+  font: 750 1.5rem/1.15 var(--display);
+  letter-spacing: -0.02em;
+}
+.dz-ch-line {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.45;
+}
+.dz-ch-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+.dz-ch-actions > :only-child {
+  grid-column: 1 / -1;
+}
+.dz-ch-actions .btn svg {
+  width: 18px;
+  height: 18px;
+}
+.dz-intro {
   display: grid;
   gap: 10px;
 }
-.dz-perms {
+.dz-howlist {
   margin: 0;
-  padding-left: 18px;
+  padding: 0 0 0 18px;
   display: grid;
-  gap: 8px;
-  line-height: 1.5;
+  gap: 6px;
+  color: var(--ink-2);
+  line-height: 1.45;
 }
-.dz-grid {
+.dz-examples {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dz-examples li {
+  padding: 12px 16px;
+  border-top: 1px solid var(--rule);
+  font-weight: 560;
+}
+.dz-examples li:first-child {
+  border-top: 0;
+}
+.dz-empty {
+  margin: 0;
+}
+
+.dz-ch-body,
+.dz-ch-main,
+.dz-ch-side {
   display: grid;
-  gap: 18px;
-  grid-template-columns: minmax(0, 1fr);
-}
-@media (min-width: 980px) {
-  .dz-grid {
-    grid-template-columns: minmax(0, 1fr) 360px;
-    align-items: start;
-  }
-}
-.dz-col {
-  display: grid;
-  gap: 18px;
+  gap: 16px;
+  align-content: start;
   min-width: 0;
+}
+.dz-ch-main > *,
+.dz-ch-side > * {
+  min-width: 0;
+}
+
+/* the state: one heading and one sentence */
+.dz-state {
+  display: grid;
+  gap: 2px;
+}
+.dz-state-h {
+  margin: 0;
+  font: 700 1.02rem/1.3 var(--display);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dz-state-t {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.45;
 }
 .dz-dot {
   display: inline-block;
@@ -154,63 +314,325 @@
   height: 10px;
   border-radius: 50%;
   background: var(--muted);
-  vertical-align: middle;
+  flex: none;
 }
-.dz-status-watching .dz-dot {
-  background: var(--ok);
+.dz-state-live .dz-dot {
+  background: var(--up);
 }
-.dz-status-paused .dz-dot {
-  background: var(--med);
+.dz-state-paused .dz-dot {
+  background: var(--amber);
 }
-.dz-status-stopped .dz-dot,
-.dz-status-problem .dz-dot {
-  background: var(--bad);
+.dz-state-stopped .dz-dot,
+.dz-state-problem .dz-dot,
+.dz-state-revoked .dz-dot {
+  background: var(--down);
 }
-.dz-status-problem,
-.dz-status-stopped {
-  border-color: color-mix(in srgb, var(--bad) 45%, var(--edge));
+.dz-state-problem .dz-state-t,
+.dz-state-stopped .dz-state-t {
+  color: var(--ink);
 }
-.dz-facts {
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 10px;
-}
-.dz-facts div {
+
+/* the value block, its chart and the two bars */
+.dz-value {
   display: grid;
   gap: 2px;
 }
-.dz-facts dt {
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
+.dz-chart {
+  margin: 12px 0 0;
 }
-.dz-facts dd {
+.dz-chart figcaption {
+  margin-bottom: 4px;
+}
+.dz-chart-svg,
+.dz-market-chart {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+.dz-gridline {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+.dz-axis {
+  fill: var(--muted);
+  font-size: 11px;
+  font-family: var(--sans);
+}
+.dz-line,
+.dz-market-line {
+  stroke: var(--accent);
+  stroke-width: 2.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.dz-line-ghost {
+  stroke-dasharray: 6 5;
+}
+.dz-pt {
+  fill: var(--accent);
+}
+.dz-mark line {
+  stroke: var(--amber);
+  stroke-width: 1.2;
+  stroke-dasharray: 3 3;
+}
+.dz-mark text {
+  fill: var(--amber-ink);
+  font: 650 10.5px var(--sans);
+}
+.dz-bars {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.dz-bars-row {
+  display: grid;
+  grid-template-columns: 9.4em minmax(0, 1fr) 4.4em;
+  gap: 10px;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.dz-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.dz-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--up);
+}
+.dz-bar i.dz-bar-down {
+  background: var(--down);
+}
+.dz-bar i.dz-bar-ghost {
+  background: repeating-linear-gradient(90deg, var(--up) 0 6px, transparent 6px 9px);
+}
+.dz-bar i.dz-bar-ghost.dz-bar-down {
+  background: repeating-linear-gradient(90deg, var(--down) 0 6px, transparent 6px 9px);
+}
+.dz-bar-v {
+  text-align: right;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* open copies as cards */
+.dz-copies {
+  list-style: none;
   margin: 0;
-  overflow-wrap: anywhere;
-}
-.dz-addrs {
-  grid-template-columns: 1fr;
-  margin-top: 10px;
-}
-.dz-more summary {
-  cursor: pointer;
-  color: var(--accent);
-}
-.dz-buttons {
-  display: flex;
-  flex-wrap: wrap;
+  padding: 0;
+  display: grid;
   gap: 10px;
 }
-.dz-btn-danger {
-  color: var(--bad);
-  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+.dz-copy {
+  display: grid;
+  gap: 6px;
 }
-.dz-note {
-  margin: 10px 0 0;
-  color: var(--ok);
+.dz-copy p {
+  margin: 0;
+}
+.dz-copy-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.dz-copy-r {
+  text-align: right;
+}
+.dz-copy-plan {
+  color: var(--ink-2);
+}
+.dz-copy-tx {
+  overflow-wrap: anywhere;
+}
+
+/* rows: latest activity, holdings, Breakout's public trades */
+.dz-latest,
+.dz-holdlist,
+.dz-ptrades {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dz-latest-row,
+.dz-hold,
+.dz-ptrade {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--rule);
+}
+.dz-latest-row:first-child,
+.dz-hold:first-child,
+.dz-ptrade:first-child {
+  border-top: 0;
+}
+.dz-latest-t,
+.dz-hold-t {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.dz-latest-title,
+.dz-hold-sym {
+  font-weight: 620;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.dz-latest-sub,
+.dz-hold-sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.dz-latest-r,
+.dz-hold-r {
+  text-align: right;
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dz-hold-r {
+  display: grid;
+  gap: 2px;
+}
+.dz-hold-c {
+  font-size: 0.82rem;
+}
+.dz-activity {
+  display: grid;
+  gap: 8px;
+}
+.dz-activity .sec-h,
+.dz-holdings .sec-h,
+.dz-rules .sec-h,
+.dz-open .sec-h,
+.dz-public .sec-h {
+  margin: 0 2px 4px;
+}
+.sec-h h3 {
+  margin: 0;
+  font: 700 1.05rem/1.25 var(--display);
+}
+
+/* the full journal (All activity) */
+.dz-log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+}
+.dz-log-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
   font-size: 0.9rem;
+}
+.dz-log-when {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.dz-log-what {
+  overflow-wrap: anywhere;
+}
+.dz-log-why {
+  display: block;
+  color: var(--ink-2);
+  font-size: 0.84rem;
+  margin-top: 4px;
+}
+.dz-log-note .dz-log-what {
+  color: var(--ink-2);
+}
+.dz-note-k {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-right: 4px;
+}
+.dz-log-rule {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.84rem;
+  color: var(--accent);
+}
+.dz-pill-landed {
+  color: var(--up);
+  border-color: color-mix(in srgb, var(--up) 45%, transparent);
+}
+.dz-pill-failed,
+.dz-pill-refused,
+.dz-pill-missed {
+  color: var(--down);
+  border-color: color-mix(in srgb, var(--down) 45%, transparent);
+}
+.dz-pill-unknown,
+.dz-pill-sent,
+.dz-pill-claimed,
+.dz-pill-exiting {
+  color: var(--amber-ink);
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+}
+
+/* trade by trade: a table on a desktop, stacked rows on a phone (never cut off) */
+.dz-results {
+  display: grid;
+  gap: 12px;
+}
+.dz-results .panel-h,
+.dz-results .section-h {
+  display: none;
+}
+.dz-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+}
+.dz-total {
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  background: var(--card-2);
+}
+.dz-total p {
+  margin: 0;
+}
+.dz-total-paper {
+  border-style: dashed;
+}
+.dz-total-k,
+.dz-total-s {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.dz-total-v {
+  margin: 4px 0 !important;
+  font: 700 1.4rem/1.1 var(--display);
+  font-variant-numeric: tabular-nums;
+}
+.dz-key {
+  font-weight: 650;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--rule-2);
+}
+.dz-key-paper {
+  border-style: dashed;
+}
+.dz-key-real {
+  border-color: color-mix(in srgb, var(--up) 55%, transparent);
 }
 .dz-scroll {
   overflow-x: auto;
@@ -225,207 +647,110 @@
   text-align: left;
   font-weight: 600;
   font-size: 0.74rem;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted);
   padding: 8px;
-  border-bottom: 1px solid var(--line-2);
-  white-space: nowrap;
+  border-bottom: 1px solid var(--rule-2);
 }
 .dz-table td {
   padding: 10px 8px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--rule);
   vertical-align: top;
-}
-.dz-small {
-  font-size: 0.8rem;
-}
-.dz-table td:first-child {
-  min-width: 150px;
+  overflow-wrap: anywhere;
 }
 .dz-up {
-  color: var(--ok);
+  color: var(--up);
 }
 .dz-down,
 .dz-down-soft {
-  color: var(--bad);
+  color: var(--down);
 }
 .dz-missed td {
-  background: var(--bad-soft);
+  background: var(--down-soft);
 }
 .dz-col-paper {
   background: color-mix(in srgb, var(--muted) 6%, transparent);
 }
-.dz-key {
-  font-weight: 650;
-  padding: 1px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--line-2);
-}
-.dz-key-paper {
-  border-style: dashed;
-}
-.dz-key-real {
-  border-color: color-mix(in srgb, var(--ok) 55%, transparent);
-}
-.dz-totals {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 12px;
-  margin: 0 0 14px;
-}
-.dz-total {
-  padding: 12px 14px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line-2);
-  background: var(--well);
-}
-.dz-total-paper {
-  border-style: dashed;
-}
-.dz-total-real {
-  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-}
-.dz-total-k,
-.dz-total-s {
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--muted);
-}
-.dz-total-v {
-  margin: 4px 0;
-  font: 680 1.6rem/1.1 var(--display);
-  font-variant-numeric: tabular-nums;
-}
-.dz-chart {
-  margin: 0 0 14px;
-}
-.dz-chart-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-.dz-gridline {
-  stroke: var(--line-2);
-  stroke-width: 1;
-}
-.dz-axis {
-  fill: var(--muted);
-  font-size: 11px;
-  font-family: var(--sans);
-}
-.dz-line {
-  stroke: var(--accent);
-  stroke-width: 2.5;
-  stroke-linejoin: round;
-}
-.dz-pt {
-  fill: var(--accent);
-}
-.dz-log {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-}
-.dz-log-row {
-  display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) auto;
-  gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 0.9rem;
-}
-.dz-log-when {
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-.dz-log-why {
-  display: block;
-  color: var(--ink-2);
-  font-size: 0.84rem;
-  margin-top: 4px;
-}
-.dz-pill-landed {
-  color: var(--ok);
-  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-}
-.dz-pill-failed,
-.dz-pill-refused,
-.dz-pill-missed {
-  color: var(--bad);
-  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
-}
-.dz-pill-unknown,
-.dz-pill-sent,
-.dz-pill-claimed,
-.dz-pill-exiting {
-  color: var(--med);
-  border-color: color-mix(in srgb, var(--med) 45%, transparent);
-}
-@media (max-width: 560px) {
-  .danger {
-    padding: 16px 16px 32px;
+@media (max-width: 719px) {
+  .dz-results-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
   }
-  .dz-log-row {
-    grid-template-columns: minmax(0, 1fr) auto;
+  .dz-results-table,
+  .dz-results-table tbody,
+  .dz-results-table tr,
+  .dz-results-table td {
+    display: block;
+    width: 100%;
   }
-  .dz-log-when {
-    grid-column: 1 / -1;
+  .dz-results-table tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .dz-results-table td {
+    border: 0;
+    padding: 3px 0;
+    display: grid;
+    grid-template-columns: 9.5em minmax(0, 1fr);
+    gap: 8px;
+  }
+  .dz-results-table td:first-child {
+    display: block;
+  }
+  .dz-results-table td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+  .dz-col-paper {
+    background: none;
   }
 }
-.dz-log-note .dz-log-what {
-  color: var(--ink-2);
-}
-.dz-note-k {
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin-right: 4px;
-}
-.dz-reaccept-controls {
-  display: grid;
-  gap: 12px;
-}
-/* your rules */
-.dz-field select,
-.dz-field textarea {
-  min-height: 44px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--line-2);
-  background: var(--well);
-  color: var(--ink);
-  font: inherit;
-}
-.dz-rules-line {
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid color-mix(in srgb, var(--med) 40%, transparent);
-}
-.dz-rulelist {
-  list-style: none;
-  margin: 0 0 8px;
-  padding: 0;
-  display: grid;
-  gap: 10px;
-}
-.dz-rule {
-  padding: 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line-2);
-  background: var(--well);
+
+/* account details */
+.dz-vault {
   display: grid;
   gap: 8px;
 }
-.dz-rule-off {
-  opacity: 0.8;
-  border-style: dashed;
+.dz-vault dd small {
+  display: block;
+}
+.dz-addrs dd {
+  overflow-wrap: anywhere;
+}
+
+/* ---------- your plan ---------- */
+.dz-rules {
+  display: grid;
+  gap: 8px;
+}
+.dz-rules-line {
+  margin: 0 2px;
+}
+.dz-rulelist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dz-rule {
+  padding: 14px 16px;
+  border-top: 1px solid var(--rule);
+  display: grid;
+  gap: 6px;
+}
+.dz-rule:first-child {
+  border-top: 0;
+}
+.dz-rule-off .dz-rule-text {
+  color: var(--ink-2);
 }
 .dz-rule-text {
   margin: 0;
-  font-weight: 600;
+  font-weight: 620;
   line-height: 1.4;
 }
 .dz-rule-meta {
@@ -433,22 +758,52 @@
   font-size: 0.84rem;
   color: var(--muted);
 }
+.dz-rule-near {
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.84rem;
+  color: var(--ink-2);
+}
+.dz-near {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--bg-2);
+  overflow: hidden;
+  max-width: 260px;
+}
+.dz-near i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--amber);
+}
+.dz-rule .btn-small {
+  min-height: var(--tap);
+}
 .dz-exact {
-  grid-template-columns: 1fr;
+  margin: 0;
+  display: grid;
   gap: 6px;
 }
 .dz-exact div {
+  display: grid;
   grid-template-columns: 100px minmax(0, 1fr);
   gap: 10px;
 }
-.dz-addrule {
-  margin-top: 8px;
+.dz-exact dt {
+  color: var(--muted);
+  font-size: 0.82rem;
 }
+.dz-exact dd {
+  margin: 0;
+}
+.dz-addrule,
 .dz-ruleform,
 .dz-words,
 .dz-preview {
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 .dz-once {
   font-weight: 500;
@@ -458,102 +813,366 @@
   padding: 10px 14px;
   border-left: 3px solid var(--accent);
   background: var(--accent-soft);
-  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  border-radius: 0 var(--r-xs) var(--r-xs) 0;
   font-size: 1.02rem;
   line-height: 1.45;
 }
-.dz-src {
-  display: inline-block;
-  font-size: 0.68rem;
-  font-weight: 650;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: 2px 7px;
-  border-radius: 6px;
-  vertical-align: 1px;
+
+/* the market panel in the rule sheet */
+.dz-market {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 14px;
 }
-.dz-src-breakout {
-  border: 1px dashed var(--line-2);
+.dz-market-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.dz-market-top p,
+.dz-market p {
+  margin: 0;
+}
+.dz-market-px {
+  font: 750 1.35rem/1.1 var(--display);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.dz-market-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.dz-market-stats div {
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  background: var(--card-2);
+  border: 1px solid var(--rule);
+}
+.dz-market-stats dt {
+  font-size: 0.74rem;
   color: var(--muted);
+  font-weight: 600;
 }
-.dz-src-rule {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+.dz-market-stats dd {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.dz-log-rule {
-  display: block;
-  margin-top: 4px;
-  font-size: 0.84rem;
-  color: var(--accent);
+.dz-market-trig line {
+  stroke: var(--amber);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
 }
-.dz-by-rule {
-  margin-top: 4px;
-  color: var(--ink-2);
+.dz-market-trig text {
+  fill: var(--amber-ink);
+  font: 650 11px var(--sans);
 }
-.dz-ruletrades {
-  margin-top: 16px;
+.dz-market-gap {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--r-xs);
+  background: var(--amber-soft);
+  font-size: 0.9rem;
+  line-height: 1.4;
 }
-@media (max-width: 560px) {
-  .dz-exact div {
-    grid-template-columns: 1fr;
-    gap: 2px;
-  }
+.dz-market-gap svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--amber);
+  margin-top: 1px;
 }
-/* danger zone home and plans */
-.dz-cards {
+
+/* ---------- sheets: setup, manage, a rule ---------- */
+.dz-sheet .dz-gate,
+.dz-sheet .dz-setup {
   display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
 }
-.dz-card {
+.dz-gate-h {
+  margin: 0;
+  font: 720 1.2rem/1.25 var(--display);
+}
+.dz-five {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: grid;
-  gap: 10px;
-  align-content: start;
-  color: var(--ink);
-  text-decoration: none;
-  transition: border-color 0.2s, transform 0.12s;
+  gap: 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--card);
 }
-.dz-card:hover {
-  border-color: var(--edge-hi);
-}
-.dz-card:active {
-  transform: translateY(1px);
-}
-.dz-card-title {
-  font: 650 1.25rem/1.2 var(--display);
-}
-.dz-card-line {
-  color: var(--ink-2);
+.dz-five li {
+  padding: 10px 14px;
+  border-top: 1px solid var(--rule);
   line-height: 1.45;
 }
-.dz-card-facts {
+.dz-five li:first-child {
+  border-top: 0;
+}
+.dz-warn {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 10px;
+  line-height: 1.5;
+}
+.dz-warn strong,
+.dz-five strong {
+  color: var(--ink);
+}
+.dz-again {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-xs);
+  background: var(--amber-soft);
+  color: var(--ink);
+  line-height: 1.45;
+}
+.dz-accept {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+.dz-check {
   display: flex;
   gap: 10px;
   align-items: center;
+  font-weight: 600;
+  min-height: var(--tap);
 }
-.dz-card-value {
-  font: 650 1.1rem/1 var(--display);
+.dz-check input {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.dz-type {
+  display: grid;
+  gap: 8px;
+}
+.dz-phrase {
+  font-weight: 650;
+  color: var(--ink);
+}
+.dz-type input,
+.dz-field input,
+.dz-field select,
+.dz-field textarea {
+  min-height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--rule-2);
+  background: var(--card);
+  color: var(--ink);
+  font: 400 16px/1.3 var(--sans);
   font-variant-numeric: tabular-nums;
+  width: 100%;
 }
-.dz-card-note {
+.dz-field textarea {
+  padding: 10px 12px;
+}
+.dz-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+.dz-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+.dz-field {
+  display: grid;
+  gap: 6px;
+  font-size: 0.86rem;
+  color: var(--ink-2);
+}
+.dz-field small {
+  color: var(--muted);
+}
+.dz-modes {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dz-summary {
+  display: grid;
+  gap: 10px;
+}
+.dz-perms {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dz-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+}
+.dz-facts div {
+  display: grid;
+  gap: 2px;
+}
+.dz-facts dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.dz-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.dz-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.dz-gas {
+  padding: 10px 12px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--rule);
+}
+.dz-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.dz-btn-danger {
+  color: var(--down);
+  border-color: var(--down-line, color-mix(in srgb, var(--down) 45%, transparent));
+}
+.dz-btn-big {
+  min-height: 52px;
+  font-size: 1.05rem;
+  padding: 0 24px;
+}
+.dz-note {
+  margin: 0;
+  color: var(--up);
+  font-size: 0.9rem;
+}
+
+/* the Manage sheet */
+.dz-controls {
+  display: grid;
+  gap: 12px;
+}
+.dz-controls-sum {
+  margin: 0;
+}
+.dz-opts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dz-opt {
+  border-top: 1px solid var(--rule);
+}
+.dz-opt:first-child {
+  border-top: 0;
+}
+.dz-opt-b {
+  width: 100%;
+  min-height: 64px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dz-opt-b:hover,
+.dz-opt-on {
+  background: var(--card-2);
+}
+.dz-opt-b:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dz-opt-b:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.dz-opt-text {
+  display: grid;
+  gap: 2px;
+}
+.dz-opt-t {
+  font-weight: 650;
+}
+.dz-opt-s {
   font-size: 0.84rem;
-  color: var(--med);
+  color: var(--muted);
+  line-height: 1.35;
 }
-.dz-card-open {
-  color: var(--accent);
-  font-weight: 600;
+.dz-opt-danger .dz-opt-t {
+  color: var(--down);
 }
-.dz-backlink {
-  justify-self: start;
-  color: var(--accent);
-  text-decoration: none;
-  font-weight: 600;
+.dz-opt-chev {
+  width: 18px;
+  height: 18px;
+  color: var(--faint);
+}
+.dz-opt-on .dz-opt-chev {
+  transform: rotate(90deg);
+}
+.dz-emergency {
+  border-color: var(--down-line, color-mix(in srgb, var(--down) 35%, var(--rule)));
+  background: var(--down-soft);
+}
+.dz-emergency > summary {
+  color: var(--down);
+}
+.dz-emergency .dz-opts {
+  background: var(--card);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+  margin-top: 8px;
+}
+.dz-emergency .pick {
+  margin-top: 10px;
+}
+.dz-msec {
+  display: grid;
+  gap: 10px;
+  padding-top: 16px;
+  margin-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+.dz-sec-h {
+  margin: 0;
+  font: 700 1.02rem/1.3 var(--display);
+}
+.dz-msec .panel-sub {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+  line-height: 1.45;
 }
 .dz-tokens {
   display: grid;
   gap: 8px;
-  margin: 0 0 12px;
 }
 .dz-tokenlist {
   list-style: none;
@@ -565,39 +1184,35 @@
 .dz-tokenlist li {
   padding: 8px 10px;
   border-radius: 10px;
-  border: 1px solid var(--line-2);
-  background: var(--well);
+  border: 1px solid var(--rule);
+  background: var(--card-2);
   overflow-wrap: anywhere;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
 }
 .dz-tokenlist li span {
   color: var(--ink-2);
 }
 .dz-token-bad {
-  border-color: color-mix(in srgb, var(--bad) 55%, transparent) !important;
-  background: var(--bad-soft) !important;
+  border-color: color-mix(in srgb, var(--down) 55%, transparent) !important;
+  background: var(--down-soft) !important;
 }
 .dz-token-why {
   display: block;
-  margin-top: 4px;
+  width: 100%;
+  margin-top: 2px;
   font-size: 0.84rem;
 }
 .dz-token-bad .dz-token-why {
-  color: var(--bad);
+  color: var(--down);
 }
-.dz-gas {
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
-  border: 1px solid var(--line-2);
+.dz-gaspanel.dz-low h3 {
+  color: var(--amber-ink);
 }
-.dz-gaspanel.dz-low {
-  border-color: color-mix(in srgb, var(--med) 50%, var(--edge));
-}
-.dz-chips-k {
-  align-self: center;
-  font-size: 0.78rem;
-  font-weight: 650;
-  color: var(--muted);
-  min-width: 64px;
+.dz-gas-warn {
+  color: var(--down);
 }
 .dz-parts {
   list-style: none;
@@ -606,17 +1221,117 @@
   display: grid;
   gap: 6px;
 }
+
+/* a missing stop flag: in the chapter, at once */
 .dz-flagmissing {
-  border-color: color-mix(in srgb, var(--bad) 50%, var(--edge));
+  display: grid;
+  gap: 8px;
+  border-color: color-mix(in srgb, var(--down) 50%, var(--rule));
+  background: var(--down-soft);
+}
+.dz-flagmissing .panel-h {
+  margin: 0;
 }
 .dz-flag-halted {
-  color: var(--bad);
+  color: var(--down);
 }
-.dz-btn-big {
-  min-height: 52px;
-  font-size: 1.05rem;
-  padding: 0 24px;
+
+/* ---------- Breakout's public record ---------- */
+.dz-record {
+  display: grid;
+  gap: 6px;
 }
-.dz-gas-warn {
-  color: var(--bad);
+.dz-record p {
+  margin: 0;
+}
+.dz-follow-locked {
+  display: grid;
+  gap: 10px;
+  border-style: dashed;
+}
+.dz-follow-locked p {
+  margin: 0;
+}
+.dz-follow-locked .btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.dz-closing {
+  margin: 8px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+/* ---------- small phones ---------- */
+@media (max-width: 379px) {
+  .dz-bars-row {
+    grid-template-columns: minmax(0, 1fr) 4.2em;
+  }
+  .dz-bars-row .dz-bar {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .dz-market-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .dz-exact div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}
+
+/* ---------- desktop ---------- */
+@media (min-width: 720px) {
+  .danger {
+    padding: 24px 28px 48px;
+  }
+  .dz-cards {
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  }
+  .dz-ch-actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .dz-ch-actions .btn {
+    min-width: 150px;
+  }
+  .dz-log-row {
+    grid-template-columns: 130px minmax(0, 1fr) auto;
+  }
+  .dz-log-when {
+    grid-column: auto;
+  }
+}
+@media (min-width: 1000px) {
+  .dz-overview {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: end;
+    column-gap: 32px;
+  }
+  .dz-overview > .dz-h {
+    grid-column: 1 / -1;
+  }
+  .dz-ch-body {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    column-gap: 32px;
+    align-items: start;
+  }
+  .dz-ch-side {
+    position: sticky;
+    top: 76px;
+  }
+}
+
+/* Chart labels stay readable when the chart is scaled down to a phone's width. */
+@media (max-width: 719px) {
+  .dz-chart-svg .dz-axis,
+  .dz-market-chart .dz-axis,
+  .dz-mark text,
+  .dz-market-trig text {
+    font-size: 19px;
+  }
 }
