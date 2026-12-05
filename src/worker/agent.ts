@@ -278,18 +278,57 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return this.walletClaudeSpent();
   }
 
-  /** Called when the owner signs in: remember the wallet and start the hourly loop (idempotent). */
-  async enroll(wallet: string) {
+  /**
+   * The owner's signed-in visit, for the watcher's ranking (whose tokens stay when its list is full). Moves at most once
+   * an hour, and only from sign-in, the owner's page load (markSeen) or their own counted Run now; a socket connecting
+   * or a public wallet's visit never moves it.
+   */
+  private noteOwnerVisit(now = Date.now()) {
+    if (now - Number(this.kvGet("ownerVisitAt") ?? "0") >= HOUR * 1000) this.kvSet("ownerVisitAt", String(now));
+  }
+
+  /** When a new agent's hourly runs start (ms), while that is still ahead; null once they run (or always did). */
+  private hourlyFromMs(now = Date.now()): number | null {
+    const at = Number(this.kvGet("hourlyFrom") ?? "0");
+    return at > now ? at : null;
+  }
+
+  /**
+   * Called when the owner signs in: remember the wallet and start the hourly loop (idempotent). `deferHourlyUntil` (ms):
+   * the day's new agents are all started, so this one's hourly runs begin then; until then it looks only when its owner
+   * opens the page or taps Run now. A deferred agent stays deferred when its owner signs in again that day.
+   */
+  async enroll(wallet: string, deferHourlyUntil?: number) {
     if (this.state.wallet && this.state.wallet !== wallet) throw new Error("this agent belongs to another wallet");
     this.kvSet("lastVisit", new Date().toISOString());
-    await this.scheduleEvery(HOUR, "tick");
-    const nextRunAt = new Date(Date.now() + HOUR * 1000).toISOString();
-    this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt });
+    this.noteOwnerVisit();
+    const deferred = deferHourlyUntil && deferHourlyUntil > Date.now() ? deferHourlyUntil : this.hourlyFromMs();
+    let nextRunAt: string | null = null;
+    let hourlyFrom: string | null = null;
+    if (deferred) {
+      hourlyFrom = new Date(deferred).toISOString();
+      if (!this.hourlyFromMs()) {
+        this.kvSet("hourlyFrom", String(deferred));
+        await this.schedule(new Date(deferred), "startHourly");
+      }
+    } else {
+      await this.scheduleEvery(HOUR, "tick");
+      nextRunAt = new Date(Date.now() + HOUR * 1000).toISOString();
+    }
+    this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt, hourlyFrom });
     // A fresh look right away (without holding up sign-in) when there is none yet or the last is over 2 minutes old,
     // so signing back in after a change in the wallet shows the wallet as it is now.
     const last = this.state.lastRun?.startedAt;
     if (!last || Date.now() - Date.parse(last) > 2 * 60_000) await this.schedule(2, "tick");
-    return { wallet, nextRunAt };
+    return { wallet, nextRunAt, hourlyFrom };
+  }
+
+  /** A deferred new agent's day has come: its hourly runs start now. */
+  async startHourly() {
+    if (!this.state.wallet || this.hourlyFromMs()) return;
+    this.kvSet("hourlyFrom", "0");
+    await this.scheduleEvery(HOUR, "tick");
+    this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString(), hourlyFrom: null });
   }
 
   /** The hourly run. A wallet nobody has visited for a week sleeps until its owner comes back. */
@@ -304,7 +343,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.clearStuckRun();
     if (this.state.status === "running") return;
     await this.run("schedule");
-    this.setState({ ...this.state, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString() });
+    // A new agent waiting for its hourly runs (enroll's deferHourlyUntil) has no next hourly run to show yet.
+    if (!this.hourlyFromMs()) this.setState({ ...this.state, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString() });
   }
 
   /** A run that died partway (an evicted object, a lost request) must not block every later run. */
@@ -324,7 +364,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (last && Date.now() - Date.parse(last) < gap * 1000) {
       return { started: false, reason: `ran ${Math.round((Date.now() - Date.parse(last)) / 1000)} s ago; try again shortly`, runId: this.state.lastRun?.id ?? null };
     }
-    if (byOwner) this.kvSet("lastVisit", new Date().toISOString());
+    if (byOwner) {
+      this.kvSet("lastVisit", new Date().toISOString());
+      this.noteOwnerVisit();
+    }
     if (!this.state.wallet) this.setState({ ...this.state, wallet });
     await this.run(trigger);
     return { started: true, runId: this.state.lastRun?.id ?? null };
@@ -361,9 +404,11 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       .sort((x, y) => y.usd - x.usd)
       .slice(0, WATCH_MAX)
       .map(({ mint, symbol }) => ({ mint, symbol }));
-    // The owner's last visit lets the watcher keep the tokens of people who come back when its list is full.
-    const visited = Date.parse(this.kvGet("lastVisit") ?? "") || 0;
-    const w = await watcherStub(this.env).track(this.state.wallet!, tokens, visited);
+    // The owner's signed-in visit lets the watcher keep the tokens of people who come back when its list is full; the
+    // public demo and sample wallets share a few slots of their own, below every owner.
+    const isPublic = this.kvGet("public") === "1";
+    const visited = isPublic ? 0 : Number(this.kvGet("ownerVisitAt") ?? "0");
+    const w = await watcherStub(this.env).track(this.state.wallet!, tokens, visited, isPublic);
     this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
   }
 
@@ -776,7 +821,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (newVisit) this.kvSet("visitSince", last ?? "");
     this.kvSet("lastSeen", new Date(now).toISOString());
     this.kvSet("lastVisit", new Date(now).toISOString()); // keeps the agent awake
-    if (this.state.status === "sleeping") {
+    this.noteOwnerVisit(now);
+    if (this.state.status === "sleeping" && !this.hourlyFromMs(now)) {
       await this.scheduleEvery(HOUR, "tick");
       this.setState({ ...this.state, status: "idle", nextRunAt: new Date(now + HOUR * 1000).toISOString() });
     }

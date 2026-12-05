@@ -1,7 +1,7 @@
 import { getAgentByName, routeAgentRequest } from "agents";
 import { budgetStub, watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
 import { CallLog } from "../core/calls";
-import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, networkOf, personFor, recordVisitorSpend, statusFor, take, takeNewAgent, takeNewWallet, TX_BUILD_RPC_CREDITS, visitorShareRefusal, type Person, type Taken } from "./limits";
+import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersRefusal, networkOf, personFor, recordLookOthers, statusFor, take, takeLook, takeNewAgent, takeNewWallet, TX_BUILD_RPC_CREDITS, windowOf, type Person, type Taken } from "./limits";
 import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
@@ -137,19 +137,17 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const result = await verifySignIn(env.SESSION_SECRET, url.host, body, claimNonce(env));
       if (!result.ok) return json({ error: result.reason }, 401);
       const agent = await agentFor(env, result.address);
-      // A wallet signing in for the first time starts a new hourly agent: a few a day per network, a set number a day in all.
+      // A wallet signing in for the first time starts a new agent: a set number a day per network (above it, refused).
+      // Past the day's new agents for everyone it still signs in, but its hourly runs start only at the next 00:00 UTC.
+      let deferHourlyUntil: number | undefined;
       if (!(await agent.enrolled())) {
         const mine = await takeNewWallet(env, networkOf(request.headers.get("cf-connecting-ip")));
         if (!mine.ok) return limitRefusal(mine.status);
-        const all = await takeNewAgent(env);
-        if (!all.ok) {
-          await mine.giveBack();
-          return limitRefusal(all.status, Date.now(), { error: `Chief has started all ${all.status.limit} new agents it can today. Wallets that signed in before still can; new ones can again after 00:00 UTC.`, everyone: true });
-        }
+        if (!(await takeNewAgent(env)).ok) deferHourlyUntil = windowOf("day").end;
       }
       const cookie = await sessionCookie(env.SESSION_SECRET, result.address, url.protocol === "https:");
-      const enrolled = await agent.enroll(result.address);
-      return json({ address: result.address, nextRunAt: enrolled.nextRunAt }, 200, { "set-cookie": cookie });
+      const enrolled = await agent.enroll(result.address, deferHourlyUntil);
+      return json({ address: result.address, nextRunAt: enrolled.nextRunAt, hourlyFrom: enrolled.hourlyFrom }, 200, { "set-cookie": cookie });
     }
 
     // Sign out: used when the wallet switches accounts, so the page never shows one wallet's inbox under another.
@@ -165,7 +163,8 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     }
 
     // The receipt page reads a signed card's memo through our connection (Solana's public endpoint refuses browsers).
-    // Counted per person, and against the day's Helius budget (one getTransaction).
+    // Counted per person, and against the day's Helius budget (one getTransaction); never against looks at others, so a
+    // shared receipt link keeps working when those are used up.
     const memoMatch = path.match(/^\/api\/tx\/([1-9A-HJ-NP-Za-km-z]{64,90})\/memo$/);
     if (memoMatch && request.method === "GET") {
       const person = await personFor(env, request);
@@ -181,7 +180,6 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
         memo = await readMemo(env, memoMatch[1]);
       } finally {
         await budgetStub(env).settle(reserved.ticket, 1);
-        if (person.who === "visitor") await recordVisitorSpend(env, { helius_credits: 1 });
       }
       return memo === undefined ? json({ error: "transaction not found" }, 404) : json({ memo });
     }
@@ -233,10 +231,19 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const person = await personFor(env, request);
       const t = await startLimited(env, person, "why");
       if (t instanceof Response) return t;
+      // Why? on a wallet that isn't yours spends from the looks-at-others share.
+      const other = wallet !== owner;
+      if (other) {
+        const full = await lookOthersRefusal(env);
+        if (full) {
+          await t?.giveBack();
+          return full;
+        }
+      }
       const r = await (await agentFor(env, agentNameFor(wallet, owner))).explainNow(mint);
       // A refusal, or an answer still fresh from before, spent nothing: the use is given back.
       if (!r.ok || !r.fresh) await t?.giveBack();
-      else if (person.who === "visitor") await recordVisitorSpend(env, { coingecko_credits: r.credits });
+      else if (other) await recordLookOthers(env, { coingecko_credits: r.credits });
       return json(r);
     }
 
@@ -248,7 +255,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
       const agent = await agentFor(env, name);
-      const r = await countedLook(env, request, agent, wallet === owner ? "run_now" : "looks", () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
+      const r = await countedLook(env, request, agent, wallet === owner, () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
       return r instanceof Response ? r : json({ ...r, agentName: name });
     }
 
@@ -260,7 +267,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const name = agentNameFor(wallet, owner);
       const agent = await agentFor(env, name);
       // The demo and sample wallets keep a light hourly loop of their own while people visit them.
-      const r = await countedLook(env, request, agent, wallet === owner ? "run_now" : "looks", () =>
+      const r = await countedLook(env, request, agent, wallet === owner, () =>
         PUBLIC_WALLETS.has(wallet) && wallet !== owner ? agent.visitPublic(wallet) : agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner),
       );
       return r instanceof Response ? r : json({ ...r, agentName: name });
@@ -383,42 +390,47 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     return new Response("Not found", { status: 404 });
 }
 
-/**
- * One use of a limited action, or the refusal to send: the person's own limit (429), and for someone not signed in the
- * visitors' share of the day's budget (429). Null when no limit applies to them for this key.
- */
+/** One use of a limited action, or the 429 to send. Null when no limit applies to this person for this key. */
 async function startLimited(env: AppEnv, person: Person, key: Parameters<typeof take>[2]): Promise<Extract<Taken, { ok: true }> | null | Response> {
   const t = await take(env, person, key);
   if (t && !t.ok) return limitRefusal(t.status);
-  if (person.who === "visitor") {
-    const share = await visitorShareRefusal(env);
-    if (share) {
-      await t?.giveBack();
-      return share;
-    }
-  }
   return t;
 }
 
 /**
- * A run on a wallet (a look, or Run now on your own), counted: a use is taken first and given back when no run started
- * (the agent's own gap, or one already running). A visitor's look is also recorded against the visitors' share.
+ * A run on a wallet, counted. Run now on your own wallet takes one of your own Run now uses. A look at any other wallet
+ * (a read-only look, the demo and sample wallets) takes one of your looks and one of your network's, and must fit in the
+ * looks-at-others share of the day's budget; what it spent is recorded there. A use is given back when no run started
+ * (the agent's own gap, or one already running).
  */
 type LookResult = { started: boolean; reason?: string; runId?: string | null };
-async function countedLook(env: AppEnv, request: Request, agent: Awaited<ReturnType<typeof agentFor>>, key: "looks" | "run_now", go: () => Promise<unknown>): Promise<LookResult | Response> {
+async function countedLook(env: AppEnv, request: Request, agent: Awaited<ReturnType<typeof agentFor>>, own: boolean, go: () => Promise<unknown>): Promise<LookResult | Response> {
   const person = await personFor(env, request);
-  const t = await startLimited(env, person, key);
-  if (t instanceof Response) return t;
-  const claudeBefore = person.who === "visitor" ? await agent.claudeSpentToday() : 0;
+  let t: Extract<Taken, { ok: true }> | null;
+  if (own) {
+    const r = await startLimited(env, person, "run_now");
+    if (r instanceof Response) return r;
+    t = r;
+  } else {
+    const l = await takeLook(env, person);
+    if (!l.ok) return limitRefusal(l.status);
+    t = l;
+    const full = await lookOthersRefusal(env);
+    if (full) {
+      await t.giveBack();
+      return full;
+    }
+  }
+  const claudeBefore = own ? 0 : await agent.claudeSpentToday();
   const r = (await go()) as LookResult;
   if (!r.started) {
     await t?.giveBack();
     return r;
   }
-  if (person.who === "visitor") {
+  if (!own) {
     const run = r.runId ? await agent.getRun(r.runId) : null;
     const claude = Math.max(0, (await agent.claudeSpentToday()) - claudeBefore);
-    await recordVisitorSpend(env, { coingecko_credits: run?.credits.coingecko ?? 0, helius_credits: run?.credits.helius ?? 0, claude_usd: claude });
+    await recordLookOthers(env, { coingecko_credits: run?.credits.coingecko ?? 0, helius_credits: run?.credits.helius ?? 0, claude_usd: claude });
   }
   return r;
 }

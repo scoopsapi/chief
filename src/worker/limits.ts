@@ -2,17 +2,19 @@
 // one; otherwise the network they come from (the IP Cloudflare reports, IPv6 grouped by /64). Uses are counted in fixed
 // windows: an hour ends on the hour (UTC) and a day at 00:00 UTC, and the page shows each reset in the person's own time.
 // A use that was refused, or that found a fresh answer already there, is given back: only work that spends counts.
-// The counters live in the SharedCache object (src/worker/sharedCache.ts), so they expire and are pruned like its
-// entries. These counters sit in front of the agent's own per-wallet gaps (agent.ts), which still hold.
+// The per-person counters live in SharedCache objects sharded by the person's key (16 of them), so they expire and are
+// pruned like cache entries and no one object sees every request. The truly global counts stay global: the day's new
+// agents (the "global" SharedCache) and the budget ledgers (Budget). These counters sit in front of the agent's own
+// per-wallet gaps (agent.ts), which still hold.
 import type { AppEnv } from "./env";
 import type { SharedCache } from "./sharedCache";
 import type { Budget, BudgetKind } from "./budget";
 import { sessionAddress } from "./session";
 
-export type LimitKey = "looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
+export type LimitKey = "looks" | "network_looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
 export type LimitWindow = "hour" | "day";
 export type Who = "wallet" | "visitor";
-type Rule = { limit: number; window: LimitWindow };
+export type Rule = { limit: number; window: LimitWindow };
 
 /**
  * THE NUMBERS. The owner tunes them here; the page and README show what this table says. A key a person has no line for
@@ -29,24 +31,37 @@ export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
     card_build: { limit: 30, window: "hour" }, // building a card's transaction to sign
   },
   visitor: {
-    looks: { limit: 5, window: "hour" },
+    looks: { limit: 10, window: "hour" },
     why: { limit: 10, window: "hour" },
     receipt: { limit: 30, window: "hour" },
   },
 };
 
-/** Sign-in: new wallets (an agent that never ran for that wallet before) per network a day, and for everyone a day. */
-export const NEW_WALLETS_PER_NETWORK: Rule = { limit: 5, window: "day" };
+/** Looks at other wallets from one network, everyone on it together (signed in or not), on top of each person's own. */
+export const NETWORK_LOOKS: Rule = { limit: 40, window: "hour" };
+/** Sign-in: new wallets (an agent that never ran for that wallet before) per network a day. Above it, sign-in is refused. */
+export const NEW_WALLETS_PER_NETWORK: Rule = { limit: 25, window: "day" };
+/**
+ * New hourly agents a day, for everyone. Past it a new wallet still signs in, but its agent starts its hourly runs only
+ * at the next 00:00 UTC; until then it looks when its owner opens the page or taps Run now.
+ */
 export const NEW_AGENTS_PER_DAY = 50;
-/** People who are not signed in may spend at most this share of each daily cap (budget.ts DAILY_CAPS). */
-export const VISITOR_SHARE = 0.4;
-/** The shared kinds a visitor's look spends; plan_checks belong to signed-in plans only. */
-export const VISITOR_KINDS: BudgetKind[] = ["claude_usd", "coingecko_credits", "helius_credits"];
+/**
+ * Every look at a wallet that isn't the caller's own (a read-only look, the demo and sample wallets; Why? on them too),
+ * signed in or not, shares one ledger that may spend at most this share of each daily cap (budget.ts DAILY_CAPS). Own
+ * wallets' runs, hourly runs, cards, trades and the Danger Zone keep the rest.
+ */
+export const OTHERS_SHARE = 0.4;
+/** The shared kinds a look spends; plan_checks belong to signed-in plans only. */
+export const OTHERS_KINDS: BudgetKind[] = ["claude_usd", "coingecko_credits", "helius_credits"];
 /** Helius credits a trade quote or card build spends on Solana RPC outside its call log (lookup tables, blockhash, simulation, fee estimate). An estimate. */
 export const TX_BUILD_RPC_CREDITS = 4;
+/** How many SharedCache objects hold the per-person counters. */
+export const COUNTER_SHARDS = 16;
 
 export const LABELS: Record<LimitKey, string> = {
   looks: "Looks at other wallets",
+  network_looks: "Looks from your network, everyone on it",
   run_now: "Run now on your wallet",
   why: "Why? looks",
   order_preview: "Standing orders read",
@@ -117,9 +132,19 @@ export async function personFor(env: AppEnv, request: Request): Promise<Person> 
   return wallet ? { who: "wallet", id: `w:${wallet}`, network, wallet } : { who: "visitor", id: network, network, wallet: null };
 }
 
-function cache(env: AppEnv) {
+/** The SharedCache shard that holds a person key's counters: FNV-1a of the key, modulo COUNTER_SHARDS. */
+export function shardName(id: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `limits-${h % COUNTER_SHARDS}`;
+}
+
+function sharedCache(env: AppEnv, name: string) {
   const ns = env.SharedCache as unknown as DurableObjectNamespace<SharedCache>;
-  return ns.get(ns.idFromName("global"));
+  return ns.get(ns.idFromName(name));
 }
 
 export const counterKey = (key: LimitKey, id: string, start: number) => `limit:${key}:${id}:${start}`;
@@ -130,11 +155,11 @@ function status(key: LimitKey, rule: Rule, used: number, end: number): LimitStat
 
 export type Taken = { ok: true; status: LimitStatus; giveBack: () => Promise<void> } | { ok: false; status: LimitStatus };
 
-/** Takes one use of `key` for this id under `rule`; refused (nothing taken) when the window's uses are all gone. */
-async function takeRule(env: AppEnv, key: LimitKey, rule: Rule, id: string, now = Date.now()): Promise<Taken> {
+/** Takes one use of `key` for this id under `rule`, in the object `where` names; refused (nothing taken) when the window's uses are gone. */
+async function takeRule(env: AppEnv, key: LimitKey, rule: Rule, id: string, where = shardName(id), now = Date.now()): Promise<Taken> {
   const { start, end } = windowOf(rule.window, now);
   const k = counterKey(key, id, start);
-  const c = cache(env);
+  const c = sharedCache(env, where);
   const r = await c.countTake(k, rule.limit, end);
   if (!r.ok) return { ok: false, status: status(key, rule, r.used, end) };
   let given = false;
@@ -153,33 +178,61 @@ async function takeRule(env: AppEnv, key: LimitKey, rule: Rule, id: string, now 
 export async function take(env: AppEnv, person: Person, key: LimitKey, now = Date.now()): Promise<Taken | null> {
   const rule = LIMITS[person.who][key];
   if (!rule) return null;
-  return takeRule(env, key, rule, person.id, now);
+  return takeRule(env, key, rule, person.id, shardName(person.id), now);
+}
+
+/**
+ * One look at another wallet: the person's own looks, then their network's (everyone on it together). When the network
+ * has none left the person's use is given back, so the refusal costs them nothing.
+ */
+export async function takeLook(env: AppEnv, person: Person, now = Date.now()): Promise<Taken> {
+  const mine = (await take(env, person, "looks", now))!;
+  if (!mine.ok) return mine;
+  const net = await takeRule(env, "network_looks", NETWORK_LOOKS, person.network, shardName(person.network), now);
+  if (!net.ok) {
+    await mine.giveBack();
+    return net;
+  }
+  return {
+    ok: true,
+    status: mine.status,
+    giveBack: async () => {
+      await Promise.all([mine.giveBack(), net.giveBack()]);
+    },
+  };
 }
 
 /** One new wallet from this network today (signing in a wallet that never had an agent). */
 export function takeNewWallet(env: AppEnv, network: string, now = Date.now()): Promise<Taken> {
-  return takeRule(env, "new_wallets", NEW_WALLETS_PER_NETWORK, network, now);
+  return takeRule(env, "new_wallets", NEW_WALLETS_PER_NETWORK, network, shardName(network), now);
 }
 
-/** One new hourly agent today, for everyone together. */
+/** One new hourly agent today, for everyone together (in the global object). Not shown to anyone. */
 export function takeNewAgent(env: AppEnv, now = Date.now()): Promise<Taken> {
-  return takeRule(env, "new_wallets", { limit: NEW_AGENTS_PER_DAY, window: "day" }, "everyone", now);
+  return takeRule(env, "new_wallets", { limit: NEW_AGENTS_PER_DAY, window: "day" }, "everyone", "global", now);
 }
 
-/** Every limit that applies to this person, with what they used in the current window. */
+/**
+ * Every limit that applies to this person, with what they used in the current window. One call to each shard that
+ * holds them: one for a visitor (every counter is the network's), two for a signed-in wallet (its own, and its network's).
+ */
 export async function statusFor(env: AppEnv, person: Person, now = Date.now()): Promise<LimitStatus[]> {
   const rules = Object.entries(LIMITS[person.who]) as [LimitKey, Rule][];
-  const all: [LimitKey, Rule, string][] = [...rules.map(([k, r]) => [k, r, person.id] as [LimitKey, Rule, string]), ["new_wallets", NEW_WALLETS_PER_NETWORK, person.network]];
-  const keys = all.map(([k, r, id]) => counterKey(k, id, windowOf(r.window, now).start));
-  const used = await cache(env).countRead(keys);
+  const all: [LimitKey, Rule, string][] = [
+    ...rules.map(([k, r]) => [k, r, person.id] as [LimitKey, Rule, string]),
+    ["network_looks", NETWORK_LOOKS, person.network],
+    ["new_wallets", NEW_WALLETS_PER_NETWORK, person.network],
+  ];
+  const byShard = new Map<string, number[]>();
+  all.forEach(([, , id], i) => byShard.set(shardName(id), [...(byShard.get(shardName(id)) ?? []), i]));
+  const used: number[] = [];
+  await Promise.all(
+    [...byShard].map(async ([shard, idx]) => {
+      const counts = await sharedCache(env, shard).countRead(idx.map((i) => counterKey(all[i][0], all[i][2], windowOf(all[i][1].window, now).start)));
+      idx.forEach((i, j) => (used[i] = counts[j] ?? 0));
+    }),
+  );
   return all.map(([k, r], i) => status(k, r, used[i] ?? 0, windowOf(r.window, now).end));
-}
-
-/** New agents left today for everyone, and when that count starts again. */
-export async function newAgentsLeft(env: AppEnv, now = Date.now()): Promise<{ left: number; limit: number; resetsAt: string }> {
-  const { start, end } = windowOf("day", now);
-  const [used] = await cache(env).countRead([counterKey("new_wallets", "everyone", start)]);
-  return { left: Math.max(0, NEW_AGENTS_PER_DAY - (used ?? 0)), limit: NEW_AGENTS_PER_DAY, resetsAt: new Date(end).toISOString() };
 }
 
 const WINDOW_WORD: Record<LimitWindow, string> = { hour: "this hour", day: "today" };
@@ -209,33 +262,32 @@ export type BudgetView = {
   /** The caps that are used up today (runs, Why? and trades need CoinGecko and Helius; Claude only words things). */
   usedUp: BudgetKind[];
   resetsAt: string;
-  /** What people who are not signed in have spent of their share, as the largest part of any cap (0 to 1). */
-  visitors: { usedShare: number; share: number; open: boolean };
-  newAgents: { left: number; limit: number; resetsAt: string };
+  /** What looks at other wallets have spent of their share, as the largest part of any cap (0 to 1). */
+  lookOthers: { usedShare: number; share: number; open: boolean };
 };
 
+/** The day's budget as the page shows it, from one call to the Budget object. */
 export async function budgetView(env: AppEnv, now = Date.now()): Promise<BudgetView> {
-  const b = budget(env);
-  const [usage, visitor, newAgents] = await Promise.all([b.usage(), b.usageFor("visitor"), newAgentsLeft(env, now)]);
+  const { usage, group } = await budget(env).usageWith("others");
   const usedUp = (Object.keys(usage) as BudgetKind[]).filter((k) => usage[k].spent >= usage[k].cap);
-  const usedShare = Math.max(...VISITOR_KINDS.map((k) => (usage[k].cap > 0 ? (visitor[k] ?? 0) / usage[k].cap : 1)));
-  return { usedUp, resetsAt: budgetResetsAt(now), visitors: { usedShare: Math.round(usedShare * 1000) / 1000, share: VISITOR_SHARE, open: usedShare < VISITOR_SHARE }, newAgents };
+  const usedShare = Math.max(...OTHERS_KINDS.map((k) => (usage[k].cap > 0 ? (group[k] ?? 0) / usage[k].cap : 1)));
+  return { usedUp, resetsAt: budgetResetsAt(now), lookOthers: { usedShare: Math.round(usedShare * 1000) / 1000, share: OTHERS_SHARE, open: usedShare < OTHERS_SHARE } };
 }
 
-/** Null when visitors may still spend; otherwise the 429 that says their share of today's budget is used up. */
-export async function visitorShareRefusal(env: AppEnv, now = Date.now()): Promise<Response | null> {
+/** Null while looks at other wallets may still spend today; otherwise the 429 that says their share is used up. */
+export async function lookOthersRefusal(env: AppEnv, now = Date.now()): Promise<Response | null> {
   const view = await budgetView(env, now);
-  if (view.visitors.open) return null;
+  if (view.lookOthers.open) return null;
   const wait = Math.max(1, Math.ceil((Date.parse(view.resetsAt) - now) / 1000));
-  const error = `Looks without signing in have used their share of today's budget (${Math.round(VISITOR_SHARE * 100)}%). Sign in with your wallet, or come back after ${view.resetsAt.slice(11, 16)} UTC.`;
+  const error = `Looks at wallets other than your own have used their share of today's budget (${Math.round(OTHERS_SHARE * 100)}%). Your own wallet keeps working; looks at others start again at 00:00 UTC.`;
   return new Response(JSON.stringify({ error, budget: view }), { status: 429, headers: { "content-type": "application/json", "cache-control": "no-store", "retry-after": String(wait) } });
 }
 
-/** Records what a visitor's request spent against the visitors' share (the main ledger is recorded where it is spent). */
-export async function recordVisitorSpend(env: AppEnv, spend: Partial<Record<BudgetKind, number>>): Promise<void> {
+/** Records what a look at another wallet spent against the looks-at-others ledger (the main ledger is recorded where it is spent). */
+export async function recordLookOthers(env: AppEnv, spend: Partial<Record<BudgetKind, number>>): Promise<void> {
   const b = budget(env);
   await Promise.all(
-    (Object.entries(spend) as [BudgetKind, number][]).filter(([, n]) => n > 0).map(([k, n]) => b.recordFor("visitor", k, n)),
+    (Object.entries(spend) as [BudgetKind, number][]).filter(([, n]) => n > 0).map(([k, n]) => b.recordFor("others", k, n)),
   ).catch(() => {});
 }
 

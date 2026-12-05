@@ -230,6 +230,8 @@ export type ChiefState = {
   timeline: { runId: string; at: string; headline: string; cards: number; trigger: RunSummary["trigger"] | "trade" }[];
   reclaimedLamports: number; // SOL returned to the wallet by signed cards, for the counter
   nextRunAt: string | null;
+  /** A new agent started past the day's new agents: its hourly runs begin at this time (it looks when you open the page until then). */
+  hourlyFrom?: string | null;
   inFlight?: InFlightCall[];
   orders?: StandingOrder[];
   watch?: { tokens: number; mode: "stream" | "poll" | "off"; lastEventAt?: string; lastEvent?: string };
