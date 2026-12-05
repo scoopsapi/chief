@@ -20,6 +20,7 @@ import { investigate } from "../core/investigate";
 import { templateCard } from "../core/templates";
 import { movers, writeBrief, type BriefInput } from "../core/brief";
 import { explainHolding, keepWhys, whyIsFresh, WHYS_PER_RUN } from "../core/why";
+import { whyIsSaved } from "../core/whyFresh";
 import { readDesk, type DeskNote } from "../core/bumpwise";
 import { readYourTrading } from "../core/yourTrading";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
@@ -100,6 +101,8 @@ export function budgetStub(env: AppEnv) {
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
+/** Whether a time (ms) falls on today's UTC day. */
+const sameUtcDay = (ms: number, now = Date.now()) => new Date(ms).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10);
 
 export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   initialState: ChiefState = {
@@ -127,25 +130,61 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   // ------------------------------------------------------------------------------------------------ standing orders
 
-  /** Understand an order in the person's words, against what the wallet held at its last look. Saves nothing. */
-  async previewOrder(text: string): Promise<ParsedOrder & { previewId?: string }> {
+  /**
+   * Understand an order in the person's words, against what the wallet held at its last look. Saves no order; the reading
+   * itself is kept for the UTC day under its words (savedPreview), so the same words read again that day cost nothing.
+   * A refusal after Claude read it is kept too; one before Claude was asked, an outage or a used-up budget is not.
+   */
+  async previewOrder(text: string): Promise<ParsedOrder & { previewId?: string; at?: string }> {
     const holdings = JSON.parse(this.kvGet("holdings") ?? "[]") as OrderHolding[];
     const parsed = await parseOrder(text, holdings, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log: new CallLog(1) });
-    if (!parsed.ok) return parsed;
+    const at = Date.now();
+    if (!parsed.ok) {
+      if (parsed.costUsd > 0) this.kvSet(`orderPreviewText:${text}`, JSON.stringify({ refusal: parsed.reason, at }));
+      return parsed;
+    }
     const previewId = crypto.randomUUID();
-    this.kvSet(`orderPreview:${previewId}`, JSON.stringify({ text, rule: parsed.rule, understood: parsed.understood, at: Date.now() }));
-    return { ...parsed, previewId };
+    this.kvSet(`orderPreview:${previewId}`, JSON.stringify({ text, rule: parsed.rule, understood: parsed.understood, at }));
+    this.kvSet(`orderPreviewText:${text}`, JSON.stringify({ previewId, at }));
+    return { ...parsed, previewId, at: new Date(at).toISOString() };
   }
 
-  /** Save an order. The rule is never taken from the page: it comes from our own preview, or the text is read again. */
+  /** Today's (UTC) reading of these exact words, if there is one: shown again free. */
+  savedPreview(text: string): { ok: true; understood: string; rule: OrderRule; previewId: string; at: string } | { ok: false; reason: string; at: string } | null {
+    const raw = this.kvGet(`orderPreviewText:${text}`);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as { previewId?: string; refusal?: string; at: number };
+    if (!sameUtcDay(s.at)) return null;
+    const at = new Date(s.at).toISOString();
+    if (s.refusal !== undefined) return { ok: false, reason: s.refusal, at };
+    const p = s.previewId ? this.storedPreview(s.previewId, text) : null;
+    return p ? { ok: true, understood: p.understood, rule: p.rule, previewId: s.previewId!, at } : null;
+  }
+
+  /** A stored preview of these words made today (UTC), by its id. */
+  private storedPreview(previewId: string | undefined, text: string): { rule: OrderRule; understood: string } | null {
+    const raw = previewId ? this.kvGet(`orderPreview:${previewId}`) : null;
+    if (!raw) return null;
+    const p = JSON.parse(raw) as { text: string; rule: OrderRule; understood: string; at: number };
+    return p.text === text && sameUtcDay(p.at) ? p : null;
+  }
+
+  /** Whether addOrder would use a stored preview for these words (so it reads nothing again and asks Claude nothing). */
+  previewValid(text: string, previewId?: string): boolean {
+    return this.storedPreview(previewId, text) !== null || this.savedPreview(text)?.ok === true;
+  }
+
+  /**
+   * Save an order. The rule is never taken from the page: it comes from our own preview of these words today (by its id,
+   * or by the words), or the text is read again.
+   */
   async addOrder(text: string, previewId?: string): Promise<{ ok: true; order: StandingOrder } | { ok: false; reason: string }> {
     let rule: OrderRule | null = null;
     let understood = "";
-    const raw = previewId ? this.kvGet(`orderPreview:${previewId}`) : null;
-    if (raw) {
-      const p = JSON.parse(raw) as { text: string; rule: OrderRule; understood: string; at: number };
-      if (p.text === text && Date.now() - p.at < 15 * 60_000) ({ rule, understood } = p);
-    }
+    const stored = this.storedPreview(previewId, text);
+    const saved = stored ? null : this.savedPreview(text);
+    if (stored) ({ rule, understood } = stored);
+    else if (saved?.ok) ({ rule, understood } = saved);
     if (!rule) {
       const parsed = await this.previewOrder(text);
       if (!parsed.ok) return { ok: false, reason: parsed.reason };
@@ -260,18 +299,67 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   // ------------------------------------------------------------------------------------------------ lifecycle
 
-  /** Called when the owner signs in: remember the wallet and start the hourly loop (idempotent). */
-  async enroll(wallet: string) {
+  /** Whether this wallet's own agent was ever enrolled (a sign-in for it is then not a new wallet). */
+  enrolled(): boolean {
+    return this.state.wallet !== null;
+  }
+
+  /** Claude dollars this agent spent today (limits.ts records a visitor's share from the change across a look). */
+  claudeSpentToday(): number {
+    return this.walletClaudeSpent();
+  }
+
+  /**
+   * The owner's signed-in visit, for the watcher's ranking (whose tokens stay when its list is full). Moves at most once
+   * an hour, and only from sign-in, the owner's page load (markSeen) or their own counted Run now; a socket connecting
+   * or a public wallet's visit never moves it.
+   */
+  private noteOwnerVisit(now = Date.now()) {
+    if (now - Number(this.kvGet("ownerVisitAt") ?? "0") >= HOUR * 1000) this.kvSet("ownerVisitAt", String(now));
+  }
+
+  /** When a new agent's hourly runs start (ms), while that is still ahead; null once they run (or always did). */
+  private hourlyFromMs(now = Date.now()): number | null {
+    const at = Number(this.kvGet("hourlyFrom") ?? "0");
+    return at > now ? at : null;
+  }
+
+  /**
+   * Called when the owner signs in: remember the wallet and start the hourly loop (idempotent). `deferHourlyUntil` (ms):
+   * the day's new agents are all started, so this one's hourly runs begin then; until then it looks only when its owner
+   * opens the page or taps Run now. A deferred agent stays deferred when its owner signs in again that day.
+   */
+  async enroll(wallet: string, deferHourlyUntil?: number) {
     if (this.state.wallet && this.state.wallet !== wallet) throw new Error("this agent belongs to another wallet");
     this.kvSet("lastVisit", new Date().toISOString());
-    await this.scheduleEvery(HOUR, "tick");
-    const nextRunAt = new Date(Date.now() + HOUR * 1000).toISOString();
-    this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt });
+    this.noteOwnerVisit();
+    const deferred = deferHourlyUntil && deferHourlyUntil > Date.now() ? deferHourlyUntil : this.hourlyFromMs();
+    let nextRunAt: string | null = null;
+    let hourlyFrom: string | null = null;
+    if (deferred) {
+      hourlyFrom = new Date(deferred).toISOString();
+      if (!this.hourlyFromMs()) {
+        this.kvSet("hourlyFrom", String(deferred));
+        await this.schedule(new Date(deferred), "startHourly");
+      }
+    } else {
+      await this.scheduleEvery(HOUR, "tick");
+      nextRunAt = new Date(Date.now() + HOUR * 1000).toISOString();
+    }
+    this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt, hourlyFrom });
     // A fresh look right away (without holding up sign-in) when there is none yet or the last is over 2 minutes old,
     // so signing back in after a change in the wallet shows the wallet as it is now.
     const last = this.state.lastRun?.startedAt;
     if (!last || Date.now() - Date.parse(last) > 2 * 60_000) await this.schedule(2, "tick");
-    return { wallet, nextRunAt };
+    return { wallet, nextRunAt, hourlyFrom };
+  }
+
+  /** A deferred new agent's day has come: its hourly runs start now. */
+  async startHourly() {
+    if (!this.state.wallet || this.hourlyFromMs()) return;
+    this.kvSet("hourlyFrom", "0");
+    await this.scheduleEvery(HOUR, "tick");
+    this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString(), hourlyFrom: null });
   }
 
   /** The hourly run. A wallet nobody has visited for a week sleeps until its owner comes back. */
@@ -286,7 +374,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.clearStuckRun();
     if (this.state.status === "running") return;
     await this.run("schedule");
-    this.setState({ ...this.state, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString() });
+    // A new agent waiting for its hourly runs (enroll's deferHourlyUntil) has no next hourly run to show yet.
+    if (!this.hourlyFromMs()) this.setState({ ...this.state, nextRunAt: new Date(Date.now() + HOUR * 1000).toISOString() });
   }
 
   /** A run that died partway (an evicted object, a lost request) must not block every later run. */
@@ -306,7 +395,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (last && Date.now() - Date.parse(last) < gap * 1000) {
       return { started: false, reason: `ran ${Math.round((Date.now() - Date.parse(last)) / 1000)} s ago; try again shortly`, runId: this.state.lastRun?.id ?? null };
     }
-    if (byOwner) this.kvSet("lastVisit", new Date().toISOString());
+    if (byOwner) {
+      this.kvSet("lastVisit", new Date().toISOString());
+      this.noteOwnerVisit();
+    }
     if (!this.state.wallet) this.setState({ ...this.state, wallet });
     await this.run(trigger);
     return { started: true, runId: this.state.lastRun?.id ?? null };
@@ -343,7 +435,11 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       .sort((x, y) => y.usd - x.usd)
       .slice(0, WATCH_MAX)
       .map(({ mint, symbol }) => ({ mint, symbol }));
-    const w = await watcherStub(this.env).track(this.state.wallet!, tokens);
+    // The owner's signed-in visit lets the watcher keep the tokens of people who come back when its list is full; the
+    // public demo and sample wallets share a few slots of their own, below every owner.
+    const isPublic = this.kvGet("public") === "1";
+    const visited = isPublic ? 0 : Number(this.kvGet("ownerVisitAt") ?? "0");
+    const w = await watcherStub(this.env).track(this.state.wallet!, tokens, visited, isPublic);
     this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
   }
 
@@ -756,7 +852,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (newVisit) this.kvSet("visitSince", last ?? "");
     this.kvSet("lastSeen", new Date(now).toISOString());
     this.kvSet("lastVisit", new Date(now).toISOString()); // keeps the agent awake
-    if (this.state.status === "sleeping") {
+    this.noteOwnerVisit(now);
+    if (this.state.status === "sleeping" && !this.hourlyFromMs(now)) {
       await this.scheduleEvery(HOUR, "tick");
       this.setState({ ...this.state, status: "idle", nextRunAt: new Date(now + HOUR * 1000).toISOString() });
     }
@@ -812,12 +909,24 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
    * "Why?" on one holding: look into why it moved over the last day. Only for a token this wallet holds, reused for
    * three hours, and at most one fresh look every 20 seconds per wallet (each costs up to 8 CoinGecko calls).
    */
-  async explainNow(mint: string): Promise<{ ok: true; why: HoldingWhy } | { ok: false; reason: string }> {
+  /** Today's saved answer to "Why?" on this holding (or a fresh one), shown again free; null when a new look is due. */
+  whySaved(mint: string): HoldingWhy | null {
+    const known = this.state.whys?.[mint];
+    return whyIsSaved(known) ? known : null;
+  }
+
+  /** The look the page shows now: the last run's id and when it started. */
+  lastLook(): { runId: string; at: string } | null {
+    const r = this.state.lastRun;
+    return r ? { runId: r.id, at: r.startedAt } : null;
+  }
+
+  async explainNow(mint: string): Promise<{ ok: true; why: HoldingWhy; fresh: boolean; credits: number } | { ok: false; reason: string }> {
     const rows = JSON.parse(this.kvGet("rowsNow") ?? "[]") as HoldingRow[];
     const row = rows.find((r) => r.mint === mint);
     if (!row) return { ok: false, reason: "this wallet doesn't hold that token" };
     const known = this.state.whys?.[mint];
-    if (whyIsFresh(known)) return { ok: true, why: known };
+    if (whyIsSaved(known)) return { ok: true, why: known, fresh: false, credits: 0 };
     const last = Number(this.kvGet("whyAt") ?? "0");
     if (Date.now() - last < 20_000) return { ok: false, reason: "one look at a time; try again in a few seconds" };
     this.kvSet("whyAt", String(Date.now()));
@@ -847,7 +956,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const why = n ? { ...found, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : found;
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
     this.setState({ ...this.state, whys: keepWhys(this.state.whys ?? {}, [why]) });
-    return { ok: true, why };
+    return { ok: true, why, fresh: true, credits: log.credits("coingecko") };
   }
 
   private async writeBriefNow() {

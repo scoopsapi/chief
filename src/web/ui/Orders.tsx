@@ -8,6 +8,8 @@ import { useChief } from "../live/ChiefProvider";
 import { useNow, useView } from "./shared";
 import { ago } from "./format";
 import { errorText } from "../wallet";
+import { madeAt, refreshLimits } from "../limits";
+import { LimitNote } from "./Limits";
 
 export const ORDER_EXAMPLES = ["Never let memes go over 30% of my wallet", "If anything drops 60% from what I paid, ask me about cutting it", "Keep at least 1 SOL for fees"];
 
@@ -59,7 +61,7 @@ function OrderRow({ o, now, canAct, fresh, onGone }: { o: StandingOrder; now: nu
 }
 
 export function Orders({ canAct }: { canAct: boolean }) {
-  const { state, actions } = useChief();
+  const { state, actions, source } = useChief();
   const now = useNow(30_000);
   const ids = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -92,6 +94,7 @@ export function Orders({ canAct }: { canAct: boolean }) {
       setErr(errorText(e));
     } finally {
       setBusy(null);
+      void refreshLimits();
     }
   }
 
@@ -147,6 +150,7 @@ export function Orders({ canAct }: { canAct: boolean }) {
               {busy === "preview" ? "Reading…" : "Preview"}
             </button>
           </div>
+          {source === "live" && <LimitNote k="order_preview" />}
           <div className="chips order-examples" aria-label="Examples">
             {ORDER_EXAMPLES.map((x) => (
               <button key={x} type="button" className="chip chip-ex" onClick={() => fill(x)}>
@@ -161,6 +165,7 @@ export function Orders({ canAct }: { canAct: boolean }) {
                   <p className="order-preview-t">
                     <span className="case-k">I understood</span> {preview.understood}
                   </p>
+                  {preview.at && <p className="order-preview-at">Chief read this at {madeAt(preview.at)}</p>}
                   <div className="card-actions">
                     <button type="button" className="btn btn-primary btn-small" onClick={confirm} disabled={busy !== null}>
                       {busy === "confirm" ? "Saving…" : "Confirm"}
@@ -171,9 +176,12 @@ export function Orders({ canAct }: { canAct: boolean }) {
                   </div>
                 </>
               ) : (
-                <p className="order-preview-t">
-                  <span className="case-k">Not yet</span> {preview.why}
-                </p>
+                <>
+                  <p className="order-preview-t">
+                    <span className="case-k">Not yet</span> {preview.why}
+                  </p>
+                  {preview.at && <p className="order-preview-at">Chief read this at {madeAt(preview.at)}</p>}
+                </>
               )}
             </div>
           )}

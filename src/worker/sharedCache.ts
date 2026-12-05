@@ -40,6 +40,37 @@ export class SharedCache extends DurableObject {
     return true;
   }
 
+  /**
+   * Counters for the per-person limits (limits.ts). Takes one use of `key` unless `limit` are used already; the counter
+   * expires at `expMs` (the end of its window) and is pruned like any entry. Synchronous storage between the read and
+   * the write, as in claimOnce, so two requests at once can never both take the last use.
+   */
+  async countTake(key: string, limit: number, expMs: number): Promise<{ ok: boolean; used: number }> {
+    const now = Date.now();
+    const held = this.ctx.storage.kv.get<Entry>(key);
+    const used = held && held.exp > now ? Number(held.v) || 0 : 0;
+    if (used >= limit) return { ok: false, used };
+    this.ctx.storage.kv.put(key, { v: String(used + 1), at: new Date(now).toISOString(), exp: expMs } satisfies Entry);
+    if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(now + PRUNE_MS);
+    return { ok: true, used: used + 1 };
+  }
+
+  /** Gives back one use taken by countTake (the request was refused, or found a fresh answer and spent nothing). */
+  async countGiveBack(key: string): Promise<void> {
+    const held = this.ctx.storage.kv.get<Entry>(key);
+    if (!held || held.exp <= Date.now()) return;
+    this.ctx.storage.kv.put(key, { ...held, v: String(Math.max(0, (Number(held.v) || 0) - 1)) } satisfies Entry);
+  }
+
+  /** The current counts of these counters (0 for one not used in its window). */
+  async countRead(keys: string[]): Promise<number[]> {
+    const now = Date.now();
+    return keys.map((k) => {
+      const e = this.ctx.storage.kv.get<Entry>(k);
+      return e && e.exp > now ? Number(e.v) || 0 : 0;
+    });
+  }
+
   /** Empties the cache. No route reaches it: for tests, and by hand if a bad answer was ever cached. */
   async clear(): Promise<void> {
     await this.ctx.storage.deleteAll();

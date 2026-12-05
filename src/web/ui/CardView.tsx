@@ -7,6 +7,8 @@ import { CgAttribution, FactChip, oursLabel, SourceTag, useCalls, useFactText, u
 import { age, ago, ms, sol, SOURCE_NAME } from "./format";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
+import { refreshLimits } from "../limits";
+import { LimitNote } from "./Limits";
 import { allFacts, CaseFileView, OrderQuote, RwaSheet } from "./CardParts";
 
 const KIND: Record<Card["kind"], { word: string; verb: string }> = {
@@ -67,7 +69,7 @@ function plainError(e: string): string {
 }
 
 export function CardView({ card, canAct, index }: { card: Card; canAct: boolean; index: number }) {
-  const { actions, state, agentName } = useChief();
+  const { actions, state, agentName, source } = useChief();
   const [signedFrom, setSignedFrom] = useState<string | null>(null);
   const [why, setWhy] = useState(false);
   const [focusFact, setFocusFact] = useState<string | null>(null);
@@ -115,6 +117,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
     } finally {
       setStep(null);
       setBusy(false);
+      void refreshLimits();
     }
   }
 
@@ -283,6 +286,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
           Why?
         </button>
       </div>
+      {canAct && !info && source === "live" && <LimitNote k="card_build" />}
       {!canAct && (
         <p className="ro-note" id={`${ids}-ro`}>
           {info ? "Read-only: connect this wallet to mark it seen or set it aside." : "Read-only: connect this wallet to sign or reject."}

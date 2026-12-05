@@ -28,7 +28,7 @@ export const REJECT_REASONS: { id: RejectReason; label: string }[] = [
 ];
 
 /** What the agent understood from a standing order typed in the person's own words, before they confirm it. */
-export type OrderPreview = { ok: true; understood: string; rule: OrderRule } | { ok: false; why: string };
+export type OrderPreview = { ok: true; understood: string; rule: OrderRule; at?: string } | { ok: false; why: string; at?: string };
 
 /** What the inbox can ask of the agent. One implementation talks to the Worker, the other drives the mock. */
 export interface ChiefActions {

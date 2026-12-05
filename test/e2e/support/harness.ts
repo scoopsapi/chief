@@ -16,6 +16,17 @@ const BUILT = join(ROOT, "dist/chief");
 
 export type Res<T = Record<string, unknown>> = { status: number; body: T; setCookie: string | null; headers: Headers };
 
+let ipSeq = 0;
+/**
+ * A network address no other request in this run uses. The Worker counts people who aren't signed in, and new wallets
+ * signing in, per network (CF-Connecting-IP, src/worker/limits.ts). Every request the harness sends comes from its own
+ * network unless the test names one, so suites about other things never meet those limits; limits.e2e.ts names them.
+ */
+export const freshIp = () => {
+  ipSeq++;
+  return `10.${(ipSeq >> 16) & 255}.${(ipSeq >> 8) & 255}.${ipSeq & 255}`;
+};
+
 function modulesIn(dir: string): string[] {
   const out: string[] = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -66,6 +77,7 @@ export class Chief {
 
   async fetch(path: string, init: { method?: string; body?: unknown; cookie?: string | null; headers?: Record<string, string> } = {}): Promise<Response> {
     const headers: Record<string, string> = { ...init.headers };
+    if (!Object.keys(headers).some((h) => h.toLowerCase() === "cf-connecting-ip")) headers["cf-connecting-ip"] = freshIp();
     if (init.body !== undefined) headers["content-type"] = "application/json";
     if (init.cookie) headers.cookie = init.cookie;
     return (await this.mf.dispatchFetch(new URL(path, this.url), {
@@ -94,13 +106,19 @@ export class Chief {
   // ------------------------------------------------------------------------------------------------ sign-in
 
   /** The wallet's side of signing in: nonce, sign the message, verify. Returns the session cookie. */
-  async signIn(key: TestKey, via: "siws" | "message" = "siws"): Promise<{ cookie: string; res: Res<{ address: string; nextRunAt: string; error?: string }> }> {
-    const n = (await this.post<Nonce>("/api/auth/nonce")).body;
-    const text = via === "siws" ? siwsMessage(n, key.address) : fallbackMessage(n, key.address);
-    const signed = await signText(key, text);
-    const res = await this.post<{ address: string; nextRunAt: string; error?: string }>("/api/auth/verify", { address: key.address, ...signed, nonceToken: n.nonceToken });
+  async signIn(key: TestKey, via: "siws" | "message" = "siws", ip?: string): Promise<{ cookie: string; res: Res<{ address: string; nextRunAt: string; error?: string }> }> {
+    const res = await this.trySignIn(key, via, ip);
     if (res.status !== 200) throw new Error(`sign-in refused: ${res.status} ${JSON.stringify(res.body)}`);
     return { cookie: cookieFrom(res.setCookie), res };
+  }
+
+  /** The same sign-in, from network `ip` when given, returning the answer whatever it is (to see a refusal). */
+  async trySignIn(key: TestKey, via: "siws" | "message" = "siws", ip?: string) {
+    const headers = ip ? { "cf-connecting-ip": ip } : undefined;
+    const n = (await this.call<Nonce>("/api/auth/nonce", { method: "POST", body: {}, headers })).body;
+    const text = via === "siws" ? siwsMessage(n, key.address) : fallbackMessage(n, key.address);
+    const signed = await signText(key, text);
+    return this.call<{ address: string; nextRunAt: string; error?: string }>("/api/auth/verify", { method: "POST", body: { address: key.address, ...signed, nonceToken: n.nonceToken }, headers });
   }
 
   // ------------------------------------------------------------------------------------------------ the agent
@@ -192,6 +210,38 @@ export class Chief {
     return ns.get(ns.idFromName("global")) as unknown as {
       usage(): Promise<Record<string, { spent: number; reserved: number; cap: number }>>;
       record(kind: string, amount: number): Promise<void>;
+      recordFor(group: "others", kind: string, amount: number): Promise<void>;
+      usageFor(group: "others"): Promise<Record<string, number>>;
+    };
+  }
+
+  /**
+   * TEST-ONLY: uses up `n` of a limit in the current window, through the counter in the SharedCache object `shard`
+   * (limits.ts shardName; "global" for the day's new agents), the same call a route makes, so a test can reach the last
+   * use without making every request before it.
+   */
+  async useUp(shard: string, counterKey: string, limit: number, windowEndMs: number, n: number) {
+    const stub = await this.sharedCache(shard);
+    for (let i = 0; i < n; i++) await stub.countTake(counterKey, limit, windowEndMs);
+  }
+
+  /** TEST-ONLY: one counter's count as the SharedCache object `shard` holds it. */
+  async counter(shard: string, counterKey: string): Promise<number> {
+    return (await (await this.sharedCache(shard)).countRead([counterKey]))[0];
+  }
+
+  private async sharedCache(name: string) {
+    const ns = (await this.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
+    return ns.get(ns.idFromName(name)) as unknown as { countTake(k: string, l: number, e: number): Promise<{ ok: boolean; used: number }>; countRead(k: string[]): Promise<number[]> };
+  }
+
+  /** TEST-ONLY: the global Watcher object, through its own RPC methods. */
+  async watcher() {
+    const ns = (await this.mf.getDurableObjectNamespace("Watcher")) as unknown as DurableObjectNamespace;
+    return ns.get(ns.idFromName("global")) as unknown as {
+      track(wallet: string, tokens: { mint: string; symbol?: string }[], visitedAt?: number, isPublic?: boolean): Promise<{ tokens: number; mode: string }>;
+      status(wallet: string): Promise<{ tokens: number; mode: string }>;
+      ranking(wallet: string): Promise<{ visited: number | null; isPublic: boolean }>;
     };
   }
 
@@ -259,6 +309,16 @@ export function cookieFrom(setCookie: string | null): string {
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Waits out the end of the UTC hour when it is less than `marginMs` away, so a test that fills a counter for this hour
+ * and then asks the Worker never straddles two windows (the day ends on an hour too). Tests that use it need a time
+ * limit of at least `marginMs` more than they take.
+ */
+export async function clearOfTheHour(marginMs = 60_000) {
+  const left = 3600_000 - (Date.now() % 3600_000);
+  if (left < marginMs) await sleep(left + 1_000);
+}
 
 type Frame = { type: string; state?: ChiefState; error?: string; id?: string; success?: boolean; result?: unknown };
 

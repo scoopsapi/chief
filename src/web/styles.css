@@ -4065,3 +4065,63 @@ input {
 .dz-gas-warn {
   color: var(--bad);
 }
+
+/* ---------- limits: counts under limited buttons, the "Your limits" list, the budget notice ---------- */
+.limit-note {
+  margin: 6px 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.limit-note.limit-out {
+  color: var(--bad);
+}
+.console-run {
+  display: grid;
+  justify-items: end;
+  text-align: right;
+}
+.budget-notice {
+  margin: 12px auto 0;
+  max-width: 70ch;
+  padding: 10px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--bad-soft);
+  color: var(--ink-2);
+  font-size: 0.88rem;
+  text-align: center;
+}
+.your-limits {
+  margin: 0 auto 10px;
+  max-width: 70ch;
+  text-align: left;
+}
+.your-limits summary {
+  cursor: pointer;
+  text-align: center;
+  color: var(--ink-2);
+}
+.your-limits ul {
+  margin: 8px 0 0;
+  padding: 10px 14px;
+  list-style: none;
+  border-radius: var(--r-sm);
+  background: var(--well);
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 4px;
+}
+.your-limits-who {
+  margin: 8px 0 0 !important;
+  font-size: 0.8rem;
+}
+.your-limits-k {
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.h-why-made,
+.order-preview-at {
+  margin: 0 0 4px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}

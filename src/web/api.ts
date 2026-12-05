@@ -64,24 +64,33 @@ export async function dismissCard(cardId: string): Promise<void> {
  * - POST /api/orders/:id/delete -> any 2xx
  * The list itself comes with the agent's state (ChiefState.orders).
  */
+/**
+ * The server's id for each preview, by its words: saving the same words sends it back, so the server uses its stored
+ * preview instead of asking Claude again (and the save does not count as a second order read, src/worker/limits.ts).
+ */
+const previewIds = new Map<string, string>();
+
 export async function previewOrder(text: string): Promise<OrderPreview> {
   // A refusal may come as 200 or as a 4xx with { ok: false, why }: read the body either way so the reason shows.
   const res = await fetch("/api/orders/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
-  type Answer = { ok?: boolean; understood?: string; rule?: OrderRule; why?: string; error?: string };
+  type Answer = { ok?: boolean; understood?: string; rule?: OrderRule; previewId?: string; at?: string; why?: string; error?: string };
   let r: Answer | null = null;
   try {
     r = (await res.json()) as Answer;
   } catch {
     /* not JSON */
   }
-  if (res.ok && r?.ok && r.understood && r.rule) return { ok: true, understood: r.understood, rule: r.rule };
-  if (r?.why) return { ok: false, why: r.why };
+  if (res.ok && r?.ok && r.understood && r.rule) {
+    if (r.previewId) previewIds.set(text, r.previewId);
+    return { ok: true, understood: r.understood, rule: r.rule, at: r.at };
+  }
+  if (r?.why) return { ok: false, why: r.why, at: r.at };
   if (!res.ok) throw new Error(r?.error ?? `HTTP ${res.status}`);
   return { ok: false, why: "I could not turn that into an order I know how to watch." };
 }
 
 export async function createOrder(text: string, rule: OrderRule): Promise<StandingOrder> {
-  const r = await post<{ order: StandingOrder }>("/api/orders", { text, rule });
+  const r = await post<{ order: StandingOrder }>("/api/orders", { text, rule, previewId: previewIds.get(text) });
   return r.order;
 }
 

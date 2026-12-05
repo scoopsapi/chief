@@ -13,6 +13,7 @@
 // E2E_HEADED=1 shows the browser.
 import { execSync } from "node:child_process";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import { freshIp } from "./harness";
 
 /** How long one setup step (a context, a page, closing a stuck Chrome) may take before it counts as a stall. */
 export const SETUP_LIMIT_MS = 20_000;
@@ -64,7 +65,8 @@ export async function openChrome(file: string): Promise<Chrome> {
       for (let attempt = 1; ; attempt++) {
         let context: BrowserContext | undefined;
         try {
-          context = await within(SETUP_LIMIT_MS, "newContext()", browser!.newContext(o));
+          // Each test's browser is one network of its own (the Worker counts visitors and new sign-ins per network).
+          context = await within(SETUP_LIMIT_MS, "newContext()", browser!.newContext({ ...o, extraHTTPHeaders: { "cf-connecting-ip": freshIp(), ...o?.extraHTTPHeaders } }));
           const page = await within(SETUP_LIMIT_MS, "newPage()", context.newPage());
           return { context, page };
         } catch (e) {

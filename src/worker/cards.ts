@@ -32,8 +32,7 @@ function mintsOf(card: Card): string[] {
 }
 
 /** A small, fresh snapshot covering only what this card touches: the wallet's token accounts and these tokens' prices. */
-async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<WalletSnapshot> {
-  const log = new CallLog(4);
+async function freshSnapshot(env: AppEnv, owner: string, card: Card, log: CallLog): Promise<WalletSnapshot> {
   const cache = workersCache(env);
   const helius = new Helius(env.HELIUS_API_KEY, log, cache);
   const cg = new CoinGecko(env.COINGECKO_API_KEY, log, cache);
@@ -68,7 +67,8 @@ async function freshSnapshot(env: AppEnv, owner: string, card: Card): Promise<Wa
 
 const asCandidate = (card: Card): Candidate => ({ id: card.candidateId, kind: card.kind, subject: {}, severity: card.severity, facts: card.facts, action: card.action, reasonCodes: [], ...(card.orderId ? { orderId: card.orderId } : {}) });
 
-export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string, selected?: string[]) {
+/** `log` collects the CoinGecko and Helius calls, so the route can count them against the day's budget. */
+export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, cardId: string, selected?: string[], log = new CallLog(4)) {
   const got0 = await agent.getCard(cardId);
   if (!got0 || got0.wallet !== owner) return { status: 404, body: { error: "no such card for this wallet" } };
   if (got0.card.status !== "open") return { status: 409, body: { error: `this card is already ${got0.card.status}` } };
@@ -77,7 +77,7 @@ export async function buildCard(env: AppEnv, agent: AgentStub, owner: string, ca
   if ("error" in narrowed) return { status: 400, body: { error: narrowed.error } };
   const got = { ...got0, card: narrowed.card };
 
-  const snapshot = await freshSnapshot(env, owner, got.card);
+  const snapshot = await freshSnapshot(env, owner, got.card, log);
   const proposal = checkProposal(asCandidate(got.card), snapshot, thresholdsFor(got.memory), got.card.orderId ? await agent.getOrders() : undefined);
   if (!proposal.ok) return { status: 422, body: { error: "the wallet changed since this card was made; the next run will update it", blocks: proposal.blocks } };
 

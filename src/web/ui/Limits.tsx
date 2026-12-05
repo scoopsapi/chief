@@ -1,0 +1,78 @@
+// The limits, shown where they apply: a count under each limited button, a "Your limits" list anyone can open, and a
+// plain notice when the day's shared budget is used up. Every number comes from GET /api/limits (src/web/limits.ts).
+import { useEffect } from "react";
+import { DATA_KINDS, limitLine, localTime, refreshLimits, resetsPhrase, useLimits, type LimitKey } from "../limits";
+import { useNow } from "./shared";
+
+/** "4 of 10 left this hour, resets at 3:00 PM" for one limited action; nothing when this person has no such limit. */
+export function LimitNote({ k, className = "" }: { k: LimitKey; className?: string }) {
+  const v = useLimits();
+  const now = useNow(30_000);
+  const l = v?.limits.find((x) => x.key === k);
+  if (!l) return null;
+  return (
+    <p className={`limit-note ${l.used >= l.limit ? "limit-out" : ""} ${className}`} data-limit={k}>
+      {limitLine(l, now)}
+    </p>
+  );
+}
+
+/** Says when Chief resumes after the shared daily budget ran out (or, for visitors, their share of it). */
+export function BudgetNotice() {
+  const v = useLimits();
+  const now = useNow(60_000);
+  if (!v) return null;
+  const b = v.budget;
+  const at = localTime(b.resetsAt, now);
+  const data = b.usedUp.filter((k) => DATA_KINDS.includes(k));
+  let text: string | null = null;
+  if (data.length) {
+    const which = data.length === 2 ? "CoinGecko and Helius" : data[0] === "helius_credits" ? "Helius" : "CoinGecko";
+    text = `Chief has used today's shared ${which} budget. Looks at wallets, hourly checks, Why? and trade quotes pause until ${at}, when the day's budget starts again.`;
+  } else if (!b.lookOthers.open) {
+    text = `Looks at wallets other than your own have used their share of today's budget (${Math.round(b.lookOthers.share * 100)}%). They start again ${at.startsWith("tomorrow") ? at : `at ${at}`}.${v.who === "wallet" ? " Your own wallet keeps working." : " Signed-in owners' own wallets keep working."}`;
+  } else if (b.usedUp.includes("claude_usd")) {
+    text = `Chief has used today's Claude budget, so it writes in plain wording until ${at}. Every number is the same.`;
+  }
+  if (!text) return null;
+  return (
+    <p className="budget-notice" role="status">
+      {text}
+    </p>
+  );
+}
+
+/** "Your limits": every limit for this person (signed in or not), with its count and reset time, in a list they open. */
+export function YourLimits({ me }: { me: string | null }) {
+  const v = useLimits();
+  const now = useNow(30_000);
+  // Signing in or out changes who is counted: read the counts again.
+  useEffect(() => {
+    void refreshLimits();
+  }, [me]);
+  if (!v) return null;
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  return (
+    <details className="your-limits">
+      <summary>Your limits</summary>
+      <p className="your-limits-who">
+        {v.who === "wallet"
+          ? "Counted for your signed-in wallet, by UTC day. Each look, Why? or order reading is saved: opening it again that day is free and not counted."
+          : "Counted for your network (you're not signed in), by UTC day. Your look is saved: opening it again today is free. Signing in gives you more."}
+      </p>
+      <ul>
+        {v.limits.map((l) => (
+          <li key={l.key} data-limit={l.key}>
+            <span className="your-limits-k">{l.label}</span> <span>{limitLine(l, now)}</span>
+          </li>
+        ))}
+        <li data-limit="look_others">
+          <span className="your-limits-k">Shared budget for looks at other wallets, everyone together</span>{" "}
+          <span>
+            {pct(Math.min(v.budget.lookOthers.usedShare, v.budget.lookOthers.share))} of {pct(v.budget.lookOthers.share)} used today, {resetsPhrase(v.budget.resetsAt, now)}
+          </span>
+        </li>
+      </ul>
+    </details>
+  );
+}

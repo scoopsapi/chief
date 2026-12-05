@@ -14,3 +14,5 @@ probe-output/
 .dev.vars.*
 .wrangler/
 dist/
+# Screenshots the end-to-end tests write for review
+test-results/

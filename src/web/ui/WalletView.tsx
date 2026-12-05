@@ -11,6 +11,13 @@ import { TradingPanel } from "./TradingPanel";
 import { useNow } from "./shared";
 import { ago, movePct, shortAddr, until } from "./format";
 import { solscanAccount } from "../config";
+import { localTime, madeAt } from "../limits";
+
+/** "at 7:00 PM" or "tomorrow at 7:00 PM", in the reader's own time. */
+const startsPhrase = (iso: string, now: number) => {
+  const t = localTime(iso, now);
+  return t.startsWith("tomorrow") ? t : `at ${t}`;
+};
 
 const KIND_LABEL: Record<ViewKind, string> = { demo: "Demo wallet · read-only", sample: "Sample wallet", pasted: "Any wallet · read-only look", own: "Your wallet" };
 
@@ -113,10 +120,17 @@ export function WalletView({ me }: { me: string | null }) {
               <>Nothing needs you right now. </>
             )}
             {fresh && !state.currentRun && <>Press Run now under How I work to start the first look. </>}
-            {state.lastRun && <>Last checked {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</>}
+            {state.lastRun && kind !== "own" && <span className="saved-look">Chief's look from {madeAt(state.lastRun.startedAt, now)}</span>}
+            {state.lastRun && kind === "own" && <>Last checked {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</>}
             {state.nextRunAt && <>, next in {until(state.nextRunAt, now)}</>}
             {state.lastRun || state.nextRunAt ? "." : ""}
             {state.status === "sleeping" && <> The agent is asleep after a week without a visit; it wakes when you sign in and open this page.</>}
+            {kind === "own" && state.hourlyFrom && Date.parse(state.hourlyFrom) > now && (
+              <span className="hourly-later">
+                {" "}
+                Chief has started all the new agents it can today, so your hourly checks start {startsPhrase(state.hourlyFrom, now)}. Until then I look when you open this page or tap Run now.
+              </span>
+            )}
           </p>
         )}
         {state && <WatchStatus />}

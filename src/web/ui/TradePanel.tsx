@@ -7,6 +7,8 @@ import type { HoldingRow } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import type { SignResult, SignStep, TradeQuoteView } from "../live/types";
 import { errorText } from "../wallet";
+import { refreshLimits } from "../limits";
+import { LimitNote } from "./Limits";
 
 const QUOTE_LIFE_S = 60;
 const KEEP_SOL = 0.012; // a buy leaves this much SOL for fees and the wrapped account's rent
@@ -114,6 +116,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
       setError(errorText(e));
     } finally {
       setBusy(false);
+      void refreshLimits();
     }
   }
 
@@ -206,6 +209,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
               </button>
             </div>
           )}
+          {!q && <LimitNote k="trade_quote" />}
         </>
       )}
 

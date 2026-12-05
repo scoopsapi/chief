@@ -23,8 +23,7 @@ type Stored = { action: TradeAction; wire: string; context: TradeContext; symbol
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /** A small, fresh snapshot for one trade: your token accounts and SOL, the token's market, SOL's price, its top pool. */
-async function tradeSnapshot(env: AppEnv, owner: string, mint: string): Promise<WalletSnapshot> {
-  const log = new CallLog(4);
+async function tradeSnapshot(env: AppEnv, owner: string, mint: string, log: CallLog): Promise<WalletSnapshot> {
   const cache = workersCache(env);
   const helius = new Helius(env.HELIUS_API_KEY, log, cache);
   const cg = new CoinGecko(env.COINGECKO_API_KEY, log, cache);
@@ -46,14 +45,15 @@ async function tradeSnapshot(env: AppEnv, owner: string, mint: string): Promise<
   };
 }
 
-export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, body: { mint?: unknown; side?: unknown; quote?: unknown; amountRaw?: unknown }) {
+/** `log` collects the CoinGecko and Helius calls, so the route can count them against the day's budget. */
+export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, body: { mint?: unknown; side?: unknown; quote?: unknown; amountRaw?: unknown }, log = new CallLog(4)) {
   const side = body.side as TradeSide;
   const quote = body.quote as TradeQuote;
   if ((side !== "sell" && side !== "buy") || (quote !== "SOL" && quote !== "USDC") || typeof body.mint !== "string" || !ADDRESS.test(body.mint) || typeof body.amountRaw !== "string" || !/^\d{1,20}$/.test(body.amountRaw)) {
     return { status: 400, body: { error: "a trade needs a token, a side (sell or buy), SOL or USDC, and a whole-number amount" } };
   }
   const action: TradeAction = { type: "trade", side, mint: body.mint, quote, amountRaw: body.amountRaw, maxSlippageBps: SWAP_SLIPPAGE_THIN_BPS };
-  const snapshot = await tradeSnapshot(env, owner, action.mint);
+  const snapshot = await tradeSnapshot(env, owner, action.mint, log);
   const rpcUrl = heliusRpcUrl(env);
   try {
     const built = await buildTradeForUser({ jupiter: new Jupiter(countedJupiterLog(env), env.JUPITER_API_KEY), rpc: createSolanaRpc(rpcUrl), rpcUrl }, action, owner, snapshot);

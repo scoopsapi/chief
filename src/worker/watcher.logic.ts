@@ -29,3 +29,27 @@ export function parseTokenPrices(body: unknown): Record<string, number> {
   return out;
 }
 
+
+/**
+ * Which watched tokens to keep when there are more than `max`: first the tokens of real owners, those whose owner last
+ * visited (signed in) most recently first (a token held by several wallets counts its most recent owner); then, below
+ * every owner, tokens only the public demo and sample wallets hold, at most `publicMax` of them. A wallet nobody visits,
+ * a sleeping one or a throwaway signed in once never holds a slot a returning owner needs. Ties keep the order tokens
+ * were added in.
+ */
+export function keepWatched(tokens: Record<string, { wallets: string[] }>, visited: Record<string, number>, isPublic: Record<string, boolean>, max: number, publicMax: number): string[] {
+  const mints = Object.keys(tokens);
+  const owners = (m: string) => tokens[m].wallets.filter((w) => !isPublic[w]);
+  const ownerMints = mints.filter((m) => owners(m).length > 0);
+  const publicMints = mints.filter((m) => owners(m).length === 0);
+  if (ownerMints.length <= max && publicMints.length <= Math.min(publicMax, max - ownerMints.length)) return mints;
+  const rank = (m: string) => Math.max(0, ...owners(m).map((w) => visited[w] ?? 0));
+  const keptOwners = ownerMints
+    .map((m, i) => ({ m, i, r: rank(m) }))
+    .sort((a, b) => b.r - a.r || a.i - b.i)
+    .slice(0, max)
+    .map((x) => x.m);
+  const room = Math.max(0, Math.min(publicMax, max - keptOwners.length));
+  const kept = new Set([...keptOwners, ...publicMints.slice(0, room)]);
+  return mints.filter((m) => kept.has(m));
+}

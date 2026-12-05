@@ -14,6 +14,10 @@ const WALLET_SCRIPT = `(() => {
   let list = [];
   let current = 0;
   let connected = false;
+  // Like a real wallet, it remembers that it trusted this site (for the tab's session): after a reload, a silent connect
+  // gets the account back. Disconnecting forgets it.
+  const trusted = () => sessionStorage.getItem("e2e-wallet-trusted") === "1";
+  const trust = (on) => (on ? sessionStorage.setItem("e2e-wallet-trusted", "1") : sessionStorage.removeItem("e2e-wallet-trusted"));
   const FEATURES = ["solana:signIn", "solana:signMessage", "solana:signTransaction"];
   const acct = (a) => ({ address: a.address, publicKey: new Uint8Array(a.publicKey), chains: ["solana:mainnet"], features: FEATURES, label: a.label });
   const shared = () => (connected && list[current] ? [acct(list[current])] : []);
@@ -26,13 +30,13 @@ const WALLET_SCRIPT = `(() => {
     get accounts() { return shared(); },
     features: {
       "standard:connect": { version: "1.0.0", connect: async (input) => {
-        if (input && input.silent && !connected) return { accounts: [] };
-        connected = true; emit(); return { accounts: shared() };
+        if (input && input.silent && !connected && !trusted()) return { accounts: [] };
+        connected = true; trust(true); emit(); return { accounts: shared() };
       } },
-      "standard:disconnect": { version: "1.0.0", disconnect: async () => { connected = false; emit(); } },
+      "standard:disconnect": { version: "1.0.0", disconnect: async () => { connected = false; trust(false); emit(); } },
       "standard:events": { version: "1.0.0", on: (event, cb) => { if (event !== "change") return () => {}; listeners.add(cb); return () => listeners.delete(cb); } },
       "solana:signIn": { version: "1.0.0", signIn: async (...inputs) => Promise.all(inputs.map(async (input) => {
-        connected = true; emit();
+        connected = true; trust(true); emit();
         const a = list[current];
         const r = await window.__e2eSignIn(a.address, input);
         return { account: acct(a), signedMessage: b64ToBytes(r.signedMessage), signature: b64ToBytes(r.signature), signatureType: "ed25519" };
@@ -59,7 +63,7 @@ const WALLET_SCRIPT = `(() => {
   window.__testWallet = {
     setAccounts(accounts) { list = accounts; },
     switchTo(i) { current = i; emit(); },
-    disconnect() { connected = false; emit(); },
+    disconnect() { connected = false; trust(false); emit(); },
     get address() { return connected && list[current] ? list[current].address : null; },
   };
   const register = ({ register }) => register(wallet);
