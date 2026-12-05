@@ -3,6 +3,7 @@ import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../config";
 import { isAddress } from "./format";
+import { LimitNote } from "./Limits";
 
 type Props = {
   wallets: Wallet[];
@@ -96,6 +97,7 @@ export function Landing({ wallets, me, onOpen, onSignIn, onSignOut, signInError,
               {pasteErr}
             </p>
           )}
+          <LimitNote k="looks" />
         </li>
 
         <li className="door">

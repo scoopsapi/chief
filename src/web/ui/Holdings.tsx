@@ -9,6 +9,8 @@ import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, movePct, shortAddr } from "./format";
 import { useNow } from "./shared";
+import { refreshLimits } from "../limits";
+import { LimitNote } from "./Limits";
 
 const SHOW_FIRST = 8;
 
@@ -80,6 +82,7 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
     if (whyIsFresh(state?.whys?.[mint]) || source === "mock") return;
     setAsking((a) => ({ ...a, [mint]: "Looking into it: trades, holders, news, its sector and liquidity…" }));
     const r = await askWhy(wallet, mint);
+    void refreshLimits();
     setAsking((a) => ({ ...a, [mint]: r.ok ? "" : `Couldn't look right now: ${r.reason ?? "no answer"}.` }));
   }
   const p = state?.portfolio;
@@ -138,6 +141,7 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
             {p.holdings.length + p.more.count} priced holding{p.holdings.length + p.more.count === 1 ? "" : "s"}
             {p.unpriced ? `, ${p.unpriced} CoinGecko can't price` : ""} · checked {ago(p.asOf, now)}
           </p>
+          {source === "live" && <LimitNote k="why" className="limit-why" />}
         </div>
       </div>
       <ul className="holdings-list">

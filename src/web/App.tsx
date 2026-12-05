@@ -8,6 +8,7 @@ const Receipt = lazy(() => import("./ui/Receipt").then((m) => ({ default: m.Rece
 // The Danger Zone loads only when a /danger page is opened (and shows anything only to a signed-in wallet).
 const DangerZone = lazy(() => import("./ui/danger/DangerZone").then((m) => ({ default: m.DangerZone })));
 import { PhoneQR } from "./ui/PhoneQR";
+import { BudgetNotice, YourLimits } from "./ui/Limits";
 import { CgAttribution, PoweredByCoinGecko, useView, ViewProvider } from "./ui/shared";
 import { fetchMe, logout } from "./api";
 import { followScenarioChanged, useMockDangerOn } from "./mock/followScenario";
@@ -334,6 +335,7 @@ export function App() {
         onSwitch={(p) => switchTo({ wallet: p.wallet, address: p.address })}
         onDismiss={() => setPrompt(null)}
       />
+      {!FORCE_MOCK && <BudgetNotice />}
       {danger ? (
         <Suspense fallback={<main id="main" className="danger" aria-busy="true" />}>
           <DangerZone sub={danger} me={me} meKnown={meKnown} mock={FORCE_MOCK} getSigner={getSigner} onOpen={goDanger} />
@@ -385,6 +387,7 @@ export function App() {
         <p>
           <CgAttribution /> · Wallet data via Helius · Swaps quoted by Jupiter · Wording by Claude
         </p>
+        {!FORCE_MOCK && <YourLimits me={me} />}
         <p className="foot-small">
           Thresholds, labels and anything marked "our rule" are Chief of Staff's own judgments, not CoinGecko's. Prices, pools and profit and loss come from CoinGecko, token accounts from
           Helius; every number links to the call it came from.

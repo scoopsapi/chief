@@ -5,6 +5,7 @@ import type { ChiefActions, LiveState, ViewKind } from "./types";
 import { mockActions, startPeek, useMockState } from "../mock/store";
 import { liveActions, markSeen, peekAgentName, peekWallet } from "../api";
 import type { Signer } from "../wallet";
+import { refreshLimits } from "../limits";
 
 const AgentBridge = lazy(() => import("./AgentBridge"));
 
@@ -65,7 +66,8 @@ export function ChiefProvider(props: { wallet: string; kind: ViewKind; forceMock
       .then((r) => setAgentName((n) => (r.agentName && r.agentName !== n ? r.agentName : n)))
       .catch(() => {
         /* the agent's own state still tells the story; a refused peek just means no new run */
-      });
+      })
+      .finally(() => void refreshLimits());
   }, [forceMock, kind, wallet, live]);
 
   // Your own wallet: tell your agent you're looking, so it can say what changed since your last visit.

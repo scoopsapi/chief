@@ -10,6 +10,8 @@ import { Blocks, CallGroup, CallRow, fold } from "./Console";
 import { CgAttribution, useNow, useView } from "./shared";
 import { ago, eventText, ms, shortAddr } from "./format";
 import { errorText } from "../wallet";
+import { refreshLimits } from "../limits";
+import { LimitNote } from "./Limits";
 
 type Check = { state: "pending" } | { state: "ok"; detail: string } | { state: "bad"; detail: string } | { state: "unknown"; detail: string };
 
@@ -57,7 +59,8 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
     let off = false;
     memoFromChain(tx)
       .then((m) => !off && setMemo({ memo: m }))
-      .catch((e) => !off && setMemo({ memo: null, error: errorText(e) }));
+      .catch((e) => !off && setMemo({ memo: null, error: errorText(e) }))
+      .finally(() => void refreshLimits());
     return () => {
       off = true;
     };
@@ -139,6 +142,7 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
               <CheckRow title="Run log hash" check={hashCheck} />
               <CheckRow title="Receipt memo in the signed transaction" check={memoCheck} />
             </ul>
+            {tx && <LimitNote k="receipt" />}
             {hash && (
               <dl className="hashes mono">
                 <dt>computed here</dt>

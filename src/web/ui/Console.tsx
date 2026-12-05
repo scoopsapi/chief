@@ -6,6 +6,8 @@ import { useChief } from "../live/ChiefProvider";
 import { CgAttribution, SourceTag, useNow, useView } from "./shared";
 import { age, ago, clock, eventText, movePct, ms, windowText } from "./format";
 import { errorText } from "../wallet";
+import { refreshLimits } from "../limits";
+import { LimitNote } from "./Limits";
 
 const STAGES: { id: RunStage; label: string }[] = [
   { id: "look", label: "Look" },
@@ -223,7 +225,7 @@ export function fold(calls: CallRecord[]): Item[] {
 }
 
 export function Console() {
-  const { state, actions, source } = useChief();
+  const { state, actions, source, kind } = useChief();
   const { focused } = useView();
   const running = !!state?.currentRun;
   const now = useNow(running ? 100 : 5000);
@@ -255,6 +257,7 @@ export function Console() {
       setNote(`Run now failed: ${errorText(e)}`);
     } finally {
       setAsking(false);
+      void refreshLimits();
     }
   }
 
@@ -282,9 +285,12 @@ export function Console() {
         )}
       </div>
       {(source === "live" || source === "mock") && (
-        <button className="btn btn-small" onClick={runNow} disabled={running || asking}>
-          {running ? "Running…" : asking ? "Starting…" : "Run now"}
-        </button>
+        <div className="console-run">
+          <button className="btn btn-small" onClick={runNow} disabled={running || asking}>
+            {running ? "Running…" : asking ? "Starting…" : "Run now"}
+          </button>
+          {source === "live" && <LimitNote k={kind === "own" ? "run_now" : "looks"} />}
+        </div>
       )}
     </header>
   );

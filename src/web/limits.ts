@@ -1,0 +1,82 @@
+// What this person may still use (GET /api/limits), kept in one small store the limited buttons read. The server is the
+// one that counts: the page only shows its numbers, refreshed after each limited action and when a window resets.
+import { useEffect, useSyncExternalStore } from "react";
+
+export type LimitKey = "looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
+export type LimitStatus = { key: LimitKey; label: string; used: number; limit: number; window: "hour" | "day"; resetsAt: string };
+export type BudgetView = {
+  usedUp: string[];
+  resetsAt: string;
+  visitors: { usedShare: number; share: number; open: boolean };
+  newAgents: { left: number; limit: number; resetsAt: string };
+};
+export type LimitsView = { who: "wallet" | "visitor"; limits: LimitStatus[]; budget: BudgetView };
+
+let current: LimitsView | null = null;
+let fetchedAt = 0;
+let inFlight: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach((l) => l());
+
+/** Reads the counts again (several calls at once share one request). */
+export function refreshLimits(): Promise<void> {
+  inFlight ??= (async () => {
+    try {
+      const res = await fetch("/api/limits", { cache: "no-store" });
+      if (res.ok) {
+        current = (await res.json()) as LimitsView;
+        fetchedAt = Date.now();
+        emit();
+      }
+    } catch {
+      /* the counts stay as they were; the server still enforces them */
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
+}
+
+const subscribe = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+
+/** The current counts; reads them on first use, again when they are a minute old, and right after a window resets. */
+export function useLimits(): LimitsView | null {
+  const v = useSyncExternalStore(subscribe, () => current);
+  useEffect(() => {
+    if (!current || Date.now() - fetchedAt > 60_000) void refreshLimits();
+    const next = current ? Math.min(...current.limits.map((l) => Date.parse(l.resetsAt)), Date.parse(current.budget.resetsAt)) : NaN;
+    if (!Number.isFinite(next)) return;
+    const t = setTimeout(() => void refreshLimits(), Math.max(1000, next - Date.now() + 1500));
+    return () => clearTimeout(t);
+  }, [v]);
+  return v;
+}
+
+/** "3:00 PM", or "tomorrow at 12:00 AM" when that is not today, in the reader's own time. */
+export function localTime(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const sameDay = new Date(now).toDateString() === d.toDateString();
+  return sameDay ? t : `tomorrow at ${t}`;
+}
+
+/** "resets at 3:00 PM", or "resets tomorrow at 12:00 AM". */
+export function resetsPhrase(iso: string, now = Date.now()): string {
+  const t = localTime(iso, now);
+  return t.startsWith("tomorrow") ? `resets ${t}` : `resets at ${t}`;
+}
+
+const WINDOW: Record<LimitStatus["window"], string> = { hour: "this hour", day: "today" };
+
+/** "4 of 10 left this hour, resets at 3:00 PM". */
+export function limitLine(l: LimitStatus, now = Date.now()): string {
+  const left = Math.max(0, l.limit - l.used);
+  if (Date.parse(l.resetsAt) <= now) return `${l.limit} of ${l.limit} left ${WINDOW[l.window]}`;
+  return `${left === 0 ? "None" : left} of ${l.limit} left ${WINDOW[l.window]}, ${resetsPhrase(l.resetsAt, now)}`;
+}
+
+/** The shared caps that, when used up, stop looks and trades (Claude only words things; its cap falls back to plain text). */
+export const DATA_KINDS = ["coingecko_credits", "helius_credits"];
