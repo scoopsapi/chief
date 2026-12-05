@@ -209,6 +209,12 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await item.innerText()).toContain(`${fake.slice(0, 4)}…${fake.slice(-4)}`);
     expect(await item.innerText()).not.toMatch(/USDC/);
     expect(await fold.locator("a").count()).toBe(0);
+    // It doesn't count toward the total (the 20 real USDC do; its $1,000,000 doesn't), and text about the real USDC
+    // keeps its name.
+    expect(await page.locator(".holdings-total").innerText()).not.toMatch(/1,0\d\d,\d\d\d/);
+    await page.locator(".hero-note", { hasText: "Not counting 1 hidden token" }).waitFor();
+    expect(await page.locator("main").innerText()).not.toMatch(/to a hidden token/);
+    expect(await list.locator(".holding", { hasText: /\bUSDC\b/ }).locator(".h-mint").count()).toBe(0);
     // Nor can it be picked to trade.
     await page.locator(".qa", { hasText: "Trade" }).click();
     expect(await page.locator('[data-sheet="trade"] .pick-holding-btn', { hasText: "USDC" }).count()).toBe(0);

@@ -123,3 +123,15 @@ describe("spam tokens", () => {
     expect(maskSpam("Burn 9 VISIT-SOLGIFT.COM tokens", new Set(["VISIT-SOLGIFT.COM"]))).toBe("Burn 9 a hidden token tokens");
   });
 });
+
+describe("names masked in text", () => {
+  it("masks a spam name, but never a famous ticker a fake copies (the text means the real token)", async () => {
+    const { spamSymbols } = await import("../src/web/ui/spam");
+    const row = (mint: string, symbol: string) => ({ mint, symbol, name: null, amount: 1, priceUsd: 1, valueUsd: 1, change24hPct: null, avgBuyUsd: null, vsBuyPct: null });
+    const state = {
+      portfolio: { holdings: [row("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC"), row("fakeUsdcMint", "USDC"), row("spam1", "VISIT-SOLGIFT.COM")] },
+      cards: [],
+    } as unknown as Parameters<typeof spamSymbols>[0];
+    expect([...spamSymbols(state)]).toEqual(["VISIT-SOLGIFT.COM"]);
+  });
+});

@@ -1551,6 +1551,11 @@
 .chg.flat {
   color: var(--muted);
 }
+.hero-note {
+  margin: 2px 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
 .hero-status {
   margin: 10px 0 0;
   font-size: 1rem;

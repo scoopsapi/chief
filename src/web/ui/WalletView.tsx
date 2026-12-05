@@ -126,7 +126,11 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const cleanupUsd = solPrice ? (cleanupLamports / 1e9) * solPrice : null;
   const fresh = state && !state.lastRun && !state.currentRun;
   const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
-  const todayUsd = p?.valueUsd != null && p.change24hPct != null ? p.valueUsd - p.valueUsd / (1 + p.change24hPct / 100) : null;
+  // Hidden (spam) tokens never count toward the total: a fake priced by its own thin pool would only mislead.
+  const spamRows = (p?.holdings ?? []).filter((h) => isSpam(h));
+  const spamUsd = spamRows.reduce((n, h) => n + (h.valueUsd ?? 0), 0);
+  const totalUsd = p?.valueUsd != null ? Math.max(0, p.valueUsd - spamUsd) : null;
+  const todayUsd = totalUsd != null && p?.change24hPct != null ? totalUsd - totalUsd / (1 + p.change24hPct / 100) : null;
   const tradeH = sheet?.kind === "trade" && sheet.mint ? p?.holdings.find((h) => h.mint === sheet.mint) : undefined;
   const tradable = (p?.holdings ?? []).filter((h) => !h.native && h.symbol !== "USDC" && h.priceUsd != null && !isSpam(h));
   const close = () => {
@@ -199,9 +203,9 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
             <h1 id="hero-h" className="sr-only">
               {own ? "Your wallet" : "This wallet"}
             </h1>
-            {p && p.valueUsd !== null ? (
-              <p className="big-num holdings-total" aria-label={`Worth ${money(p.valueUsd)}`}>
-                {money(p.valueUsd)}
+            {p && totalUsd !== null ? (
+              <p className="big-num holdings-total" aria-label={`Worth ${money(totalUsd)}`}>
+                {money(totalUsd)}
               </p>
             ) : p ? (
               <p className="big-num holdings-total muted">—</p>
@@ -211,6 +215,11 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               </div>
             )}
             <p className="hero-chg">{p && p.change24hPct !== null ? <Change usd={todayUsd} pct={p.change24hPct} suffix="today" /> : <span className="muted">{p ? "No change to show today" : " "}</span>}</p>
+            {spamRows.length > 0 && (
+              <p className="hero-note">
+                Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"} that look{spamRows.length === 1 ? "s" : ""} like spam
+              </p>
+            )}
             <p className={`hero-status brief-h ${needs.length ? "has-needs" : ""}`}>{status}</p>
             {state && (
               <p className="brief-sub">

@@ -122,7 +122,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
   const rows = all ? listed : listed.slice(0, SHOW_FIRST);
   // Two different tokens can share a symbol: show their addresses so they can be told apart.
   const seen = new Map<string, number>();
-  for (const x of p.holdings) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
+  for (const x of listed) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
   const dupes = new Set([...seen].filter(([, n]) => n > 1).map(([sym]) => sym));
   const hidden = listed.length - rows.length;
   const count = p.holdings.length + p.more.count;
