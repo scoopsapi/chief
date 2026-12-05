@@ -191,7 +191,7 @@ export interface FollowChain {
    * "tokens" returns `account`, the account as it is once that transaction lands (the desk stores it then). When the
    * removal and the new permission don't fit one transaction, the first call returns the removal with `more: true`;
    * once it lands, the same call (same buyMints) returns the new permission with `account`. */
-  ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
+  ownerAction(o: { account: FollowAccount; kind: "withdraw" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag"; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
   /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances
    * (`balancesRaw`: mint address → raw amount as a decimal string, USDC included, a mint the vault has no account for
    * left out). */
@@ -457,3 +457,19 @@ export type PlanState = {
  *        moved here: rules exist only on plan accounts. The /api/follow/rules routes are removed.
  * The Breakout routes (/api/follow/*) stay allowlisted, unchanged.
  */
+
+// ------------------------------------------------------------------------------------------------ review 2 (Dec 5)
+
+// Added after the second independent review:
+//   Owner action "flag" (owner-signed): recreates the stop flag's token account when it was closed (e.g. by a wallet's
+//     "close empty accounts" tool), at the same address, empty (trading resumes only if the owner wants it lowered).
+//     read() reports a missing flag as a problem, in plain words, with this as the fix.
+//   Owner request "gas_back" (plans only; POST /api/plan/owner { kind: "gas_back" }): the plan desk signs, with the plan's
+//     own trading key, one plain SOL transfer of everything above the fee for it from the trading key to the OWNER wallet
+//     (never anywhere else). No owner signature is needed: the destination is fixed to the owner. After a revoke this is
+//     how the gas comes back.
+//   Budgets: every outside call a desk makes (CoinGecko, Helius RPC through the chain, Jupiter) is counted; token checks
+//     and setups need PLAN_OPEN for the wallet plus the current acceptance, and share a global daily cap; the shared
+//     price watcher keeps an allowance only it may use, so previews can never starve the price protections.
+//   Desks pass every minute only while there is something to watch (open positions, active rules, a vault balance);
+//     otherwise rarely; never after a revoke.
