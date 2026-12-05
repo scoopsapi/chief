@@ -109,6 +109,9 @@ export type GuardrailBlock = {
 
 export type CardStatus = "open" | "signed" | "rejected" | "expired" | "failed";
 
+/** What a sale or a permission is about, in tokens and dollars, for the card's face. Never used to build anything. */
+export type CardSale = { mint: string; symbol: string | null; amount: number; usd: number | null };
+
 export type Card = {
   id: string;
   candidateId: string;
@@ -123,6 +126,8 @@ export type Card = {
   simulation?: { ok: boolean; unitsConsumed: number | null; at: string; solChangeLamports?: number };
   caseFile?: CaseFile; // insight cards
   orderId?: string; // order cards
+  /** For the page only: the token, the amount and its dollars at the look's prices (sales and permissions). */
+  sale?: CardSale;
   signature?: string;
   createdAt: string;
   updatedAt: string;

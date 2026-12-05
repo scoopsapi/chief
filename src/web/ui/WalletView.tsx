@@ -23,6 +23,7 @@ import { LimitNote } from "./Limits";
 import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
 import { Icon } from "./icons";
 import { solPriceOf } from "./cardMoney";
+import { isSpam } from "../../core/spam";
 
 /** "at 7:00 PM" or "tomorrow at 7:00 PM", in the reader's own time. */
 const startsPhrase = (iso: string, now: number) => {
@@ -127,7 +128,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
   const todayUsd = p?.valueUsd != null && p.change24hPct != null ? p.valueUsd - p.valueUsd / (1 + p.change24hPct / 100) : null;
   const tradeH = sheet?.kind === "trade" && sheet.mint ? p?.holdings.find((h) => h.mint === sheet.mint) : undefined;
-  const tradable = (p?.holdings ?? []).filter((h) => !h.native && h.symbol !== "USDC" && h.priceUsd != null);
+  const tradable = (p?.holdings ?? []).filter((h) => !h.native && h.symbol !== "USDC" && h.priceUsd != null && !isSpam(h));
   const close = () => {
     setSheet(null);
     setBusy(false);
@@ -140,7 +141,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
       "Connecting…"
     ) : liveEvent ? (
       <>
-        {liveEvent.symbol ?? shortAddr(liveEvent.mint)} just moved {movePct(liveEvent.changePct)}. Chief is looking into it now.
+        {isSpam(liveEvent) ? "A hidden token" : (liveEvent.symbol ?? shortAddr(liveEvent.mint))} just moved {movePct(liveEvent.changePct)}. Chief is looking into it now.
       </>
     ) : state.currentRun && !p ? (
       <>Chief is looking at this wallet now. About 25 seconds.</>
@@ -215,7 +216,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               <p className="brief-sub">
                 {state.lastRun && !own && <span className="saved-look">Chief's look from {madeAt(state.lastRun.startedAt, now)}</span>}
                 {state.lastRun && own && <span>Updated {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</span>}
-                {state.lastRun && state.lastRun.trigger === "event" && state.lastRun.event && !liveEvent && <span> · Woke on {eventText(state.lastRun.event)}</span>}
+                {state.lastRun && state.lastRun.trigger === "event" && state.lastRun.event && !liveEvent && <span> · Woke on {isSpam(state.lastRun.event) ? `a hidden token ${movePct(state.lastRun.event.changePct)}` : eventText(state.lastRun.event)}</span>}
                 {state.status === "sleeping" && <span> Chief was resting while you were away; it looks again when you sign in and open this page.</span>}
                 {own && state.hourlyFrom && Date.parse(state.hourlyFrom) > now && (
                   <span className="hourly-later">

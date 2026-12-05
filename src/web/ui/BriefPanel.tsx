@@ -5,6 +5,7 @@ import { useChief } from "../live/ChiefProvider";
 import { useNow } from "./shared";
 import { Skeleton } from "./kit";
 import { briefLines } from "./format";
+import { maskSpam, spamSymbols } from "./spam";
 
 function sinceText(iso: string, now: number) {
   const d = new Date(iso);
@@ -27,7 +28,8 @@ export function BriefPanel() {
       </section>
     );
   const title = kind !== "own" ? "Over the last 24 hours" : b?.since ? "Since you last looked" : "Your wallet today";
-  const lines = b ? briefLines(b.lines) : [];
+  const spam = spamSymbols(state);
+  const lines = b ? briefLines(b.lines).map((l) => maskSpam(l, spam)) : [];
   const m = state.market && Date.now() - Date.parse(state.market.at) < 3 * 3600_000 ? state.market : null;
   return (
     <section className="c-card brief-panel" aria-labelledby="brief-panel-h">

@@ -16,6 +16,7 @@ import { allFacts, CaseFileView, OrderQuote, RwaSheet } from "./CardParts";
 import { cardMoney, lamportsUsd, solPriceOf } from "./cardMoney";
 import { money } from "./format";
 import { Details, SheetBusy } from "./kit";
+import { maskSpam, spamSymbols } from "./spam";
 import { Icon } from "./icons";
 
 const KIND: Record<Card["kind"], { word: string; done: string }> = {
@@ -88,7 +89,8 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   }, [error]);
   const pickable = card.action.type === "close_accounts";
   const info = isInfoOnly(card);
-  const { parts, unplaced } = useFactText(card.body, card.facts);
+  const spam = spamSymbols(state);
+  const { parts, unplaced } = useFactText(maskSpam(card.body, spam), card.facts);
   const ids = useId();
   const drawerId = `${ids}-why`;
   const rejectId = `${ids}-reject`;
@@ -219,7 +221,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         <span className="sev-dot" aria-hidden="true" /> {(info ? SEVERITY_INFO : SEVERITY)[card.severity]}
       </p>
       <h3 className="card-title" id={`${ids}-t`}>
-        {card.title}
+        {maskSpam(card.title, spam)}
       </h3>
       {card.kind === "order" && <OrderQuote card={card} />}
       <p className="card-body">{parts.map((p, i) => (typeof p === "string" ? <span key={i}>{p}</span> : <FactChip key={i} fact={p} onOpen={() => setWhy(true)} />))}</p>

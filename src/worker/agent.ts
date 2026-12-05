@@ -26,6 +26,7 @@ import { readYourTrading } from "../core/yourTrading";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
 import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../core/portfolio";
+import { withSales } from "../core/cardSale";
 import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
@@ -803,6 +804,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
           cards = [{ id: crypto.randomUUID(), candidateId: insight.id, kind: "insight", title: t.title, body: t.body, facts: insight.facts, action: insight.action, severity: insight.severity, status: "open", wording: "template", createdAt: at, updatedAt: at, caseFile: insight.caseFile }, ...cards];
         }
       }
+
+      // The figures each card's face shows in dollars, at this look's prices (display only).
+      cards = withSales(cards, snapshot, rows);
 
       // Why the day's biggest movers moved: a look into each (trades, holders, news, sector, liquidity), reused for
       // WHY_FRESH_MS. A token the watcher woke us for already has its own case file.

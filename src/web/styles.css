@@ -2238,6 +2238,30 @@
   gap: 4px;
   font-size: 0.86rem;
 }
+.holdings-spam {
+  padding: 0 14px;
+  border-top: 1px solid var(--rule);
+}
+.holdings-spam details.fold {
+  border-top: 0;
+}
+.spam-why {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+}
+.spam-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.86rem;
+}
+.spam-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
 .holdings-more {
   display: flex;
   flex-wrap: wrap;

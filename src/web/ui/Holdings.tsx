@@ -11,6 +11,7 @@ import { money, pct, shortAddr, tokenAmount, toneOf } from "./format";
 import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
+import { isSpam } from "../../core/spam";
 
 const SHOW_FIRST = 8;
 
@@ -115,12 +116,15 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
         return [];
       }),
   );
-  const rows = all ? p.holdings : p.holdings.slice(0, SHOW_FIRST);
+  // Tokens that look like spam are never listed by name: they wait in "hidden tokens", as short mints.
+  const spam = p.holdings.filter((h) => isSpam(h));
+  const listed = p.holdings.filter((h) => !isSpam(h));
+  const rows = all ? listed : listed.slice(0, SHOW_FIRST);
   // Two different tokens can share a symbol: show their addresses so they can be told apart.
   const seen = new Map<string, number>();
   for (const x of p.holdings) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
   const dupes = new Set([...seen].filter(([, n]) => n > 1).map(([sym]) => sym));
-  const hidden = p.holdings.length - rows.length;
+  const hidden = listed.length - rows.length;
   const count = p.holdings.length + p.more.count;
 
   return (
@@ -174,6 +178,21 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
             </li>
           );
         })}
+        {spam.length > 0 && (
+          <li className="holdings-spam">
+            <Details summary={`${spam.length} hidden token${spam.length === 1 ? "" : "s"}`} sum="look like spam">
+              <p className="muted spam-why">Their names look like spam (a web address, a come-on, or a famous ticker copied on another mint), so Chief doesn't show them. Never open links from a token's name.</p>
+              <ul className="spam-list">
+                {spam.map((h) => (
+                  <li key={h.mint}>
+                    <span className="mono">{shortAddr(h.mint)}</span>
+                    <span className="muted">{money(h.valueUsd)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Details>
+          </li>
+        )}
         {(hidden > 0 || p.more.count > 0 || p.unpriced > 0) && (
           <li className="holdings-more">
             {hidden > 0 && (

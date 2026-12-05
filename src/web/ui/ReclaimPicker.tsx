@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import type { AccountRef, Card } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import { sol, money as usd } from "./format";
+import { isSpam } from "../../core/spam";
 
 const WSOL = "So11111111111111111111111111111111111111112";
 
@@ -29,7 +30,7 @@ export function ReclaimPicker({ card, onCancel, onConfirm }: { card: Card; onCan
     if (card.action.type !== "close_accounts") return [];
     return card.action.accounts.map((ref) => {
       const amount = amountOf(ref);
-      const label = ref.symbol || short(ref.mint);
+      const label = ref.symbol && !isSpam({ mint: ref.mint, symbol: ref.symbol }) ? ref.symbol : short(ref.mint);
       const kind: Line["kind"] = ref.amountRaw === "0" ? "empty" : ref.mint === WSOL ? "unwrap" : "burn";
       const price = ref.mint === WSOL ? prices.get(WSOL) : prices.get(ref.mint);
       return { ref, kind, amount, label, valueUsd: price != null && kind !== "empty" ? amount * price : null };

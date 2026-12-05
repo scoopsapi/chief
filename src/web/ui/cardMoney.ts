@@ -3,6 +3,7 @@
 // server builds and checks the transaction itself, so these are display figures only.
 import type { Card, HoldingRow } from "../../core/types";
 import { LAMPORTS, money, solUsd, tokenAmount } from "./format";
+import { isSpam } from "../../core/spam";
 
 export const WSOL = "So11111111111111111111111111111111111111112";
 
@@ -28,12 +29,17 @@ const raw = (amountRaw: string, decimals: number) => {
 export function cardMoney(card: Card, holdings: HoldingRow[], solPrice: number | null): CardMoney | null {
   const a = card.action;
   const by = (mint: string) => holdings.find((h) => h.mint === mint);
+  // The card's own sale figures (worked out by the agent from the look the card came from) come first; the listed
+  // holdings fill in for cards made before the agent attached them.
+  const s = card.sale;
   if (a.type === "swap_to_usdc") {
     const h = by(a.mint);
-    const amount = raw(a.amountRaw, a.decimals) * (h?.uiScale && h.uiScale > 1 ? h.uiScale : 1);
-    const sym = h?.symbol ?? "tokens";
-    const usd = h?.priceUsd != null ? amount * h.priceUsd : null;
-    if (usd === null) return { k: `Sell ${tokenAmount(amount)} ${sym}`, v: "Price unknown right now", sign: `Sign to sell ${sym}`, note: feeLine(solPrice) };
+    const listed = raw(a.amountRaw, a.decimals) * (h?.uiScale && h.uiScale > 1 ? h.uiScale : 1);
+    const amount = listed > 0 ? listed : (s?.amount ?? 0);
+    const sym0 = h?.symbol ?? s?.symbol ?? null;
+    const sym = sym0 && !isSpam({ mint: a.mint, symbol: sym0 }) ? sym0 : "of a hidden token";
+    const usd = s?.usd != null && s.amount > 0 ? (s.usd / s.amount) * amount : h?.priceUsd != null ? amount * h.priceUsd : null;
+    if (usd === null) return { k: `Sell ${tokenAmount(amount)} ${sym}`, v: "Price unknown right now", sign: sym0 && sym !== "of a hidden token" ? `Sign to sell ${sym}` : "Sign to sell", note: feeLine(solPrice) };
     const least = usd * (1 - a.maxSlippageBps / 10_000);
     return {
       k: `Sell ${tokenAmount(amount)} ${sym} (${money(usd)})`,
@@ -48,9 +54,10 @@ export function cardMoney(card: Card, holdings: HoldingRow[], solPrice: number |
     const h = by(first.mint);
     // The permission can move what the account holds: the account's own amount, else the holding's.
     const listed = a.accounts.filter((x) => x.mint === first.mint).reduce((n, x) => n + raw(x.amountRaw, x.decimals), 0);
-    const amount = listed > 0 ? listed : (h?.amount ?? 0);
-    const sym = first.symbol ?? h?.symbol ?? "tokens";
-    const usd = h?.priceUsd != null ? amount * h.priceUsd : null;
+    const amount = listed > 0 ? listed : (s?.amount ?? h?.amount ?? 0);
+    const sym0 = first.symbol ?? h?.symbol ?? s?.symbol ?? null;
+    const sym = sym0 && !isSpam({ mint: first.mint, symbol: sym0 }) ? sym0 : "of a hidden token";
+    const usd = s?.usd != null && s.amount > 0 ? (s.usd / s.amount) * amount : h?.priceUsd != null ? amount * h.priceUsd : null;
     return {
       k: `At risk: ${tokenAmount(amount)} ${sym}`,
       v: usd !== null ? money(usd) : "Price unknown",

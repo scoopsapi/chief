@@ -8,7 +8,7 @@ import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { newKey, type TestKey } from "./support/keys";
-import { standardWallet } from "./support/wallets";
+import { addUsdcAndImpostor, standardWallet } from "./support/wallets";
 import { World } from "./support/world";
 
 const chrome = await openChrome("redesign-page.e2e.ts");
@@ -190,6 +190,28 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await expect.poll(() => alerts.locator(".order").count()).toBe(before - 1);
     await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
     await expect.poll(() => alerts.locator(".order").count()).toBe(before);
+  });
+
+  it("a token that copies a famous ticker on another mint is hidden: no name, only its short mint, never a link", async () => {
+    await fresh(1280, 900);
+    const k = await key();
+    const { fake } = await addUsdcAndImpostor(world, k.address);
+    await signIn(k);
+    const list = page.locator(".holdings-list");
+    // The real USDC is listed by name; the copy is not, anywhere on the page.
+    await expect.poll(() => list.locator(".holding", { hasText: /\bUSDC\b/ }).count(), { timeout: 20_000 }).toBe(1);
+    const fold = list.locator(".holdings-spam details.fold");
+    expect(await fold.locator("summary").innerText()).toMatch(/^1 hidden token/);
+    await fold.locator("summary").click();
+    const item = fold.locator(".spam-list li");
+    await item.first().waitFor();
+    expect(await item.count()).toBe(1);
+    expect(await item.innerText()).toContain(`${fake.slice(0, 4)}…${fake.slice(-4)}`);
+    expect(await item.innerText()).not.toMatch(/USDC/);
+    expect(await fold.locator("a").count()).toBe(0);
+    // Nor can it be picked to trade.
+    await page.locator(".qa", { hasText: "Trade" }).click();
+    expect(await page.locator('[data-sheet="trade"] .pick-holding-btn', { hasText: "USDC" }).count()).toBe(0);
   });
 
   it("raised no page errors", () => {

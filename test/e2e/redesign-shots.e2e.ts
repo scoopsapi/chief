@@ -11,7 +11,7 @@ import { ROOT, startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { newKey } from "./support/keys";
-import { standardWallet } from "./support/wallets";
+import { addUsdcAndImpostor, standardWallet } from "./support/wallets";
 import { World } from "./support/world";
 
 const OUT = join(ROOT, "test-results/redesign");
@@ -166,6 +166,15 @@ describe.skipIf(!on || !chrome.available)("redesign screenshots", { timeout: 1_8
       await page.getByRole("button", { name: "Not this one" }).first().click();
       await page.locator(".reject").waitFor();
     }, { signIn: true, full: false });
+    await shoot("03g-hidden-tokens", async (page) => {
+      const k = await newKey();
+      await standardWallet(world, k.address);
+      await addUsdcAndImpostor(world, k.address);
+      await installWallet(page, [k]);
+      await signIn(page);
+      await settled(page);
+      await page.locator(".holdings-spam summary").click();
+    });
     await shoot("04-account-sheet", async (page) => {
       await signIn(page);
       await page.locator(".acct-chip").click();
