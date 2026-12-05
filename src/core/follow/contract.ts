@@ -16,8 +16,9 @@
 export const FOLLOW_TRADER = "breakout" as const;
 export const FOLLOW_TRADER_PROFILE = "momentum" as const;
 
-/** The wording version of the Danger Zone warning. Raising it asks the owner to accept again. */
-export const ACCEPT_VERSION = 1;
+/** The wording version of the Danger Zone warning. Raising it asks the owner to accept again. 2 (Dec 5): the five short
+ * lines people read now say what a stolen key could do (it could drain the account by buying a thin token). */
+export const ACCEPT_VERSION = 2;
 
 // ------------------------------------------------------------------------------------------------ events in
 
@@ -435,7 +436,7 @@ export const PLAN_GAS_LAMPORTS = 20_000_000n; // 0.02 SOL to the plan's trading 
 export const PLAN_DEFAULTS = { depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5 } as const;
 
 /** The plan's own warning (no Breakout in it). Raising the version asks again; money controls stay reachable. */
-export const PLAN_ACCEPT_VERSION = 1;
+export const PLAN_ACCEPT_VERSION = 2; // 2 (Dec 5): the five short lines say what a stolen trading key could do
 export const PLAN_ACCEPT_PHRASE = "I understand this is not financial advice and I may lose everything in this plan account";
 
 /** Everything the plan page shows. `GET /api/plan/state`, for the signed-in owner (any wallet). */
