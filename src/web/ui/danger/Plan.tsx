@@ -160,8 +160,8 @@ export function GasPanel({ state, actions, onChanged, solUsd }: { state: PlanSta
       {asking === "back" && (
         <AreYouSure label="Return the fee SOL to my wallet" yes={`Yes, return ${sol(returnable).toFixed(4)} SOL`} busy={backBusy} onYes={() => void returnGas()} onBack={() => setAsking(null)}>
           <p className="confirm-sum">
-            About <strong>{sol(returnable).toFixed(4)} SOL</strong>
-            {solDollars(returnable, solUsd)}, everything the trading key holds less the fee for this transfer, goes back to your wallet
+            About <strong>{sol(returnable).toFixed(4)} SOL</strong>, everything the trading key holds less the fee for this transfer, goes back to your wallet
+            {solDollars(returnable, solUsd)}
             {state.account ? (
               <>
                 , <Addr a={state.account.owner} />
@@ -246,7 +246,7 @@ export function TokensPanel({ state, actions, onChanged }: { state: PlanState; a
         <ul className="dz-tokenlist">
           {mints.map((m) => (
             <li key={m}>
-              <TokenLogo symbol={name(m)} mint={m} size="sm" /> <strong>{name(m) ?? "No name found"}</strong> <Addr a={m} />
+              <strong>{name(m) ?? "No name found"}</strong> <Addr a={m} />
             </li>
           ))}
         </ul>

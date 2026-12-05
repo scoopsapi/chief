@@ -299,9 +299,9 @@ export function Controls({ state, actions, onChanged, feature = "breakout", star
   // Add money: dollars of USDC, at least $1, within the room left.
   const room = roomToAdd(feature, state.money);
   const addUsd = /^\d*\.?\d{0,2}$/.test(add.trim()) && add.trim() !== "" ? Number(add.trim()) : NaN;
-  const addProblem = add.trim() === "" ? null : !(addUsd >= 1) ? "Add at least $1." : addUsd > room ? `You can add at most ${money(room)} more: everything put in counts toward the ${money(feature === "plan" ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD)} limit${feature === "plan" ? " during the beta" : ""}.` : null;
+  const addProblem = add.trim() === "" ? null : !(addUsd >= 1) ? "Add at least $1." : addUsd > room ? `You can add at most ${money(room)} more: everything put in counts toward the ${`$${(feature === "plan" ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD).toLocaleString("en-US")}`} limit${feature === "plan" ? " during the beta" : ""}.` : null;
   const addRaw = Number.isFinite(addUsd) && addProblem === null ? String(Math.round(addUsd * 100) * 10_000) : null;
-  const addBlocked = revoked ? "The key was removed, so nothing can trade from this account again: money can't be added. Withdraw what is left instead." : !canAdd ? "Adding money waits until you read the new warning and accept it. Your other controls stay open." : room <= 0 ? `This account already has the most it may: ${money(feature === "plan" ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD)} put in${feature === "plan" ? " during the beta" : ""}.` : null;
+  const addBlocked = revoked ? "The key was removed, so nothing can trade from this account again: money can't be added. Withdraw what is left instead." : !canAdd ? "Adding money waits until you read the new warning and accept it. Your other controls stay open." : room <= 0 ? `This account already has the most it may: ${`$${(feature === "plan" ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD).toLocaleString("en-US")}`} put in${feature === "plan" ? " during the beta" : ""}.` : null;
 
   const reset = () => {
     setOpen(null);

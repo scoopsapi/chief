@@ -61,6 +61,7 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     await standardWallet(world, key.address);
     const wallet = await installWallet(page, [key], { simulate: (tx) => fw.simulateNow(tx) });
     await openDanger(key);
+    await page.locator("#dz-breakout").getByRole("button", { name: "Follow Breakout", exact: true }).click();
     const gate = page.locator(".dz-gate");
     await gate.waitFor();
     await gate.getByRole("checkbox").check();
@@ -82,7 +83,7 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     await link.waitFor({ timeout: 15_000 });
     await link.click();
     await page.waitForURL((u) => u.pathname === "/danger");
-    // /danger is the Danger Zone home now: Breakout is its own feature, opened from its card.
+    // The Danger Zone is one page: Breakout's tile scrolls to its chapter.
     await page.locator("a.dz-card", { hasText: "Follow Breakout" }).click();
     await page.waitForURL((u) => u.pathname === "/danger/breakout");
   }
@@ -166,7 +167,7 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     expect(wallet.simulationRefusals).toEqual([]);
     expect(wallet.signedTransactions).toHaveLength(4);
     await setup().getByRole("button", { name: "Go to the account" }).click();
-    await page.getByRole("heading", { name: "Watching Breakout" }).waitFor({ timeout: 30_000 });
+    await page.locator("#dz-breakout").getByRole("heading", { name: "Following Breakout" }).waitFor({ timeout: 30_000 });
     expect(errors).toEqual([]);
   });
 
@@ -180,6 +181,9 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     await page.goto("about:blank");
     await context.clearCookies();
     await openDanger(key);
+    // The chapter says the setup is under way; carrying on opens it at the next step, read from the chain.
+    await page.locator("#dz-breakout").getByText("Your setup is under way: 2 of 4 steps are on Solana.", { exact: false }).waitFor();
+    await page.locator("#dz-breakout").getByRole("button", { name: "Carry on setting up" }).click();
     await setup().getByLabel("Setup steps").waitFor();
     expect(await stepStatus(1).textContent()).toBe("Confirmed");
     expect(await stepStatus(2).textContent()).toBe("Confirmed");

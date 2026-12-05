@@ -1,6 +1,7 @@
-// The Breakout page (/danger/breakout) in Chrome, against the real Worker serving the built page. Most of it runs on
-// the follow mock (?mock=1&dz=<sample>); the visibility checks also run live: signed out there is no link and no page;
-// signed in, every wallet gets the Danger Zone link, but only an allowlisted one gets Breakout's card and page.
+// The Breakout chapter of the Danger Zone (/danger, /danger/breakout) in Chrome, against the real Worker serving the
+// built page. Most of it runs on the follow mock (?mock=1&dz=<sample>); the visibility checks also run live: signed out
+// there is no link and Breakout shows only its public record; signed in, every wallet gets the Danger Zone link, but only
+// an allowlisted one gets Breakout's tile, chapter and following.
 // Same Chrome setup as the other browser files (support/chrome.ts; skipped without Chrome).
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -11,7 +12,7 @@ import { startChief, type Chief } from "./support/harness";
 import { newKey } from "./support/keys";
 import { standardWallet } from "./support/wallets";
 import { World } from "./support/world";
-import { dangerPage, NOT_AVAILABLE } from "./support/danger-page";
+import { dangerPage } from "./support/danger-page";
 import { newChiefKey } from "./support/follow";
 
 const chrome = await openChrome("danger-page.e2e.ts");
@@ -39,48 +40,51 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
   });
 
   const dz = () => dangerPage(page, chief);
+  const sure = () => page.getByRole("alertdialog", { name: /^Are you sure\?/ });
 
-  it("Breakout only for an allowlisted wallet: its card on the home, its page; anyone else gets one line there and nothing more", async () => {
+  it("Breakout only for an allowlisted wallet: its tile and chapter; anyone else gets Breakout's public record, following invite-only, and nothing more", async () => {
     const d = dz();
     // The plain mock pages: no Danger Zone link (the public demo stays as it was).
     await page.goto(`${chief.url.origin}/?mock=1`);
     await page.locator(".landing").waitFor();
     expect(await d.link().count()).toBe(0);
-    // Not allowlisted: the link (every signed-in wallet has it) leads to a home with the plan's card only.
+    // Not allowlisted: the link (every signed-in wallet has it) leads to the Danger Zone with the plan's tile only.
     await page.goto(`${chief.url.origin}/?mock=1&dz=denied&plan=setup`);
     await d.link().click();
     await page.waitForURL((u) => u.pathname === "/danger" && u.searchParams.get("dz") === "denied");
     await d.card("Set your plan").waitFor();
     expect(await d.card("Follow Breakout").count()).toBe(0);
-    // ...and straight to /danger/breakout: one line, no warning, no forms, no tables.
+    // ...and straight to /danger/breakout: Breakout's public record, following locked; no warning, no forms, no tables.
     await d.open("denied");
-    await page.getByText(NOT_AVAILABLE).waitFor();
-    await d.nothingElse();
+    await d.publicOnly();
+    expect(await d.chapter("breakout").locator(".dz-ptrade").count()).toBeGreaterThan(0); // its published trades
 
-    // Allowlisted: Breakout's card leads to its page (the samples travel with it); no rules on it anywhere.
+    // Allowlisted: Breakout's tile leads to its chapter (the samples travel with it); no rules in it anywhere.
     await page.goto(`${chief.url.origin}/?mock=1&dz=running&plan=running`);
     await d.link().click();
     await d.card("Follow Breakout").click();
     await page.waitForURL((u) => u.pathname === "/danger/breakout" && u.searchParams.get("dz") === "running");
-    await page.getByRole("heading", { name: "Watching Breakout" }).waitFor();
-    expect(await page.locator(".dz-rules").count()).toBe(0);
-    expect(await page.getByText("Your rules").count()).toBe(0);
-    expect(await page.locator(".dz-log-rule, .dz-src").count()).toBe(0);
-    // Back to the home.
-    await page.getByRole("link", { name: "‹ Danger Zone" }).click();
-    await page.waitForURL((u) => u.pathname === "/danger");
-    await d.card("Follow Breakout").waitFor();
+    const b = d.chapter("breakout");
+    await b.getByRole("heading", { name: "Following Breakout" }).waitFor();
+    expect(await b.locator(".dz-rules").count()).toBe(0);
+    expect(await b.getByText("Your rules").count()).toBe(0);
+    await d.fold("breakout", "All activity");
+    expect(await b.locator(".dz-log-rule, .dz-src").count()).toBe(0);
+    // One page: the plan's tile is on it too, and leads to the plan's chapter.
+    await d.card("Set your plan").click();
+    await page.waitForURL((u) => u.pathname === "/danger/plan");
+    await d.chapter("plan").getByRole("heading", { name: "Running" }).waitFor();
   });
 
-  it("live: signed out there is no link and no Danger Zone; signed in off the allowlist, the link and the plan's card, no Breakout", { timeout: 120_000 }, async () => {
+  it("live: signed out there is no link, and Breakout shows only its public record; signed in off the allowlist, the link and the plan's tile, no Breakout account", { timeout: 120_000 }, async () => {
     const d = dz();
     await page.goto(`${chief.url.origin}/danger`);
     await page.getByText("Sign in with your wallet to use the Danger Zone.").waitFor();
     expect(await d.link().count()).toBe(0);
-    await d.nothingElse();
+    await d.publicOnly();
+    await d.chapter("plan").getByText("Sign in with your wallet to set a plan.").waitFor();
     await page.goto(`${chief.url.origin}/danger/breakout`);
-    await page.getByText(NOT_AVAILABLE).waitFor();
-    await d.nothingElse();
+    await d.publicOnly();
 
     const key = await newKey();
     await standardWallet(world, key.address);
@@ -97,16 +101,16 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.link().click();
     await page.waitForURL((u) => u.pathname === "/danger");
     await d.card("Set your plan").waitFor();
-    // Until the plan routes are on this Worker its card says so; after, it says where the plan stands.
+    // Until the plan routes are on this Worker its tile says so; after, it says where the plan stands.
     expect(await d.card("Set your plan").locator(".dz-card-status").textContent()).toMatch(/^(Not available right now|Not set up|Closed during the beta)$/);
     expect(asked).toContainEqual({ status: 200, allowed: false }); // the desk's answer for a wallet off the allowlist
     expect(await d.card("Follow Breakout").count()).toBe(0);
+    await d.publicOnly();
     await page.goto(`${chief.url.origin}/danger/breakout`);
-    await page.getByText(NOT_AVAILABLE).waitFor();
-    await d.nothingElse();
+    await d.publicOnly();
   });
 
-  it("live: a wallet on the allowlist gets Breakout's card, and its page opens on the warning from the real desk", { timeout: 120_000 }, async () => {
+  it("live: a wallet on the allowlist gets Breakout's tile, and following opens on the warning from the real desk", { timeout: 120_000 }, async () => {
     const key = await newKey();
     // The desk's own test setup (support/follow.ts): a throwaway Chief key and the fake chain; no follow account yet.
     const listed = await startChief(world, { secrets: { FOLLOW_WALLETS: key.address, FOLLOW_CHIEF_KEY: (await newChiefKey()).secret, FOLLOW_FAKE_CHAIN: "1" } });
@@ -123,6 +127,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
       expect(await d.card("Follow Breakout").locator(".dz-card-status").textContent()).toBe("Not set up");
       await d.card("Follow Breakout").click();
       await page.waitForURL((u) => u.pathname === "/danger/breakout");
+      await d.startSetup("breakout");
       await page.locator(".dz-gate").waitFor();
       expect(await page.getByText("Sample data.").count()).toBe(0);
       expect(await page.locator(".dz-setup, .dz-controls").count()).toBe(0);
@@ -134,14 +139,18 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
   it("the warning blocks everything until the box is ticked and the sentence typed exactly", async () => {
     const d = dz();
     await d.open("gate");
+    await d.startSetup("breakout");
     const gate = page.locator(".dz-gate");
     await gate.waitFor();
+    // Five short lines; the full warning, word for word, one fold away.
+    for (const t of ["What it does:", "What it can't do:", "What you can lose:", "How to stop:", "Unaudited:"]) await gate.getByText(t).waitFor();
+    await gate.getByText("Read the full warning").click();
     for (const t of ["Not financial advice.", "You can lose everything you put in.", "Chief trades without asking you each time.", "It follows one AI trader with a short record.", "Parts of this are unaudited.", "One Chief key can make swaps from the account.", "You can stop at any time."])
       await gate.getByText(t).waitFor();
     expect(await gate.textContent()).toContain(ACCEPT_PHRASE);
     // Nothing past the warning is on the page yet.
     expect(await page.getByText("Set up your follow account").count()).toBe(0);
-    expect(await page.getByText("Your controls").count()).toBe(0);
+    expect(await page.locator(".dz-controls").count()).toBe(0);
     expect(await page.locator("table").count()).toBe(0);
 
     const accept = gate.getByRole("button", { name: "Accept" });
@@ -169,6 +178,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
   it("setup: the limits, what each permission allows, an 'Are you sure?' step, then one step signed and confirmed at a time", async () => {
     const d = dz();
     await d.open("setup");
+    await d.startSetup("breakout");
     const setup = page.locator(".dz-setup");
     await setup.waitFor();
     expect(await setup.getByLabel("Daily cap in dollars").inputValue()).toBe("15"); // FOLLOW_DEFAULTS.perDayUsd
@@ -193,13 +203,13 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     const steps = summary.getByLabel("Setup steps");
     expect(await steps.locator(".dz-step-status").allTextContents()).toEqual(["Next", "Waiting", "Waiting", "Waiting"]);
     await summary.getByRole("button", { name: "Set it up" }).click();
-    const sure = page.getByRole("alertdialog", { name: /Are you sure\? Set up/ });
-    await sure.getByText("You move $50.00 of USDC").waitFor();
-    await sure.getByText("one at a time: each is sent and confirmed on Solana before the next is built").waitFor();
-    await sure.getByRole("button", { name: "Go back" }).click();
-    expect(await sure.count()).toBe(0);
+    const sureSetup = page.getByRole("alertdialog", { name: /Are you sure\? Set up/ });
+    await sureSetup.getByText("You move $50.00 of USDC").waitFor();
+    await sureSetup.getByText("one at a time: each is sent and confirmed on Solana before the next is built").waitFor();
+    await sureSetup.getByRole("button", { name: "Go back" }).click();
+    expect(await sureSetup.count()).toBe(0);
     await summary.getByRole("button", { name: "Set it up" }).click();
-    await sure.getByRole("button", { name: "Yes, sign step 1 of 4" }).click();
+    await sureSetup.getByRole("button", { name: "Yes, sign step 1 of 4" }).click();
     await expect.poll(() => steps.locator(".dz-step-status").allTextContents()).toEqual(["Confirmed", "Next", "Waiting", "Waiting"]);
     for (const [n, name] of [[2, "the buy permission"], [3, "the sell permission"], [4, "the account's address table"]] as const) {
       await summary.getByRole("button", { name: `Sign step ${n} of 4: ${name}` }).click();
@@ -208,7 +218,9 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await setup.getByText("Done: your follow account is set up on Solana").waitFor();
     expect(await setup.locator('a[href^="https://solscan.io/tx/"]').count()).toBe(4);
     await setup.getByRole("button", { name: "Go to the account" }).click();
-    await page.getByRole("heading", { name: "Watching Breakout" }).waitFor();
+    await d.chapter("breakout").getByRole("heading", { name: "Following Breakout" }).waitFor();
+    // The setup's deposit is what was put in.
+    expect(await d.chapter("breakout").locator(".dz-value-flow").textContent()).toMatch(/^Put in \$50\.00/);
   });
 
   it("a failed setup says honestly what happened to the money", async () => {
@@ -222,6 +234,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     ];
     for (const [mode, head, never] of cases) {
       await d.open("setup", `&dzfail=${mode}`);
+      await d.startSetup("breakout");
       const setup = page.locator(".dz-setup");
       await setup.getByLabel("Deposit in dollars of USDC").fill("25");
       await setup.getByRole("button", { name: "Review what this sets up" }).click();
@@ -236,28 +249,30 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
   it("every control has its own 'Are you sure?' step", async () => {
     const d = dz();
     await d.open("running");
+    await d.manage("breakout");
     const controls = page.locator(".dz-controls");
     await controls.waitFor();
-    const sure = page.getByRole("alertdialog", { name: /^Are you sure\?/ });
 
     // Pause: Go back changes nothing; Yes pauses.
     await controls.getByRole("button", { name: "Pause following" }).click();
-    await sure.getByText("Chief stops buying.", { exact: false }).waitFor();
-    await sure.getByRole("button", { name: "Go back" }).click();
-    await page.getByRole("heading", { name: "Watching Breakout" }).waitFor();
+    await sure().getByText("Chief stops buying.", { exact: false }).waitFor();
+    await sure().getByRole("button", { name: "Go back" }).click();
+    expect(await sure().count()).toBe(0);
+    await d.chapter("breakout").getByRole("heading", { name: "Following Breakout" }).waitFor();
     await controls.getByRole("button", { name: "Pause following" }).click();
-    await sure.getByRole("button", { name: "Yes, pause following" }).click();
-    await page.getByRole("heading", { name: "Paused" }).waitFor();
+    await sure().getByRole("button", { name: "Yes, pause following" }).click();
+    await d.chapter("breakout").getByRole("heading", { name: "Paused" }).waitFor();
     await controls.getByRole("button", { name: "Resume following" }).waitFor();
 
-    // The stop flag: signed by the owner's wallet.
-    await controls.getByRole("button", { name: "Raise the stop flag" }).click();
-    await sure.getByText("Both permissions freeze on chain", { exact: false }).waitFor();
-    await sure.getByRole("button", { name: "Yes, raise it and sign" }).click();
-    await controls.getByText("Done: the stop flag is raised").waitFor();
+    // Stop all trading (the stop flag): under Emergency, signed by the owner's wallet.
+    await d.emergency();
+    await controls.getByRole("button", { name: "Stop all trading" }).click();
+    await sure().getByText("Both permissions freeze on chain", { exact: false }).waitFor();
+    await sure().getByRole("button", { name: "Yes, stop all trading and sign" }).click();
+    await controls.getByText("Done: all trading is stopped (the stop flag is raised)").waitFor();
     expect(await controls.locator('.trade.done a[href^="https://solscan.io/tx/"]').count()).toBe(1);
-    await page.getByRole("heading", { name: "Stopped" }).waitFor();
-    await controls.getByRole("button", { name: "Lower the stop flag" }).waitFor();
+    await d.chapter("breakout").getByRole("heading", { name: "Stopped" }).waitFor();
+    await controls.getByRole("button", { name: "Resume trading" }).waitFor();
 
     // Withdraw: only what the vault holds (vaultBalances), Max is exactly that, and more is refused before review.
     await controls.getByRole("button", { name: "Withdraw" }).click();
@@ -274,26 +289,39 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await controls.getByRole("button", { name: "Max" }).click();
     expect(await controls.getByPlaceholder("Amount of MOSSY").inputValue()).toBe("600.886002");
     await controls.getByRole("button", { name: "Review" }).click();
-    await sure.getByText("Chief can't sell what you withdraw", { exact: false }).waitFor();
-    await sure.getByRole("button", { name: "Go back" }).click();
-    expect(await sure.count()).toBe(0);
+    await sure().getByText("Chief can't sell what you withdraw", { exact: false }).waitFor();
+    await sure().getByRole("button", { name: "Go back" }).click();
+    expect(await sure().count()).toBe(0);
     await controls.getByRole("button", { name: "Withdraw" }).click();
     await controls.getByRole("radio", { name: "USDC" }).click();
     await controls.getByPlaceholder("Amount of USDC").fill("10");
     await controls.getByRole("button", { name: "Review" }).click();
-    await sure.getByRole("button", { name: "Yes, withdraw 10 USDC" }).click();
+    await sure().getByRole("button", { name: "Yes, withdraw 10 USDC" }).click();
     await controls.getByText("Done: 10 USDC withdrawn to your wallet").waitFor();
 
-    // Revoke: the step says plainly what is lost.
-    await controls.getByRole("button", { name: "Revoke Chief's key" }).click();
-    await sure.getByText("loses both permissions for good", { exact: false }).waitFor();
-    await sure.getByRole("button", { name: "Go back" }).click();
-    expect(await sure.count()).toBe(0);
+    // Remove Chief's key (revoke): the step says plainly what is lost.
+    await d.emergency();
+    await controls.getByRole("button", { name: "Remove Chief's key" }).click();
+    await sure().getByText("loses both permissions for good", { exact: false }).waitFor();
+    await sure().getByRole("button", { name: "Go back" }).click();
+    expect(await sure().count()).toBe(0);
   });
 
-  it("results: Breakout's paper record next to the account's on-chain results, totals for both, and the vault's value", async () => {
+  it("results: Breakout's paper record next to the account's on-chain results, totals for both, and the account's value", async () => {
     const d = dz();
     await d.open("running");
+    // The value first, and the two side by side.
+    const b = d.chapter("breakout");
+    expect(await b.locator(".dz-value .dz-value-now").textContent()).toBe("$49.12");
+    await b.getByLabel("You, for real: −1.8%").waitFor();
+    await b.getByLabel("Breakout, on paper: −4.0%").waitFor();
+    // The chart: a line, described for screen readers.
+    const chart = b.locator(".dz-value svg.dz-chart-svg");
+    expect(await chart.getAttribute("aria-label")).toMatch(/^The vault's value: \$50\.00 on .*, \$49\.12 on .*; lowest \$48\.79, highest \$50\.71\.$/);
+    expect((await chart.locator("path.dz-line").getAttribute("d"))?.split("L").length).toBe(14);
+    // Trade by trade, folded.
+    expect(await page.locator(".dz-results").count()).toBe(0);
+    await d.fold("breakout", "Trade by trade");
     const results = page.locator(".dz-results");
     await results.waitFor();
     const head = (await results.locator(".dz-results-table thead").textContent()) ?? "";
@@ -316,11 +344,9 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     // An open copy partly sold: no result yet, only what came back so far.
     const mossy = results.locator("tbody tr", { hasText: "MOSSY" });
     expect(await mossy.locator("td").nth(4).textContent()).toMatch(/^open\$2\.40 back so far: /);
-    // The chart: a line, described for screen readers.
-    const chart = results.locator("svg.dz-chart-svg");
-    expect(await chart.getAttribute("aria-label")).toMatch(/^The vault's value: \$50\.00 on .*, \$49\.12 on .*; lowest \$48\.79, highest \$50\.71\.$/);
-    expect((await chart.locator("path.dz-line").getAttribute("d"))?.split("L").length).toBe(14);
     // Every on-chain link goes to Solscan.
+    await d.fold("breakout", "All activity");
+    await d.fold("breakout", "Account details");
     const hrefs = await page.locator(".danger a[href*='solscan']").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
     expect(hrefs.length).toBeGreaterThan(20);
     expect(hrefs.every((h) => /^https:\/\/solscan\.io\/(tx|account)\/[1-9A-HJ-NP-Za-km-z]{32,88}$/.test(h))).toBe(true);
@@ -329,13 +355,16 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
   it("the journal: newest first, a note is plain words (never an outcome), an unknown says to check Solscan", async () => {
     const d = dz();
     await d.open("paused");
-    await page.getByRole("heading", { name: "Paused" }).waitFor();
+    await d.chapter("breakout").getByRole("heading", { name: "Paused" }).waitFor();
     await page.getByText("You paused following: no new buys.", { exact: false }).waitFor();
     await d.open("stopped");
-    await page.getByRole("heading", { name: "Stopped" }).waitFor();
+    await d.chapter("breakout").getByRole("heading", { name: "Stopped" }).waitFor();
     await d.open("problem");
-    await page.getByRole("heading", { name: "Problem" }).waitFor();
+    await d.chapter("breakout").getByRole("heading", { name: "Needs a look" }).waitFor();
     await page.getByText("Chief couldn't read the account from Solana", { exact: false }).waitFor();
+    // The latest three, in plain words; the lost sale first.
+    expect(await page.locator(".dz-latest-row").first().textContent()).toContain("We couldn't confirm a sale of TUNDR went out");
+    await d.fold("breakout", "All activity");
     expect(await page.locator(".dz-log-row").count()).toBe(13); // the running sample's 12 and the lost sale on top
     const first = page.locator(".dz-log-row").first();
     expect(await first.textContent()).toContain("Sell part TUNDR");
@@ -350,31 +379,102 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await page.locator(".dz-log-row", { hasText: "Buy KELPY" }).locator(".dz-pill-skipped").getByText("skipped", { exact: true }).waitFor();
     // The sample switch in the banner moves between states.
     await page.getByRole("group", { name: "Sample state" }).getByRole("button", { name: "Not allowed" }).click();
-    await page.getByText(NOT_AVAILABLE).waitFor();
+    await d.publicOnly();
   });
 
-  it("a new wording brings the warning back, but the money controls stay reachable", async () => {
+  it("a new wording brings the warning back for new copies, but the money controls stay reachable", async () => {
     const d = dz();
     await d.open("reaccept");
+    const b = d.chapter("breakout");
+    await b.getByText("No new copies until you read it again and accept. Your money controls stay open under Manage.").waitFor();
+    await b.getByRole("button", { name: "Read it again" }).click();
     const gate = page.locator(".dz-gate");
     await gate.getByText("The wording below changed since you last accepted it", { exact: false }).waitFor();
-    await gate.getByText("Your money controls are below this warning and stay open either way", { exact: false }).waitFor();
+    await gate.getByText("Your money controls stay open either way", { exact: false }).waitFor();
     expect(await gate.getByRole("button", { name: "Accept" }).isEnabled()).toBe(false);
-    // Following waits: no settings, no results, no journal; the controls, status and vault are there.
-    for (const sel of [".dz-settings", ".dz-results", ".dz-journal", ".dz-setup"]) expect(await page.locator(sel).count(), sel).toBe(0);
-    await page.getByRole("heading", { name: "Your money controls stay open without accepting" }).waitFor();
-    await page.locator(".dz-vault").waitFor();
-    await page.locator(".dz-status").getByText("No new copies until you accept the new wording above.").waitFor();
+    await d.closeSheet();
+    // Only new copies wait: no sizing to change, no setup; the controls, the value and the account's details are there.
+    for (const sel of [".dz-setup"]) expect(await page.locator(sel).count(), sel).toBe(0);
+    await b.locator(".dz-value").waitFor();
+    await d.fold("breakout", "Account details");
+    await b.locator(".dz-vault").waitFor();
+    await d.manage("breakout");
+    expect(await page.locator(".dz-settings").count()).toBe(0);
     const controls = page.locator(".dz-controls");
-    for (const b of ["Pause following", "Raise the stop flag", "Withdraw", "Revoke Chief's key"]) await controls.getByRole("button", { name: b }).waitFor();
-    await controls.getByRole("button", { name: "Raise the stop flag" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, raise it and sign" }).click();
-    await controls.getByText("Done: the stop flag is raised").waitFor();
+    for (const name of ["Pause following", "Withdraw"]) await controls.getByRole("button", { name }).waitFor();
+    // Adding money waits for the new wording too (it buys more); everything that protects money doesn't.
+    await controls.getByRole("button", { name: "Add money" }).click();
+    await controls.getByText("Adding money waits until you read the new warning and accept it.", { exact: false }).waitFor();
+    await controls.getByRole("button", { name: "Close" }).click();
+    await d.emergency();
+    for (const name of ["Stop all trading", "Remove Chief's key"]) await controls.getByRole("button", { name }).waitFor();
+    await controls.getByRole("button", { name: "Stop all trading" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Yes, stop all trading and sign" }).click();
+    await controls.getByText("Done: all trading is stopped (the stop flag is raised)").waitFor();
     await controls.getByRole("button", { name: "Withdraw" }).click();
     await controls.getByRole("button", { name: "Max" }).click();
     await controls.getByRole("button", { name: "Review" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Yes, withdraw 40.31 USDC" }).click();
     await controls.getByText("Done: 40.31 USDC withdrawn to your wallet").waitFor();
+  });
+
+  it("Add money: choose an amount, review it, approve in the wallet, and it counts as put in, never as a gain", async () => {
+    const d = dz();
+    await d.open("running");
+    const b = d.chapter("breakout");
+    expect(await b.locator(".dz-value-flow").textContent()).toMatch(/^Put in \$50\.00/);
+    const gainBefore = (await b.locator(".dz-value-change").textContent())!.split(" (")[0]; // the dollars
+    await d.manage("breakout", true); // the chapter's Add money opens the sheet at it
+    const controls = page.locator(".dz-controls");
+    const amount = controls.getByLabel("Amount in dollars of USDC");
+    await amount.fill("0.5");
+    await controls.getByText("Add at least $1.").waitFor();
+    expect(await controls.getByRole("button", { name: "Review" }).isEnabled()).toBe(false);
+    await controls.getByRole("button", { name: "$25.00" }).click(); // a quick amount
+    expect(await amount.inputValue()).toBe("25");
+    await controls.getByRole("button", { name: "Review" }).click();
+    await sure().getByText("$25.00 of USDC", { exact: false }).waitFor();
+    await sure().getByText("You can lose it. Your wallet signs one transaction.", { exact: false }).waitFor();
+    await sure().getByRole("button", { name: "Go back" }).click();
+    await controls.getByRole("button", { name: "Add money" }).click();
+    await controls.getByLabel("Amount in dollars of USDC").fill("25");
+    await controls.getByRole("button", { name: "Review" }).click();
+    await sure().getByRole("button", { name: "Yes, add $25.00 and sign" }).click();
+    await controls.getByText("Done: $25.00 of USDC added to the account").waitFor();
+    expect(await controls.locator('.trade.done a[href^="https://solscan.io/tx/"]').count()).toBe(1);
+    await d.closeSheet();
+    // Put in grows; the gain doesn't move; the chart marks it; the activity says so in plain words.
+    await expect.poll(() => b.locator(".dz-value-flow").textContent()).toMatch(/^Put in \$75\.00/);
+    expect((await b.locator(".dz-value-change").textContent())!.split(" (")[0]).toBe(gainBefore);
+    expect(await b.locator(".dz-value svg.dz-chart-svg").getAttribute("aria-label")).toMatch(/Marked: you added \$25\.00 on /);
+    await b.locator(".dz-latest-row", { hasText: "You added $25.00" }).waitFor();
+
+    // A failure in the wallet: nothing was sent, and nothing counted.
+    await d.open("running", "&dzfail=cancel");
+    await d.manage("breakout", true);
+    await controls.getByLabel("Amount in dollars of USDC").fill("10");
+    await controls.getByRole("button", { name: "Review" }).click();
+    await sure().getByRole("button", { name: "Yes, add $10.00 and sign" }).click();
+    await controls.getByText("Cancelled in your wallet: nothing was sent").waitFor();
+    await d.closeSheet();
+    expect(await b.locator(".dz-value-flow").textContent()).toMatch(/^Put in \$50\.00/);
+    // After a revoke, money can't be added: said plainly.
+    await d.open("revoked");
+    expect(await b.getByRole("button", { name: "Add money to Breakout" }).isDisabled()).toBe(true);
+    await d.manage("breakout");
+    await controls.getByText("The key was removed, so nothing can trade from this account again: money can't be added.", { exact: false }).waitFor();
+  });
+
+  it("every state reads plainly: key removed, the Solana allowance used up, the stop flag missing", async () => {
+    const d = dz();
+    await d.open("revoked");
+    await d.chapter("breakout").getByRole("heading", { name: "Key removed" }).waitFor();
+    await d.open("helius-out");
+    await d.chapter("breakout").getByRole("heading", { name: "Following Breakout" }).waitFor();
+    await d.chapter("breakout").getByText("The desks' daily Solana allowance is used up", { exact: false }).waitFor();
+    await d.open("flag-missing");
+    await d.chapter("breakout").getByRole("heading", { name: "Halted" }).waitFor();
+    await page.locator(".dz-flagmissing").getByRole("heading", { name: "The stop flag is missing" }).waitFor();
   });
 
   it("raised no page errors", () => {
