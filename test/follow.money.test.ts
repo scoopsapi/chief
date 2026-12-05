@@ -128,6 +128,24 @@ describe("Add money", () => {
     expect(r.desk.state().journal.find((j) => j.transfer === "deposit" && j.state === "failed")?.why).toBe("It failed on Solana: nothing moved.");
   });
 
+  it("a deposit's journal row is never settled as a trade, even on a pass that only recovers (the Solana allowance used up)", async () => {
+    const r = await plan({ depositUsd: 60 });
+    const { done } = await act(r, deposit(30), "lost");
+    r.w.landed.set(done!.body.signature as string, true);
+    r.w.heliusLeft = false; // no scheduled reads: only the recovery of rows sent with no known end runs
+    r.w.clock += 5 * 60_000;
+    await r.desk.tick();
+    const row = r.desk.state().journal.find((j) => j.transfer === "deposit")!;
+    // Still the owner's deposit of $30 (settled later by the money record), never a "sale" worth the whole vault.
+    expect(row).toMatchObject({ usd: 30, state: "unknown", side: null });
+    expect(r.desk.state().positions).toEqual([]);
+    r.w.heliusLeft = true;
+    r.w.clock += 5 * 60_000;
+    await r.desk.tick();
+    expect(r.desk.state().journal.find((j) => j.transfer === "deposit")).toMatchObject({ usd: 30, state: "landed" });
+    expect(money(r).putInUsd).toBe(90);
+  });
+
   it("the plan's beta limit counts everything put in: the setup's deposit and every Add money", async () => {
     const r = await plan({ depositUsd: 60 });
     const tooMuch = await r.desk.prepareOwnerAction(deposit(41));

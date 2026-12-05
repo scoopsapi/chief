@@ -95,6 +95,20 @@ describe("Add money on a plan, through the Worker", () => {
     expect((await planOf(owner.cookie)).full).toBe(false);
     for (const body of [{ kind: "deposit", amountRaw: "1000000" }, { kind: "withdraw", mint: USDC_MINT, amountRaw: "1000000" }, { kind: "stop" }]) expect((await chief.post("/api/plan/owner", body, owner.cookie)).status, JSON.stringify(body)).toBe(200);
   });
+
+  it("a plan made before the cap existed (no seat recorded yet) never reads as full, even with every seat taken", async () => {
+    const st = await chief.mf.unsafeGetDurableObjectStorage("chief", "FollowDesk", { name: "plan-seats" });
+    const before = (await st.exec<{ v: string }>("SELECT v FROM kv WHERE k = 'seats'"))[0].v;
+    // Every seat taken by someone else; this wallet's plan has none.
+    await st.exec("UPDATE kv SET v = ? WHERE k = 'seats'", JSON.stringify({ [addr("someone-else")]: { at: Date.now(), confirmed: true } }));
+    try {
+      const owner = await chief.signIn(planners[0]);
+      expect((await planOf(owner.cookie)).full).toBe(false);
+      expect((await chief.post("/api/plan/owner", { kind: "deposit", amountRaw: "1000000" }, owner.cookie)).status).toBe(200);
+    } finally {
+      await st.exec("UPDATE kv SET v = ? WHERE k = 'seats'", before);
+    }
+  });
 });
 
 describe("the public Breakout record", () => {
@@ -118,6 +132,10 @@ describe("the public Breakout record", () => {
     expect(Object.keys(b).sort()).toEqual(["readAt", "totals", "trades", "updatedAt"]);
     // Many visitors: the site is read once.
     for (let i = 0; i < 5; i++) expect((await chief.call<BreakoutPublic>("/api/public/breakout")).body.trades).toHaveLength(3);
+    expect(world.since(before, "bumpwise")).toHaveLength(1);
+    // Another Cloudflare location (its edge cache empty) still reads the shared copy, not the site.
+    await chief.mf.purgeCache(); // the edge cache only; the shared cache stays
+    expect((await chief.call<BreakoutPublic>("/api/public/breakout")).body.readAt).toBe(b.readAt);
     expect(world.since(before, "bumpwise")).toHaveLength(1);
     // A signed-in wallet's cookie changes nothing about it.
     const { cookie } = await chief.signIn(planners[0]);
