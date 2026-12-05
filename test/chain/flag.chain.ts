@@ -177,33 +177,41 @@ describe("L5: someone sends SOL to an address the setup will create", () => {
       expect((await owned(x, "resume")).error).toBe(null);
     });
 
-  it("every other address setup creates at a predictable place takes being funded first: all four steps still land", async () => {
-    // Squads' settings and permissions, the vault, the two token accounts (the ATA program) and the lookup table: each
-    // funded with SOL by a stranger just before the step that creates it.
-    const s = await stranger();
-    const fund = (to: Address) => sendIxs(s, [transferSolIx({ from: s.address, to, lamports: 1_000_000n })]);
-    const which: [string, number, (a: FollowAccount) => Promise<Address>][] = [
-      ["settings (Squads)", 1, async (a) => address(a.settings)],
-      ["vault", 1, async (a) => address(a.vault)],
-      ["vault's USDC account", 1, async (a) => ataOf(address(a.vault), USDC)],
-      ["stop flag's token account", 1, async (a) => address(a.stopFlag)],
-      ["buy permission (Squads)", 2, async (a) => address(a.buyPolicy)],
-      ["sell permission (Squads)", 3, async (a) => address(a.sellPolicy)],
-      ["lookup table", 4, async (a) => address(a.lookupTable)],
-    ];
-    for (const [name, at, addr] of which) {
-      const { owner, params, built } = await stepOne("breakout");
-      let account: FollowAccount = built.account;
-      let tx = built.transaction;
-      for (let step = 1; step <= 4; step++) {
-        if (step > 1) ({ account, transaction: tx } = await chain.setupStep({ ...params, step, account }));
-        if (step === at) expect((await fund(await addr(account))).error, `funding the ${name}`).toBe(null);
-        expect((await signAndSend(tx, [owner])).error, `${name}: step ${step}`).toBe(null);
+  for (const feature of ["breakout", "plan"] as const)
+    it(`${feature}: every other address setup creates at a predictable place takes being funded first: all four steps still land`, async () => {
+      // Squads' settings and permissions, the vault, the two token accounts (the ATA program) and the lookup table, and
+      // for a plan its own trading key (step 1 sends it gas): each funded with SOL by a stranger just before the step that
+      // creates it (or pays it).
+      const s = await stranger();
+      const fund = (to: Address) => sendIxs(s, [transferSolIx({ from: s.address, to, lamports: 1_000_000n })]);
+      const which: [string, number, (a: FollowAccount) => Promise<Address>][] = [
+        ["settings (Squads)", 1, async (a) => address(a.settings)],
+        ["vault", 1, async (a) => address(a.vault)],
+        ["vault's USDC account", 1, async (a) => ataOf(address(a.vault), USDC)],
+        ["stop flag's token account", 1, async (a) => address(a.stopFlag)],
+        ...(feature === "plan" ? [["the plan's trading key", 1, async (a: FollowAccount) => address(a.chiefKey)] as [string, number, (a: FollowAccount) => Promise<Address>]] : []),
+        ["buy permission (Squads)", 2, async (a) => address(a.buyPolicy)],
+        ["sell permission (Squads)", 3, async (a) => address(a.sellPolicy)],
+        ["lookup table", 4, async (a) => address(a.lookupTable)],
+      ];
+      for (const [name, at, addr] of which) {
+        const { owner, params, built } = await stepOne(feature);
+        let account: FollowAccount = built.account;
+        let tx = built.transaction;
+        for (let step = 1; step <= 4; step++) {
+          if (step > 1) ({ account, transaction: tx } = await chain.setupStep({ ...params, step, account }));
+          if (step === at) expect((await fund(await addr(account))).error, `funding the ${name}`).toBe(null);
+          expect((await signAndSend(tx, [owner])).error, `${feature}, ${name}: step ${step}`).toBe(null);
+        }
+        expect((await chain.read(account)).problems, `${feature}, ${name}`).toEqual([]);
+        if (feature === "plan") {
+          expect(account.feature).toBe("plan");
+          expect(account.buyMints).toEqual([JUP]);
+          expect(account.chiefKey).toBe(params.chiefKey); // the plan's own trading key, not Chief's
+        }
       }
-      expect((await chain.read(account)).problems, name).toEqual([]);
-    }
-    findings["other addresses funded first"] = which.map(([n]) => n).join(", ") + ": every setup landed";
-  });
+      findings[`${feature}: other addresses funded first`] = which.map(([n]) => n).join(", ") + ": every setup landed";
+    });
 
   it("reports what the chain showed", () => {
     console.log(`FLAG ${JSON.stringify(findings)}`);
