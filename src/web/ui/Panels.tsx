@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import type { MemoryRule } from "../../core/types";
 import { DEFAULT_THRESHOLDS } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
-import { useNow, useView } from "./shared";
-import { ago, clock, eventText, LAMPORTS, until } from "./format";
+import { INSIDE, useNow, useView } from "./shared";
+import { ago, clock, eventText, LAMPORTS, money, until } from "./format";
+import { solPriceOf } from "./cardMoney";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
 
@@ -53,14 +54,16 @@ export function Counter() {
     prev.current = lamports;
   }, [lamports]);
   const lastSigned = [...(state?.cards ?? [])].reverse().find((c) => c.kind === "reclaim" && c.status === "signed" && c.signature);
+  const solPrice = solPriceOf(state?.portfolio?.holdings);
   return (
-    <section className={`counter ${delta !== null ? "counter-glow" : ""}`} aria-label="SOL recovered">
-      <p className="counter-k">SOL recovered</p>
+    <section className={`counter ${delta !== null ? "counter-glow" : ""}`} aria-label="SOL you got back with Chief">
+      <p className="counter-k">You've got back with Chief</p>
       <p className="counter-v" aria-live="polite">
         <span className="counter-n">{(shown / LAMPORTS).toFixed(4)}</span>
         <span className="counter-u">SOL</span>
         {delta !== null && <span className="counter-delta">+{(delta / LAMPORTS).toFixed(4)}</span>}
       </p>
+      {solPrice !== null && lamports > 0 && <p className="counter-usd">{money((lamports / LAMPORTS) * solPrice)} at today's price</p>}
       {sources && <span className="fact-src">our sum of your signed clean-ups (simulateTransaction + confirmed signature)</span>}
       <p className="counter-sub">
         {lastSigned?.signature ? (
@@ -68,7 +71,7 @@ export function Counter() {
             Last clean-up on Solscan ↗
           </a>
         ) : (
-          "Rent from closed accounts comes straight back to you."
+          "The rent in each closed account comes straight back to you."
         )}
       </p>
     </section>
@@ -141,13 +144,13 @@ export function Memory() {
   const now = useNow(10_000);
   const rules = state?.memory ?? [];
   return (
-    <section className="panel memory" aria-labelledby="memory-h">
-      <h2 id="memory-h" className="panel-h">
-        What I've learned
-      </h2>
-      <p className="panel-sub">Rules in code, learned from your answers. Claude only cites them.</p>
+    <section className="memory" aria-labelledby="memory-h">
+      <h3 id="memory-h" className="panel-h">
+        What Chief remembers
+      </h3>
+      <p className="panel-sub">From the cards you set aside. Forget any of them whenever you like.</p>
       {rules.length === 0 ? (
-        <p className="muted">Nothing yet. When you set a card aside, I'll remember why here.</p>
+        <p className="muted">Nothing yet. When you set a card aside, Chief remembers why here.</p>
       ) : (
         <ul className="rules">
           {rules.map((r) => (
@@ -169,22 +172,22 @@ export function WatchStatus() {
   if (w.mode === "off" || w.tokens === 0)
     return (
       <p className="watch watch-off">
-        <span className="watch-dot" aria-hidden="true" /> Live watch is off for this wallet; Chief looks every 4 hours.
+        <span className="watch-dot" aria-hidden="true" /> Chief looks every 4 hours.
       </p>
     );
   return (
     <p className="watch" aria-live="polite">
       <span className="watch-dot" aria-hidden="true" />
       <span>
-        Watching <strong>{w.tokens}</strong> token{w.tokens === 1 ? "" : "s"} live
+        Watching {w.tokens} token{w.tokens === 1 ? "" : "s"} live
       </span>
-      <span className="watch-mode">{w.mode === "stream" ? "streaming" : "polling"}</span>
       {w.lastEventAt && (
         <span className="watch-last">
-          last move {ago(w.lastEventAt, now)}
+          · last sharp move {ago(w.lastEventAt, now)}
           {w.lastEvent ? `: ${w.lastEvent}` : ""}
         </span>
       )}
+      {INSIDE && <span className="watch-mode">{w.mode === "stream" ? "streaming" : "polling"}</span>}
       {sources && <span className="fact-src">the agent's own watch · {w.mode}</span>}
     </p>
   );
@@ -197,10 +200,10 @@ export function Timeline() {
   const runs = state?.timeline ?? [];
   if (!runs.length)
     return (
-      <section className="panel timeline" aria-labelledby="tl-h">
-        <h2 id="tl-h" className="panel-h">
+      <section className="timeline" aria-labelledby="tl-h">
+        <h3 id="tl-h" className="panel-h">
           Check-ins
-        </h2>
+        </h3>
         <p className="muted">The first check-in will appear here.</p>
       </section>
     );
@@ -215,13 +218,13 @@ export function Timeline() {
   // Timeline entries carry no event detail; the runs the page holds in full do.
   const eventOf = (runId: string) => [state?.currentRun, state?.lastRun].find((x) => x?.id === runId && x.event)?.event;
   return (
-    <section className="panel timeline" aria-labelledby="tl-h">
-      <h2 id="tl-h" className="panel-h">
+    <section className="timeline" aria-labelledby="tl-h">
+      <h3 id="tl-h" className="panel-h">
         Check-ins
-      </h2>
+      </h3>
       <p className="panel-sub">
         {scheduled > 0 ? `${scheduled} regular check${scheduled > 1 ? "s" : ""}` : `${runs.length} check-in${runs.length > 1 ? "s" : ""}`}
-        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a move` : ""} since {clock(new Date(t0).toISOString())}. Each one looks at your holdings; Claude is only asked when something changed.
+        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a sharp move` : ""} since {clock(new Date(t0).toISOString())}. Each one looks at every holding.
       </p>
       <div className="strip" role="img" aria-label={`${runs.length} runs, ${runs.filter((r) => r.cards > 0).length} found something`}>
         {runs.map((r) => {
@@ -258,7 +261,7 @@ export function Timeline() {
                     ? `${r.cards} card${r.cards > 1 ? "s" : ""}`
                     : "quiet"
                   : r.trigger === "run_now"
-                    ? "run now"
+                    ? "checked now"
                     : r.trigger === "event"
                       ? "woke on a move"
                       : "look"}

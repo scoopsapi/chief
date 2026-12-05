@@ -56,7 +56,7 @@ describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
 
   async function signIn(key: TestKey) {
     await page.goto(chief.url.href);
-    await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address && u.searchParams.get("k") === "own");
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
   }
@@ -99,10 +99,12 @@ describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
     await input.fill("50");
     expect(await panel().getByText("That's more than you have.").count()).toBe(0);
     await panel().getByRole("button", { name: "Get quote" }).click();
-    await panel().locator(".trade-quote").getByText("You give 50 XSTK and get about 500 USDC (at least 495 USDC).").waitFor({ timeout: 20_000 });
+    // The quote in tokens and dollars: you sell 50 ($10 each), you get about 500 USDC, at least 495.
+    await panel().locator(".trade-quote .trade-line").getByText("You sell 50 XSTK ($500.00) · you get about $500.00", { exact: false }).waitFor({ timeout: 20_000 });
+    expect(await panel().locator(".trade-facts").innerText()).toMatch(/You get about\s+500 USDC\s+\$500\.00\s+At the very least\s+495 USDC\s+\$495\.00/);
     expect(asked.filter((a) => a.startsWith(mint))).toEqual([`${mint}:25000000`]); // half the raw balance, not all of it
     await panel().getByRole("button", { name: /^Review/ }).click();
-    await panel().getByText("You sell 50 XSTK and get at least 495 USDC.", { exact: false }).waitFor();
+    await panel().getByText("You sell 50 XSTK ($500.00) and get at least 495 USDC ($495.00).", { exact: false }).waitFor();
     expect(await panel().locator(".trade-unwrap").count()).toBe(0); // no SOL side, nothing unwrapped
     await panel().getByRole("button", { name: "Go back" }).click();
 
@@ -110,7 +112,8 @@ describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
     await panel().getByRole("button", { name: "100%" }).click();
     expect(await input.inputValue()).toBe("100");
     await panel().getByRole("button", { name: "Get quote" }).click();
-    await panel().locator(".trade-quote").getByText("You give 100 XSTK and get about 1,000 USDC").waitFor({ timeout: 20_000 });
+    await panel().locator(".trade-quote .trade-line").getByText("You sell 100 XSTK ($1,000.00) · you get about $1,000.00", { exact: false }).waitFor({ timeout: 20_000 });
+    expect(await panel().locator(".trade-facts").innerText()).toMatch(/You get about\s+1,000 USDC/);
     expect(asked.filter((a) => a.startsWith(mint))).toEqual([`${mint}:25000000`, `${mint}:50000000`]);
 
     // Buying: "You can spend up to" counts the 20 real USDC, not the 1,000,000 of a token that calls itself USDC.
@@ -132,7 +135,7 @@ describe.skipIf(!chrome.available)("the Trade tab on the page", () => {
     expect(await page.locator(".trade.done.unknown").count()).toBe(0);
     const done = await colours(".trade.done .trade-h");
     expect(done.color).toBe(done.ok); // confirmed: the success colour
-    await page.getByText("You sold 50 XSTK for about 500 USDC.").waitFor();
+    await page.getByText("You sold 50 XSTK ($500.00) for about 500 USDC ($500.00).").waitFor();
     expect(world.sent.slice(before).map((t) => t.wire)).toEqual(wallet.signedTransactions);
     const swap = describeTx(wallet.signedTransactions[0], world.lookupTables).ixs.find((i) => i.name === "Jupiter")!;
     expect(decodeRouteArgs(swap.data)!.inAmount).toBe(25_000_000n);

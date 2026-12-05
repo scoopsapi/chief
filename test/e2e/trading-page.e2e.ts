@@ -40,8 +40,15 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
   async function signIn(key: TestKey, path = "/") {
     await installWallet(page, [key]);
     await page.goto(new URL(path, chief.url).href);
-    await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address && u.searchParams.get("k") === "own");
+  }
+
+  /** "Chief works for you" keeps each block folded: open one by its name. */
+  async function openFold(name: string) {
+    const fold = page.locator("details.fold").filter({ has: page.locator("summary", { hasText: name }) });
+    await fold.waitFor({ timeout: 40_000 });
+    if (!(await fold.evaluate((e) => (e as HTMLDetailsElement).open))) await fold.locator("summary").first().click();
   }
 
   it("shows each finding with its numbers, asks before turning a suggestion on, then shows it as on", async () => {
@@ -49,6 +56,7 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     await standardWallet(world, A.address);
     ordinaryTrader(world, A.address);
     await signIn(A, "/?inside=1"); // the sources switch is one of Chief's internals, shown with ?inside=1
+    await openFold("Your trading habits");
     const panel = page.locator('section.trading[data-status="ok"]');
     await panel.waitFor({ timeout: 40_000 });
     const lines = panel.locator(".trading-finding .trading-line");
@@ -64,19 +72,21 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     // Turn on: a confirm step first, nothing saved until Confirm.
     const first = panel.locator(".trading-finding").first();
     await first.getByRole("button", { name: /^Turn on: Tell me if anything falls 30% below what I paid$/ }).click();
-    await first.getByText("I'll keep this order").waitFor();
+    await first.getByText("I'll keep this alert").waitFor();
     expect(await first.locator(".order-preview").textContent()).toContain("If any token falls 30% below your average buy price, I'll bring you a card to sell it.");
     expect((await chief.state(A.address)).orders ?? []).toHaveLength(0);
     await first.getByRole("button", { name: "Cancel" }).click();
-    expect(await first.getByText("I'll keep this order").count()).toBe(0);
+    expect(await first.getByText("I'll keep this alert").count()).toBe(0);
     await first.getByRole("button", { name: /^Turn on/ }).click();
     await first.getByRole("button", { name: "Confirm" }).click();
     await first.locator(".trading-on").filter({ hasText: "On" }).waitFor();
     const orders = (await chief.state(A.address)).orders ?? [];
     expect(orders.map((o) => o.rule)).toEqual([{ type: "drawdown_from_cost", scope: { kind: "any_token" }, pct: 30 }]);
-    // It is a standing order like any other, and stays "on" after a reload.
+    // It is an alert like any other (listed under Alerts), and stays "on" after a reload.
+    await openFold("Alerts");
     await page.locator(".order-list").getByText("Tell me if anything falls 30% below what I paid").waitFor();
     await page.reload();
+    await openFold("Your trading habits");
     await page.locator('section.trading[data-status="ok"] .trading-on').first().waitFor({ timeout: 20_000 });
     expect(await page.locator(".trading-finding").nth(1).getByRole("button", { name: /^Turn on/ }).count()).toBe(1);
   });
@@ -98,6 +108,7 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     await standardWallet(world, B.address);
     botTrader(world, B.address);
     await signIn(B);
+    await openFold("Your trading habits");
     const panel = page.locator('section.trading[data-status="bot"]');
     await panel.waitFor({ timeout: 40_000 });
     expect(await panel.locator(".trading-empty").textContent()).toMatch(/^This wallet trades like a bot/);

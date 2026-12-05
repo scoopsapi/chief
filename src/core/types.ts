@@ -221,6 +221,20 @@ export type Brief = {
 };
 
 /** The live state one wallet's agent pushes to the page. */
+/**
+ * What a signed card did, for its receipt's headline (display only): the kind, the token and amount, and dollars at the
+ * prices of the look it was signed from. Never used to build or check anything.
+ */
+export type ReceiptCard = {
+  kind: CardKind;
+  title: string;
+  at: string;
+  symbol: string | null;
+  amount: number | null; // tokens sold, or at risk for a permission removed
+  solLamports: number | null; // SOL back from a clean-up
+  usd: number | null;
+};
+
 export type ChiefState = {
   wallet: string | null;
   status: "idle" | "running" | "sleeping";

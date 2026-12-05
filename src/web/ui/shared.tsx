@@ -94,8 +94,16 @@ export function SourceTag({ source, small }: { source: string; small?: boolean }
 /** "our rule" for our thresholds ("our dust rule: …"), "our math" for values we computed ourselves. */
 export const oursLabel = (f: Fact) => (/^our\s/i.test(f.label) ? "our rule" : "our math");
 
-/** A number on a card. Tapping it shows the call behind it; with sources on, it carries its endpoint. */
+/** ?inside=1: Chief's internals (the run console, call ids, "Show the sources") for judges and developers. */
+export const INSIDE = typeof location !== "undefined" && new URLSearchParams(location.search).get("inside") === "1";
+
+/** A number on a card. Plain text for people; under ?inside=1 a button that shows the call behind it in the console. */
 export function FactChip({ fact, onOpen }: { fact: Fact; onOpen?: (f: Fact) => void }) {
+  if (!INSIDE) return <span className="fact-plain">{fact.display}</span>;
+  return <InsideFactChip fact={fact} onOpen={onOpen} />;
+}
+
+function InsideFactChip({ fact, onOpen }: { fact: Fact; onOpen?: (f: Fact) => void }) {
   const { sources, focusCall } = useView();
   const calls = useCalls();
   const first = fact.callIds[0];

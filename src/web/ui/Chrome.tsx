@@ -86,18 +86,28 @@ export function ThemePicker({ theme, onTheme, id }: { theme: Theme; onTheme: (t:
     <div className="seg" role="radiogroup" aria-labelledby={id}>
       {(["auto", "light", "dark"] as const).map((t) => (
         <button key={t} type="button" role="radio" aria-checked={theme === t} onClick={() => onTheme(t)}>
-          {t === "auto" ? "Match system" : t === "light" ? "Light" : "Dark"}
+          {t === "auto" ? "Auto" : t === "light" ? "Light" : "Dark"}
         </button>
       ))}
     </div>
   );
 }
 
-export function Footer({ me, mock, onDanger, theme, onTheme }: { me: string | null; mock: boolean; onDanger: () => void; theme: Theme; onTheme: (t: Theme) => void }) {
+export function Footer({ me, mock, onDanger, onHow, theme, onTheme }: { me: string | null; mock: boolean; onDanger: () => void; onHow: () => void; theme: Theme; onTheme: (t: Theme) => void }) {
   return (
     <footer className="foot">
       <PoweredByCoinGecko />
       <nav className="foot-links" aria-label="More from Chief">
+        <a
+          href="/how"
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+            e.preventDefault();
+            onHow();
+          }}
+        >
+          How Chief works
+        </a>
         <a
           href="/danger"
           onClick={(e) => {
@@ -119,7 +129,6 @@ export function Footer({ me, mock, onDanger, theme, onTheme }: { me: string | nu
         </span>
         <ThemePicker theme={theme} onTheme={onTheme} id="foot-theme-h" />
       </div>
-      <p className="foot-small">Wallet data via Helius · Swaps quoted by Jupiter · Wording by Claude</p>
       <p className="foot-small">Chief by Bumpwise. Nothing moves without your signature.</p>
     </footer>
   );
@@ -181,7 +190,7 @@ export function NoWallet({ links }: { links: { phantom: string; solflare: string
 }
 
 /** Your account: your address, your limits, the theme, Chief on your phone, look up another wallet, sign out. */
-export function AccountSheet(props: { open: boolean; onClose: () => void; me: string; walletName: string | null; theme: Theme; onTheme: (t: Theme) => void; onLookUp: (address: string) => void; onSignOut: () => void; extra?: ReactNode }) {
+export function AccountSheet(props: { open: boolean; onClose: () => void; me: string; walletName: string | null; theme: Theme; onTheme: (t: Theme) => void; onLookUp: (address: string) => void; onSignOut: () => void; onHow: () => void; extra?: ReactNode }) {
   const [copied, setCopied] = useState(false);
   const [look, setLook] = useState("");
   const [lookErr, setLookErr] = useState<string | null>(null);
@@ -262,6 +271,10 @@ export function AccountSheet(props: { open: boolean; onClose: () => void; me: st
             </p>
           )}
         </section>
+
+        <button type="button" className="btn btn-block btn-ghost" onClick={props.onHow}>
+          How Chief works
+        </button>
 
         {!isTouch() && (
           <section className="acct-sec">

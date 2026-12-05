@@ -48,7 +48,7 @@ function Suggestion({ s, on, canAct, onDone }: { s: TradingSuggestion; on: boole
     <div className="trading-suggest">
       {!asking ? (
         <p className="order-meta">
-          <span className="case-k">A standing order for this</span> {s.text}.{" "}
+          <span className="case-k">An alert for this</span> {s.text}.{" "}
           <button type="button" className="btn btn-small" onClick={() => setAsking(true)} aria-label={`Turn on: ${s.text}`}>
             Turn on
           </button>
@@ -56,7 +56,7 @@ function Suggestion({ s, on, canAct, onDone }: { s: TradingSuggestion; on: boole
       ) : (
         <div className="order-preview" role="status" aria-live="polite">
           <p className="order-preview-t">
-            <span className="case-k">I'll keep this order</span> {s.understood}
+            <span className="case-k">I'll keep this alert</span> {s.understood}
           </p>
           <div className="card-actions">
             <button
@@ -103,19 +103,19 @@ export function TradingPanel({ canAct }: { canAct: boolean }) {
   const t = state.trading;
   const onIds = new Set([...(state.orders ?? []).map((o) => o.suggestionId).filter(Boolean), ...turnedOn]);
   return (
-    <section className="panel trading" aria-labelledby="trading-h" data-status={t?.status ?? "waiting"}>
-      <h2 id="trading-h" className="section-h">
+    <section className="trading" aria-labelledby="trading-h" data-status={t?.status ?? "waiting"}>
+      <h3 id="trading-h" className="sr-only">
         Your trading
-      </h2>
+      </h3>
       {!t ? (
-        <p className="muted">I read your trades once a day; the first reading is on its way.</p>
+        <p className="muted">Chief reads your trades once a day; the first reading is on its way.</p>
       ) : t.status !== "ok" ? (
         <p className="muted trading-empty">{t.reason}</p>
       ) : (
         <>
           <p className="panel-sub">
             From your trades over the last {t.window ? days(t.window.days) : "30 days"}
-            {t.window && !t.window.complete ? " (as far back as I read)" : ""} ({t.trades} transaction{t.trades === 1 ? "" : "s"}) and your all-time profit
+            {t.window && !t.window.complete ? " (as far back as Chief read)" : ""} ({t.trades} transaction{t.trades === 1 ? "" : "s"}) and your all-time profit
             and loss, from CoinGecko.
             {t.sol && (Math.abs(t.sol.changePct) >= 1 ? ` SOL itself went from ${formatUsd(t.sol.fromUsd)} to ${formatUsd(t.sol.toUsd)} (${pct(t.sol.changePct)}) over these days.` : " SOL itself was about flat over these days.")}
           </p>
@@ -132,7 +132,7 @@ export function TradingPanel({ canAct }: { canAct: boolean }) {
               ))}
             </ul>
           )}
-          <p className="brief-by">{t.wording === "claude" ? "Written by Claude · every number filled in by code from CoinGecko data" : "Plain wording from our template · numbers from CoinGecko data"} · never advice to buy or sell</p>
+          <p className="brief-by">What Chief notices about your habits. Never advice to buy or sell.</p>
         </>
       )}
     </section>

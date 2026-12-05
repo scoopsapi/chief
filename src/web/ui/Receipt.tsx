@@ -1,17 +1,20 @@
-// The public receipt for one run: /r/<agentName>/<runId>?tx=<signature>. It fetches the run as the agent stored it,
-// recomputes the log hash here in the browser, and, when a signed transaction is named, reads its memo from the chain.
-// Three things must agree: the hash we compute, the hash the agent stored, and the 16 characters in the memo.
+// The receipt for one signed card: /r/<agentName>/<runId>?tx=<signature>. It leads with what you did, in dollars, and
+// "Verified ✓"; how it is verified sits in a fold. The checks are unchanged: the browser fetches the run as the agent
+// stored it, recomputes its log hash, and reads the signed transaction's memo from the chain. Three things must agree:
+// the hash computed here, the hash the agent stored, and the 16 characters in the memo.
 import { useEffect, useMemo, useState } from "react";
-import type { RunSummary } from "../../core/types";
+import type { ReceiptCard, RunSummary } from "../../core/types";
 import { fetchRun } from "../api";
 import { canonicalRunLog, memoFromChain, memoNamesRun, runLogHash, type Memo } from "../receipt";
 import { solscanAccount, solscanTx } from "../config";
 import { Blocks, CallGroup, CallRow, fold } from "./Console";
-import { CgAttribution, useNow, useView } from "./shared";
-import { ago, eventText, ms, shortAddr } from "./format";
+import { INSIDE, useNow, useView } from "./shared";
+import { ago, eventText, money, ms, shortAddr, sol, tokenAmount } from "./format";
 import { errorText } from "../wallet";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
+import { Details, Skeleton } from "./kit";
+import { Icon } from "./icons";
 
 type Check = { state: "pending" } | { state: "ok"; detail: string } | { state: "bad"; detail: string } | { state: "unknown"; detail: string };
 
@@ -30,9 +33,20 @@ function CheckRow({ title, check }: { title: string; check: Check }) {
   );
 }
 
+/** "You sold 100 JUP for about $22.32", from what the signed card did. */
+function whatYouDid(r: ReceiptCard | undefined, run: RunSummary | null): string {
+  if (!r) return run?.headline ? `Chief's look: ${run.headline}` : "A look at this wallet";
+  const sym = r.symbol ?? "tokens";
+  const usd = r.usd !== null ? money(r.usd) : null;
+  if ((r.kind === "exit" || r.kind === "trim" || r.kind === "order") && r.amount !== null) return `You sold ${tokenAmount(r.amount)} ${sym}${usd ? ` for about ${usd}` : ""} in USDC`;
+  if (r.kind === "reclaim" && r.solLamports !== null) return `You got back ${sol(r.solLamports)} SOL${usd ? ` (${usd})` : ""}`;
+  if (r.kind === "revoke") return `You removed a permission on your ${sym}${r.amount !== null && usd ? ` (${tokenAmount(r.amount)} ${sym}, ${usd})` : ""}`;
+  return r.title;
+}
+
 export function Receipt({ agentName, runId, tx }: { agentName: string; runId: string; tx: string | null }) {
-  const [run, setRun] = useState<RunSummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [run, setRun] = useState<(RunSummary & { receipt?: ReceiptCard }) | null>(null);
+  const [error, setError] = useState<{ text: string; status?: number } | null>(null);
   const [hash, setHash] = useState<string | null>(null);
   const [memo, setMemo] = useState<{ memo: Memo | null; error?: string } | null>(null);
   const [showText, setShowText] = useState(false);
@@ -41,18 +55,18 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
 
   useEffect(() => {
     let off = false;
-    fetchRun(agentName, runId)
+    fetchRun(agentName, runId, tx)
       .then(async (r) => {
         if (off) return;
         setRun(r);
         const h = await runLogHash(r);
         if (!off) setHash(h);
       })
-      .catch((e) => !off && setError(errorText(e)));
+      .catch((e) => !off && setError({ text: errorText(e), status: (e as { status?: number }).status }));
     return () => {
       off = true;
     };
-  }, [agentName, runId]);
+  }, [agentName, runId, tx]);
 
   useEffect(() => {
     if (!tx) return;
@@ -71,12 +85,14 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
   if (error) {
     return (
       <main id="main" className="receipt">
-        <section className="panel offline" role="alert">
-          <p className="kicker">Receipt</p>
-          <h1 className="offline-h">This receipt could not be loaded.</h1>
-          <p className="offline-p">{error}</p>
-          <a className="btn" href="/">
-            Back to the start
+        <section className="c-card rcpt-error" role="alert">
+          <span className="ico ico-amber">
+            <Icon name={error.status === 403 ? "lock" : "receipt"} />
+          </span>
+          <h1 className="rcpt-error-h">{error.status === 403 ? "This receipt is private" : error.status === 404 ? "We can't find that receipt" : "The receipt didn't load"}</h1>
+          <p className="muted">{error.text}</p>
+          <a className="btn btn-primary" href="/">
+            Back to Chief
           </a>
         </section>
       </main>
@@ -84,163 +100,180 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
   }
 
   const stored = run?.logHash ?? null;
-  const hashCheck: Check = !run || !hash ? { state: "pending" } : !stored ? { state: "unknown", detail: "This run has no stored hash to compare with." } : hash === stored ? { state: "ok", detail: "The hash computed in your browser equals the one the agent stored." } : { state: "bad", detail: "The run's log does not produce the hash the agent stored." };
+  const hashCheck: Check = !run || !hash ? { state: "pending" } : !stored ? { state: "unknown", detail: "This look has no stored fingerprint to compare with." } : hash === stored ? { state: "ok", detail: "The fingerprint your browser worked out equals the one Chief stored." } : { state: "bad", detail: "The record doesn't give the fingerprint Chief stored." };
   const memoCheck: Check = !tx
     ? { state: "unknown", detail: "No transaction was named. A signed card's receipt link carries it." }
     : !memo || !hash
       ? { state: "pending" }
       : memo.error
-        ? { state: "unknown", detail: `Could not read the transaction from here (${memo.error}). Open it on Solscan and compare its memo with the one below.` }
+        ? { state: "unknown", detail: "Chief couldn't read the transaction from here right now. Open it on Solscan and compare its memo with the one below." }
         : !memo.memo
-          ? { state: "bad", detail: "The transaction carries no chief:v1 receipt memo." }
+          ? { state: "bad", detail: "The transaction carries no Chief receipt memo." }
           : !memoNamesRun(memo.memo, runId)
-            ? { state: "bad", detail: `The memo names a different run (${memo.memo.runId}).` }
+            ? { state: "bad", detail: "The memo names a different look." }
             : hash.startsWith(memo.memo.h16)
-              ? { state: "ok", detail: `The memo onchain reads "${memo.memo.raw}", and its hash matches this run.` }
-              : { state: "bad", detail: `The memo onchain reads "${memo.memo.raw}", which does not match this run's hash.` };
+              ? { state: "ok", detail: "The fingerprint in your signed transaction matches this record." }
+              : { state: "bad", detail: "The fingerprint in the transaction doesn't match this record." };
   const allOk = hashCheck.state === "ok" && (memoCheck.state === "ok" || !tx);
   const anyBad = hashCheck.state === "bad" || memoCheck.state === "bad";
+  const checking = !anyBad && !allOk;
+  const r = run?.receipt;
+  const when = r?.at ?? run?.startedAt;
 
   return (
     <main id="main" className="receipt">
-      <section className="brief">
-        <p className="kicker">
-          Receipt · run <span className="mono receipt-id">{runId}</span>
-        </p>
-        <h1 className="brief-h">
-          {!run ? (
-            "Loading the run…"
-          ) : anyBad ? (
-            "This receipt does not check out."
-          ) : allOk ? (
-            <>
-              Hash matches <em>✓</em>
-            </>
-          ) : (
-            "Checking this receipt…"
-          )}
-        </h1>
-        {run && (
-          <p className="brief-sub">
-            What the agent saw and decided for{" "}
-            <a href={solscanAccount(run.wallet)} target="_blank" rel="noreferrer" className="mono">
-              {shortAddr(run.wallet)}
-            </a>
-            , {ago(run.startedAt, now)} ({new Date(run.startedAt).toLocaleString()}). {run.headline}
-          </p>
+      <a className="rcpt-back" href={run ? `/?w=${encodeURIComponent(run.wallet)}` : "/"}>
+        <Icon name="back" />
+        {run ? "Open this wallet" : "Back to Chief"}
+      </a>
+      <section className={`c-card rcpt-top ${anyBad ? "is-bad" : allOk ? "is-ok" : ""}`} aria-live="polite">
+        <span className={`rcpt-ok ${anyBad ? "bad" : ""}`} aria-hidden="true">
+          <Icon name={anyBad ? "warning" : allOk ? "check" : "receipt"} />
+        </span>
+        {!run ? (
+          <Skeleton kind="lines" count={2} label="Loading the receipt" />
+        ) : (
+          <>
+            <h1 className="rcpt-h">{whatYouDid(r, run)}</h1>
+            {when && <p className="rcpt-when">{new Date(when).toLocaleString([], { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>}
+          </>
         )}
+        <p className="rcpt-badges">
+          {tx && memoCheck.state === "ok" && (
+            <span className="pill pill-up">
+              <Icon name="check" /> Confirmed on Solana
+            </span>
+          )}
+          <span className={`pill ${anyBad ? "pill-down" : allOk ? "pill-up" : ""}`}>{anyBad ? "Doesn't check out" : allOk ? "Verified ✓" : "Checking…"}</span>
+        </p>
       </section>
 
-      <div className="layout">
-        <div className="col-main">
-          <section className="panel" aria-labelledby="checks-h">
-            <h2 id="checks-h" className="panel-h">
-              The checks
-            </h2>
-            <p className="panel-sub">Done here, in your browser, from the run as the agent stored it and the transaction on Solana.</p>
-            <ul className="checks">
-              <CheckRow title="Run log hash" check={hashCheck} />
-              <CheckRow title="Receipt memo in the signed transaction" check={memoCheck} />
-            </ul>
-            {tx && <LimitNote k="receipt" />}
-            {hash && (
-              <dl className="hashes mono">
-                <dt>computed here</dt>
-                <dd>{hash}</dd>
-                <dt>stored by the agent</dt>
-                <dd>{stored ?? "none"}</dd>
-                {memo?.memo && (
-                  <>
-                    <dt>memo onchain</dt>
-                    <dd>{memo.memo.raw}</dd>
-                  </>
-                )}
-              </dl>
+      {run && (
+        <section className="c-card rcpt-facts">
+          <dl className="facts">
+            {r?.title && (
+              <div>
+                <dt>The card</dt>
+                <dd>{r.title}</dd>
+              </div>
             )}
-            {tx && (
-              <p className="receipt-tx">
-                <a href={solscanTx(tx)} target="_blank" rel="noreferrer">
-                  The signed transaction on Solscan ↗
-                </a>{" "}
-                <span className="muted">(look for the memo: chief:v1 run={runId.slice(0, 24)} h={hash ? hash.slice(0, 16) : "…"})</span>
-              </p>
+            <div>
+              <dt>Wallet</dt>
+              <dd>
+                <a href={solscanAccount(run.wallet)} target="_blank" rel="noreferrer" className="mono">
+                  {shortAddr(run.wallet)} ↗
+                </a>
+              </dd>
+            </div>
+            <div>
+              <dt>Chief's fee</dt>
+              <dd>None</dd>
+            </div>
+            {run.headline && (
+              <div>
+                <dt>What Chief saw</dt>
+                <dd>{run.headline}</dd>
+              </div>
             )}
-            <details className="how">
-              <summary>How the hash is made</summary>
-              <p>
-                sha256 of <span className="mono">JSON.stringify(&#123; id, wallet, startedAt, calls: calls.map(c =&gt; [c.id, c.path, c.status, c.at]), blocks, cardIds, headline &#125;)</span>.
-                Any change to a call, a block, a card or the headline changes it.
-              </p>
-              {run && (
+          </dl>
+          {tx && (
+            <p className="rcpt-links">
+              <a className="btn btn-small" href={solscanTx(tx)} target="_blank" rel="noreferrer">
+                View on Solscan <Icon name="external" />
+              </a>
+            </p>
+          )}
+        </section>
+      )}
+
+      <section className="c-card rcpt-verify">
+        <Details summary="How this is verified" sum={checking ? "checking…" : anyBad ? "a check failed" : `${tx ? 2 : 1} check${tx ? "s" : ""} passed`} defaultOpen={anyBad}>
+          <p className="muted">
+            When Chief looks at a wallet it keeps a record of everything it read. A transaction you sign from Chief carries a short fingerprint of that record. Your browser just worked it out again from the record and compared.
+          </p>
+          <ul className="checks">
+            <CheckRow title="The record Chief kept" check={hashCheck} />
+            <CheckRow title="The fingerprint in your signed transaction" check={memoCheck} />
+          </ul>
+          {tx && <LimitNote k="receipt" />}
+          {hash && (
+            <dl className="hashes mono">
+              <dt>worked out here</dt>
+              <dd>{hash}</dd>
+              <dt>stored by Chief</dt>
+              <dd>{stored ?? "none"}</dd>
+              {memo?.memo && (
                 <>
-                  <button type="button" className="btn btn-link" onClick={() => setShowText((s) => !s)} aria-expanded={showText}>
-                    {showText ? "Hide" : "Show"} the exact text that was hashed
-                  </button>
-                  {showText && <pre className="hashed">{canonicalRunLog(run)}</pre>}
+                  <dt>memo on Solana</dt>
+                  <dd>{memo.memo.raw}</dd>
                 </>
               )}
-            </details>
-          </section>
-
+            </dl>
+          )}
+          {tx && (
+            <p className="receipt-tx muted">
+              Look for the memo on Solscan: chief:v1 run={runId.slice(0, 24)} h={hash ? hash.slice(0, 16) : "…"}
+            </p>
+          )}
           {run && (
-            <section className="panel" aria-labelledby="run-h">
-              <h2 id="run-h" className="panel-h">
-                The run
-              </h2>
-              <dl className="facts-grid">
-                <dt>Trigger</dt>
+            <>
+              <button type="button" className="btn btn-link" onClick={() => setShowText((s) => !s)} aria-expanded={showText}>
+                {showText ? "Hide" : "Show"} the exact record that was fingerprinted
+              </button>
+              {showText && <pre className="hashed">{canonicalRunLog(run)}</pre>}
+            </>
+          )}
+          {run && (
+            <dl className="facts rcpt-run">
+              <div>
+                <dt>What started the look</dt>
                 <dd>
                   {run.trigger === "schedule"
                     ? "regular check (every 4 hours)"
                     : run.trigger === "run_now"
-                      ? "run now"
+                      ? "Check now"
                       : run.trigger === "event"
-                        ? `woke on a move${run.event ? `: ${eventText(run.event)}` : ""}`
-                        : "read-only look"}
+                        ? `woke on a sharp move${run.event ? `: ${eventText(run.event)}` : ""}`
+                        : "a read-only look"}
                 </dd>
+              </div>
+              <div>
                 <dt>Took</dt>
                 <dd>{run.finishedAt ? ms(Date.parse(run.finishedAt) - Date.parse(run.startedAt)) : "unfinished"}</dd>
+              </div>
+              <div>
                 <dt>Cards</dt>
                 <dd>{run.cardIds.length}</dd>
-                <dt>Held back</dt>
+              </div>
+              <div>
+                <dt>Held back by Chief's rules</dt>
                 <dd>{run.blocks.length} tokens</dd>
-                <dt>Spend</dt>
-                <dd>
-                  Claude ${run.costUsd.toFixed(4)} · CoinGecko {run.credits.coingecko} credits · Helius {run.credits.helius} credits
-                </dd>
-              </dl>
-              <p className="card-actions">
-                <a className="btn btn-small" href={`/?w=${encodeURIComponent(run.wallet)}`}>
-                  Open this wallet's inbox
-                </a>
-              </p>
-            </section>
+              </div>
+              <div>
+                <dt>When</dt>
+                <dd>{ago(run.startedAt, now)}</dd>
+              </div>
+            </dl>
           )}
-        </div>
+        </Details>
+      </section>
 
-        <aside className="col-side">
-          {run && (
-            <section className="panel console" aria-labelledby="calls-h">
-              <h2 id="calls-h" className="panel-h">
-                Every call in this run
-              </h2>
-              <p className="console-sub">
-                {run.calls.length} calls · {agentName.startsWith("peek-") ? "read-only look" : "agent " + shortAddr(agentName)}
-              </p>
-              <ol className="rows" aria-label="Calls in this run">
-                {items.map((it) =>
-                  it.kind === "call" ? <CallRow key={it.c.id} c={it.c} now={now} focused={focused === it.c.id} /> : <CallGroup key={`g-${it.calls[0]!.id}`} calls={it.calls} now={now} focused={focused} />,
-                )}
-                {run.blocks.length > 0 && <Blocks blocks={run.blocks} />}
-              </ol>
-              <footer className="console-foot">
-                <span className="mono">{run.calls.length} calls</span>
-                <CgAttribution />
-              </footer>
-            </section>
-          )}
-        </aside>
-      </div>
+      {run && INSIDE && (
+        <section className="panel console" aria-labelledby="calls-h">
+          <h2 id="calls-h" className="panel-h">
+            Every call in this look
+          </h2>
+          <p className="console-sub">
+            {run.calls.length} calls · {agentName.startsWith("peek-") ? "read-only look" : "agent " + shortAddr(agentName)} · Claude ${run.costUsd.toFixed(4)} · CoinGecko {run.credits.coingecko} credits · Helius {run.credits.helius} credits
+          </p>
+          <ol className="rows" aria-label="Calls in this look">
+            {items.map((it) =>
+              it.kind === "call" ? <CallRow key={it.c.id} c={it.c} now={now} focused={focused === it.c.id} /> : <CallGroup key={`g-${it.calls[0]!.id}`} calls={it.calls} now={now} focused={focused} />,
+            )}
+            {run.blocks.length > 0 && <Blocks blocks={run.blocks} />}
+          </ol>
+        </section>
+      )}
     </main>
   );
 }

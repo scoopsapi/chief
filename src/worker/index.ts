@@ -287,8 +287,13 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     const runMatch = path.match(/^\/api\/runs\/([A-Za-z0-9-]+)\/([A-Za-z0-9-]+)$/);
     if (runMatch && request.method === "GET") {
       if (!(await canRead(env, request, runMatch[1]))) return json({ error: "this run belongs to a private wallet: sign in as that wallet to see it" }, 403);
-      const run = await (await agentFor(env, runMatch[1])).getRun(runMatch[2]);
-      return run ? json(run) : json({ error: "not found" }, 404);
+      const agent = await agentFor(env, runMatch[1]);
+      const run = await agent.getRun(runMatch[2]);
+      if (!run) return json({ error: "not found" }, 404);
+      // With ?tx=<signature>: what the card signed with it did, for the receipt's headline (display only).
+      const tx = url.searchParams.get("tx");
+      const receipt = tx && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(tx) ? await agent.receiptCard(tx) : null;
+      return json(receipt ? { ...run, receipt } : run);
     }
 
     // Cards: only the wallet's signed-in owner may build, submit or reject them.

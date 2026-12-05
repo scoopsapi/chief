@@ -1,0 +1,72 @@
+// What a card means in dollars, for its face: what you sell or what is at risk, what you get, and the sign button's
+// words ("Sell for about $81"). Worked out from the card's own transaction and the holdings' CoinGecko prices; the
+// server builds and checks the transaction itself, so these are display figures only.
+import type { Card, HoldingRow } from "../../core/types";
+import { LAMPORTS, money, solUsd, tokenAmount } from "./format";
+
+export const WSOL = "So11111111111111111111111111111111111111112";
+
+/** Our cap on any transaction's priority fee (core/solana.ts MAX_PRIORITY_FEE_LAMPORTS; a unit test keeps them equal,
+ * so the page needn't load the transaction builder). */
+export const PRIORITY_FEE_CAP_LAMPORTS = 1_000_000;
+/** The most a transaction of ours can cost in fees: the base signature fee plus our cap on the priority fee. */
+export const MAX_FEE_LAMPORTS = 5000 + PRIORITY_FEE_CAP_LAMPORTS;
+
+/** "Network fee at most 0.001 SOL ($0.14)": an honest ceiling (wallets usually charge far less). */
+export const feeLine = (solPrice: number | null) => `Network fee at most ${solUsd(MAX_FEE_LAMPORTS, solPrice)}`;
+
+export type CardMoney = { k: string; v: string; sign: string; note?: string };
+
+const raw = (amountRaw: string, decimals: number) => {
+  try {
+    return Number(BigInt(amountRaw)) / 10 ** decimals;
+  } catch {
+    return 0;
+  }
+};
+
+export function cardMoney(card: Card, holdings: HoldingRow[], solPrice: number | null): CardMoney | null {
+  const a = card.action;
+  const by = (mint: string) => holdings.find((h) => h.mint === mint);
+  if (a.type === "swap_to_usdc") {
+    const h = by(a.mint);
+    const amount = raw(a.amountRaw, a.decimals) * (h?.uiScale && h.uiScale > 1 ? h.uiScale : 1);
+    const sym = h?.symbol ?? "tokens";
+    const usd = h?.priceUsd != null ? amount * h.priceUsd : null;
+    if (usd === null) return { k: `Sell ${tokenAmount(amount)} ${sym}`, v: "Price unknown right now", sign: `Sign to sell ${sym}`, note: feeLine(solPrice) };
+    const least = usd * (1 - a.maxSlippageBps / 10_000);
+    return {
+      k: `Sell ${tokenAmount(amount)} ${sym} (${money(usd)})`,
+      v: `You get about ${money(usd)} in USDC`,
+      sign: `Sell for about ${money(usd)}`,
+      note: `At least ${money(least)} · ${feeLine(solPrice).replace(/^N/, "n")}`,
+    };
+  }
+  if (a.type === "revoke") {
+    const first = a.accounts[0];
+    if (!first) return null;
+    const h = by(first.mint);
+    // The permission can move what the account holds: the account's own amount, else the holding's.
+    const listed = a.accounts.filter((x) => x.mint === first.mint).reduce((n, x) => n + raw(x.amountRaw, x.decimals), 0);
+    const amount = listed > 0 ? listed : (h?.amount ?? 0);
+    const sym = first.symbol ?? h?.symbol ?? "tokens";
+    const usd = h?.priceUsd != null ? amount * h.priceUsd : null;
+    return {
+      k: `At risk: ${tokenAmount(amount)} ${sym}`,
+      v: usd !== null ? money(usd) : "Price unknown",
+      sign: "Remove the permission",
+      note: `Your tokens don't move · ${feeLine(solPrice).replace(/^N/, "n")}`,
+    };
+  }
+  if (a.type === "close_accounts") {
+    const lamports = a.accounts.reduce((n, x) => n + x.lamports, 0);
+    return { k: `${a.accounts.length} account${a.accounts.length === 1 ? "" : "s"} to clean up`, v: `Up to ${solUsd(lamports, solPrice)} back`, sign: "Review and pick" };
+  }
+  return null;
+}
+
+/** SOL's price from the holdings (SOL is always the native row when held). */
+export const solPriceOf = (holdings: HoldingRow[] | undefined) => holdings?.find((h) => h.mint === WSOL)?.priceUsd ?? null;
+
+/** Dollars for an amount of SOL in lamports. */
+export const lamportsUsd = (lamports: number, solPrice: number | null) => (solPrice ? (lamports / LAMPORTS) * solPrice : null);

@@ -1,14 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ChiefProvider } from "./live/ChiefProvider";
 import type { ViewKind } from "./live/types";
-import { Landing } from "./ui/Landing";
+import { Home } from "./ui/Home";
 import { WalletView } from "./ui/WalletView";
 // The receipt page loads only when a /r/ link is opened.
 const Receipt = lazy(() => import("./ui/Receipt").then((m) => ({ default: m.Receipt })));
+// How Chief works: a small page for the curious, loaded when opened.
+const How = lazy(() => import("./ui/How").then((m) => ({ default: m.How })));
 // The Danger Zone loads only when a /danger page is opened (and shows anything only to a signed-in wallet).
 const DangerZone = lazy(() => import("./ui/danger/DangerZone").then((m) => ({ default: m.DangerZone })));
 import { BudgetNotice } from "./ui/Limits";
-import { ViewProvider } from "./ui/shared";
+import { INSIDE, ViewProvider } from "./ui/shared";
 import { AccountSheet, ConnectSheet, Footer, Header, WhichWalletSheet, type Theme } from "./ui/Chrome";
 import { fetchMe, logout } from "./api";
 import { followScenarioChanged, useMockDangerOn } from "./mock/followScenario";
@@ -21,8 +23,7 @@ type Route = { wallet: string; kind: ViewKind } | null;
 
 const params = () => new URLSearchParams(location.search);
 const FORCE_MOCK = params().get("mock") === "1";
-/** ?inside=1: the internals (the run console, "Show the sources") for judges and developers; kept as you move around. */
-const INSIDE = params().get("inside") === "1";
+
 
 function kindOf(wallet: string, given: string | null, me: string | null): ViewKind {
   if (wallet === DEMO_WALLET) return "demo";
@@ -36,6 +37,15 @@ type ReceiptRoute = { agentName: string; runId: string; tx: string | null } | nu
 function readReceipt(): ReceiptRoute {
   const m = location.pathname.match(/^\/r\/([A-Za-z0-9-]+)\/([A-Za-z0-9_-]+)\/?$/);
   return m ? { agentName: m[1]!, runId: m[2]!, tx: params().get("tx") } : null;
+}
+
+/** Pages of their own besides the wallet, the receipt and the Danger Zone: /how, and any address that isn't a page. */
+type Page = "how" | "notfound" | null;
+function readPage(): Page {
+  const path = location.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/how") return "how";
+  if (path === "/" || path === "/index.html" || readReceipt() || readDanger()) return null;
+  return "notfound";
 }
 
 /** The Danger Zone's pages: /danger (its home), /danger/breakout and /danger/plan. */
@@ -131,6 +141,7 @@ export function App() {
   const [route, setRoute] = useState<Route>(() => readRoute(null));
   const [receipt, setReceipt] = useState<ReceiptRoute>(() => readReceipt());
   const [danger, setDanger] = useState<DangerSub | null>(readDanger);
+  const [page, setPage] = useState<Page>(readPage);
   const [wallets, setWallets] = useState<Wallet[]>(() => solanaWallets());
   const [theme, setTheme] = useTheme();
   const [connectOpen, setConnectOpen] = useState(false);
@@ -158,6 +169,7 @@ export function App() {
       setRoute(readRoute(me));
       setReceipt(readReceipt());
       setDanger(readDanger());
+      setPage(readPage());
     };
     addEventListener("popstate", onPop);
     return () => {
@@ -171,7 +183,7 @@ export function App() {
     if (me && route && route.wallet === me && route.kind !== "own") setRoute({ wallet: me, kind: "own" });
   }, [me, route]);
 
-  const go = useCallback((r: Route) => {
+  const go = useCallback((r: Route, replace = false) => {
     const p = new URLSearchParams();
     if (FORCE_MOCK) p.set("mock", "1");
     if (INSIDE) p.set("inside", "1");
@@ -185,10 +197,11 @@ export function App() {
       if (r.kind === "own") p.set("k", "own");
     }
     const qs = p.toString();
-    history.pushState(null, "", `/${qs ? `?${qs}` : ""}`);
+    history[replace ? "replaceState" : "pushState"](null, "", `/${qs ? `?${qs}` : ""}`);
     setRoute(r);
     setReceipt(null);
     setDanger(null);
+    setPage(null);
     followScenarioChanged();
     scrollTo(0, 0);
   }, []);
@@ -209,10 +222,26 @@ export function App() {
     setRoute(null);
     setReceipt(null);
     setDanger(sub);
+    setPage(null);
     followScenarioChanged();
     scrollTo(0, 0);
   }, []);
   const dangerLink = useDangerLink(me);
+
+  // How Chief works.
+  const goHow = useCallback(() => {
+    history.pushState(null, "", `/how${INSIDE ? "?inside=1" : ""}`);
+    setRoute(null);
+    setReceipt(null);
+    setDanger(null);
+    setPage("how");
+    scrollTo(0, 0);
+  }, []);
+
+  // Signed in, home is your wallet: the start page opens it (in place of the start page, so Back doesn't bounce).
+  useEffect(() => {
+    if (meKnown && me && !route && !receipt && !danger && page !== "how" && !FORCE_MOCK) go({ wallet: me, kind: "own" }, true);
+  }, [meKnown, me, route, receipt, danger, page, go]);
 
   // The wallet is on another account than the session: end the session (no silent sign-in, that needs a tap), forget
   // the signer, and show the account the wallet is on now, with a "Sign in as …" prompt.
@@ -328,10 +357,39 @@ export function App() {
         </main>
       ) : route ? (
         <ChiefProvider key={`${route.wallet}#${me && route.wallet === me ? "own" : route.kind}`} wallet={route.wallet} kind={me && route.wallet === me ? "own" : route.kind} forceMock={FORCE_MOCK} getSigner={getSigner}>
-          <WalletView me={me} />
+          <WalletView
+            me={me}
+            onConnect={() => {
+              setSignInError(null);
+              setConnectOpen(true);
+            }}
+            onMine={() => me && go({ wallet: me, kind: "own" })}
+          />
         </ChiefProvider>
+      ) : page === "how" ? (
+        <Suspense fallback={<main id="main" className="how" aria-busy="true" />}>
+          <How me={me} onOpen={(wallet, kind) => go({ wallet, kind })} onDanger={() => goDanger("home")} />
+        </Suspense>
+      ) : me && !FORCE_MOCK ? (
+        <main id="main" className="wallet-view" aria-busy="true">
+          <div className="hero-sk">
+            <div className="sk sk-num" />
+          </div>
+        </main>
       ) : (
-        <Landing wallets={wallets} me={me} onOpen={(wallet, kind) => go({ wallet, kind })} onSignIn={doSignIn} onSignOut={doSignOut} signInError={signInError} signingIn={signingIn} />
+        <Home
+          wallets={wallets}
+          onOpen={(wallet, kind) => go({ wallet, kind })}
+          onSignIn={doSignIn}
+          onConnect={() => {
+            setSignInError(null);
+            setConnectOpen(true);
+          }}
+          onDanger={() => goDanger("home")}
+          signInError={signInError}
+          signingIn={signingIn}
+          notFound={page === "notfound"}
+        />
       )}
       {picker && <WhichWalletSheet wallets={wallets} onPick={(w) => picker.resolve(w)} />}
       <ConnectSheet open={connectOpen && !me} onClose={() => setConnectOpen(false)} wallets={wallets} signingIn={signingIn} error={signInError} onSignIn={doSignIn} />
@@ -350,9 +408,13 @@ export function App() {
           onSignOut={() => {
             void doSignOut().then(() => go(null));
           }}
+          onHow={() => {
+            setAccountOpen(false);
+            goHow();
+          }}
         />
       )}
-      <Footer me={me} mock={FORCE_MOCK} onDanger={() => goDanger("home")} theme={theme} onTheme={setTheme} />
+      <Footer me={me} mock={FORCE_MOCK} onDanger={() => goDanger("home")} onHow={goHow} theme={theme} onTheme={setTheme} />
     </ViewProvider>
   );
 }

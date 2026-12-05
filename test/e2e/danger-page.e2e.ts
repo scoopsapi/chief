@@ -91,7 +91,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
       asked.push({ status: r.status(), allowed: ((await r.json().catch(() => ({}))) as { allowed?: unknown }).allowed });
     });
     await page.goto(chief.url.href);
-    await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address);
     await d.link().waitFor({ timeout: 15_000 }); // every signed-in wallet
     await d.link().click();
@@ -114,7 +114,7 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
       await standardWallet(world, key.address);
       await installWallet(page, [key]);
       await page.goto(listed.url.href);
-      await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+      await page.getByRole("button", { name: "Connect Test Wallet" }).click();
       await page.waitForURL((u) => u.searchParams.get("w") === key.address);
       const d = dangerPage(page, listed);
       await d.link().waitFor({ timeout: 15_000 });
