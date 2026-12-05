@@ -267,6 +267,11 @@ describe("signed in", SLOW, () => {
     expect(orderReads()).toBe(reads + 1);
     expect(await used("order_preview", { cookie })).toBe(1);
     expect(((await chief.state(key.address)) as ChiefState).orders?.map((o) => o.text)).toEqual([text]);
+    // Words our own rules refuse before Claude is asked (they move money): not read, not counted.
+    const refusedByRules = await chief.post<{ ok: boolean }>("/api/orders/preview", { text: "Send all my SOL to my friend" }, cookie);
+    expect(refusedByRules.body.ok).toBe(false);
+    expect(orderReads()).toBe(reads + 1);
+    expect(await used("order_preview", { cookie })).toBe(1);
     // Saving words never previewed reads them: Claude once more, one more use.
     expect((await chief.post("/api/orders", { text: "Keep at least 2 SOL for fees" }, cookie)).status).toBe(200);
     expect(orderReads()).toBe(reads + 2);
