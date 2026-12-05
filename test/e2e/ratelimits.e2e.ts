@@ -7,9 +7,10 @@
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { USDC_MINT } from "../../src/core/jupiter";
 import { DEMO_WALLET } from "../../src/web/config";
-import { counterKey, LIMITS, NETWORK_LOOKS, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, OTHERS_SHARE, shardName, windowOf, type LimitKey, type LimitStatus, type Rule, type Who } from "../../src/worker/limits";
+import { counterKey, LIMITS, NETWORK_LOOKS, SIGN_INS_PER_NETWORK, SIGN_INS_PER_WALLET, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, OTHERS_SHARE, shardName, windowOf, type LimitKey, type LimitStatus, type Rule, type Who } from "../../src/worker/limits";
 import type { ChiefState } from "../../src/core/types";
-import { clearOfTheHour, startChief, type Chief, type Res } from "./support/harness";
+import { clearOfTheHour, sleep, startChief, type Chief, type Res } from "./support/harness";
+import { CHECK_INTERVAL_S } from "../../src/worker/schedule";
 import { newKey } from "./support/keys";
 import { JUP_PRICE, mintOf, standardWallet } from "./support/wallets";
 import { compliantClaude, JUP_MINT, jupiterRoute, World, type ClaudeRequest } from "./support/world";
@@ -292,6 +293,59 @@ describe("signed in", SLOW, () => {
     expect(orderReads()).toBe(reads + 3);
   });
 
+  it("signing in again or opening the page starts a look only when the last is older than the check interval", async ({ expect }) => {
+    await clearOfTheHour();
+    const key = await newKey();
+    await standardWallet(world, key.address);
+    const { state } = await chief.signInAndFirstRun(key);
+    const first = state.lastRun!.id;
+    // Dates the last look's start and end back by `seconds`.
+    const ageLook = (name: string, seconds: number) =>
+      chief.patchState(name, (x) => ({ ...x, lastRun: { ...x.lastRun!, startedAt: new Date(Date.now() - seconds * 1000).toISOString(), finishedAt: new Date(Date.now() - (seconds - 10) * 1000).toISOString() } }));
+    // Within the interval (its last 5 minutes, past the old 2- and 10-minute rules): signing in again and a new visit
+    // show the saved look; no run starts.
+    await ageLook(key.address, CHECK_INTERVAL_S - 300);
+    const net = ip();
+    const { cookie } = await chief.signIn(key, "siws", net);
+    await chief.agentKv(key.address, "lastSeen", new Date(Date.now() - 3600_000).toISOString()); // a new visit
+    await chief.post("/api/agent/seen", {}, cookie);
+    await sleep(3500); // sign-in's look would start 2 s after it
+    expect((await chief.state(key.address)).lastRun!.id).toBe(first);
+    // The last look older than the interval: signing in again starts one.
+    await ageLook(key.address, CHECK_INTERVAL_S + 60);
+    await chief.signIn(key, "siws", net);
+    const s1 = await chief.waitForState(key.address, (x) => x.lastRun?.id !== first && x.status === "idle");
+    // And opening the page on a new visit, once that look is older than the interval too.
+    await ageLook(key.address, CHECK_INTERVAL_S + 60);
+    await chief.agentKv(key.address, "lastSeen", new Date(Date.now() - 3600_000).toISOString());
+    await chief.post("/api/agent/seen", {}, cookie);
+    await chief.waitForState(key.address, (x) => x.lastRun?.id !== s1.lastRun!.id && x.status === "idle");
+  });
+
+  it("sign-ins are limited per network an hour and per wallet a day, refused with the same 429 and no session", async ({ expect }) => {
+    await clearOfTheHour();
+    const net = ip();
+    const key = await newKey();
+    await standardWallet(world, key.address);
+    const { cookie } = await chief.signIn(key, "siws", net);
+    const lines = (await limitsFor({ cookie, ip: net })).body.limits;
+    expect(lines.find((l) => l.key === "sign_ins")).toMatchObject({ used: 1, limit: SIGN_INS_PER_NETWORK.limit, window: "hour" });
+    expect(lines.find((l) => l.key === "wallet_sign_ins")).toMatchObject({ used: 1, limit: SIGN_INS_PER_WALLET.limit, window: "day" });
+    // The network's last sign-in this hour, then a refusal. (One is used already.)
+    await useAllBut("sign_ins", SIGN_INS_PER_NETWORK, `v4:${net}`, 2);
+    expect((await chief.trySignIn(key, "siws", net)).status).toBe(200);
+    const byNetwork = await chief.trySignIn(await newKey(), "siws", net);
+    expectLimitRefusal(expect, byNetwork as Res<Refusal>, "sign_ins", SIGN_INS_PER_NETWORK.limit);
+    expect(byNetwork.setCookie).toBeNull();
+    // The wallet's last sign-in today used up: refused from any network, and that network's use given back.
+    await useAllBut("wallet_sign_ins", SIGN_INS_PER_WALLET, `w:${key.address}`, 0);
+    const other = ip();
+    const byWallet = await chief.trySignIn(key, "siws", other);
+    expectLimitRefusal(expect, byWallet as Res<Refusal>, "wallet_sign_ins", SIGN_INS_PER_WALLET.limit);
+    expect(byWallet.setCookie).toBeNull();
+    expect(await used("sign_ins", { ip: other })).toBe(0);
+  });
+
   it("the owner's signed-in visit, which ranks their price alerts, moves at most once an hour", async ({ expect }) => {
     const key = await newKey();
     await standardWallet(world, key.address);
@@ -403,8 +457,9 @@ describe("GET /api/limits", SLOW, () => {
     const v = (await limitsFor({ ip: me })).body;
     expect(v.who).toBe("visitor");
     expect(Object.keys(v.budget).sort()).toEqual(["lookOthers", "resetsAt", "usedUp"]);
-    const ruleOf = (who: Who, k: LimitKey) => (k === "new_wallets" ? NEW_WALLETS_PER_NETWORK : k === "network_looks" ? NETWORK_LOOKS : LIMITS[who][k]!);
-    expect(v.limits.map((l) => l.key).sort()).toEqual([...Object.keys(LIMITS.visitor), "network_looks", "new_wallets"].sort());
+    const extra: Partial<Record<LimitKey, Rule>> = { new_wallets: NEW_WALLETS_PER_NETWORK, network_looks: NETWORK_LOOKS, sign_ins: SIGN_INS_PER_NETWORK, wallet_sign_ins: SIGN_INS_PER_WALLET };
+    const ruleOf = (who: Who, k: LimitKey) => extra[k] ?? LIMITS[who][k]!;
+    expect(v.limits.map((l) => l.key).sort()).toEqual([...Object.keys(LIMITS.visitor), "network_looks", "new_wallets", "sign_ins"].sort());
     for (const l of v.limits) {
       const rule = ruleOf("visitor", l.key);
       expect(l).toMatchObject({ used: 0, limit: rule.limit, window: rule.window, resetsAt: new Date(windowOf(rule.window).end).toISOString() });
@@ -413,7 +468,7 @@ describe("GET /api/limits", SLOW, () => {
     const { cookie } = await chief.signIn(key, "siws", me);
     const w = (await limitsFor({ cookie, ip: me })).body;
     expect(w.who).toBe("wallet");
-    expect(w.limits.map((l) => l.key).sort()).toEqual([...Object.keys(LIMITS.wallet), "network_looks", "new_wallets"].sort());
+    expect(w.limits.map((l) => l.key).sort()).toEqual([...Object.keys(LIMITS.wallet), "network_looks", "new_wallets", "sign_ins", "wallet_sign_ins"].sort());
     expect(w.limits.find((l) => l.key === "new_wallets")?.used).toBe(1); // the sign-in just now, from this network
     // At the limit /api/limits says so, and the server refuses the next one.
     await useAllBut("why", own("wallet", "why"), `w:${key.address}`, 0);
@@ -493,6 +548,7 @@ describe("the shared budget and sign-in", SLOW, () => {
     const refused = await chief.trySignIn(late, "siws", net);
     expectLimitRefusal(expect, refused as Res<Refusal>, "new_wallets", 25);
     expect(refused.setCookie).toBeNull();
+    expect(await used("sign_ins", { ip: net })).toBe(1); // the one that signed in; the refused one gave its use back
     expect(await used("new_wallets", { ip: net })).toBe(25);
     // From elsewhere it signs in; then from this network again, as a wallet seen before.
     expect((await chief.trySignIn(late, "siws", ip())).status).toBe(200);
@@ -529,12 +585,56 @@ describe("the shared budget and sign-in", SLOW, () => {
     expect(startAt).toHaveLength(1);
     expect(Math.abs(startAt[0].time * (startAt[0].time < 1e12 ? 1000 : 1) - end)).toBeLessThan(2000);
     expect(await chief.state(key.address)).toMatchObject({ nextRunAt: null, hourlyFrom: new Date(end).toISOString() });
-    // At 00:00 UTC (dated back here) its hourly runs start.
+    // At 00:00 UTC (dated back here), with one of that day's new agents free, its scheduled runs start.
+    await chief.giveBackUse("global", counterKey("new_wallets", "everyone", start));
     await chief.agentKv(key.address, "hourlyFrom", String(Date.now() - 1000));
     await chief.callAgent(key.address, "startHourly");
     expect((await chief.callAgent<Sched[]>(key.address, "listSchedules")).some((x) => x.type === "interval" && x.callback === "tick")).toBe(true);
     expect(await chief.state(key.address)).toMatchObject({ hourlyFrom: null });
     expect((await chief.state(key.address)).nextRunAt).not.toBeNull();
+  });
+});
+
+describe("deferred agents and the day's cap", SLOW, () => {
+  it("more deferred agents than the day has room for: two start, the third waits for the next day and keeps saying when", async ({ expect }) => {
+    await clearOfTheHour();
+    const { start, end } = windowOf("day");
+    const everyone = counterKey("new_wallets", "everyone", start);
+    await chief.useUp("global", everyone, NEW_AGENTS_PER_DAY, end, NEW_AGENTS_PER_DAY);
+    const keys = [await newKey(), await newKey(), await newKey()];
+    for (const k of keys) {
+      await standardWallet(world, k.address);
+      const r = await chief.trySignIn(k, "siws", ip());
+      expect(r.body).toMatchObject({ nextRunAt: null, hourlyFrom: new Date(end).toISOString() });
+    }
+    for (const k of keys) await chief.waitForState(k.address, (x) => x.status === "idle" && !!x.lastRun);
+    // Their 00:00 UTC comes (dated back here) with room for two of them that day.
+    await chief.giveBackUse("global", everyone);
+    await chief.giveBackUse("global", everyone);
+    for (const k of keys) await chief.agentKv(k.address, "hourlyFrom", String(Date.now() - 1000));
+    for (const k of keys) await chief.callAgent(k.address, "startHourly");
+    type Sched = { callback: string; type: string; time: number };
+    const started: string[] = [];
+    const waiting: string[] = [];
+    for (const k of keys) {
+      const s = await chief.state(k.address);
+      const sched = await chief.callAgent<Sched[]>(k.address, "listSchedules");
+      if (sched.some((x) => x.type === "interval" && x.callback === "tick")) {
+        expect(s.hourlyFrom ?? null).toBeNull();
+        started.push(k.address);
+      } else {
+        // Waits for the next day: no schedule of runs, one start at the next 00:00 UTC, and the page's state says when.
+        // (The clock here hasn't really reached 00:00 UTC, so "the next 00:00 UTC" is this day's end.)
+        const next = end;
+        expect(s).toMatchObject({ nextRunAt: null, hourlyFrom: new Date(next).toISOString() });
+        const at = sched.filter((x) => x.callback === "startHourly").map((x) => x.time * (x.time < 1e12 ? 1000 : 1));
+        expect(at.some((t) => Math.abs(t - next) < 2000)).toBe(true);
+        waiting.push(k.address);
+      }
+    }
+    expect(started).toHaveLength(2);
+    expect(waiting).toHaveLength(1);
+    expect(await chief.counter("global", everyone)).toBe(NEW_AGENTS_PER_DAY);
   });
 });
 

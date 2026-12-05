@@ -225,6 +225,12 @@ export class Chief {
     for (let i = 0; i < n; i++) await stub.countTake(counterKey, limit, windowEndMs);
   }
 
+  /** TEST-ONLY: gives back one use of a counter (the same call a route makes when a request did no work). */
+  async giveBackUse(shard: string, counterKey: string) {
+    const ns = (await this.mf.getDurableObjectNamespace("SharedCache")) as unknown as DurableObjectNamespace;
+    await (ns.get(ns.idFromName(shard)) as unknown as { countGiveBack(k: string): Promise<void> }).countGiveBack(counterKey);
+  }
+
   /** TEST-ONLY: one counter's count as the SharedCache object `shard` holds it. */
   async counter(shard: string, counterKey: string): Promise<number> {
     return (await (await this.sharedCache(shard)).countRead([counterKey]))[0];
