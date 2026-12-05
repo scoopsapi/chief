@@ -4105,3 +4105,9 @@ input {
   color: var(--ink-2);
   font-weight: 600;
 }
+.h-why-made,
+.order-preview-at {
+  margin: 0 0 4px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}

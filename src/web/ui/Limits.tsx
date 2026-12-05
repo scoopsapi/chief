@@ -57,8 +57,8 @@ export function YourLimits({ me }: { me: string | null }) {
       <summary>Your limits</summary>
       <p className="your-limits-who">
         {v.who === "wallet"
-          ? "Counted for your signed-in wallet. Only uses that did work count: a refused request, or an answer that was still fresh, is given back."
-          : "Counted for your network (you're not signed in). Signing in gives you more. Only uses that did work count."}
+          ? "Counted for your signed-in wallet, by UTC day. Each look, Why? or order reading is saved: opening it again that day is free and not counted."
+          : "Counted for your network (you're not signed in), by UTC day. Your look is saved: opening it again today is free. Signing in gives you more."}
       </p>
       <ul>
         {v.limits.map((l) => (

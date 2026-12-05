@@ -3,13 +3,13 @@
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
-import { whyIsFresh } from "../../core/whyFresh";
+import { whyIsSaved } from "../../core/whyFresh";
 import { TradePanel } from "./TradePanel";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, movePct, shortAddr } from "./format";
 import { useNow } from "./shared";
-import { refreshLimits } from "../limits";
+import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 
 const SHOW_FIRST = 8;
@@ -37,6 +37,7 @@ function mintOf(c: Card): string | undefined {
 function WhyText({ why }: { why: HoldingWhy }) {
   return (
     <div className="h-why">
+      <p className="h-why-made">Chief's look from {madeAt(why.at)}</p>
       <p className="h-why-main">
         <span className="h-why-k">Why</span> {why.verdict}
       </p>
@@ -79,7 +80,8 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
   const [trading, setTrading] = useState<string | null>(null);
   async function why(mint: string) {
     setOpen((o) => ({ ...o, [mint]: !o[mint] }));
-    if (whyIsFresh(state?.whys?.[mint]) || source === "mock") return;
+    // Today's saved answer is shown again without asking (free, and not counted).
+    if (whyIsSaved(state?.whys?.[mint]) || source === "mock") return;
     setAsking((a) => ({ ...a, [mint]: "Looking into it: trades, holders, news, its sector and liquidity…" }));
     const r = await askWhy(wallet, mint);
     void refreshLimits();

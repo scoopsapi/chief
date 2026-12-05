@@ -2,7 +2,7 @@
 // one that counts: the page only shows its numbers, refreshed after each limited action and when a window resets.
 import { useEffect, useSyncExternalStore } from "react";
 
-export type LimitKey = "looks" | "network_looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
+export type LimitKey = "looks" | "looked" | "network_looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
 export type LimitStatus = { key: LimitKey; label: string; used: number; limit: number; window: "hour" | "day"; resetsAt: string };
 export type BudgetView = {
   usedUp: string[];
@@ -71,11 +71,23 @@ export function resetsPhrase(iso: string, now = Date.now()): string {
 
 const WINDOW: Record<LimitStatus["window"], string> = { hour: "this hour", day: "today" };
 
-/** "4 of 10 left this hour, resets at 3:00 PM". */
+/**
+ * "4 of 10 left this hour, resets at 3:00 PM"; a once-a-day limit reads "1 left today", then "Used today, resets at
+ * 7:00 PM".
+ */
 export function limitLine(l: LimitStatus, now = Date.now()): string {
-  const left = Math.max(0, l.limit - l.used);
-  if (Date.parse(l.resetsAt) <= now) return `${l.limit} of ${l.limit} left ${WINDOW[l.window]}`;
+  const reset = Date.parse(l.resetsAt) <= now;
+  const left = reset ? l.limit : Math.max(0, l.limit - l.used);
+  if (l.limit === 1) return left ? `1 left ${WINDOW[l.window]}` : `Used ${WINDOW[l.window]}, ${resetsPhrase(l.resetsAt, now)}`;
+  if (reset) return `${l.limit} of ${l.limit} left ${WINDOW[l.window]}`;
   return `${left === 0 ? "None" : left} of ${l.limit} left ${WINDOW[l.window]}, ${resetsPhrase(l.resetsAt, now)}`;
+}
+
+/** When a saved result was made, in the reader's own time: "2:14 PM" today, "Dec 3, 2:14 PM" another day. */
+export function madeAt(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return new Date(now).toDateString() === d.toDateString() ? t : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${t}`;
 }
 
 /** The shared caps that, when used up, stop looks and trades (Claude only words things; its cap falls back to plain text). */

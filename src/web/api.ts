@@ -73,7 +73,7 @@ const previewIds = new Map<string, string>();
 export async function previewOrder(text: string): Promise<OrderPreview> {
   // A refusal may come as 200 or as a 4xx with { ok: false, why }: read the body either way so the reason shows.
   const res = await fetch("/api/orders/preview", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
-  type Answer = { ok?: boolean; understood?: string; rule?: OrderRule; previewId?: string; why?: string; error?: string };
+  type Answer = { ok?: boolean; understood?: string; rule?: OrderRule; previewId?: string; at?: string; why?: string; error?: string };
   let r: Answer | null = null;
   try {
     r = (await res.json()) as Answer;
@@ -82,9 +82,9 @@ export async function previewOrder(text: string): Promise<OrderPreview> {
   }
   if (res.ok && r?.ok && r.understood && r.rule) {
     if (r.previewId) previewIds.set(text, r.previewId);
-    return { ok: true, understood: r.understood, rule: r.rule };
+    return { ok: true, understood: r.understood, rule: r.rule, at: r.at };
   }
-  if (r?.why) return { ok: false, why: r.why };
+  if (r?.why) return { ok: false, why: r.why, at: r.at };
   if (!res.ok) throw new Error(r?.error ?? `HTTP ${res.status}`);
   return { ok: false, why: "I could not turn that into an order I know how to watch." };
 }
