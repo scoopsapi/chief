@@ -11,7 +11,7 @@ import type { SharedCache } from "./sharedCache";
 import type { Budget, BudgetKind } from "./budget";
 import { sessionAddress } from "./session";
 
-export type LimitKey = "looks" | "network_looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
+export type LimitKey = "looks" | "looked" | "network_looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
 export type LimitWindow = "hour" | "day";
 export type Who = "wallet" | "visitor";
 export type Rule = { limit: number; window: LimitWindow };
@@ -19,26 +19,34 @@ export type Rule = { limit: number; window: LimitWindow };
 /**
  * THE NUMBERS. The owner tunes them here; the page and README show what this table says. A key a person has no line for
  * is not open to them at all (the route asks them to sign in).
+ *
+ * Expensive work (a look at a wallet, Run now, Why?, Claude reading an order) happens about once a day per person and
+ * its result is saved: opening it again that UTC day shows the saved result, free and uncounted. So a look counts once
+ * per wallet a day, a Why? once per holding a day, an order read once per order text a day; the numbers below cap how
+ * many different ones a day. Trade quotes, card builds and receipt checks are not runs: they keep hourly limits so a
+ * trade never gets stuck. Chief's automatic hourly check of your own wallet is never counted.
  */
 export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
   wallet: {
-    looks: { limit: 20, window: "hour" }, // runs on any wallet but your own (a pasted wallet, the demo and sample wallets)
-    run_now: { limit: 10, window: "hour" }, // Run now on your own wallet
-    why: { limit: 30, window: "hour" },
-    order_preview: { limit: 20, window: "day" }, // standing orders read by Claude
+    looks: { limit: 3, window: "day" }, // different wallets other than your own (pasted, demo, sample), once each a day
+    run_now: { limit: 1, window: "day" }, // Run now on your own wallet
+    why: { limit: 30, window: "day" }, // different holdings; each once a day (its answer is saved for the day)
+    order_preview: { limit: 20, window: "day" }, // different order texts read by Claude; each once a day (saved)
     receipt: { limit: 60, window: "hour" },
     trade_quote: { limit: 30, window: "hour" },
     card_build: { limit: 30, window: "hour" }, // building a card's transaction to sign
   },
   visitor: {
-    looks: { limit: 10, window: "hour" },
-    why: { limit: 10, window: "hour" },
+    looks: { limit: 1, window: "day" }, // one wallet a day: a demo or sample wallet or any one pasted wallet
+    why: { limit: 10, window: "day" }, // different holdings of the wallet looked at; each once a day
     receipt: { limit: 30, window: "hour" },
   },
 };
 
-/** Looks at other wallets from one network, everyone on it together (signed in or not), on top of each person's own. */
-export const NETWORK_LOOKS: Rule = { limit: 40, window: "hour" };
+/** Looks at other wallets from one network a day, everyone on it together (25 new wallets a day there, 3 looks each). */
+export const NETWORK_LOOKS: Rule = { limit: 75, window: "day" };
+/** A person's own look at one wallet: once a UTC day; after that the saved look is shown. */
+const LOOKED: Rule = { limit: 1, window: "day" };
 /** Sign-in: new wallets (an agent that never ran for that wallet before) per network a day. Above it, sign-in is refused. */
 export const NEW_WALLETS_PER_NETWORK: Rule = { limit: 25, window: "day" };
 /**
@@ -60,11 +68,12 @@ export const TX_BUILD_RPC_CREDITS = 4;
 export const COUNTER_SHARDS = 16;
 
 export const LABELS: Record<LimitKey, string> = {
-  looks: "Looks at other wallets",
+  looks: "Wallets looked at (not your own)",
+  looked: "This wallet, looked at today",
   network_looks: "Looks from your network, everyone on it",
   run_now: "Run now on your wallet",
-  why: "Why? looks",
-  order_preview: "Standing orders read",
+  why: "Why? on different holdings",
+  order_preview: "Different orders read",
   receipt: "Receipt checks",
   trade_quote: "Trade quotes",
   card_build: "Cards built to sign",
@@ -182,22 +191,28 @@ export async function take(env: AppEnv, person: Person, key: LimitKey, now = Dat
 }
 
 /**
- * One look at another wallet: the person's own looks, then their network's (everyone on it together). When the network
- * has none left the person's use is given back, so the refusal costs them nothing.
+ * One look at another wallet. A wallet this person already looked at today is "saved": nothing is taken and the saved
+ * look is shown. Otherwise it takes this wallet's once-a-day mark, one of the person's different wallets for the day,
+ * and one of their network's looks (everyone on it together). Any refusal gives back what was taken before it.
  */
-export async function takeLook(env: AppEnv, person: Person, now = Date.now()): Promise<Taken> {
+export async function takeLook(env: AppEnv, person: Person, wallet: string, now = Date.now()): Promise<Taken | { saved: true }> {
+  const mark = await takeRule(env, "looked", LOOKED, `${person.id}:${wallet}`, shardName(person.id), now);
+  if (!mark.ok) return { saved: true };
   const mine = (await take(env, person, "looks", now))!;
-  if (!mine.ok) return mine;
+  if (!mine.ok) {
+    await mark.giveBack();
+    return mine;
+  }
   const net = await takeRule(env, "network_looks", NETWORK_LOOKS, person.network, shardName(person.network), now);
   if (!net.ok) {
-    await mine.giveBack();
+    await Promise.all([mine.giveBack(), mark.giveBack()]);
     return net;
   }
   return {
     ok: true,
     status: mine.status,
     giveBack: async () => {
-      await Promise.all([mine.giveBack(), net.giveBack()]);
+      await Promise.all([mark.giveBack(), mine.giveBack(), net.giveBack()]);
     },
   };
 }
@@ -241,7 +256,7 @@ const WINDOW_WORD: Record<LimitWindow, string> = { hour: "this hour", day: "toda
 export function limitRefusal(s: LimitStatus, now = Date.now(), extra: Record<string, unknown> = {}): Response {
   const wait = Math.max(1, Math.ceil((Date.parse(s.resetsAt) - now) / 1000));
   // No clock time here: the page shows the reset in the reader's own time, from resetsAt.
-  const error = `${s.label}: all ${s.limit} used ${WINDOW_WORD[s.window]}.`;
+  const error = s.limit === 1 ? `${s.label}: used ${WINDOW_WORD[s.window]}.` : `${s.label}: all ${s.limit} used ${WINDOW_WORD[s.window]}.`;
   return new Response(JSON.stringify({ error, limit: s, ...extra }), {
     status: 429,
     headers: { "content-type": "application/json", "cache-control": "no-store", "retry-after": String(wait) },

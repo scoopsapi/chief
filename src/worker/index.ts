@@ -228,6 +228,10 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const wallet = (body?.wallet ?? "").trim();
       const mint = (body?.mint ?? "").trim();
       if (!isAddress(wallet) || !isAddress(mint)) return json({ error: "a wallet and a token address are needed" }, 400);
+      const whyAgent = await agentFor(env, agentNameFor(wallet, owner));
+      // Today's answer for this holding (anyone's ask, or a run's own look) is shown again: free and uncounted.
+      const saved = await whyAgent.whySaved(mint);
+      if (saved) return json({ ok: true, why: saved, fresh: false, saved: true });
       const person = await personFor(env, request);
       const t = await startLimited(env, person, "why");
       if (t instanceof Response) return t;
@@ -240,7 +244,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
           return full;
         }
       }
-      const r = await (await agentFor(env, agentNameFor(wallet, owner))).explainNow(mint);
+      const r = await whyAgent.explainNow(mint);
       // A refusal, or an answer still fresh from before, spent nothing: the use is given back.
       if (!r.ok || !r.fresh) await t?.giveBack();
       else if (other) await recordLookOthers(env, { coingecko_credits: r.credits });
@@ -255,7 +259,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
       const agent = await agentFor(env, name);
-      const r = await countedLook(env, request, agent, wallet === owner, () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
+      const r = await countedLook(env, request, agent, wallet === owner, wallet, () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
       return r instanceof Response ? r : json({ ...r, agentName: name });
     }
 
@@ -267,7 +271,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const name = agentNameFor(wallet, owner);
       const agent = await agentFor(env, name);
       // The demo and sample wallets keep a light hourly loop of their own while people visit them.
-      const r = await countedLook(env, request, agent, wallet === owner, () =>
+      const r = await countedLook(env, request, agent, wallet === owner, wallet, () =>
         PUBLIC_WALLETS.has(wallet) && wallet !== owner ? agent.visitPublic(wallet) : agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner),
       );
       return r instanceof Response ? r : json({ ...r, agentName: name });
@@ -335,10 +339,17 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const body = await readJson<{ text?: string }>(request);
       const text = (body?.text ?? "").trim();
       if (!text) return json({ ok: false, why: "Write what you want your chief to watch for." }, 400);
+      const words = text.slice(0, 300);
+      const agent = await agentFor(env, owner);
+      // The same words read today: that reading again, free and uncounted.
+      const saved = await agent.savedPreview(words);
+      if (saved) return json(saved.ok ? { ok: true, understood: saved.understood, rule: saved.rule, previewId: saved.previewId, at: saved.at, saved: true } : { ok: false, why: saved.reason, at: saved.at, saved: true });
       const t = await startLimited(env, await personFor(env, request), "order_preview");
       if (t instanceof Response) return t;
-      const r = await (await agentFor(env, owner)).previewOrder(text.slice(0, 300));
-      return json(r.ok ? { ok: true, understood: r.understood, rule: r.rule, previewId: r.previewId } : { ok: false, why: r.reason });
+      const r = await agent.previewOrder(words);
+      // Claude wasn't asked or charged nothing (our own rules refused first, its budget is used up, it didn't answer).
+      if (!r.ok && !(r.costUsd > 0)) await t?.giveBack();
+      return json(r.ok ? { ok: true, understood: r.understood, rule: r.rule, previewId: r.previewId, at: r.at } : { ok: false, why: r.reason });
     }
     if (path === "/api/orders" && request.method === "POST") {
       const owner = await sessionAddress(env.SESSION_SECRET, request);
@@ -398,13 +409,14 @@ async function startLimited(env: AppEnv, person: Person, key: Parameters<typeof 
 }
 
 /**
- * A run on a wallet, counted. Run now on your own wallet takes one of your own Run now uses. A look at any other wallet
- * (a read-only look, the demo and sample wallets) takes one of your looks and one of your network's, and must fit in the
- * looks-at-others share of the day's budget; what it spent is recorded there. A use is given back when no run started
- * (the agent's own gap, or one already running).
+ * A run on a wallet, counted. Run now on your own wallet takes your Run now for the day. A look at any other wallet (a
+ * read-only look, the demo and sample wallets) is once a day per wallet: a wallet this person already looked at today
+ * shows that saved look, free and uncounted. A new one takes one of the person's different wallets for the day and one
+ * of their network's looks, and must fit in the looks-at-others share of the day's budget; what it spent is recorded
+ * there. A use is given back when no run started (the agent's own gap, or one already running).
  */
-type LookResult = { started: boolean; reason?: string; runId?: string | null };
-async function countedLook(env: AppEnv, request: Request, agent: Awaited<ReturnType<typeof agentFor>>, own: boolean, go: () => Promise<unknown>): Promise<LookResult | Response> {
+type LookResult = { started: boolean; reason?: string; runId?: string | null; saved?: boolean; savedAt?: string | null };
+async function countedLook(env: AppEnv, request: Request, agent: Awaited<ReturnType<typeof agentFor>>, own: boolean, wallet: string, go: () => Promise<unknown>): Promise<LookResult | Response> {
   const person = await personFor(env, request);
   let t: Extract<Taken, { ok: true }> | null;
   if (own) {
@@ -412,7 +424,11 @@ async function countedLook(env: AppEnv, request: Request, agent: Awaited<ReturnT
     if (r instanceof Response) return r;
     t = r;
   } else {
-    const l = await takeLook(env, person);
+    const l = await takeLook(env, person, wallet);
+    if ("saved" in l) {
+      const last = await agent.lastLook();
+      return { started: false, saved: true, savedAt: last?.at ?? null, runId: last?.runId ?? null, reason: "you looked at this wallet today; this is that look" };
+    }
     if (!l.ok) return limitRefusal(l.status);
     t = l;
     const full = await lookOthersRefusal(env);

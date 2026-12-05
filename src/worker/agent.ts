@@ -20,6 +20,7 @@ import { investigate } from "../core/investigate";
 import { templateCard } from "../core/templates";
 import { movers, writeBrief, type BriefInput } from "../core/brief";
 import { explainHolding, keepWhys, whyIsFresh, WHYS_PER_RUN } from "../core/why";
+import { whyIsSaved } from "../core/whyFresh";
 import { readDesk, type DeskNote } from "../core/bumpwise";
 import { readYourTrading } from "../core/yourTrading";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
@@ -100,6 +101,8 @@ export function budgetStub(env: AppEnv) {
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
+/** Whether a time (ms) falls on today's UTC day. */
+const sameUtcDay = (ms: number, now = Date.now()) => new Date(ms).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10);
 
 export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   initialState: ChiefState = {
@@ -127,33 +130,61 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   // ------------------------------------------------------------------------------------------------ standing orders
 
-  /** Understand an order in the person's words, against what the wallet held at its last look. Saves nothing. */
-  async previewOrder(text: string): Promise<ParsedOrder & { previewId?: string }> {
+  /**
+   * Understand an order in the person's words, against what the wallet held at its last look. Saves no order; the reading
+   * itself is kept for the UTC day under its words (savedPreview), so the same words read again that day cost nothing.
+   * A refusal after Claude read it is kept too; one before Claude was asked, an outage or a used-up budget is not.
+   */
+  async previewOrder(text: string): Promise<ParsedOrder & { previewId?: string; at?: string }> {
     const holdings = JSON.parse(this.kvGet("holdings") ?? "[]") as OrderHolding[];
     const parsed = await parseOrder(text, holdings, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log: new CallLog(1) });
-    if (!parsed.ok) return parsed;
+    const at = Date.now();
+    if (!parsed.ok) {
+      if (parsed.costUsd > 0) this.kvSet(`orderPreviewText:${text}`, JSON.stringify({ refusal: parsed.reason, at }));
+      return parsed;
+    }
     const previewId = crypto.randomUUID();
-    this.kvSet(`orderPreview:${previewId}`, JSON.stringify({ text, rule: parsed.rule, understood: parsed.understood, at: Date.now() }));
-    return { ...parsed, previewId };
+    this.kvSet(`orderPreview:${previewId}`, JSON.stringify({ text, rule: parsed.rule, understood: parsed.understood, at }));
+    this.kvSet(`orderPreviewText:${text}`, JSON.stringify({ previewId, at }));
+    return { ...parsed, previewId, at: new Date(at).toISOString() };
+  }
+
+  /** Today's (UTC) reading of these exact words, if there is one: shown again free. */
+  savedPreview(text: string): { ok: true; understood: string; rule: OrderRule; previewId: string; at: string } | { ok: false; reason: string; at: string } | null {
+    const raw = this.kvGet(`orderPreviewText:${text}`);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as { previewId?: string; refusal?: string; at: number };
+    if (!sameUtcDay(s.at)) return null;
+    const at = new Date(s.at).toISOString();
+    if (s.refusal !== undefined) return { ok: false, reason: s.refusal, at };
+    const p = s.previewId ? this.storedPreview(s.previewId, text) : null;
+    return p ? { ok: true, understood: p.understood, rule: p.rule, previewId: s.previewId!, at } : null;
+  }
+
+  /** A stored preview of these words made today (UTC), by its id. */
+  private storedPreview(previewId: string | undefined, text: string): { rule: OrderRule; understood: string } | null {
+    const raw = previewId ? this.kvGet(`orderPreview:${previewId}`) : null;
+    if (!raw) return null;
+    const p = JSON.parse(raw) as { text: string; rule: OrderRule; understood: string; at: number };
+    return p.text === text && sameUtcDay(p.at) ? p : null;
   }
 
   /** Whether addOrder would use a stored preview for these words (so it reads nothing again and asks Claude nothing). */
   previewValid(text: string, previewId?: string): boolean {
-    const raw = previewId ? this.kvGet(`orderPreview:${previewId}`) : null;
-    if (!raw) return false;
-    const p = JSON.parse(raw) as { text: string; at: number };
-    return p.text === text && Date.now() - p.at < 15 * 60_000;
+    return this.storedPreview(previewId, text) !== null || this.savedPreview(text)?.ok === true;
   }
 
-  /** Save an order. The rule is never taken from the page: it comes from our own preview, or the text is read again. */
+  /**
+   * Save an order. The rule is never taken from the page: it comes from our own preview of these words today (by its id,
+   * or by the words), or the text is read again.
+   */
   async addOrder(text: string, previewId?: string): Promise<{ ok: true; order: StandingOrder } | { ok: false; reason: string }> {
     let rule: OrderRule | null = null;
     let understood = "";
-    const raw = previewId ? this.kvGet(`orderPreview:${previewId}`) : null;
-    if (raw) {
-      const p = JSON.parse(raw) as { text: string; rule: OrderRule; understood: string; at: number };
-      if (p.text === text && Date.now() - p.at < 15 * 60_000) ({ rule, understood } = p);
-    }
+    const stored = this.storedPreview(previewId, text);
+    const saved = stored ? null : this.savedPreview(text);
+    if (stored) ({ rule, understood } = stored);
+    else if (saved?.ok) ({ rule, understood } = saved);
     if (!rule) {
       const parsed = await this.previewOrder(text);
       if (!parsed.ok) return { ok: false, reason: parsed.reason };
@@ -878,12 +909,24 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
    * "Why?" on one holding: look into why it moved over the last day. Only for a token this wallet holds, reused for
    * three hours, and at most one fresh look every 20 seconds per wallet (each costs up to 8 CoinGecko calls).
    */
+  /** Today's saved answer to "Why?" on this holding (or a fresh one), shown again free; null when a new look is due. */
+  whySaved(mint: string): HoldingWhy | null {
+    const known = this.state.whys?.[mint];
+    return whyIsSaved(known) ? known : null;
+  }
+
+  /** The look the page shows now: the last run's id and when it started. */
+  lastLook(): { runId: string; at: string } | null {
+    const r = this.state.lastRun;
+    return r ? { runId: r.id, at: r.startedAt } : null;
+  }
+
   async explainNow(mint: string): Promise<{ ok: true; why: HoldingWhy; fresh: boolean; credits: number } | { ok: false; reason: string }> {
     const rows = JSON.parse(this.kvGet("rowsNow") ?? "[]") as HoldingRow[];
     const row = rows.find((r) => r.mint === mint);
     if (!row) return { ok: false, reason: "this wallet doesn't hold that token" };
     const known = this.state.whys?.[mint];
-    if (whyIsFresh(known)) return { ok: true, why: known, fresh: false, credits: 0 };
+    if (whyIsSaved(known)) return { ok: true, why: known, fresh: false, credits: 0 };
     const last = Number(this.kvGet("whyAt") ?? "0");
     if (Date.now() - last < 20_000) return { ok: false, reason: "one look at a time; try again in a few seconds" };
     this.kvSet("whyAt", String(Date.now()));
