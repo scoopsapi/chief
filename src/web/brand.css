@@ -325,7 +325,6 @@ h4 {
 
 /* ---------- glass: only what floats ---------- */
 .top,
-.sheet,
 .sheet-bar,
 .toast {
   -webkit-backdrop-filter: var(--blur);
@@ -1240,7 +1239,9 @@ details.fold.fold-card > .fold-in {
   display: flex;
   flex-direction: column;
   border-radius: 22px 22px 0 0;
-  background: var(--glass-sheet);
+  /* The sheet itself is solid, so nothing on the page shows through its text; glass stays on its edge and its
+     pinned action bar, where content scrolls under it. */
+  background: var(--card);
   border: 1px solid var(--glass-line);
   border-bottom: 0;
   box-shadow: var(--shadow-lg);
