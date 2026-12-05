@@ -65,6 +65,22 @@ export class Budget extends DurableObject {
     await this.save(kind, d);
   }
 
+  /**
+   * A second ledger for one group's part of what was spent (recorded as well as, never instead of, the main ledger):
+   * "visitor" is people who are not signed in, who may use only part of each cap (limits.ts VISITOR_SHARE).
+   */
+  async recordFor(group: "visitor", kind: BudgetKind, amount: number): Promise<void> {
+    const key = `${today()}:${kind}:${group}`;
+    await this.ctx.storage.put(key, ((await this.ctx.storage.get<number>(key)) ?? 0) + Math.max(0, amount));
+  }
+
+  /** Today's spend per kind in one group's ledger. */
+  async usageFor(group: "visitor"): Promise<Record<BudgetKind, number>> {
+    const out = {} as Record<BudgetKind, number>;
+    for (const kind of Object.keys(DAILY_CAPS) as BudgetKind[]) out[kind] = (await this.ctx.storage.get<number>(`${today()}:${kind}:${group}`)) ?? 0;
+    return out;
+  }
+
   /** Today's spend per kind; `cap` is what the asker may use (the price watcher's reserve left out for everyone else). */
   async usage(o: Spender = {}): Promise<Record<BudgetKind, { spent: number; reserved: number; cap: number }>> {
     const out = {} as Record<BudgetKind, { spent: number; reserved: number; cap: number }>;

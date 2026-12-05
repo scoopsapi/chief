@@ -1,5 +1,7 @@
 import { getAgentByName, routeAgentRequest } from "agents";
-import { watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
+import { budgetStub, watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
+import { CallLog } from "../core/calls";
+import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, networkOf, personFor, recordVisitorSpend, statusFor, take, takeNewAgent, takeNewWallet, TX_BUILD_RPC_CREDITS, visitorShareRefusal, type Person, type Taken } from "./limits";
 import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
@@ -134,8 +136,19 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       if (!body) return json({ error: "bad request" }, 400);
       const result = await verifySignIn(env.SESSION_SECRET, url.host, body, claimNonce(env));
       if (!result.ok) return json({ error: result.reason }, 401);
+      const agent = await agentFor(env, result.address);
+      // A wallet signing in for the first time starts a new hourly agent: a few a day per network, a set number a day in all.
+      if (!(await agent.enrolled())) {
+        const mine = await takeNewWallet(env, networkOf(request.headers.get("cf-connecting-ip")));
+        if (!mine.ok) return limitRefusal(mine.status);
+        const all = await takeNewAgent(env);
+        if (!all.ok) {
+          await mine.giveBack();
+          return limitRefusal(all.status, Date.now(), { error: `Chief has started all ${all.status.limit} new agents it can today. Wallets that signed in before still can; new ones can again after 00:00 UTC.`, everyone: true });
+        }
+      }
       const cookie = await sessionCookie(env.SESSION_SECRET, result.address, url.protocol === "https:");
-      const enrolled = await (await agentFor(env, result.address)).enroll(result.address);
+      const enrolled = await agent.enroll(result.address);
       return json({ address: result.address, nextRunAt: enrolled.nextRunAt }, 200, { "set-cookie": cookie });
     }
 
@@ -144,10 +157,32 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json({ ok: true }, 200, { "set-cookie": clearSessionCookie(url.protocol === "https:") });
     }
 
+    // What this person may still use, and the shared budget's state (the page shows both).
+    if (path === "/api/limits" && request.method === "GET") {
+      const person = await personFor(env, request);
+      const [limits, budget] = await Promise.all([statusFor(env, person), budgetView(env)]);
+      return json({ who: person.who, limits, budget });
+    }
+
     // The receipt page reads a signed card's memo through our connection (Solana's public endpoint refuses browsers).
+    // Counted per person, and against the day's Helius budget (one getTransaction).
     const memoMatch = path.match(/^\/api\/tx\/([1-9A-HJ-NP-Za-km-z]{64,90})\/memo$/);
     if (memoMatch && request.method === "GET") {
-      const memo = await readMemo(env, memoMatch[1]);
+      const person = await personFor(env, request);
+      const t = await startLimited(env, person, "receipt");
+      if (t instanceof Response) return t;
+      const reserved = await budgetStub(env).reserve("helius_credits", 1);
+      if (!reserved.ok) {
+        await t?.giveBack();
+        return budgetRefusal("Helius");
+      }
+      let memo: string | null | undefined;
+      try {
+        memo = await readMemo(env, memoMatch[1]);
+      } finally {
+        await budgetStub(env).settle(reserved.ticket, 1);
+        if (person.who === "visitor") await recordVisitorSpend(env, { helius_credits: 1 });
+      }
       return memo === undefined ? json({ error: "transaction not found" }, 404) : json({ memo });
     }
 
@@ -195,7 +230,14 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const wallet = (body?.wallet ?? "").trim();
       const mint = (body?.mint ?? "").trim();
       if (!isAddress(wallet) || !isAddress(mint)) return json({ error: "a wallet and a token address are needed" }, 400);
-      return json(await (await agentFor(env, agentNameFor(wallet, owner))).explainNow(mint));
+      const person = await personFor(env, request);
+      const t = await startLimited(env, person, "why");
+      if (t instanceof Response) return t;
+      const r = await (await agentFor(env, agentNameFor(wallet, owner))).explainNow(mint);
+      // A refusal, or an answer still fresh from before, spent nothing: the use is given back.
+      if (!r.ok || !r.fresh) await t?.giveBack();
+      else if (person.who === "visitor") await recordVisitorSpend(env, { coingecko_credits: r.credits });
+      return json(r);
     }
 
     // Run now: the owner's own agent, a public demo or sample wallet's agent, or a read-only peek of any wallet.
@@ -205,8 +247,9 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const wallet = (body?.wallet ?? owner ?? "").trim();
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
-      const r = await (await agentFor(env, name)).runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
-      return json({ ...r, agentName: name });
+      const agent = await agentFor(env, name);
+      const r = await countedLook(env, request, agent, wallet === owner ? "run_now" : "looks", () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
+      return r instanceof Response ? r : json({ ...r, agentName: name });
     }
 
     if (path === "/api/peek" && request.method === "POST") {
@@ -217,8 +260,10 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const name = agentNameFor(wallet, owner);
       const agent = await agentFor(env, name);
       // The demo and sample wallets keep a light hourly loop of their own while people visit them.
-      const r = PUBLIC_WALLETS.has(wallet) && wallet !== owner ? await agent.visitPublic(wallet) : await agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner);
-      return json({ ...r, agentName: name });
+      const r = await countedLook(env, request, agent, wallet === owner ? "run_now" : "looks", () =>
+        PUBLIC_WALLETS.has(wallet) && wallet !== owner ? agent.visitPublic(wallet) : agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner),
+      );
+      return r instanceof Response ? r : json({ ...r, agentName: name });
     }
 
     const runMatch = path.match(/^\/api\/runs\/([A-Za-z0-9-]+)\/([A-Za-z0-9-]+)$/);
@@ -239,8 +284,8 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
         // A cleanup card may come with the accounts the person picked (a subset of the card's own).
         const body = await readJson<{ accounts?: unknown }>(request).catch(() => null);
         const picked = Array.isArray(body?.accounts) ? body!.accounts.filter((a): a is string => typeof a === "string" && isAddress(a)).slice(0, 64) : undefined;
-        const r = await buildCard(env, agent, owner, cardId, picked);
-        return json(r.body, r.status);
+        const r = await countedBuild(env, request, "card_build", (log) => buildCard(env, agent, owner, cardId, picked, log));
+        return r instanceof Response ? r : json(r.body, r.status);
       }
       if (cardMatch[2] === "submit") {
         const body = await readJson<{ signedTransaction?: string }>(request);
@@ -261,7 +306,11 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       if (!owner) return json({ error: "sign in first" }, 401);
       const body = (await readJson<Record<string, unknown>>(request)) ?? {};
       const agent = await agentFor(env, owner);
-      const r = path.endsWith("/quote") ? await quoteTrade(env, agent, owner, body) : await submitTrade(env, agent, owner, body);
+      if (path.endsWith("/quote")) {
+        const q = await countedBuild(env, request, "trade_quote", (log) => quoteTrade(env, agent, owner, body, log));
+        return q instanceof Response ? q : json(q.body, q.status);
+      }
+      const r = await submitTrade(env, agent, owner, body);
       return json(r.body, r.status);
     }
 
@@ -279,6 +328,8 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const body = await readJson<{ text?: string }>(request);
       const text = (body?.text ?? "").trim();
       if (!text) return json({ ok: false, why: "Write what you want your chief to watch for." }, 400);
+      const t = await startLimited(env, await personFor(env, request), "order_preview");
+      if (t instanceof Response) return t;
       const r = await (await agentFor(env, owner)).previewOrder(text.slice(0, 300));
       return json(r.ok ? { ok: true, understood: r.understood, rule: r.rule, previewId: r.previewId } : { ok: false, why: r.reason });
     }
@@ -288,7 +339,13 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const body = await readJson<{ text?: string; previewId?: string }>(request);
       const text = (body?.text ?? "").trim();
       if (!text) return json({ error: "bad request" }, 400);
-      const r = await (await agentFor(env, owner)).addOrder(text.slice(0, 300), body?.previewId);
+      const agent = await agentFor(env, owner);
+      // Saving reads the words again (Claude) unless a fresh preview of these exact words is stored: that counts as one.
+      if (!(await agent.previewValid(text.slice(0, 300), body?.previewId))) {
+        const t = await startLimited(env, await personFor(env, request), "order_preview");
+        if (t instanceof Response) return t;
+      }
+      const r = await agent.addOrder(text.slice(0, 300), body?.previewId);
       return r.ok ? json({ order: r.order }) : json({ error: r.reason }, 422);
     }
     const orderDel = path.match(/^\/api\/orders\/([A-Za-z0-9-]{1,40})\/delete$/);
@@ -324,6 +381,70 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     if (path.startsWith("/api/")) return json({ error: "not found" }, 404);
     return new Response("Not found", { status: 404 });
+}
+
+/**
+ * One use of a limited action, or the refusal to send: the person's own limit (429), and for someone not signed in the
+ * visitors' share of the day's budget (429). Null when no limit applies to them for this key.
+ */
+async function startLimited(env: AppEnv, person: Person, key: Parameters<typeof take>[2]): Promise<Extract<Taken, { ok: true }> | null | Response> {
+  const t = await take(env, person, key);
+  if (t && !t.ok) return limitRefusal(t.status);
+  if (person.who === "visitor") {
+    const share = await visitorShareRefusal(env);
+    if (share) {
+      await t?.giveBack();
+      return share;
+    }
+  }
+  return t;
+}
+
+/**
+ * A run on a wallet (a look, or Run now on your own), counted: a use is taken first and given back when no run started
+ * (the agent's own gap, or one already running). A visitor's look is also recorded against the visitors' share.
+ */
+type LookResult = { started: boolean; reason?: string; runId?: string | null };
+async function countedLook(env: AppEnv, request: Request, agent: Awaited<ReturnType<typeof agentFor>>, key: "looks" | "run_now", go: () => Promise<unknown>): Promise<LookResult | Response> {
+  const person = await personFor(env, request);
+  const t = await startLimited(env, person, key);
+  if (t instanceof Response) return t;
+  const claudeBefore = person.who === "visitor" ? await agent.claudeSpentToday() : 0;
+  const r = (await go()) as LookResult;
+  if (!r.started) {
+    await t?.giveBack();
+    return r;
+  }
+  if (person.who === "visitor") {
+    const run = r.runId ? await agent.getRun(r.runId) : null;
+    const claude = Math.max(0, (await agent.claudeSpentToday()) - claudeBefore);
+    await recordVisitorSpend(env, { coingecko_credits: run?.credits.coingecko ?? 0, helius_credits: run?.credits.helius ?? 0, claude_usd: claude });
+  }
+  return r;
+}
+
+/**
+ * A trade quote or a card build, counted per person and against the day's CoinGecko and Helius budget: refused plainly
+ * when that is used up, and what it read recorded after (its Solana RPC calls as an estimate). A request that read
+ * nothing (refused before any call) gives its use back.
+ */
+async function countedBuild<R>(env: AppEnv, request: Request, key: "trade_quote" | "card_build", go: (log: CallLog) => Promise<R>): Promise<R | Response> {
+  const t = await startLimited(env, await personFor(env, request), key);
+  if (t instanceof Response) return t;
+  const full = await dataBudgetRefusal(env);
+  if (full) {
+    await t?.giveBack();
+    return full;
+  }
+  const log = new CallLog(4);
+  try {
+    return await go(log);
+  } finally {
+    const spent = log.records.length > 0;
+    if (!spent) await t?.giveBack();
+    const b = budgetStub(env);
+    await Promise.allSettled([b.record("coingecko_credits", log.credits("coingecko")), b.record("helius_credits", log.credits("helius") + (spent ? TX_BUILD_RPC_CREDITS : 0))]);
+  }
 }
 
 /** The text of our receipt memo in a transaction, or null when it has none; undefined when the transaction is unknown. */

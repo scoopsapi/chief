@@ -137,6 +137,14 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return { ...parsed, previewId };
   }
 
+  /** Whether addOrder would use a stored preview for these words (so it reads nothing again and asks Claude nothing). */
+  previewValid(text: string, previewId?: string): boolean {
+    const raw = previewId ? this.kvGet(`orderPreview:${previewId}`) : null;
+    if (!raw) return false;
+    const p = JSON.parse(raw) as { text: string; at: number };
+    return p.text === text && Date.now() - p.at < 15 * 60_000;
+  }
+
   /** Save an order. The rule is never taken from the page: it comes from our own preview, or the text is read again. */
   async addOrder(text: string, previewId?: string): Promise<{ ok: true; order: StandingOrder } | { ok: false; reason: string }> {
     let rule: OrderRule | null = null;
@@ -260,6 +268,16 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   // ------------------------------------------------------------------------------------------------ lifecycle
 
+  /** Whether this wallet's own agent was ever enrolled (a sign-in for it is then not a new wallet). */
+  enrolled(): boolean {
+    return this.state.wallet !== null;
+  }
+
+  /** Claude dollars this agent spent today (limits.ts records a visitor's share from the change across a look). */
+  claudeSpentToday(): number {
+    return this.walletClaudeSpent();
+  }
+
   /** Called when the owner signs in: remember the wallet and start the hourly loop (idempotent). */
   async enroll(wallet: string) {
     if (this.state.wallet && this.state.wallet !== wallet) throw new Error("this agent belongs to another wallet");
@@ -343,7 +361,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       .sort((x, y) => y.usd - x.usd)
       .slice(0, WATCH_MAX)
       .map(({ mint, symbol }) => ({ mint, symbol }));
-    const w = await watcherStub(this.env).track(this.state.wallet!, tokens);
+    // The owner's last visit lets the watcher keep the tokens of people who come back when its list is full.
+    const visited = Date.parse(this.kvGet("lastVisit") ?? "") || 0;
+    const w = await watcherStub(this.env).track(this.state.wallet!, tokens, visited);
     this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
   }
 
@@ -812,12 +832,12 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
    * "Why?" on one holding: look into why it moved over the last day. Only for a token this wallet holds, reused for
    * three hours, and at most one fresh look every 20 seconds per wallet (each costs up to 8 CoinGecko calls).
    */
-  async explainNow(mint: string): Promise<{ ok: true; why: HoldingWhy } | { ok: false; reason: string }> {
+  async explainNow(mint: string): Promise<{ ok: true; why: HoldingWhy; fresh: boolean; credits: number } | { ok: false; reason: string }> {
     const rows = JSON.parse(this.kvGet("rowsNow") ?? "[]") as HoldingRow[];
     const row = rows.find((r) => r.mint === mint);
     if (!row) return { ok: false, reason: "this wallet doesn't hold that token" };
     const known = this.state.whys?.[mint];
-    if (whyIsFresh(known)) return { ok: true, why: known };
+    if (whyIsFresh(known)) return { ok: true, why: known, fresh: false, credits: 0 };
     const last = Number(this.kvGet("whyAt") ?? "0");
     if (Date.now() - last < 20_000) return { ok: false, reason: "one look at a time; try again in a few seconds" };
     this.kvSet("whyAt", String(Date.now()));
@@ -847,7 +867,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const why = n ? { ...found, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : found;
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
     this.setState({ ...this.state, whys: keepWhys(this.state.whys ?? {}, [why]) });
-    return { ok: true, why };
+    return { ok: true, why, fresh: true, credits: log.credits("coingecko") };
   }
 
   private async writeBriefNow() {
