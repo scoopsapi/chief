@@ -7,7 +7,7 @@ import { getBase58Encoder } from "@solana/kit";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, type FollowRule } from "../src/core/follow/contract";
 import { Desk, type DeskStore } from "../src/core/follow/desk";
 import { planKeyRing } from "../src/core/follow/planKey";
-import { judgeBreakout, judgeToken, mintFacts, PINNED_ISSUERS, sellStartBps, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, type MarketFacts } from "../src/core/follow/rules";
+import { BRIDGED_ISSUERS, judgeBreakout, judgeToken, mintFacts, PROGRAM_MINTERS, sellStartBps, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, type MarketFacts } from "../src/core/follow/rules";
 import { USDC_MINT } from "../src/core/jupiter";
 import { BREAKOUT_MINT, FakeDeskWorld, GOOD_MARKET, mintData, pushEvent, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
 import { newKey, signWire } from "./e2e/support/keys";
@@ -69,13 +69,38 @@ const breakout = (data: Uint8Array, program = TOKEN_2022_PROGRAM, mint = BREAKOU
 
 describe("a Breakout copy's mint rules", () => {
   it("ORE with exactly its pinned key and no freeze passes; any other key, or a freeze authority, refuses; an unpinned mint with an authority refuses", () => {
-    expect(PINNED_ISSUERS).toEqual({ [ORE]: { mintAuthority: ORE_KEY } });
+    expect(PROGRAM_MINTERS[ORE]).toEqual({ token: "ORE", issuer: "ore-minter", key: ORE_KEY });
     expect(breakout(mintWith({ mintKey: ORE_KEY }), TOKEN_PROGRAM, ORE)).toMatchObject({ ok: true, refusals: [] });
     expect(breakout(mintWith({ mintKey: OTHER_KEY }), TOKEN_PROGRAM, ORE)).toMatchObject({ ok: false, refusals: ["someone can still mint more of it"] });
-    expect(breakout(mintWith({ mintKey: ORE_KEY, freezeKey: ORE_KEY }), TOKEN_PROGRAM, ORE)).toMatchObject({ ok: false, refusals: ["someone can still mint more of it", "someone can still freeze it"] });
+    expect(breakout(mintWith({ mintKey: ORE_KEY, freezeKey: ORE_KEY }), TOKEN_PROGRAM, ORE)).toMatchObject({ ok: false, refusals: ["someone can still freeze it"] });
     expect(breakout(mintWith({ mintKey: ORE_KEY }), TOKEN_PROGRAM, UNPINNED)).toMatchObject({ ok: false, refusals: ["someone can still mint more of it"] });
     expect(breakout(mintWith({ freezeKey: OTHER_KEY }), TOKEN_PROGRAM, UNPINNED)).toMatchObject({ ok: false, refusals: ["someone can still freeze it"] });
     expect(breakout(mintWith(), TOKEN_PROGRAM, UNPINNED).ok).toBe(true);
+  });
+
+  it("a wrapped major passes with its issuer's mint and freeze keys, and refuses when either key isn't the issuer's", () => {
+    const cbBTC = "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij";
+    const [cb1, cb2] = BRIDGED_ISSUERS[cbBTC].keys;
+    expect(BRIDGED_ISSUERS[cbBTC]).toMatchObject({ token: "cbBTC", issuer: "coinbase" });
+    expect(breakout(mintWith({ mintKey: cb1, freezeKey: cb2 }), TOKEN_PROGRAM, cbBTC)).toMatchObject({ ok: true, refusals: [] });
+    expect(breakout(mintWith({ mintKey: cb2 }), TOKEN_PROGRAM, cbBTC).ok).toBe(true); // a freeze authority off is fine too
+    expect(breakout(mintWith({ mintKey: OTHER_KEY, freezeKey: cb2 }), TOKEN_PROGRAM, cbBTC)).toMatchObject({ ok: false, refusals: ["someone can still mint more of it"] });
+    expect(breakout(mintWith({ mintKey: cb1, freezeKey: OTHER_KEY }), TOKEN_PROGRAM, cbBTC)).toMatchObject({ ok: false, refusals: ["someone can still freeze it"] });
+    // Another issuer's key is "any other key": a Wormhole token with Coinbase's key refuses.
+    const weth = "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs";
+    expect(breakout(mintWith({ mintKey: BRIDGED_ISSUERS[weth].keys[0], freezeKey: BRIDGED_ISSUERS[weth].keys[0] }), TOKEN_PROGRAM, weth).ok).toBe(true);
+    expect(breakout(mintWith({ mintKey: cb1 }), TOKEN_PROGRAM, weth).ok).toBe(false);
+  });
+
+  it("ORCA passes with its minter's key and refuses with a freeze authority; an unlisted mint with an authority refuses", () => {
+    const ORCA = "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE";
+    const key = PROGRAM_MINTERS[ORCA].key;
+    expect(breakout(mintWith({ mintKey: key }), TOKEN_PROGRAM, ORCA)).toMatchObject({ ok: true, refusals: [] });
+    expect(breakout(mintWith({ mintKey: key, freezeKey: key }), TOKEN_PROGRAM, ORCA)).toMatchObject({ ok: false, refusals: ["someone can still freeze it"] });
+    expect(breakout(mintWith({ mintKey: OTHER_KEY }), TOKEN_PROGRAM, ORCA).ok).toBe(false);
+    expect(breakout(mintWith({ mintKey: key }), TOKEN_PROGRAM, UNPINNED)).toMatchObject({ ok: false, refusals: ["someone can still mint more of it"] });
+    expect(breakout(mintWith({ mintKey: BRIDGED_ISSUERS["cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"].keys[0] }), TOKEN_PROGRAM, UNPINNED).ok).toBe(false);
+    expect(breakout(mintWith(), TOKEN_PROGRAM, ORCA).ok).toBe(true); // no authorities: passes as before
   });
 
   it("refuses each of the six Token-2022 features the engine refuses; any other feature passes", () => {

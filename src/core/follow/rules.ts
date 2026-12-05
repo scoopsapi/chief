@@ -212,10 +212,31 @@ export function judgeToken(mint: string, chain: MintFacts | null, market: Market
 
 // ------------------------------------------------------------------------------------------------ Breakout copies
 
-/** Pinned issuers, the same exceptions Bumpwise's engine allows (addresses only): a mint here passes the authority rule
- * only while its mint authority is exactly this address and it has no freeze authority. */
-export const PINNED_ISSUERS: Readonly<Record<string, { mintAuthority: string }>> = {
-  oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp: { mintAuthority: "BiN8KJqtGanTmHzgTyJA3ALwLaqygt5KzRydH7gX5rf4" }, // ORE
+// Issuers whose authorities a Breakout copy accepts. Mirrors Bumpwise's engine allowlist (addresses only); update when
+// it changes. Breakout copies only: plans keep their own token rules.
+const COINBASE = ["CTQE6PMesbH4szKR9Nk5moj9WWUr9MVGP734wYX9wy3p", "DSFAkPhfrSR95J9oq9Sh8rUetbj5vgFmwiSuHw6rAVnz"];
+const WORMHOLE = ["BCD75RNBHrJJpW4dXVagL5mPjzRLnVZq4YirJdjEYMV7"];
+const ZEC_NEAR_BRIDGE = ["FvULawNPGBbuwYus74ECaQoV1oH9Tk6XPN7VPN51NYds"];
+const HYPE_BRIDGE = ["3X46pk5u5gLfppNRyPF5PcKyuHYrA2pHnyJK5HRLPzfi"];
+
+/** Wrapped and bridged majors: the mint and freeze authority may be set, as long as every one set is one of the
+ * issuer's keys; any other key refuses. Keyed by mint. */
+export const BRIDGED_ISSUERS: Readonly<Record<string, { token: string; issuer: string; keys: readonly string[] }>> = {
+  cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij: { token: "cbBTC", issuer: "coinbase", keys: COINBASE },
+  "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs": { token: "WETH (Wormhole)", issuer: "wormhole", keys: WORMHOLE },
+  KgV1GvrHQmRBY8sHQQeUKwTm2r2h8t4C8qt12Cw1HVE: { token: "WAVAX (Wormhole)", issuer: "wormhole", keys: WORMHOLE },
+  "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh": { token: "WBTC (Wormhole)", issuer: "wormhole", keys: WORMHOLE },
+  J3NKxxXZcnNiMjKw9hYb2K4LUxgwB6t1FtPtQVsv3KFr: { token: "SPX (Wormhole)", issuer: "wormhole", keys: WORMHOLE },
+  A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS: { token: "ZEC", issuer: "zec-near-bridge", keys: ZEC_NEAR_BRIDGE },
+  "3ZLekZYq2qkZiSpnSvabjit34tUkjSwD1JFuW9as9wBG": { token: "wNEAR", issuer: "zec-near-bridge", keys: ZEC_NEAR_BRIDGE },
+  "98sMhvDwXj1RQi5c5Mndm3vPe9cBqPrbLaufMXFNMh5g": { token: "HYPE", issuer: "hype-bridge", keys: HYPE_BRIDGE },
+};
+
+/** Program minters: the mint authority may be set only as exactly the issuer's key; a freeze authority still refuses.
+ * Keyed by mint. */
+export const PROGRAM_MINTERS: Readonly<Record<string, { token: string; issuer: string; key: string }>> = {
+  oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp: { token: "ORE", issuer: "ore-minter", key: "BiN8KJqtGanTmHzgTyJA3ALwLaqygt5KzRydH7gX5rf4" },
+  orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE: { token: "ORCA", issuer: "orca-minter", key: "GwH3Hiv5mACLX3ufTw1pFsrhSPon5tdw252DBs4Rx4PV" },
 };
 /** A Token-2022 transfer fee above this refuses a Breakout copy. */
 export const BREAKOUT_MAX_TRANSFER_FEE_BPS = 100;
@@ -234,12 +255,14 @@ export function judgeBreakout(mint: string, chain: MintFacts | null, market: Mar
   const refusals: string[] = [];
   if (!chain) refusals.push("the mint could not be read on Solana");
   else {
-    const pinned = PINNED_ISSUERS[mint];
-    const pinnedOk = !!pinned && chain.mintAuthority && chain.mintAuthorityKey === pinned.mintAuthority && !chain.freezeAuthority;
-    if (!pinnedOk) {
-      if (chain.mintAuthority) refusals.push("someone can still mint more of it");
-      if (chain.freezeAuthority) refusals.push("someone can still freeze it");
-    }
+    // Each authority that is set must be off, or belong to the mint's listed issuer: a bridged major's keys (mint or
+    // freeze), a program minter's key (mint only).
+    const bridged = BRIDGED_ISSUERS[mint];
+    const minter = PROGRAM_MINTERS[mint];
+    const mintOk = !chain.mintAuthority || (!!bridged && bridged.keys.includes(chain.mintAuthorityKey ?? "")) || (!!minter && chain.mintAuthorityKey === minter.key);
+    const freezeOk = !chain.freezeAuthority || (!!bridged && bridged.keys.includes(chain.freezeAuthorityKey ?? ""));
+    if (!mintOk) refusals.push("someone can still mint more of it");
+    if (!freezeOk) refusals.push("someone can still freeze it");
     const has = (e: number) => chain.extensions.includes(e);
     if (has(14)) refusals.push("Token-2022 transfer hook (the issuer can redirect or block transfers)");
     if (has(12)) refusals.push("Token-2022 permanent delegate (the issuer can take tokens)");

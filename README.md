@@ -194,9 +194,10 @@ Signing in or opening the page starts a fresh look only when the last one is old
   credits that only it may spend, so stop-losses and rules always have prices. Jupiter calls are counted too.
 - **A Breakout copy's buy rules** (what each copied buy must clear; sales are never held back by any of them): Breakout's
   own pick is trusted, so there are no market tests of our own (liquidity, age, holders, top ten, category) and missing
-  market facts never refuse a copy. The mint's mint and freeze authority must be off, except for a pinned issuer whose
-  mint authority is exactly its known key and which has no freeze authority (today one: ORE, the same exception
-  Bumpwise's engine allows). Token-2022 tokens are refused for a transfer hook, a permanent delegate, pausable,
+  market facts never refuse a copy. The mint's mint and freeze authority must be off, except for the issuers Bumpwise's
+  engine allows (the same list, in `src/core/follow/rules.ts`): wrapped and bridged majors (cbBTC, Wormhole's WETH,
+  WAVAX, WBTC and SPX, ZEC, wNEAR, HYPE) whose every authority set is one of their issuer's keys, and program minters
+  (ORE, ORCA) whose mint authority is exactly their minter's key and which have no freeze authority. Token-2022 tokens are refused for a transfer hook, a permanent delegate, pausable,
   non-transferable, new accounts starting frozen, or a transfer fee over 1%; other features pass. Buying and selling
   back at our size may lose at most 1% on Jupiter's quotes (with the test sale simulated through the sell permission),
   a buy asks for at most 1% slippage, our price may be at most 1.5% over Breakout's fill and must stay above
