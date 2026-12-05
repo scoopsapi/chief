@@ -174,6 +174,10 @@ describe("plans, through the Worker", () => {
     const words = await post<{ ok: boolean; rule: FollowRule }>("/api/plan/rules/preview", { text: "sell anything that's down 30% from what I paid" }, cookie);
     expect(words.body).toMatchObject({ ok: true, rule: { scope: { kind: "any_token" }, trigger: { kind: "drawdown_from_cost", pct: 30 }, action: { kind: "sell", sharePct: 100 } } });
     expect(ruleReads).toHaveLength(1);
+    // Claude was given the plan's listed token, named and marked buyable (a new plan holding only USDC can still buy it in words).
+    const asked = JSON.stringify(ruleReads[0].messages);
+    expect(asked).toContain(BREAKOUT_MINT);
+    expect(asked).toMatch(/\\"buyable\\":true/);
     // The warning changes: pause and delete still work; resume and adding wait for it.
     const name = deskName(key);
     await chief.mf.unsafeEvictDurableObject("chief", "FollowDesk", { name }).catch(() => {});

@@ -74,7 +74,7 @@ import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from ".
 import { JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS } from "../squads/chain";
 import { emptyTicketMemory, memoFor, ruleIdOf, ticketsFor, type TicketMemory } from "./tickets";
 import type { ChiefSigner } from "./chief";
-import { evaluateRule, freshMemory, isPriceBased, MAX_RULES, readRuleWords, RULE_HOLD_CHECKS, RULE_PREVIEW_TTL_MS, understoodRule, validateRule, type RuleHolding, type RuleMemory, type RuleShape } from "./ownerRules";
+import { evaluateRule, freshMemory, isPriceBased, MAX_RULES, readRuleWords, RULE_HOLD_CHECKS, RULE_PREVIEW_TTL_MS, understoodRule, validateRule, type RuleHolding, type RuleMemory, type RuleShape, type RuleToken } from "./ownerRules";
 
 /** Synchronous key-value storage (the Durable Object's SQLite; a Map in tests). Values are JSON text. */
 export interface DeskStore {
@@ -91,6 +91,8 @@ export const PLAN_GAS_MIN_BUY_LAMPORTS = 5_000_000n;
 export const PLAN_GAS_MIN_SELL_LAMPORTS = 20_000n;
 /** New plan setups a wallet may start in an hour. */
 export const PLAN_SETUP_STARTS_PER_HOUR = 5;
+/** Reading a rule in words: at most this many tokens are named by a new CoinGecko lookup per reading (then kept). */
+export const WORD_NAME_LOOKUPS = 10;
 /** How many token checks (POST /api/plan/tokens/preview) a wallet may ask for in an hour; each costs CoinGecko credits. */
 export const PLAN_TOKEN_PREVIEWS_PER_HOUR = 20;
 /** The most SOL the owner can send the trading key in one "gas" action. */
@@ -215,6 +217,8 @@ type Data = {
   tokensPending?: { signature: string; buyMints: string[]; account: FollowAccount | null; more: boolean; at: string } | null;
   /** Plans: recent token-check previews (rate limit). */
   tokenPreviews?: number[];
+  /** Plans: what CoinGecko called each token the plan checked or lists (for reading rules in words). */
+  tokenNames?: Record<string, { symbol: string | null; name: string | null }>;
 };
 
 export type RouteResult = { status: number; body: Record<string, unknown> };
@@ -483,10 +487,11 @@ export class Desk {
   }
 
   /** Each token a plan may buy must pass the same token rules as any buy, now. A string says which and why not. */
-  private async checkBuyMints(mints: string[]): Promise<string | null> {
+  private async checkBuyMints(mints: string[], d?: Data): Promise<string | null> {
     for (const mint of mints) {
       const chainFacts = await this.io.mintAccount(mint);
       const market = await this.io.marketFacts(mint);
+      if (d && !market.budgetOut && (market.symbol || market.name)) (d.tokenNames ??= {})[mint] = { symbol: market.symbol, name: market.name ?? null };
       if (market.budgetOut) return "the day's CoinGecko budget is used up, so the tokens can't be checked; try again tomorrow";
       const v = judgeToken(mint, chainFacts, market.facts, this.io.now());
       if (!v.ok) return `${market.symbol ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`} can't be bought by a plan: ${v.refusals.join("; ")}`;
@@ -531,7 +536,9 @@ export class Desk {
         }
         const v = judgeToken(mint, chainFacts, market.facts, now);
         tokens.push({ mint, ok: v.ok, symbol: market.symbol, name: market.name ?? null, why: v.ok ? null : v.refusals.join("; ") });
+        if (market.symbol || market.name) (d.tokenNames ??= {})[mint] = { symbol: market.symbol, name: market.name ?? null };
       }
+      this.save(d);
       return { status: 200, body: { tokens } };
     });
   }
@@ -594,7 +601,8 @@ export class Desk {
         if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
         d.planStarts.push(now);
         this.save(d);
-        const bad = await this.checkBuyMints(given.buyMints ?? []);
+        const bad = await this.checkBuyMints(given.buyMints ?? [], d);
+        this.save(d);
         if (bad) return { status: 400, body: { error: bad } };
         const key = await this.keys.ensure();
         if (!d.trader || d.trader.address !== key.address) d.trader = { address: key.address, lamports: "0", at: iso(this.io.now()) };
@@ -671,9 +679,9 @@ export class Desk {
         text = understoodRule(shape);
       } else {
         if (!this.io.ruleReader) return { status: 200, body: { ok: false, why: "Rules in words can't be read here right now; use the form." } };
-        const known = d.known ?? {};
-        const tokens = [...new Map([...d.positions.filter((p) => p.status !== "closed").map((p) => [p.mint, p.symbol] as const), ...Object.keys(d.chain.balances).map((m) => [m, known[m]?.symbol ?? null] as const)]).entries()].map(([mint, symbol]) => ({ mint, symbol }));
-        const r = await readRuleWords(typeof o.text === "string" ? o.text : "", tokens, limits, this.io.ruleReader, this.io.now());
+        const tokens = await this.wordTokens(d);
+        this.save(d); // names looked up now are kept, whatever the words come to
+        const r = await readRuleWords(typeof o.text === "string" ? o.text : "", tokens, limits, this.io.ruleReader, this.io.now(), { notBuyable: this.listedWords(d) });
         if (!r.ok) return { status: 200, body: { ok: false, why: r.why } };
         shape = r.shape;
         text = typeof o.text === "string" ? o.text.slice(0, 300) : "";
@@ -694,7 +702,36 @@ export class Desk {
   private notListed(d: Data, shape: RuleShape): string | null {
     if (shape.action.kind !== "buy" || shape.scope.kind !== "token") return null;
     const listed = d.account?.buyMints ?? [];
-    return listed.includes(shape.scope.mint) ? null : "Your plan can only buy the tokens it lists. Add this token to the plan's list first.";
+    return listed.includes(shape.scope.mint) ? null : this.listedWords(d);
+  }
+
+  /** The plain refusal for a buy of a token the plan doesn't list, naming the ones it does. */
+  private listedWords(d: Data): string {
+    const names = (d.account?.buyMints ?? []).map((m) => this.symbolOf(d, m) ?? `${m.slice(0, 4)}…${m.slice(-4)}`);
+    return `Your plan can only buy the tokens it lists: ${names.join(", ")}. Add a token to the plan's list first.`;
+  }
+  private symbolOf(d: Data, mint: string): string | null {
+    return d.tokenNames?.[mint]?.symbol ?? d.known?.[mint]?.symbol ?? d.positions.find((p) => p.mint === mint && p.symbol)?.symbol ?? null;
+  }
+
+  /**
+   * The tokens the owner's words may name: what the account holds (open positions and the vault's balances) and every
+   * token the plan lists (buyable), each with its symbol and name. A listed token with no name yet gets one CoinGecko
+   * lookup (counted against the Budget), kept for next time.
+   */
+  private async wordTokens(d: Data): Promise<RuleToken[]> {
+    const listed = d.account?.buyMints ?? [];
+    const held = new Set([...d.positions.filter((p) => p.status !== "closed").map((p) => p.mint), ...Object.entries(d.chain.balances).filter(([, v]) => big(v) > 0n).map(([m]) => m)]);
+    const all = [...new Set([...listed, ...held])].filter((m) => m !== USDC_MINT);
+    // At most WORD_NAME_LOOKUPS new names per reading (listed tokens first), each kept.
+    let lookups = 0;
+    for (const mint of all) {
+      if (d.tokenNames?.[mint] || (!listed.includes(mint) && this.symbolOf(d, mint)) || lookups >= WORD_NAME_LOOKUPS) continue;
+      lookups++;
+      const market = await this.io.marketFacts(mint).catch(() => null);
+      if (market && !market.budgetOut && (market.symbol || market.name)) (d.tokenNames ??= {})[mint] = { symbol: market.symbol, name: market.name ?? null };
+    }
+    return all.map((mint) => ({ mint, symbol: this.symbolOf(d, mint), name: d.tokenNames?.[mint]?.name ?? null, held: held.has(mint), buyable: listed.includes(mint) }));
   }
 
   private ruleOf(id: string, shape: RuleShape, text: string, understood: string, now: number): FollowRule {
@@ -778,7 +815,7 @@ export class Desk {
         if (d.tokenChange && !sameList(d.tokenChange.buyMints, v.buyMints ?? [])) return { status: 409, body: { error: `a token change is half done: finish it first with the same tokens (${d.tokenChange.buyMints.join(", ")}); no buys until it is` } };
         if (d.tokensPending) return { status: 409, body: { error: "the last token change was sent and its end isn't known yet: try again in a minute" } };
         if (!d.tokenChange) {
-          const bad = await this.checkBuyMints(v.buyMints ?? []);
+          const bad = await this.checkBuyMints(v.buyMints ?? [], d);
           if (bad) return { status: 400, body: { error: bad } };
         }
         buyMints = v.buyMints;

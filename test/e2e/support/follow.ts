@@ -252,10 +252,13 @@ export class FakeDeskWorld implements DeskIo {
     this.calls.cg++;
     return { prices: Object.fromEntries(mints.filter((m) => this.prices_[m] !== undefined).map((m) => [m, this.prices_[m]])), budgetOut: false };
   }
+  /** What CoinGecko calls each token (default: BRK, "Breakout Token"). */
+  names: Record<string, { symbol: string; name: string }> = {};
   async marketFacts(mint: string) {
     if (this.budgetOut) return { facts: null, priceUsd: null, symbol: null, budgetOut: true };
     this.calls.cg += 3;
-    return { facts: this.market, priceUsd: this.prices_[mint] ?? null, symbol: "BRK", name: "Breakout Token", budgetOut: false };
+    const n = this.names[mint] ?? { symbol: "BRK", name: "Breakout Token" };
+    return { facts: this.market, priceUsd: this.prices_[mint] ?? null, symbol: n.symbol, name: n.name, budgetOut: false };
   }
   async mintAccount() {
     return this.mint ? mintFacts(TOKEN_PROGRAM, this.mint) : null;
@@ -455,7 +458,8 @@ export async function setUpOneByOne(
 }
 
 /** A fake Claude for the rule reader: answers each rule-reading request with `answer` (the structured JSON), and counts. */
-export function fakeRuleReader(answer: (text: string) => Record<string, unknown>, o: { capUsd?: number } = {}) {
+export type WordsToken = { ref: string; symbol: string | null; name: string | null; address: string; held: boolean; buyable: boolean };
+export function fakeRuleReader(answer: (text: string, tokens: WordsToken[]) => Record<string, unknown>, o: { capUsd?: number } = {}) {
   let spent = 0;
   const asked: string[] = [];
   const reader: RuleReader<string> = {
@@ -464,8 +468,9 @@ export function fakeRuleReader(answer: (text: string) => Record<string, unknown>
         async create(body) {
           const msg = String((body.messages[0] as { content: string }).content);
           const words = JSON.parse(msg.slice(msg.indexOf("<rule>") + 6, msg.indexOf("</rule>"))) as string;
+          const tokens = JSON.parse(msg.slice(msg.indexOf("<tokens>") + 8, msg.indexOf("</tokens>"))) as WordsToken[];
           asked.push(msg);
-          return { id: "msg_rule", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(answer(words)), citations: null }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 400, output_tokens: 60, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } as never;
+          return { id: "msg_rule", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(answer(words, tokens)), citations: null }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 400, output_tokens: 60, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } as never;
         },
       },
     },
