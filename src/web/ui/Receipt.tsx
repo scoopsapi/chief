@@ -191,7 +191,7 @@ export function Receipt({ agentName, runId, tx }: { agentName: string; runId: st
                 <dt>Trigger</dt>
                 <dd>
                   {run.trigger === "schedule"
-                    ? "hourly run"
+                    ? "regular check (every 4 hours)"
                     : run.trigger === "run_now"
                       ? "run now"
                       : run.trigger === "event"

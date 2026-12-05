@@ -135,7 +135,7 @@ export function CaseFileView({ card, caseFile }: { card: Card; caseFile: CaseFil
         </p>
       ) : (
         <p className="case-trigger case-trigger-quiet">
-          <span className="case-k">Found on</span> the hourly run
+          <span className="case-k">Found on</span> a regular check
         </p>
       )}
       {summary && (

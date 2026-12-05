@@ -57,7 +57,7 @@ export function ChiefProvider(props: { wallet: string; kind: ViewKind; forceMock
       if (kind === "pasted" || kind === "own") startPeek(wallet);
       return;
     }
-    // Pasted wallets get a read-only look; the demo and sample wallets get one too (the server keeps their hourly loop).
+    // Pasted wallets get a read-only look; the demo and sample wallets get one too (the server keeps their 4-hour loop).
     if ((kind !== "pasted" && kind !== "demo" && kind !== "sample") || !live || peeked.current === wallet) return;
     peeked.current = wallet;
     const last = live.currentRun ? Date.now() : Date.parse(live.lastRun?.startedAt ?? "") || 0;

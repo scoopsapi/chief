@@ -16,7 +16,7 @@ const STAGES: { id: RunStage; label: string }[] = [
   { id: "build", label: "Build" },
   { id: "remember", label: "Remember" },
 ];
-const TRIGGER: Record<RunSummary["trigger"], string> = { schedule: "hourly run", run_now: "run now", peek: "read-only look", event: "woke on a move" };
+const TRIGGER: Record<RunSummary["trigger"], string> = { schedule: "regular check", run_now: "run now", peek: "read-only look", event: "woke on a move" };
 
 function StageTrack({ stage, live }: { stage: RunStage; live: boolean }) {
   const at = stage === "done" ? STAGES.length : STAGES.findIndex((s) => s.id === stage);
@@ -301,7 +301,7 @@ export function Console() {
         <span className="wake-pulse" aria-hidden="true" />
         <span>
           <strong>Woke on a move.</strong> {run.event.symbol ?? "A token"} moved <span className="wake-pct">{movePct(run.event.changePct)}</span> in {windowText(run.event.windowMinutes)}, so I
-          looked now instead of waiting for the hour.
+          looked now instead of waiting for the next check.
         </span>
       </p>
     ) : null;

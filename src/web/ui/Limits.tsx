@@ -28,7 +28,7 @@ export function BudgetNotice() {
   let text: string | null = null;
   if (data.length) {
     const which = data.length === 2 ? "CoinGecko and Helius" : data[0] === "helius_credits" ? "Helius" : "CoinGecko";
-    text = `Chief has used today's shared ${which} budget. Looks at wallets, hourly checks, Why? and trade quotes pause until ${at}, when the day's budget starts again.`;
+    text = `Chief has used today's shared ${which} budget. Looks at wallets, the regular checks, Why? and trade quotes pause until ${at}, when the day's budget starts again.`;
   } else if (!b.lookOthers.open) {
     text = `Looks at wallets other than your own have used their share of today's budget (${Math.round(b.lookOthers.share * 100)}%). They start again ${at.startsWith("tomorrow") ? at : `at ${at}`}.${v.who === "wallet" ? " Your own wallet keeps working." : " Signed-in owners' own wallets keep working."}`;
   } else if (b.usedUp.includes("claude_usd")) {

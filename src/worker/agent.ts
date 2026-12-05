@@ -1,5 +1,5 @@
 // One ChiefAgent per wallet, named by the wallet address (read-only peeks use "peek-<wallet>"). It runs the loop
-// look → detect → decide → build → remember every hour once its owner signs in, and streams each run live to the
+// look → detect → decide → build → remember every 4 hours once its owner signs in, and streams each run live to the
 // page through its state. Clients may watch the state but never change it: every action goes through Worker routes
 // that check the signed-in wallet before calling the methods below.
 import Anthropic from "@anthropic-ai/sdk";

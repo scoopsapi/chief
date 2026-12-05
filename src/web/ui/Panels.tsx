@@ -159,7 +159,7 @@ export function Memory() {
   );
 }
 
-/** "Watching 34 tokens live": the agent's live watch between hourly runs, and the last move it noticed. */
+/** "Watching 34 tokens live": the agent's live watch between its checks every 4 hours, and the last move it noticed. */
 export function WatchStatus() {
   const { state } = useChief();
   const { sources } = useView();
@@ -169,7 +169,7 @@ export function WatchStatus() {
   if (w.mode === "off" || w.tokens === 0)
     return (
       <p className="watch watch-off">
-        <span className="watch-dot" aria-hidden="true" /> Live watch is off for this wallet; I look every hour.
+        <span className="watch-dot" aria-hidden="true" /> Live watch is off for this wallet; Chief looks every 4 hours.
       </p>
     );
   return (
@@ -220,7 +220,7 @@ export function Timeline() {
         Check-ins
       </h2>
       <p className="panel-sub">
-        {scheduled > 0 ? `${scheduled} hourly check-ins` : `${runs.length} check-in${runs.length > 1 ? "s" : ""}`}
+        {scheduled > 0 ? `${scheduled} regular check${scheduled > 1 ? "s" : ""}` : `${runs.length} check-in${runs.length > 1 ? "s" : ""}`}
         {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a move` : ""} since {clock(new Date(t0).toISOString())}. Each one looks at your holdings; Claude is only asked when something changed.
       </p>
       <div className="strip" role="img" aria-label={`${runs.length} runs, ${runs.filter((r) => r.cards > 0).length} found something`}>

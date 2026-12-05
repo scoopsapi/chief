@@ -24,7 +24,7 @@ export type Rule = { limit: number; window: LimitWindow };
  * its result is saved: opening it again that UTC day shows the saved result, free and uncounted. So a look counts once
  * per wallet a day, a Why? once per holding a day, an order read once per order text a day; the numbers below cap how
  * many different ones a day. Trade quotes, card builds and receipt checks are not runs: they keep hourly limits so a
- * trade never gets stuck. Chief's automatic hourly check of your own wallet is never counted.
+ * trade never gets stuck. Chief's automatic check of your own wallet (every 4 hours) is never counted.
  */
 export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
   wallet: {

@@ -1,4 +1,4 @@
-// The watcher: one global Durable Object that keeps an eye on the tokens people hold, between their hourly runs.
+// The watcher: one global Durable Object that keeps an eye on the tokens people hold, between their checks every 4 hours.
 // Every minute it reads the prices of every watched token in one batched CoinGecko call (up to 100 tokens, 1 credit).
 // While someone is looking at their inbox, it also opens CoinGecko's live WebSocket stream for that wallet's tokens
 // (at most 10, a tenth of a credit per message) so a move is caught within seconds. When a held token moves sharply,

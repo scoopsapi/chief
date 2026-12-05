@@ -323,9 +323,9 @@ function mockBrief(now: number): NonNullable<LiveState["brief"]> {
 function timeline(now: number, recent: RunSummary[], scheduled: boolean): LiveState["timeline"] {
   const runs: LiveState["timeline"] = [];
   if (scheduled) {
-    // An hourly loop that started at 23:12 the night before (agents start at sign-in, so runs spread across the hour).
+    // A check every 4 hours that started the day before yesterday (agents start at sign-in, so checks spread across the day).
     NIGHT.forEach(([headline, cards], i) => {
-      runs.push({ runId: `run-${1000 + i}`, at: iso(now - (NIGHT.length - i) * 3600_000 - 13 * 60_000), headline, cards, trigger: "schedule" });
+      runs.push({ runId: `run-${1000 + i}`, at: iso(now - (NIGHT.length - i) * 4 * 3600_000 - 13 * 60_000), headline, cards, trigger: "schedule" });
     });
   }
   for (const r of recent) runs.push({ runId: r.id, at: r.finishedAt ?? r.startedAt, headline: r.headline ?? "", cards: r.cardIds.length, trigger: r.trigger });
