@@ -232,6 +232,11 @@ export class FakeDeskWorld implements DeskIo {
       if (e.gas && e.trader) this.lamports.set(e.trader, (this.lamports.get(e.trader) ?? 0n) + BigInt(e.gas));
     } else if (e.kind === "owner" && e.action === "gas") {
       this.lamports.set(e.to, (this.lamports.get(e.to) ?? 0n) + BigInt(e.amount));
+    } else if (e.kind === "owner" && e.action === "withdraw" && e.mint && e.amount) {
+      this.setBal(e.vault, e.mint, this.bal(e.vault, e.mint) - BigInt(e.amount));
+    } else if (e.kind === "owner" && e.action === "deposit") {
+      this.setBal(e.from, USDC_MINT, this.bal(e.from, USDC_MINT) - BigInt(e.amount));
+      this.setBal(e.vault, USDC_MINT, this.bal(e.vault, USDC_MINT) + BigInt(e.amount));
     } else if (e.kind === "owner") {
       if (e.clear) this.flags.delete(e.clear);
       if (e.flag && e.action === "resume") this.flags.delete(e.flag);
@@ -475,6 +480,11 @@ function applyToWorld(world: World, e: Record<string, string> | null, fw: Follow
       const t = holding(e.trader);
       world.setWallet(e.trader, t.accounts, (world.wallets.has(e.trader) ? t.lamports : 0) + Number(e.gas));
     }
+  } else if (e.kind === "owner" && e.action === "withdraw" && e.mint && e.amount) {
+    add(e.vault, e.mint, -BigInt(e.amount));
+  } else if (e.kind === "owner" && e.action === "deposit") {
+    add(e.from, USDC_MINT, -BigInt(e.amount));
+    add(e.vault, USDC_MINT, BigInt(e.amount));
   } else if (e.kind === "owner" && e.action === "gas") {
     const t = holding(e.to);
     world.setWallet(e.to, t.accounts, (world.wallets.has(e.to) ? t.lamports : 0) + Number(e.amount));
