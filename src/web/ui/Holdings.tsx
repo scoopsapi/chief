@@ -1,31 +1,19 @@
-// The top of the page: what the wallet holds and what it is worth, with each holding's 24-hour move and how it stands
-// against what you paid (CoinGecko's profit and loss). A holding the agent has a card about is marked.
+// "What you hold": each holding with its logo, amount, dollar value and 24-hour move, a one-line why under the ones
+// that moved, and "Why?" to ask Chief (the answer opens under the row). Owners get "Trade" on each row (the Trade
+// sheet). A holding a card is about says "Needs you"; one an alert watches, or a note is about, has a small dot.
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
 import { whyIsSaved } from "../../core/whyFresh";
-import { TradePanel } from "./TradePanel";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
-import { ago, movePct, shortAddr } from "./format";
-import { useNow } from "./shared";
+import { money, pct, shortAddr, tokenAmount, toneOf } from "./format";
 import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
+import { Details, Skeleton, TokenLogo } from "./kit";
+import { isSpam } from "../../core/spam";
 
 const SHOW_FIRST = 8;
-
-function money(n: number) {
-  if (n >= 1000) return `$${Math.round(n).toLocaleString("en-US")}`;
-  return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
-
-function amountText(n: number) {
-  if (n >= 1000) return Math.round(n).toLocaleString("en-US");
-  if (n >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-  return n.toPrecision(3);
-}
-
-const tone = (n: number | null) => (n === null ? "" : n > 0.05 ? "up" : n < -0.05 ? "down" : "flat");
 
 /** The mint a card is about, so its holding can be marked. */
 function mintOf(c: Card): string | undefined {
@@ -33,51 +21,53 @@ function mintOf(c: Card): string | undefined {
   return c.caseFile?.subject.mint;
 }
 
-/** What the agent found about why one holding moved, with every question it asked behind a fold. */
-function WhyText({ why }: { why: HoldingWhy }) {
+/** What Chief found about why one holding moved, and every question it asked behind a fold. */
+function WhyAnswer({ why, h }: { why: HoldingWhy; h: HoldingRow }) {
   return (
     <div className="h-why">
-      <p className="h-why-made">Chief's look from {madeAt(why.at)}</p>
-      <p className="h-why-main">
-        <span className="h-why-k">Why</span> {why.verdict}
-      </p>
-      {why.also.map((a, i) => (
-        <p key={i} className="h-why-also">
-          {a}
+      <p className="h-why-main">{why.verdict}</p>
+      {why.also.length > 0 && (
+        <ul className="h-why-also">
+          {why.also.map((a, i) => (
+            <li key={i}>{a}</li>
+          ))}
+        </ul>
+      )}
+      {h.avgBuyUsd !== null && h.vsBuyPct !== null && (
+        <p className="h-why-paid">
+          You paid {money(h.avgBuyUsd)} on average · {h.vsBuyPct >= 0 ? "up" : "down"} {Math.abs(h.vsBuyPct).toFixed(1)}% since
         </p>
-      ))}
+      )}
       {why.desk && (
         <p className="h-why-desk">
-          <span className="h-why-k">Bumpwise note</span> {why.desk.trader} trader, {new Date(why.desk.at).toLocaleDateString([], { day: "numeric", month: "short" })} ({why.desk.outcome}
-          {why.desk.pnlPct !== null ? `, ${why.desk.pnlPct > 0 ? "+" : ""}${why.desk.pnlPct.toFixed(1)}%` : ""}): {why.desk.note}{" "}
+          Bumpwise's {why.desk.trader} trader, {new Date(why.desk.at).toLocaleDateString([], { month: "short", day: "numeric" })} ({why.desk.outcome}
+          {why.desk.pnlPct !== null ? `, ${pct(why.desk.pnlPct)}` : ""}): {why.desk.note}{" "}
           <a href="https://bumpwise.dev" target="_blank" rel="noreferrer">
             bumpwise.dev
           </a>
         </p>
       )}
+      <p className="h-why-made">Chief's look from {madeAt(why.at)}</p>
       {why.checked.length > 0 && (
-        <details className="h-why-checked">
-          <summary>What I checked</summary>
-          <ul>
+        <Details summary="What Chief checked" sum={`${why.checked.length}`} className="h-why-checked">
+          <ul className="checked">
             {why.checked.map((c, i) => (
               <li key={i} className={c.status !== "ok" ? "muted" : ""}>
                 <strong>{c.title}:</strong> {c.finding}
               </li>
             ))}
           </ul>
-        </details>
+        </Details>
       )}
     </div>
   );
 }
 
-export function Holdings({ canAct = false }: { canAct?: boolean }) {
+export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrade: (mint: string) => void }) {
   const { state, wallet, source } = useChief();
-  const now = useNow(30_000);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [asking, setAsking] = useState<Record<string, string>>({});
-  const [trading, setTrading] = useState<string | null>(null);
   async function why(mint: string) {
     setOpen((o) => ({ ...o, [mint]: !o[mint] }));
     // Today's saved answer is shown again without asking (free, and not counted).
@@ -85,18 +75,23 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
     setAsking((a) => ({ ...a, [mint]: "Looking into it: trades, holders, news, its sector and liquidity…" }));
     const r = await askWhy(wallet, mint);
     void refreshLimits();
-    setAsking((a) => ({ ...a, [mint]: r.ok ? "" : `Couldn't look right now: ${r.reason ?? "no answer"}.` }));
+    setAsking((a) => ({ ...a, [mint]: r.ok ? "" : `Chief couldn't look right now${r.reason ? ` (${r.reason})` : ""}. Nothing changed; try again later.` }));
   }
   const p = state?.portfolio;
 
-  if (!state) return <div className="skeleton" aria-hidden="true" />;
+  if (!state)
+    return (
+      <section className="holdings-sec" aria-label="What you hold">
+        <Skeleton kind="rows" count={4} label="Loading the holdings" />
+      </section>
+    );
   if (!p) {
     return (
-      <section className="panel holdings" aria-labelledby="holdings-h">
-        <h2 id="holdings-h" className="section-h">
-          Your wallet
-        </h2>
-        <p className="empty">{state.currentRun ? "Looking at your holdings now…" : "No look yet: your holdings show up after the first run."}</p>
+      <section className="holdings-sec" aria-labelledby="holdings-h">
+        <div className="sec-h">
+          <h2 id="holdings-h">What you hold</h2>
+        </div>
+        {state.currentRun ? <Skeleton kind="rows" count={4} label="Chief is reading this wallet's holdings" /> : <p className="empty">Chief hasn't looked at this wallet yet. Its holdings show up after the first look.</p>}
       </section>
     );
   }
@@ -109,8 +104,8 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
     if (NEEDS_YOU.has(c.kind)) marks.set(m, "needs");
     else if (HOLDING_NOTES.has(c.kind) && !marks.has(m)) marks.set(m, "note");
   }
-  // Holdings a standing order names, plus WSOL for "keep at least N SOL".
-  const ordered = new Set(
+  // Holdings an alert names, plus SOL for "keep at least N SOL".
+  const watched = new Set(
     (state.orders ?? [])
       .filter((o) => o.active)
       .flatMap((o) => {
@@ -121,89 +116,104 @@ export function Holdings({ canAct = false }: { canAct?: boolean }) {
         return [];
       }),
   );
-  const rows = all ? p.holdings : p.holdings.slice(0, SHOW_FIRST);
+  // Tokens that look like spam are never listed by name: they wait in "hidden tokens", as short mints.
+  const spam = p.holdings.filter((h) => isSpam(h));
+  const listed = p.holdings.filter((h) => !isSpam(h));
+  const rows = all ? listed : listed.slice(0, SHOW_FIRST);
   // Two different tokens can share a symbol: show their addresses so they can be told apart.
   const seen = new Map<string, number>();
-  for (const x of p.holdings) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
+  for (const x of listed) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
   const dupes = new Set([...seen].filter(([, n]) => n > 1).map(([sym]) => sym));
-  const hidden = p.holdings.length - rows.length;
+  const hidden = listed.length - rows.length;
+  const count = p.holdings.length + p.more.count;
 
   return (
-    <section className="panel holdings" aria-labelledby="holdings-h">
-      <div className="holdings-top">
-        <div>
-          <h2 id="holdings-h" className="section-h">
-            Your wallet
-          </h2>
-          <p className="holdings-total">
-            {p.valueUsd !== null ? money(p.valueUsd) : "—"}
-            {p.change24hPct !== null && <span className={`chg ${tone(p.change24hPct)}`}>{movePct(p.change24hPct)} today</span>}
-          </p>
-          <p className="panel-sub">
-            {p.holdings.length + p.more.count} priced holding{p.holdings.length + p.more.count === 1 ? "" : "s"}
-            {p.unpriced ? `, ${p.unpriced} CoinGecko can't price` : ""} · checked {ago(p.asOf, now)}
-          </p>
-          {source === "live" && <LimitNote k="why" className="limit-why" />}
-        </div>
+    <section className="holdings-sec holdings" aria-labelledby="holdings-h">
+      <div className="sec-h">
+        <h2 id="holdings-h">What you hold</h2>
+        <span className="sec-aside">
+          {count} token{count === 1 ? "" : "s"}
+        </span>
       </div>
-      <ul className="holdings-list">
-        {rows.map((h: HoldingRow) => (
-          <li key={h.mint} className="holding">
-            <span className="h-name">
-              <strong>{h.symbol ?? shortAddr(h.mint)}</strong>
-              {h.symbol && dupes.has(h.symbol) && <span className="h-mint mono">{shortAddr(h.mint)}</span>}
-              {marks.get(h.mint) === "needs" && <span className="h-mark needs" title="I have a card about this">needs you</span>}
-              {marks.get(h.mint) === "note" && <span className="h-mark note" title="A note about this holding">note</span>}
-              {ordered.has(h.mint) && <span className="h-mark order" title="A standing order watches this">order</span>}
-              <small>
-                {amountText(h.amount)} {h.symbol ?? ""}
-              </small>
-            </span>
-            <span className="h-value">{h.valueUsd !== null ? money(h.valueUsd) : "—"}</span>
-            <span className={`h-chg chg ${tone(h.change24hPct)}`} title="24-hour price change">
-              {h.change24hPct !== null ? movePct(h.change24hPct) : "—"}
-            </span>
-            <span className={`h-buy ${tone(h.vsBuyPct)}`} title="Price against your average buy price (CoinGecko PnL)">
-              {h.vsBuyPct !== null ? `${movePct(h.vsBuyPct)} vs buy · ` : ""}
-              <button className="linklike h-why-btn" onClick={() => void why(h.mint)} aria-expanded={!!open[h.mint]}>
-                {state.whys?.[h.mint] && !open[h.mint] ? "Why it moved" : open[h.mint] ? "Hide" : "Why?"}
-              </button>
-              {canAct && !h.native && h.symbol !== "USDC" && h.priceUsd != null && (
-                <>
-                  {" · "}
-                  <button className="linklike h-trade-btn" onClick={() => setTrading((t) => (t === h.mint ? null : h.mint))} aria-expanded={trading === h.mint}>
-                    {trading === h.mint ? "Close trade" : "Trade"}
+      <ul className="c-card flush holdings-list">
+        {rows.map((h: HoldingRow) => {
+          const w = state.whys?.[h.mint];
+          const recent = w && !open[h.mint] && Date.now() - Date.parse(w.at) < 12 * 3600_000;
+          const sym = h.symbol ?? shortAddr(h.mint);
+          return (
+            <li key={h.mint} className="holding">
+              <TokenLogo symbol={h.symbol} mint={h.mint} src={h.imageUrl} />
+              <span className="h-name">
+                <span className="h-sym">
+                  <strong>{sym}</strong>
+                  {h.symbol && dupes.has(h.symbol) && <span className="h-mint mono">{shortAddr(h.mint)}</span>}
+                  {marks.get(h.mint) === "needs" && <span className="tag tag-amber">Needs you</span>}
+                  {marks.get(h.mint) === "note" && <span className="h-dot" role="img" aria-label="Chief has a note about this" title="Chief has a note about this" />}
+                  {watched.has(h.mint) && <span className="h-dot h-dot-alert" role="img" aria-label="An alert watches this" title="An alert watches this" />}
+                </span>
+                <small>
+                  {tokenAmount(h.amount)} {h.symbol ?? ""}
+                </small>
+              </span>
+              <span className="h-value">
+                <span className="h-usd">{money(h.valueUsd)}</span>
+                <span className={`h-chg chg ${toneOf(h.change24hPct)}`} title="Change over the last 24 hours">
+                  {h.change24hPct !== null ? pct(h.change24hPct) : "—"}
+                </span>
+              </span>
+              <p className="h-line">
+                {recent && <span className="h-why-peek">{w!.verdict}</span>}
+                <span className="h-links">
+                  <button type="button" className="linklike h-why-btn" onClick={() => void why(h.mint)} aria-expanded={!!open[h.mint]}>
+                    {open[h.mint] ? "Hide" : w ? "Why it moved" : "Why?"}
                   </button>
-                </>
-              )}
-            </span>
-            {state.whys?.[h.mint] && !open[h.mint] && Date.now() - Date.parse(state.whys[h.mint]!.at) < 12 * 3600_000 && (
-              <p className="h-why-peek">{state.whys[h.mint]!.verdict}</p>
+                  {canAct && !h.native && h.symbol !== "USDC" && h.priceUsd != null && (
+                    <button type="button" className="linklike h-trade-btn" onClick={() => onTrade(h.mint)}>
+                      Trade
+                    </button>
+                  )}
+                </span>
+              </p>
+              {open[h.mint] && (w ? <WhyAnswer why={w} h={h} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
+            </li>
+          );
+        })}
+        {spam.length > 0 && (
+          <li className="holdings-spam">
+            <Details summary={`${spam.length} hidden token${spam.length === 1 ? "" : "s"}`} sum="look like spam">
+              <p className="muted spam-why">Their names look like spam (a web address, a come-on, or a famous ticker copied on another mint), so Chief doesn't show them. Never open links from a token's name.</p>
+              <ul className="spam-list">
+                {spam.map((h) => (
+                  <li key={h.mint}>
+                    <span className="mono">{shortAddr(h.mint)}</span>
+                    <span className="muted">{money(h.valueUsd)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Details>
+          </li>
+        )}
+        {(hidden > 0 || p.more.count > 0 || p.unpriced > 0) && (
+          <li className="holdings-more">
+            {hidden > 0 && (
+              <button type="button" className="linklike" onClick={() => setAll(true)}>
+                Show {hidden} more
+              </button>
             )}
-            {open[h.mint] && (state.whys?.[h.mint] ? <WhyText why={state.whys[h.mint]!} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
-            {trading === h.mint && (
-              <div className="h-trade">
-                <TradePanel h={h} onClose={() => setTrading(null)} />
-              </div>
+            {p.more.count > 0 && (
+              <span>
+                {p.more.count} small holding{p.more.count === 1 ? "" : "s"} worth {money(p.more.valueUsd)} together
+              </span>
+            )}
+            {p.unpriced > 0 && (
+              <span>
+                {p.unpriced} token{p.unpriced === 1 ? "" : "s"} without a price
+              </span>
             )}
           </li>
-        ))}
+        )}
       </ul>
-      {(hidden > 0 || p.more.count > 0) && (
-        <p className="holdings-more">
-          {hidden > 0 && (
-            <button className="linklike" onClick={() => setAll(true)}>
-              Show {hidden} more
-            </button>
-          )}
-          {p.more.count > 0 && (
-            <span>
-              {hidden > 0 ? " · " : ""}
-              {p.more.count} small holding{p.more.count === 1 ? "" : "s"} worth {money(p.more.valueUsd)} together
-            </span>
-          )}
-        </p>
-      )}
+      {source === "live" && <LimitNote k="why" className="limit-why" />}
     </section>
   );
 }

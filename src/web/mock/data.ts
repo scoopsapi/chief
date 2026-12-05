@@ -124,7 +124,9 @@ function revokeCard(wallet: string, at: number, symbol = "BONK", amount = "2.14M
       fact("f2", "how much the delegate may move", 2_140_000, "tokens", `${amount} ${symbol}`, ["hel-1"], at),
       fact("f3", "what that is worth today", usd, "usd", `$${usd.toFixed(2)}`, ["hel-1", "cg-2"], at),
     ],
-    action: { type: "revoke", accounts: [] },
+    // The sample's own token account, and the figures the agent attaches for the card's face.
+    action: { type: "revoke", accounts: [{ account: `4Nd1${symbol}AcctSample11111111111111111kq9P`, mint: symbol === "JUP" ? "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" : "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", program: "token", amountRaw: "0", decimals: symbol === "JUP" ? 6 : 5, lamports: 2_039_280, symbol }] },
+    sale: { mint: symbol === "JUP" ? "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN" : "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol, amount: Number(amount.replace(/,/g, "").replace(/M$/, "")) * (amount.endsWith("M") ? 1e6 : 1), usd },
     severity: "high",
     status: "open",
     wording,
@@ -149,7 +151,8 @@ function exitCard(wallet: string, at: number): Card {
       fact("f5", "price impact Jupiter quotes", 0.4, "pct", "0.4%", ["jup-1"], at),
       fact("f6", "held by the top 10 wallets", 71, "pct", "71%", ["cg-7"], at),
     ],
-    action: { type: "swap_to_usdc", mint: "KeLPy", amountRaw: "0", decimals: 6, maxSlippageBps: 100 },
+    action: { type: "swap_to_usdc", mint: "KeLPy", amountRaw: "4080000000", decimals: 6, maxSlippageBps: 100 },
+    sale: { mint: "KeLPy", symbol: "KELPY", amount: 4080, usd: 6.12 },
     severity: "high",
     status: "open",
     wording: "claude",
@@ -323,9 +326,9 @@ function mockBrief(now: number): NonNullable<LiveState["brief"]> {
 function timeline(now: number, recent: RunSummary[], scheduled: boolean): LiveState["timeline"] {
   const runs: LiveState["timeline"] = [];
   if (scheduled) {
-    // An hourly loop that started at 23:12 the night before (agents start at sign-in, so runs spread across the hour).
+    // A check every 4 hours that started the day before yesterday (agents start at sign-in, so checks spread across the day).
     NIGHT.forEach(([headline, cards], i) => {
-      runs.push({ runId: `run-${1000 + i}`, at: iso(now - (NIGHT.length - i) * 3600_000 - 13 * 60_000), headline, cards, trigger: "schedule" });
+      runs.push({ runId: `run-${1000 + i}`, at: iso(now - (NIGHT.length - i) * 4 * 3600_000 - 13 * 60_000), headline, cards, trigger: "schedule" });
     });
   }
   for (const r of recent) runs.push({ runId: r.id, at: r.finishedAt ?? r.startedAt, headline: r.headline ?? "", cards: r.cardIds.length, trigger: r.trigger });

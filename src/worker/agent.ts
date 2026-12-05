@@ -1,5 +1,5 @@
 // One ChiefAgent per wallet, named by the wallet address (read-only peeks use "peek-<wallet>"). It runs the loop
-// look → detect → decide → build → remember every hour once its owner signs in, and streams each run live to the
+// look → detect → decide → build → remember every 4 hours once its owner signs in, and streams each run live to the
 // page through its state. Clients may watch the state but never change it: every action goes through Worker routes
 // that check the signed-in wallet before calling the methods below.
 import Anthropic from "@anthropic-ai/sdk";
@@ -26,7 +26,8 @@ import { readYourTrading } from "../core/yourTrading";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
 import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../core/portfolio";
-import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
+import { withSales } from "../core/cardSale";
+import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
@@ -454,6 +455,34 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
   }
 
+  /** What the card signed with this transaction did, for the receipt's headline (display only; see ReceiptCard). */
+  receiptCard(signature: string): ReceiptCard | null {
+    const card = this.state.cards.find((c) => c.signature === signature);
+    if (!card) return null;
+    const snap = this.snapshotAt(card.updatedAt);
+    const row = (mint: string) => snap?.rows.find((r) => r.mint === mint);
+    const a = card.action;
+    const out: ReceiptCard = { kind: card.kind, title: card.title, at: card.updatedAt, symbol: null, amount: null, solLamports: null, usd: null };
+    if (a.type === "swap_to_usdc") {
+      const r = row(a.mint);
+      out.amount = Number(a.amountRaw) / 10 ** a.decimals;
+      out.symbol = r?.symbol ?? null;
+      out.usd = r?.priceUsd != null ? out.amount * r.priceUsd : null;
+    } else if (a.type === "revoke" && a.accounts[0]) {
+      const first = a.accounts[0];
+      const r = row(first.mint);
+      const listed = a.accounts.filter((x) => x.mint === first.mint).reduce((n, x) => n + Number(x.amountRaw) / 10 ** x.decimals, 0);
+      out.amount = listed > 0 ? listed : (r?.amount ?? null);
+      out.symbol = first.symbol ?? r?.symbol ?? null;
+      out.usd = r?.priceUsd != null && out.amount !== null ? out.amount * r.priceUsd : null;
+    } else if (a.type === "close_accounts") {
+      out.solLamports = card.simulation?.solChangeLamports ?? a.accounts.reduce((n, x) => n + x.lamports, 0);
+      const solUsd = row("So11111111111111111111111111111111111111112")?.priceUsd;
+      out.usd = solUsd != null ? (out.solLamports / 1e9) * solUsd : null;
+    }
+    return out;
+  }
+
   getRun(runId: string): RunSummary | null {
     const rows = this.sql<{ body: string }>`SELECT body FROM runs WHERE id = ${runId}`;
     return rows.length ? (JSON.parse(rows[0].body) as RunSummary) : null;
@@ -775,6 +804,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
           cards = [{ id: crypto.randomUUID(), candidateId: insight.id, kind: "insight", title: t.title, body: t.body, facts: insight.facts, action: insight.action, severity: insight.severity, status: "open", wording: "template", createdAt: at, updatedAt: at, caseFile: insight.caseFile }, ...cards];
         }
       }
+
+      // The figures each card's face shows in dollars, at this look's prices (display only).
+      cards = withSales(cards, snapshot, rows);
 
       // Why the day's biggest movers moved: a look into each (trades, holders, news, sector, liquidity), reused for
       // WHY_FRESH_MS. A token the watcher woke us for already has its own case file.

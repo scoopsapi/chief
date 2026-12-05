@@ -6,9 +6,12 @@ import { USDC_MINT } from "../../core/jupiter";
 import type { HoldingRow } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import type { SignResult, SignStep, TradeQuoteView } from "../live/types";
-import { errorText } from "../wallet";
+import { errorText, plainError } from "../wallet";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
+import { Details } from "./kit";
+import { money } from "./format";
+import { feeLine, solPriceOf } from "./cardMoney";
 
 const QUOTE_LIFE_S = 60;
 const KEEP_SOL = 0.012; // a buy leaves this much SOL for fees and the wrapped account's rent
@@ -39,7 +42,7 @@ function toRaw(text: string, decimals: number): string | null {
   return raw > 0n ? raw.toString() : null;
 }
 
-export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void }) {
+export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () => void; onBusy?: (busy: boolean) => void }) {
   const { state, actions } = useChief();
   const [side, setSide] = useState<"sell" | "buy">("sell");
   const [quote, setQuote] = useState<"SOL" | "USDC">("USDC");
@@ -76,6 +79,12 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
   const typed = raw ? (Number(raw) / 10 ** inDecimals) * (side === "sell" ? scale : 1) : 0;
   const tooMuch = side === "sell" ? typed > maxSell + 1e-12 : typed > spendable + 1e-12;
   const left = q ? Math.max(0, QUOTE_LIFE_S - Math.floor((now - gotAt) / 1000)) : 0;
+  // A signature under way: the sheet around this panel must not close.
+  useEffect(() => onBusy?.(step !== null), [step, onBusy]);
+  const solPrice = solPriceOf(holdings);
+  /** Dollars for an amount of this token, of SOL or of USDC. */
+  const usdOf = (n: number, what: "token" | "SOL" | "USDC") => (what === "USDC" ? n : what === "SOL" ? (solPrice ? n * solPrice : null) : h.priceUsd != null ? n * h.priceUsd : null);
+  const paren = (v: number | null) => (v === null ? "" : ` (${money(v)})`);
 
   const reset = () => {
     setQ(null);
@@ -143,20 +152,33 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
   const give = q ? `${fmt(q.quote.inUi)} ${side === "sell" ? sym : quote}` : "";
   const get = q ? `${fmt(q.quote.outUi)} ${side === "sell" ? quote : sym}` : "";
   const atLeast = q ? `${fmt(q.quote.minOutUi)} ${side === "sell" ? quote : sym}` : "";
+  const giveUsd = q ? usdOf(q.quote.inUi, side === "sell" ? "token" : quote) : null;
+  const getUsd = q ? usdOf(q.quote.outUi, side === "sell" ? quote : "token") : null;
+  const leastUsd = q ? usdOf(q.quote.minOutUi, side === "sell" ? quote : "token") : null;
+  const typedUsd = typed > 0 ? usdOf(typed, side === "sell" ? "token" : quote) : null;
+  const maxUsd = side === "sell" ? usdOf(maxSell, "token") : usdOf(spendable, quote);
 
   if (result && result.ok !== false) {
     return (
       <div className={`trade done${result.unknown ? " unknown" : ""}`} role="status">
         <p className="trade-h">{result.unknown ? "We couldn't confirm it went out" : result.confirmed === false ? "Sent: waiting for Solana to confirm" : "Done: confirmed on Solana"}</p>
         <p className="trade-line">
-          {result.unknown ? <>It may have gone through. Check it on Solscan or in your wallet's activity before trading again. </> : <>You {side === "sell" ? "sold" : "spent"} {give} for about {get}. </>}
+          {result.unknown ? (
+            <>It may have gone through. Check it on Solscan or in your wallet's activity before trading again. </>
+          ) : (
+            <>
+              You {side === "sell" ? "sold" : "spent"} {give}
+              {paren(giveUsd)} for about {get}
+              {paren(getUsd)}.{" "}
+            </>
+          )}
           <a href={result.solscan} target="_blank" rel="noreferrer">
             View on Solscan ↗
           </a>
         </p>
         <div className="card-actions">
-          <button className="btn btn-ghost" onClick={onClose}>
-            Close
+          <button className="btn btn-block" onClick={onClose}>
+            Done
           </button>
         </div>
       </div>
@@ -165,18 +187,22 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
 
   return (
     <div className="trade" aria-label={`Trade ${sym}`}>
-      <div className="trade-tabs" role="tablist">
+      <div className="seg trade-tabs" role="tablist" aria-label="Sell or buy">
         {(["sell", "buy"] as const).map((s) => (
-          <button key={s} role="tab" aria-selected={side === s} className={`chip ${side === s ? "chip-on" : ""}`} onClick={() => (setSide(s), setAmount(""), reset())}>
+          <button key={s} role="tab" aria-selected={side === s} onClick={() => (setSide(s), setAmount(""), reset())}>
             {s === "sell" ? `Sell ${sym}` : `Buy more ${sym}`}
           </button>
         ))}
-        <span className="trade-for">{side === "sell" ? "for" : "with"}</span>
-        {(["USDC", "SOL"] as const).map((c) => (
-          <button key={c} className={`chip ${quote === c ? "chip-on" : ""}`} aria-pressed={quote === c} onClick={() => (setQuote(c), side === "buy" && setAmount(""), reset())}>
-            {c}
-          </button>
-        ))}
+      </div>
+      <div className="trade-for-row">
+        <span className="trade-for">{side === "sell" ? "Receive as" : "Pay with"}</span>
+        <div className="chips">
+          {(["USDC", "SOL"] as const).map((c) => (
+            <button key={c} className={`chip ${quote === c ? "chip-on" : ""}`} aria-pressed={quote === c} onClick={() => (setQuote(c), side === "buy" && setAmount(""), reset())}>
+              {c}
+            </button>
+          ))}
+        </div>
       </div>
 
       {!confirming && (
@@ -194,17 +220,21 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
             <label className="trade-input">
               <span className="sr-only">Amount</span>
               <input inputMode="decimal" placeholder={side === "sell" ? `Amount of ${sym}` : `Amount of ${quote} to spend`} value={amount} onChange={(e) => (setAmount(e.target.value.replace(",", ".")), reset())} />
-              <span>{side === "sell" ? sym : quote}</span>
+              <span className="trade-unit">{side === "sell" ? sym : quote}</span>
             </label>
-            <p className="trade-avail">{side === "sell" ? `You can sell up to ${fmt(maxSell)} ${sym} in one go.` : `You can spend up to ${fmt(spendable)} ${quote}${quote === "SOL" ? " (keeping a little for fees)" : ""}.`}</p>
+            <p className="trade-usd" aria-live="polite">{typedUsd !== null ? `≈ ${money(typedUsd)}` : "\u00a0"}</p>
+            <p className="trade-avail">
+              {side === "sell" ? `You can sell up to ${fmt(maxSell)} ${sym} in one go.` : `You can spend up to ${fmt(spendable)} ${quote}${quote === "SOL" ? " (keeping a little for fees)" : ""}.`}
+              {maxUsd !== null ? ` That's about ${money(maxUsd)}.` : ""}
+            </p>
             {tooMuch && <p className="err">That's more than you have.</p>}
           </div>
           {!q && (
             <div className="card-actions">
               <button className="btn btn-primary" disabled={!raw || tooMuch || busy} onClick={getQuote}>
-                {busy ? "Asking Jupiter…" : "Get quote"}
+                {busy ? "Getting the best price…" : "Get quote"}
               </button>
-              <button className="btn btn-ghost" onClick={onClose}>
+              <button className="btn btn-link" onClick={onClose}>
                 Cancel
               </button>
             </div>
@@ -216,22 +246,65 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
       {q && !confirming && (
         <div className="trade-quote">
           <p className="trade-line">
-            You give <strong>{give}</strong> and get about <strong>{get}</strong> (at least {atLeast}).
+            You {side === "sell" ? "sell" : "spend"} <strong>{give}</strong>
+            {paren(giveUsd)} · you get about <strong>{getUsd !== null ? money(getUsd) : get}</strong> · {feeLine(solPrice).replace(/^Network fee at most/, "fee at most")}
           </p>
-          <p className="trade-meta">
-            Price impact {(q.quote.priceImpactPct * 100).toFixed(2)}%{q.quote.gapPct !== null ? ` · ${q.quote.gapPct.toFixed(1)}% from CoinGecko's price` : ""} · via {q.quote.route.join(" → ")} · checked against our caps
-          </p>
+          <dl className="facts trade-facts">
+            <div>
+              <dt>You get about</dt>
+              <dd>
+                {get}
+                {getUsd !== null && <small>{money(getUsd)}</small>}
+              </dd>
+            </div>
+            <div>
+              <dt>At the very least</dt>
+              <dd>
+                {atLeast}
+                {leastUsd !== null && <small>{money(leastUsd)}</small>}
+              </dd>
+            </div>
+            <div>
+              <dt>Network fee</dt>
+              <dd>
+                {feeLine(solPrice).replace(/^Network fee /, "")}
+                <small>Chief takes no fee</small>
+              </dd>
+            </div>
+          </dl>
+          <Details summary="Details" sum="route, price impact" className="trade-meta">
+            <dl className="facts">
+              <div>
+                <dt>Price impact</dt>
+                <dd>{(q.quote.priceImpactPct * 100).toFixed(2)}%</dd>
+              </div>
+              {q.quote.gapPct !== null && (
+                <div>
+                  <dt>Against CoinGecko's price</dt>
+                  <dd>{q.quote.gapPct.toFixed(1)}%</dd>
+                </div>
+              )}
+              <div>
+                <dt>Route</dt>
+                <dd>{q.quote.route.join(" → ")}, via Jupiter</dd>
+              </div>
+              <div>
+                <dt>Chief's safety caps</dt>
+                <dd className="up">Passed</dd>
+              </div>
+            </dl>
+          </Details>
           <div className="card-actions">
             {left > 0 ? (
               <button className="btn btn-primary" onClick={() => setConfirming(true)}>
-                Review ({left}s)
+                Review {side === "sell" ? "sale" : "buy"} · price held {left}s
               </button>
             ) : (
               <button className="btn btn-primary" onClick={getQuote} disabled={busy}>
                 Quote expired: get a new one
               </button>
             )}
-            <button className="btn btn-ghost" onClick={onClose}>
+            <button className="btn btn-link" onClick={onClose}>
               Cancel
             </button>
           </div>
@@ -242,7 +315,9 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
         <div className="pick confirm" role="alertdialog" aria-label="Are you sure?">
           <p className="pick-q">Are you sure?</p>
           <p className="trade-line">
-            You {side === "sell" ? "sell" : "spend"} <strong>{give}</strong> and get at least <strong>{atLeast}</strong>. A trade can't be undone once it lands. Your wallet shows the transaction before anything is sent.
+            You {side === "sell" ? "sell" : "spend"} <strong>{give}</strong>
+            {paren(giveUsd)} and get at least <strong>{atLeast}</strong>
+            {paren(leastUsd)}. A trade can't be undone once it lands. Your wallet shows the transaction before anything is sent.
           </p>
           {quote === "SOL" && alsoUnwraps !== undefined && alsoUnwraps > 0 && <p className="trade-line trade-unwrap">This also unwraps the {alsoUnwraps.toLocaleString("en-US", { maximumSignificantDigits: 4 })} wrapped SOL you hold into SOL.</p>}
           {step && <p className="sign-step" role="status">{STEP_TEXT[step] ?? "Working…"}</p>}
@@ -250,7 +325,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
             <button className="btn btn-primary" disabled={busy || left === 0} onClick={sign}>
               {left === 0 ? "Quote expired" : side === "sell" ? `Yes, sell ${sym}` : `Yes, buy ${sym}`}
             </button>
-            <button className="btn btn-ghost" disabled={busy} onClick={() => setConfirming(false)}>
+            <button className="btn" disabled={busy} onClick={() => setConfirming(false)}>
               Go back
             </button>
           </div>
@@ -260,7 +335,7 @@ export function TradePanel({ h, onClose }: { h: HoldingRow; onClose: () => void 
       {error && (
         <div className="notsent" role="alert">
           <p className="notsent-h">{/onchain/i.test(error) ? "It reached Solana but failed" : maybeSent ? "Not confirmed: check your wallet's activity" : "Not traded: nothing left your wallet"}</p>
-          <p className="notsent-why">{/user rejected|declined|cancel/i.test(error) ? "You cancelled it in your wallet." : error}</p>
+          <p className="notsent-why">{plainError(error)}</p>
         </div>
       )}
     </div>

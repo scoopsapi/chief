@@ -44,6 +44,31 @@ export function errorText(e: unknown): string {
   }
 }
 
+/**
+ * A wallet's or Solana's refusal in plain words, for the person: what happened, never a code. The raw words stay for
+ * the page's internals (?inside=1). Anything not recognised is shown as given.
+ */
+export function plainError(raw: string): string {
+  const e = raw.trim();
+  if (/user rejected|rejected the request|user declined|declined|cancel(l)?ed|denied/i.test(e)) return "You cancelled it in your wallet.";
+  if (/wallet changed the transaction/i.test(e)) {
+    const detail = e.match(/\(([^)]*)\)/)?.[1];
+    return `Your wallet changed part of the transaction after Chief built it, so Chief didn't send it${detail ? ` (${detail})` : ""}.`;
+  }
+  if (/final safety check/i.test(e)) return `Chief's last safety check refused the signed transaction: ${e.replace(/^our final safety check stopped it: /i, "")}`;
+  if (/build this card again|blockhash not found|block height exceeded|transaction expired|has expired/i.test(e)) return "That took too long and the transaction expired. Try again and sign within a minute.";
+  if (/0x1771|0x1788|slippage|SlippageToleranceExceeded/i.test(e)) return "The price moved too much while you were signing, so the trade stopped itself. Try again.";
+  if (/insufficient (funds|lamports)|not enough sol|custom program error: 0x1\b|attempt to debit/i.test(e)) return "There isn't enough SOL in your wallet to pay the network fee. Add a little SOL and try again.";
+  if (/simulation failed|custom program error|program error/i.test(e)) return "Solana's test run of the transaction failed, so it wasn't sent. Try again in a moment.";
+  if (/failed to fetch|networkerror|network error|load failed/i.test(e)) return "Your connection dropped before Chief answered. Check your connection and try again.";
+  if (/^HTTP 429\b|too many requests/i.test(e)) return "Too many requests right now. Try again in a minute.";
+  if (/^HTTP 40[13]\b/i.test(e)) return "Chief can't do that for this wallet. Sign in as its owner first.";
+  if (/^HTTP 404\b/i.test(e)) return "Chief couldn't find that any more. Refresh the page.";
+  if (/^HTTP 5\d\d\b|bad gateway|service unavailable/i.test(e)) return "Chief's server didn't answer. Try again in a minute.";
+  if (/gave no reason|\[object Object\]|the wallet refused it \(code/i.test(e)) return "Your wallet stopped it without saying why.";
+  return e;
+}
+
 export const toB64 = (bytes: Uint8Array) => {
   let s = "";
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]!);
@@ -115,7 +140,7 @@ export async function connect(w: Wallet): Promise<Signer> {
 }
 
 type Nonce = { domain: string; uri: string; nonce: string; nonceToken: string; issuedAt: string; expirationTime: string };
-const STATEMENT = "Sign in to Chief of Staff. This costs nothing and moves no funds.";
+const STATEMENT = "Sign in to Chief by Bumpwise. This costs nothing and moves no funds.";
 
 /** Signs in (Sign In With Solana, or the signMessage fallback) and returns the verified address plus the signer. */
 export async function signIn(w: Wallet): Promise<Signer & { address: string; via: "siws" | "message" }> {

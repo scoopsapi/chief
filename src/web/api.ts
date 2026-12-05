@@ -3,7 +3,7 @@
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
 import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
 import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState } from "../core/follow/contract";
-import type { OrderRule, RunSummary, StandingOrder } from "../core/types";
+import type { ReceiptCard, OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
 
@@ -134,11 +134,14 @@ export async function askWhy(wallet: string, mint: string): Promise<{ ok: boolea
 }
 
 /** One run as stored by the agent, for the receipt page. */
-export async function fetchRun(agentName: string, runId: string): Promise<RunSummary> {
-  const res = await fetch(`/api/runs/${encodeURIComponent(agentName)}/${encodeURIComponent(runId)}`);
-  if (res.status === 404) throw new Error("No run with that id is stored for this wallet.");
-  if (!res.ok) throw new Error(`The run could not be loaded (HTTP ${res.status}).`);
-  return (await res.json()) as RunSummary;
+/** A run as the agent stored it; with `tx`, also what the card signed with it did (for the receipt's headline). */
+export async function fetchRun(agentName: string, runId: string, tx?: string | null): Promise<RunSummary & { receipt?: ReceiptCard }> {
+  const q = tx ? `?tx=${encodeURIComponent(tx)}` : "";
+  const res = await fetch(`/api/runs/${encodeURIComponent(agentName)}/${encodeURIComponent(runId)}${q}`);
+  if (res.status === 404) throw Object.assign(new Error("We can't find that receipt. The link may be cut short, or it's older than 30 days."), { status: 404 });
+  if (res.status === 403) throw Object.assign(new Error("This receipt belongs to a private wallet. Sign in as that wallet to see it."), { status: 403 });
+  if (!res.ok) throw Object.assign(new Error("The receipt couldn't be loaded right now. Try again in a minute."), { status: res.status });
+  return (await res.json()) as RunSummary & { receipt?: ReceiptCard };
 }
 
 /**

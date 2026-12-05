@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CallError, CallLog, fetchJson, noCache, type JsonCache } from "../src/core/calls";
-import { parseBalances, parseOhlcv, parsePnl, parsePoolsMulti, parseTokenInfo, parseTokensMulti, WSOL_MINT } from "../src/core/cg";
+import { logoUrl, parseBalances, parseOhlcv, parsePnl, parsePoolsMulti, parseTokenInfo, parseTokensMulti, WSOL_MINT } from "../src/core/cg";
 import { parseTokenAccounts } from "../src/core/helius";
 
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
@@ -33,6 +33,16 @@ describe("CoinGecko parsers on recorded answers (Dec 2 live checks)", () => {
     const wif = t.find((x) => x.symbol.includes("WIF"));
     expect(wif?.topPool).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
     expect(wif?.priceUsd).toBeGreaterThan(0);
+    // The logo, for the page: only on CoinGecko's or GeckoTerminal's own hosts.
+    expect(wif?.imageUrl).toMatch(/^https:\/\/coin-images\.coingecko\.com\//);
+  });
+
+  it("a token's logo is used only from CoinGecko's or GeckoTerminal's hosts, over https", () => {
+    expect(logoUrl("https://assets.geckoterminal.com/abc")).toBe("https://assets.geckoterminal.com/abc");
+    expect(logoUrl("http://coin-images.coingecko.com/x.png")).toBeNull();
+    expect(logoUrl("https://evil.example/coingecko.com.png")).toBeNull();
+    expect(logoUrl("https://coingecko.com.evil.example/x.png")).toBeNull();
+    expect(logoUrl(null)).toBeNull();
   });
 
   it("token info: safety fields", () => {

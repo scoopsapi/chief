@@ -118,7 +118,7 @@ export function CaseFileView({ card, caseFile }: { card: Card; caseFile: CaseFil
       {t.kind === "move" ? (
         <p className="case-trigger">
           <span className={`case-pulse ${t.changePct < 0 ? "is-down" : "is-up"}`} aria-hidden="true" />
-          <span className="case-k">What woke me</span>{" "}
+          <span className="case-k">What woke Chief</span>{" "}
           <span>
             {name} moved <strong className={`move ${t.changePct < 0 ? "move-down" : "move-up"}`}>{movePct(t.changePct)}</strong> in {windowText(t.windowMinutes)}
             {t.fromUsd !== null && t.toUsd !== null && (
@@ -135,12 +135,12 @@ export function CaseFileView({ card, caseFile }: { card: Card; caseFile: CaseFil
         </p>
       ) : (
         <p className="case-trigger case-trigger-quiet">
-          <span className="case-k">Found on</span> the hourly run
+          <span className="case-k">Found on</span> a regular check
         </p>
       )}
       {summary && (
         <blockquote className="case-summary">
-          <span className="case-k">Claude's read</span>
+          <span className="case-k">In short</span>
           <span className="case-summary-t">{parts.map((p, i) => (typeof p === "string" ? <span key={i}>{p}</span> : <FactChip key={i} fact={p} />))}</span>
         </blockquote>
       )}
@@ -160,16 +160,16 @@ export function OrderQuote({ card }: { card: Card }) {
   if (!order)
     return card.orderId ? (
       <div className="order-q">
-        <p className="order-said muted">From a standing order that is no longer on your list.</p>
+        <p className="order-said muted">From an alert that is no longer on your list.</p>
       </div>
     ) : null;
   return (
     <div className="order-q">
       <p className="order-said">
-        <span className="case-k">You asked</span> <q>{order.text}</q>
+        <span className="case-k">Your alert</span> <q>{order.text}</q>
       </p>
       <p className="order-und">
-        <span className="case-k">I understood</span> {order.understood}
+        <span className="case-k">Chief read it as</span> {order.understood}
       </p>
     </div>
   );

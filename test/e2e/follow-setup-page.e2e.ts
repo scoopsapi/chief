@@ -77,7 +77,7 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/me");
     await page.goto(chief.url.href);
     await me;
-    await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address);
     const link = page.locator("header.top a.dz-link");
     await link.waitFor({ timeout: 15_000 });

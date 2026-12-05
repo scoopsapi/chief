@@ -4,7 +4,8 @@
 import { useMemo, useState } from "react";
 import type { AccountRef, Card } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
-import { sol } from "./format";
+import { sol, money as usd } from "./format";
+import { isSpam } from "../../core/spam";
 
 const WSOL = "So11111111111111111111111111111111111111112";
 
@@ -29,7 +30,7 @@ export function ReclaimPicker({ card, onCancel, onConfirm }: { card: Card; onCan
     if (card.action.type !== "close_accounts") return [];
     return card.action.accounts.map((ref) => {
       const amount = amountOf(ref);
-      const label = ref.symbol || short(ref.mint);
+      const label = ref.symbol && !isSpam({ mint: ref.mint, symbol: ref.symbol }) ? ref.symbol : short(ref.mint);
       const kind: Line["kind"] = ref.amountRaw === "0" ? "empty" : ref.mint === WSOL ? "unwrap" : "burn";
       const price = ref.mint === WSOL ? prices.get(WSOL) : prices.get(ref.mint);
       return { ref, kind, amount, label, valueUsd: price != null && kind !== "empty" ? amount * price : null };
@@ -43,6 +44,8 @@ export function ReclaimPicker({ card, onCancel, onConfirm }: { card: Card; onCan
   const burns = chosen.filter((l) => l.kind === "burn");
   // An account's lamports are everything that comes back when it closes (rent, and the SOL itself when it is wrapped).
   const lamports = chosen.reduce((n, l) => n + l.ref.lamports, 0);
+  const solPrice = prices.get(WSOL) ?? null;
+  const solDollars = (lam: number) => (solPrice ? ` (${usd((lam / 1e9) * solPrice)})` : "");
   const toggle = (a: string) =>
     setPicked((p) => {
       const n = new Set(p);
@@ -76,7 +79,8 @@ export function ReclaimPicker({ card, onCancel, onConfirm }: { card: Card; onCan
           ))}
         </ul>
         <p className="confirm-sum">
-          You get back about <strong>{sol(lamports)} SOL</strong>.{burns.length > 0 && <strong> Burning can't be undone.</strong>} Your wallet will show the transaction before anything is sent.
+          You get back about <strong>{sol(lamports)} SOL</strong>
+          {solDollars(lamports)}.{burns.length > 0 && <strong> Burning can't be undone.</strong>} Your wallet will show the transaction before anything is sent.
         </p>
         <div className="card-actions">
           <button className="btn btn-primary" onClick={() => onConfirm(chosen.map((l) => l.ref.account))}>
@@ -122,7 +126,9 @@ export function ReclaimPicker({ card, onCancel, onConfirm }: { card: Card; onCan
                   {l.kind === "empty" ? `${l.label} account` : `${amountText(l.amount)} ${l.label}`}
                   {l.valueUsd !== null && <span className="pick-val"> · {money(l.valueUsd)}</span>}
                 </span>
-                <span className="pick-rent">+{sol(l.ref.lamports)} SOL</span>
+                <span className="pick-rent">
+                  +{sol(l.ref.lamports)} SOL{solDollars(l.ref.lamports)}
+                </span>
               </label>
             ))}
           </fieldset>

@@ -136,7 +136,7 @@ export function templateLines(input: BriefInput, b = briefFacts(input)): string[
   const nowV = input.now.valueUsd;
   const lines: string[] = [];
   const marketLine = input.market ? `The market: ${input.market.fearGreedLabel}; ${input.market.why.replace(/\.$/, "")} (Bumpwise Traders' desk).` : null;
-  if (nowV == null) return ["I couldn't price your holdings this time; I'll try again within the hour."];
+  if (nowV == null) return ["I couldn't price your holdings this time; I'll try again at the next check."];
   if (b.changePct !== null) {
     const thenV = input.then!.valueUsd!;
     lines.push(

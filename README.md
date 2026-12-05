@@ -1,8 +1,8 @@
-# Chief of Staff
+# Chief by Bumpwise
 
 **What's happening in your Solana wallet, and why.**
 
-Your own AI agent watches your holdings every hour. When you open it, it tells you what changed since you last looked,
+Your own AI agent checks your holdings every 4 hours, and right away when one moves sharply. When you open it, it tells you what changed since you last looked,
 and why: one wallet dumped the token, the whole market sold off, or the tokenized stock moved because the share itself
 did. Nothing happens without your signature.
 
@@ -23,7 +23,7 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 - **The market backdrop.** Today's market read (fear and greed, SOL against its 50-day average, how many tokens rose)
   comes from Bumpwise Traders' public desk, along with their traders' notes on tokens they traded. It's credited
   wherever it appears.
-- **Woken by moves.** Between the hourly checks, a watcher reads prices every minute (and streams them while you look).
+- **Woken by moves.** Between the checks every 4 hours, a watcher reads prices every minute (and streams them while you look).
   It wakes your agent when something you hold moves 12% within 15 minutes.
 - **Only what needs you.** Cards appear only when something calls for a decision:
   - a forgotten token approval someone could still use;
@@ -40,8 +40,8 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   sale, adding to positions that kept falling, one token taking most of your buys), each with its numbers and with SOL's
   own move alongside, and offers a matching standing order you can turn on. Never advice to buy or sell; only you see it.
 - **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
-- **Housekeeping, out of the way.** Getting rent back from empty token accounts waits under Housekeeping until you
-  want it.
+- **Get SOL back, out of the way.** Rent sitting in empty token accounts waits behind the "Clean up" button (with its
+  dollar amount) until you want it; you pick exactly which accounts go.
 
 | | |
 |---|---|
@@ -51,11 +51,22 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 
 ## Try it in a minute
 
-From the landing page:
-1. **Watch the live agent:** a public demo wallet, read-only, with its hourly check-ins.
-2. **Try a sample wallet:** tokenized stocks, a memecoin trader, or one big bet. These are real public wallets, read-only.
-3. **Paste any wallet:** a read-only look at any Solana address in about 25 seconds.
-4. **Connect your wallet:** sign in once (it costs nothing and moves no funds) and your own agent starts watching.
+From the home page:
+1. **Connect your wallet:** one signature to sign in (it costs nothing and can't move funds), and Chief's home becomes
+   your wallet: its total and today's change, what needs you, what changed since you last looked, what you hold.
+2. **Or look first:** paste any Solana address for a read-only look in about 25 seconds.
+3. **See an example wallet:** the live demo wallet, read-only; "More examples" has three real public wallets
+   (tokenized stocks, a memecoin trader, one big bet).
+
+### Chief's internals, for judges
+
+The app keeps internals out of a normal user's way. Add `?inside=1` to any address (or follow "Watch a look, call by
+call" on the How Chief works page, `/how`) to see them: the run console with every API call of a look (source,
+endpoint, status, time, credits and Claude's cost), each number's call under "Show the sources", call ids in each
+card's Why?, and the raw wallet or Solana error under a plain one. Receipts (`/r/<agent>/<run>?tx=<signature>`) lead
+with what was signed; "How this is verified" shows the fingerprints. The fingerprint is sha256 of
+`JSON.stringify({ id, wallet, startedAt, calls: calls.map(c => [c.id, c.path, c.status, c.at]), blocks, cardIds, headline })`,
+and the signed transaction's memo carries `chief:v1 run=<run id> h=<first 16 hex>`.
 
 ## How the CoinGecko API is used
 
@@ -81,7 +92,7 @@ CoinGecko is the agent's main data source. Every number on the page links back t
 | `/rwas/issuers/list`, `/rwas/issuers/{id}`, `/rwas/list`, `/rwas/{id}` | Which holdings are tokenized stocks, ETFs or commodities, who issues them, and the other issuers' versions |
 
 Answers every wallet can share (token details, pools, the tokenized-stock directory) are cached in one Durable Object.
-A typical hourly check costs about 6 to 20 credits, and a "why" look about 8.
+A typical check costs about 6 to 20 credits, and a "why" look about 8.
 
 ## How Solana is used
 
@@ -149,7 +160,7 @@ from 2:14 PM"). A refused request, or one that started no new work, is given bac
 
 | | Signed in | Not signed in |
 |---|---|---|
-| Chief's automatic hourly check of your own wallet | not counted | — |
+| Chief's automatic check of your own wallet (every 4 hours) | not counted | — |
 | Run now on your own wallet | 1 a day | — |
 | Look at another wallet (pasted, demo or sample) | 1 a day per wallet, at most 3 different wallets a day | 1 wallet a day per network |
 | Why? on a holding | 1 a day per holding (the answer is saved for the day); at most 30 different holdings a day | the same, at most 10 a day |
@@ -161,21 +172,21 @@ from 2:14 PM"). A refused request, or one that started no new work, is given bac
 | Sign-ins | 10 a day per wallet; 20 an hour per network | 20 an hour per network |
 
 Signing in or opening the page starts a fresh look only when the last one is older than the wallet's check interval
-(`CHECK_INTERVAL_S` in `src/worker/schedule.ts`, now every hour); otherwise you see the saved look.
+(`CHECK_INTERVAL_S` in `src/worker/schedule.ts`, now every 4 hours); otherwise you see the saved look.
 
-- **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new hourly agents a day
+- **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new agents a day
   in all; past that a new wallet still signs in, and its scheduled checks start at the next 00:00 UTC (the page says
   when), taking from that day's 50; if that day is full too, it waits for the next. Until then it looks when you open
   the page or tap Run now. A wallet that signed in before is never held back.
 - **The shared daily budget** (Claude $15, CoinGecko 15,000 credits, Helius 7,000 credits a day) is spent by everyone
   together. Looks at wallets other than your own (signed in or not, the demo and sample wallets too, and Why? on them)
-  may use at most 40% of each, so your own wallet's runs, the hourly checks, cards and trades always keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, hourly checks,
+  may use at most 40% of each, so your own wallet's runs, the regular checks, cards and trades always keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, regular checks,
   Why? and trade quotes pause until 00:00 UTC, and the page says when they start again in your time. When Claude is used
   up, Chief writes in plain wording until then.
 - A refused request answers `429` (or `503` when the shared budget is used up) with `Retry-After`. `GET /api/limits`
   returns your own counts: for each limit `used`, `limit`, `window` and `resetsAt`.
 - **The Danger Zone's own allowances.** The follow desks (Breakout and plans) have their own 3,000 Helius credits a day
-  (the shared Helius plan is 10,000 in all: 7,000 above, 3,000 here), so desks and hourly agents can't use up each
+  (the shared Helius plan is 10,000 in all: 7,000 above, 3,000 here), so desks and wallet agents can't use up each
   other's. Every Solana request a desk makes is counted as it is made. When the desks' allowance is used up, there are
   no new buys and no scheduled account reads until 00:00 UTC, and the desk's page says so; what protects money is never
   held back by any cap: sales, stop-losses and backstops (with the reads they need), and the owner's controls
@@ -191,7 +202,7 @@ Signing in or opening the page starts a fresh look only when the last one is old
 
 Known and accepted: the 40% share is checked before a look, so looks already under way can take it a little past 40%;
 a look's Claude spend is measured as the change in that wallet's agent's day spend over the look, so anything else that
-agent spends on Claude in those seconds (for the demo and sample wallets, their own hourly check) is counted in it; and two first sign-ins of one wallet at the same
+agent spends on Claude in those seconds (for the demo and sample wallets, their own regular check) is counted in it; and two first sign-ins of one wallet at the same
 moment both take a new-wallet count.
 
 The numbers live in one table, `src/worker/limits.ts`.
@@ -200,7 +211,7 @@ The numbers live in one table, `src/worker/limits.ts`.
 
 - **Cloudflare Workers:** one Worker serves the page and the API.
 - **Durable Objects:**
-  - `ChiefAgent` (Cloudflare Agents SDK), one per wallet, with its own SQLite: the hourly schedule, holdings snapshots
+  - `ChiefAgent` (Cloudflare Agents SDK), one per wallet, with its own SQLite: the schedule (every 4 hours), holdings snapshots
     kept for 30 days, memory and standing orders, and live state streamed to the page.
   - `Watcher`: price polling and the live stream.
   - `Budget`: daily caps for Claude, CoinGecko and Helius.

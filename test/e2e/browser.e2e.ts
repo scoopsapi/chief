@@ -65,43 +65,50 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     return out;
   }
 
-  /** Cleanup lives under Housekeeping, folded away; open it before touching a cleanup card. */
-  async function openHousekeeping() {
-    const fold = page.locator("details.fold", { hasText: "Housekeeping" });
-    await fold.waitFor();
-    if (!(await fold.evaluate((e) => (e as HTMLDetailsElement).open))) await fold.locator("summary").click();
+  /** Clean-up cards live in the Clean up sheet (the quick action under the total); open it before touching one. */
+  async function openCleanup() {
+    await page.locator(".qa", { hasText: "Clean up" }).click();
+    await page.locator('[data-sheet="clean-up"]').waitFor();
   }
 
   async function signInFromLanding(key: TestKey) {
     await page.goto(chief.url.href);
-    await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === key.address && u.searchParams.get("k") === "own");
     await expect.poll(me).toBe(key.address);
     // The first run starts about two seconds after sign-in and streams in: the holdings lead the page.
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
-    await openHousekeeping();
+    await openCleanup();
     await page.getByRole("button", { name: "Review and pick" }).waitFor({ timeout: 20_000 });
   }
 
-  it("leads with your holdings and what changed since you last looked; cleanup is folded away under Housekeeping", async () => {
+  it("leads with your wallet's total, then what needs you, what changed since you last looked and what you hold; cleanup waits behind Clean up", async () => {
     const [A] = await keys(1);
     await installWallet(page, [A]);
     await page.goto(chief.url.href);
-    await page.getByRole("button", { name: "Sign in with Test Wallet" }).click();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
-    // Order on the page: your wallet, then the brief, then what needs you.
-    const tops = await page.evaluate(() => ["section.holdings", "section.brief-panel", "#inbox-h"].map((q) => document.querySelector(q)!.getBoundingClientRect().top));
+    // Order on the page: the total, what needs you, the brief, then what you hold.
+    await page.locator("#inbox-h").waitFor({ timeout: 20_000 });
+    const tops = await page.evaluate(() => [".holdings-total", "#inbox-h", "section.brief-panel", "section.holdings"].map((q) => document.querySelector(q)!.getBoundingClientRect().top));
     expect(tops[0]).toBeLessThan(tops[1]);
     expect(tops[1]).toBeLessThan(tops[2]);
+    expect(tops[2]).toBeLessThan(tops[3]);
     expect(await page.locator(".holdings .holding").count()).toBeGreaterThan(1);
     expect(await page.locator(".holdings .holding").first().innerText()).toMatch(/\$/);
-    // The brief arrives from the first run, written by "Claude" with code's figures in it.
-    await expect.poll(() => page.locator(".brief-lines li").first().textContent(), { timeout: 15_000 }).toMatch(/^Your wallet is \$[\d,]+\.\d\d\.$/);
-    // No "SOL recovered" hero: it sits inside the folded Housekeeping section.
-    const fold = page.locator("details.fold", { hasText: "Housekeeping" });
+    // The brief arrives from the first run, written by "Claude" with code's figures in it; the page shows its lines
+    // after the first, which only restates the total the page already leads with.
+    await expect.poll(async () => (await chief.state(A.address)).brief?.lines[0] ?? "", { timeout: 15_000 }).toMatch(/^Your wallet is \$[\d,]+\.\d\d\.$/);
+    const lines = (await chief.state(A.address)).brief!.lines;
+    await expect.poll(() => page.locator(".brief-lines li").first().textContent(), { timeout: 15_000 }).toBe(lines[1]);
+    expect(await page.locator(".brief-lines li", { hasText: lines[0]! }).count()).toBe(0);
+    // No "SOL recovered" hero and no clean-up card on the page: they wait in the Clean up sheet (and the folded
+    // "Get SOL back" block), with the dollars to get back on the button.
+    expect(await page.locator(".qa", { hasText: "Clean up" }).innerText()).toMatch(/\+\$\d/);
+    const fold = page.locator("details.fold").filter({ has: page.locator("summary", { hasText: "Get SOL back" }) });
     expect(await fold.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
-    expect(await page.locator(".counter-n").isVisible()).toBe(false);
-    expect(await page.getByRole("button", { name: "Review and pick" }).isVisible()).toBe(false);
+    expect(await page.locator(".counter-n").count()).toBe(0);
+    expect(await page.getByRole("button", { name: "Review and pick" }).count()).toBe(0);
     // Check-ins lead with the holdings and never claim a clean-up.
     const s = await chief.state(A.address);
     expect(s.timeline[0].headline).toMatch(/^Watched \d+ holdings · \$/);
@@ -109,21 +116,22 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     expect(world.briefRequests.length).toBeGreaterThan(0);
   });
 
-  it("signs in, opens my inbox from the start page, and signs out", async () => {
+  it("signs in from the start page; signed in, home is your wallet; signs out from Your account", async () => {
     const [A] = await keys(1);
     const wallet = await installWallet(page, [A]);
     await signInFromLanding(A);
     expect(wallet.signIns).toEqual(["siws"]);
     await expect.poll(() => page.locator(".brief-kicker").textContent()).toContain("Your wallet");
+    // Home, signed in, is your own wallet (no "Open my wallet" stop on the way).
+    await page.keyboard.press("Escape"); // the Clean up sheet
     await page.getByRole("link", { name: "Chief by Bumpwise, home" }).click();
-    await page.getByText(`Signed in as ${short(A.address)}`).waitFor();
-    await page.getByRole("button", { name: "Open my wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === A.address && u.searchParams.get("k") === "own");
-    await openHousekeeping();
+    await openCleanup();
     await page.getByRole("button", { name: "Review and pick" }).waitFor();
-    await page.getByRole("link", { name: "Chief by Bumpwise, home" }).click();
-    await page.getByRole("button", { name: "Not you? Sign out" }).click();
-    await page.getByRole("button", { name: "Sign in with Test Wallet" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: `Your account, ${short(A.address)}` }).click();
+    await page.locator('[data-sheet="account"]').getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("button", { name: "Connect Test Wallet" }).waitFor();
     await expect.poll(me).toBeNull();
   });
 
@@ -209,7 +217,7 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     await page.getByRole("button", { name: `Sign in as ${short(B.address)}` }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === B.address && u.searchParams.get("k") === "own");
     await expect.poll(me).toBe(B.address);
-    await openHousekeeping();
+    await openCleanup();
     await page.getByRole("button", { name: "Review and pick" }).waitFor({ timeout: 20_000 });
     expect(await page.getByRole("button", { name: "Review and pick" }).isEnabled()).toBe(true);
     expect(await page.locator(".brief-kicker").textContent()).toContain("Your wallet");
@@ -224,8 +232,9 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     await expect.poll(me).toBeNull();
     await expect.poll(() => page.locator(".brief-kicker").textContent()).toContain("read-only");
     expect(url().searchParams.get("k")).toBeNull();
-    // The owner's inbox is no longer on the page, and nothing on it can be signed.
-    await expect.poll(() => page.locator("button", { hasText: /^Sign to / }).and(page.locator(":enabled")).count()).toBe(0);
+    // The owner's inbox is no longer on the page, and nothing on it can be signed: owner-only buttons are hidden.
+    await expect.poll(() => page.locator(".card-sign").count()).toBe(0);
+    await expect.poll(() => page.locator(".qa").count()).toBe(0);
   });
 
   // BUG (page): after a disconnect the page shows the same wallet as a read-only look (its "peek-" agent) but never
@@ -252,7 +261,7 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     await page.goto(`${chief.url.origin}/?w=${sample}`);
     // The live agent, not sample data: a sample wallet starts its own look at once, so the page shows either that look
     // under way or (in a fake world with no holdings for it) that there is no run yet.
-    await page.locator(".brief-h").filter({ hasText: /No run yet for this wallet|Looking over this wallet now|Here's this wallet/ }).waitFor({ timeout: 15_000 });
+    await page.locator(".brief-h").filter({ hasText: /hasn't looked at this wallet yet|is looking at this wallet now|need(s)? its owner/ }).waitFor({ timeout: 15_000 });
     expect(await page.getByText("Mock mode is on").count()).toBe(0);
     expect(await page.getByText("Sample data.").count()).toBe(0);
     // The agent unreachable: the page says so and shows nothing in its place.

@@ -1,3 +1,8 @@
+// A wallet's page: yours when signed in (home), or a looked-up or example wallet, read-only. In a fixed order: what it
+// is worth and today's change, the quick actions, what needs you, what changed since you last looked, what you hold,
+// then "Chief works for you" (alerts, your trading, SOL to get back, activity). Trade, alerts and clean-up open as
+// sheets over the page. Owner-only controls are hidden (not greyed) on someone else's wallet.
+import { useState, type ReactNode } from "react";
 import { useChief } from "../live/ChiefProvider";
 import type { ViewKind } from "../live/types";
 import { CardView } from "./CardView";
@@ -6,12 +11,19 @@ import { Counter, Memory, Timeline, WatchStatus } from "./Panels";
 import { Holdings } from "./Holdings";
 import { BriefPanel } from "./BriefPanel";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
-import { Orders } from "./Orders";
+import { AlertForm, AlertList } from "./Orders";
 import { TradingPanel } from "./TradingPanel";
-import { useNow } from "./shared";
-import { ago, movePct, shortAddr, until } from "./format";
-import { solscanAccount } from "../config";
-import { localTime, madeAt } from "../limits";
+import { TradePanel } from "./TradePanel";
+import { INSIDE, useNow } from "./shared";
+import { ago, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
+import { DEMO_WALLET, SAMPLE_WALLETS, solscanAccount } from "../config";
+import { localTime, madeAt, refreshLimits } from "../limits";
+import { errorText, plainError } from "../wallet";
+import { LimitNote } from "./Limits";
+import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
+import { Icon } from "./icons";
+import { solPriceOf } from "./cardMoney";
+import { isSpam } from "../../core/spam";
 
 /** "at 7:00 PM" or "tomorrow at 7:00 PM", in the reader's own time. */
 const startsPhrase = (iso: string, now: number) => {
@@ -19,29 +31,27 @@ const startsPhrase = (iso: string, now: number) => {
   return t.startsWith("tomorrow") ? t : `at ${t}`;
 };
 
-const KIND_LABEL: Record<ViewKind, string> = { demo: "Demo wallet · read-only", sample: "Sample wallet", pasted: "Any wallet · read-only look", own: "Your wallet" };
-
-function greeting(h: number) {
-  return h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+function kindLabel(kind: ViewKind, wallet: string): string {
+  if (kind === "demo" || wallet === DEMO_WALLET) return "Example wallet";
+  if (kind === "sample") return `Example: ${SAMPLE_WALLETS.find((s) => s.address === wallet)?.title.toLowerCase() ?? "a sample wallet"}`;
+  if (kind === "pasted") return "Looked up";
+  return "Your wallet";
 }
 
 /** Shown instead of any data when the agent cannot be reached: nothing is invented to fill the page. */
-function Offline({ reason, onRetry, kind }: { reason: string; onRetry: () => void; kind: ViewKind }) {
+function Offline({ onRetry, kind }: { onRetry: () => void; kind: ViewKind }) {
   return (
-    <section className="panel offline" role="alert" aria-labelledby="offline-h">
+    <section className="c-card offline" role="alert" aria-labelledby="offline-h">
       <p className="kicker">Agent unreachable</p>
       <h2 id="offline-h" className="offline-h">
-        I can't reach {kind === "own" ? "your" : "this wallet's"} agent right now.
+        Chief can't reach {kind === "own" ? "your" : "this"} wallet right now.
       </h2>
-      <p className="offline-p">
-        The page could not get the agent's state ({reason}). Rather than show anything that might not be true, it shows nothing.
-        {kind === "own" ? " Your hourly runs are kept by the agent itself, not by this page." : ""}
-      </p>
+      <p className="offline-p">Rather than show something that might not be true, it shows nothing.{kind === "own" ? " Your regular checks keep running on their own." : ""}</p>
       <div className="card-actions">
         <button className="btn btn-primary" onClick={onRetry}>
           Try again
         </button>
-        <a className="btn btn-ghost" href="/">
+        <a className="btn btn-link" href="/">
           Back to the start
         </a>
       </div>
@@ -49,164 +59,350 @@ function Offline({ reason, onRetry, kind }: { reason: string; onRetry: () => voi
   );
 }
 
-export function WalletView({ me }: { me: string | null }) {
-  const { state, source, offlineReason, retry, wallet, kind } = useChief();
+/** Check now: a fresh look at this wallet (Run now), with its limit beside it. */
+function CheckNow({ kind }: { kind: ViewKind }) {
+  const { state, actions, source } = useChief();
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const running = !!state?.currentRun;
+  if (source !== "live" && source !== "mock") return null;
+  async function run() {
+    setAsking(true);
+    setNote(null);
+    try {
+      const r = await actions.runNow();
+      if (!r.started) setNote(r.reason ? `Not started: ${r.reason}.` : "Not started.");
+    } catch (e) {
+      setNote(`Check now failed: ${plainError(errorText(e))}`);
+    } finally {
+      setAsking(false);
+      void refreshLimits();
+    }
+  }
+  return (
+    <div className="check-now">
+      <button className="btn btn-small" onClick={run} disabled={running || asking}>
+        <Icon name="refresh" />
+        {running ? "Checking…" : asking ? "Starting…" : "Check now"}
+      </button>
+      {source === "live" && <LimitNote k={kind === "own" ? "run_now" : "looks"} />}
+      {note && (
+        <p className="check-note" role="status">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function QuickAction({ icon, label, sub, onClick }: { icon: "trade" | "bell" | "broom"; label: string; sub?: string; onClick: () => void }) {
+  return (
+    <button type="button" className="qa" onClick={onClick}>
+      <Icon name={icon} />
+      <span className="qa-t">{label}</span>
+      {sub && <span className="qa-s">{sub}</span>}
+    </button>
+  );
+}
+
+type SheetKind = { kind: "trade"; mint: string | null } | { kind: "alerts" } | { kind: "cleanup" } | null;
+
+export function WalletView({ me, onConnect, onMine }: { me: string | null; onConnect: () => void; onMine: () => void }) {
+  const { state, source, retry, wallet, kind } = useChief();
   const now = useNow(15_000);
+  const [sheet, setSheet] = useState<SheetKind>(null);
+  const [busy, setBusy] = useState(false);
   const canAct = source === "mock" || (me !== null && me === wallet);
+  const own = kind === "own";
   const open = state?.cards.filter((c) => c.status === "open") ?? [];
   const needs = open.filter((c) => NEEDS_YOU.has(c.kind));
   const recentDone = (state?.cards ?? []).filter((c) => c.status !== "open" && NEEDS_YOU.has(c.kind) && now - Date.parse(c.updatedAt) < 48 * 3600_000).slice(0, 4);
   const notes = open.filter((c) => HOLDING_NOTES.has(c.kind));
   const chores = (state?.cards ?? []).filter((c) => c.kind === "reclaim").slice(0, 6);
-  const openChores = chores.filter((c) => c.status === "open").length;
-  const date = new Date(now).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  const openChores = chores.filter((c) => c.status === "open");
+  const p = state?.portfolio;
+  const solPrice = solPriceOf(p?.holdings);
+  const cleanupLamports = openChores.reduce((n, c) => n + (c.action.type === "close_accounts" ? c.action.accounts.reduce((m, a) => m + a.lamports, 0) : 0), 0);
+  const cleanupUsd = solPrice ? (cleanupLamports / 1e9) * solPrice : null;
   const fresh = state && !state.lastRun && !state.currentRun;
-  // A run woken by a move leads the hero: what moved, and that the agent looked into it.
   const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
-  const lastEvent = !state?.currentRun && state?.lastRun?.trigger === "event" ? state.lastRun.event : undefined;
-  const evName = (e: { symbol?: string; mint: string }) => e.symbol ?? shortAddr(e.mint);
+  // Hidden (spam) tokens never count toward the total: a fake priced by its own thin pool would only mislead.
+  const spamRows = (p?.holdings ?? []).filter((h) => isSpam(h));
+  const spamUsd = spamRows.reduce((n, h) => n + (h.valueUsd ?? 0), 0);
+  const totalUsd = p?.valueUsd != null ? Math.max(0, p.valueUsd - spamUsd) : null;
+  const todayUsd = totalUsd != null && p?.change24hPct != null ? totalUsd - totalUsd / (1 + p.change24hPct / 100) : null;
+  const tradeH = sheet?.kind === "trade" && sheet.mint ? p?.holdings.find((h) => h.mint === sheet.mint) : undefined;
+  const tradable = (p?.holdings ?? []).filter((h) => !h.native && h.symbol !== "USDC" && h.priceUsd != null && !isSpam(h));
+  const close = () => {
+    setSheet(null);
+    setBusy(false);
+  };
+
+  const status: ReactNode =
+    source === "offline" ? (
+      "Chief can't reach this wallet right now."
+    ) : !state ? (
+      "Connecting…"
+    ) : liveEvent ? (
+      <>
+        {isSpam(liveEvent) ? "A hidden token" : (liveEvent.symbol ?? shortAddr(liveEvent.mint))} just moved {movePct(liveEvent.changePct)}. Chief is looking into it now.
+      </>
+    ) : state.currentRun && !p ? (
+      <>Chief is looking at this wallet now. About 25 seconds.</>
+    ) : fresh ? (
+      <>Chief hasn't looked at this wallet yet.</>
+    ) : needs.length > 0 ? (
+      <>
+        {needs.length} thing{needs.length > 1 ? "s" : ""} need{needs.length > 1 ? "" : "s"} {own ? "you" : "its owner"}
+      </>
+    ) : (
+      <>Nothing needs {own ? "you" : "its owner"} right now</>
+    );
 
   return (
     <main id="main" className="wallet-view">
       {source === "mock" && (
-        <p className="banner" role="note">
+        <p className="banner mock-banner" role="note">
           <strong>Sample data.</strong> Mock mode is on (?mock=1). Signing here is simulated; nothing is sent.{" "}
           <a href="/" className="banner-leave">
             Leave sample data
           </a>
         </p>
       )}
-
-      <section className="brief" aria-labelledby="brief-h">
-        <p className="kicker brief-kicker">
-          {date} ·{" "}
-          <a href={solscanAccount(wallet)} target="_blank" rel="noreferrer" className="mono">
-            {shortAddr(wallet)}
-          </a>{" "}
-          · {KIND_LABEL[kind]}
-        </p>
-        <h1 id="brief-h" className="brief-h">
-          {source === "offline" ? (
-            "Your chief of staff is out of reach."
-          ) : !state ? (
-            "Connecting to your chief of staff…"
-          ) : liveEvent ? (
-            <>
-              {evName(liveEvent)} just moved <em>{movePct(liveEvent.changePct)}</em>. I'm looking into it now.
-            </>
-          ) : lastEvent ? (
-            <>
-              I noticed {evName(lastEvent)} move <em>{movePct(lastEvent.changePct)}</em> and looked into it.
-            </>
-          ) : state.currentRun && !state.portfolio ? (
-            <>Looking over this wallet now.</>
-          ) : fresh ? (
-            <>No run yet for this wallet.</>
-          ) : kind === "own" ? (
-            <>{greeting(new Date(now).getHours())}. Here's your wallet.</>
+      {!own && (
+        <div className="look-banner" role="note">
+          <span className="ico ico-cobalt">
+            <Icon name="eye" />
+          </span>
+          <div className="look-banner-text">
+            <p className="look-banner-t">You're looking at someone else's wallet, read-only.</p>
+            <p className="look-banner-s">{me ? "Only its owner can act on it." : "Connect yours to get this for your own wallet. Signing in is free and moves no funds."}</p>
+          </div>
+          {me ? (
+            <button type="button" className="btn btn-small" onClick={onMine}>
+              Back to your wallet
+            </button>
           ) : (
-            <>Here's this wallet.</>
+            <button type="button" className="btn btn-small btn-primary" onClick={onConnect}>
+              Connect yours
+            </button>
           )}
-        </h1>
-        {state && (
-          <p className="brief-sub">
-            {needs.length > 0 ? (
-              <>
-                <strong>
-                  {needs.length} thing{needs.length > 1 ? "s" : ""} need{needs.length > 1 ? "" : "s"} you.
-                </strong>{" "}
-              </>
-            ) : state.currentRun || fresh ? null : (
-              <>Nothing needs you right now. </>
-            )}
-            {fresh && !state.currentRun && <>Press Run now under How I work to start the first look. </>}
-            {state.lastRun && kind !== "own" && <span className="saved-look">Chief's look from {madeAt(state.lastRun.startedAt, now)}</span>}
-            {state.lastRun && kind === "own" && <>Last checked {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</>}
-            {state.nextRunAt && <>, next in {until(state.nextRunAt, now)}</>}
-            {state.lastRun || state.nextRunAt ? "." : ""}
-            {state.status === "sleeping" && <> The agent is asleep after a week without a visit; it wakes when you sign in and open this page.</>}
-            {kind === "own" && state.hourlyFrom && Date.parse(state.hourlyFrom) > now && (
-              <span className="hourly-later">
-                {" "}
-                Chief has started all the new agents it can today, so your hourly checks start {startsPhrase(state.hourlyFrom, now)}. Until then I look when you open this page or tap Run now.
-              </span>
-            )}
-          </p>
-        )}
-        {state && <WatchStatus />}
-      </section>
+        </div>
+      )}
 
-      {source === "offline" && !state ? (
-        <Offline reason={offlineReason ?? "no answer"} onRetry={retry} kind={kind} />
-      ) : (
-        <>
-          <div className="layout">
-            <div className="col-main">
-              <Holdings canAct={canAct} />
-              <BriefPanel />
-              <section className="inbox" aria-labelledby="inbox-h">
-                <h2 id="inbox-h" className="section-h">
-                  Needs you
-                </h2>
-                {!state && <div className="skeleton" aria-hidden="true" />}
-                {state && needs.length === 0 && (
-                  <p className="empty">
-                    {state.currentRun && !state.lastRun
-                      ? "Anything that needs a decision will land here when this look finishes."
-                      : `Nothing needs you. I'm watching ${state.portfolio ? `your ${state.portfolio.holdings.length + state.portfolio.more.count} holdings` : "this wallet"} and check in every hour.`}
-                  </p>
+      <div className="wallet-cols">
+        <div className="wallet-main">
+          <section className="hero" aria-labelledby="hero-h">
+            <p className="kicker brief-kicker">
+              <span>{kindLabel(kind, wallet)}</span>
+              {own ? " · " : <> · read-only · </>}
+              <a href={solscanAccount(wallet)} target="_blank" rel="noreferrer" className="mono" aria-label={`${shortAddr(wallet)} on Solscan`}>
+                {shortAddr(wallet)}
+              </a>
+            </p>
+            <h1 id="hero-h" className="sr-only">
+              {own ? "Your wallet" : "This wallet"}
+            </h1>
+            {p && totalUsd !== null ? (
+              <p className="big-num holdings-total" aria-label={`Worth ${money(totalUsd)}`}>
+                {money(totalUsd)}
+              </p>
+            ) : p ? (
+              <p className="big-num holdings-total muted">—</p>
+            ) : (
+              <div className="hero-sk">
+                <Skeleton kind="num" label="Loading the total" />
+              </div>
+            )}
+            <p className="hero-chg">{p && p.change24hPct !== null ? <Change usd={todayUsd} pct={p.change24hPct} suffix="today" /> : <span className="muted">{p ? "No change to show today" : " "}</span>}</p>
+            {spamRows.length > 0 && (
+              <p className="hero-note">
+                Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"} that look{spamRows.length === 1 ? "s" : ""} like spam
+              </p>
+            )}
+            <p className={`hero-status brief-h ${needs.length ? "has-needs" : ""}`}>{status}</p>
+            {state && (
+              <p className="brief-sub">
+                {state.lastRun && !own && <span className="saved-look">Chief's look from {madeAt(state.lastRun.startedAt, now)}</span>}
+                {state.lastRun && own && <span>Updated {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</span>}
+                {state.lastRun && state.lastRun.trigger === "event" && state.lastRun.event && !liveEvent && <span> · Woke on {isSpam(state.lastRun.event) ? `a hidden token ${movePct(state.lastRun.event.changePct)}` : eventText(state.lastRun.event)}</span>}
+                {state.status === "sleeping" && <span> Chief was resting while you were away; it looks again when you sign in and open this page.</span>}
+                {own && state.hourlyFrom && Date.parse(state.hourlyFrom) > now && (
+                  <span className="hourly-later">
+                    {" "}
+                    Chief has started all the new agents it can today, so your regular checks (every 4 hours) start {startsPhrase(state.hourlyFrom, now)}. Until then Chief looks when you open this page or tap Check now.
+                  </span>
                 )}
-                {needs.map((c, i) => (
-                  <CardView key={c.id} card={c} canAct={canAct} index={i} />
-                ))}
-                {recentDone.map((c, i) => (
-                  <CardView key={c.id} card={c} canAct={canAct} index={needs.length + i} />
-                ))}
-              </section>
-              {notes.length > 0 && (
-                <section className="inbox notes" aria-labelledby="notes-h">
-                  <h2 id="notes-h" className="section-h">
-                    Notes on your holdings
-                  </h2>
-                  {notes.map((c, i) => (
-                    <CardView key={c.id} card={c} canAct={canAct} index={i} />
-                  ))}
+              </p>
+            )}
+            <div className="hero-tools">
+              {state && <CheckNow kind={kind} />}
+              {state && <WatchStatus />}
+            </div>
+            {canAct && own && p && (
+              <div className="actions">
+                <QuickAction icon="trade" label="Trade" onClick={() => setSheet({ kind: "trade", mint: null })} />
+                <QuickAction icon="bell" label="Add alert" onClick={() => setSheet({ kind: "alerts" })} />
+                <QuickAction icon="broom" label="Clean up" sub={openChores.length ? (cleanupUsd !== null ? `+${money(cleanupUsd)}` : `+${solUsd(cleanupLamports, null)}`) : "Nothing to do"} onClick={() => setSheet({ kind: "cleanup" })} />
+              </div>
+            )}
+          </section>
+
+          {source === "offline" && !state ? (
+            <Offline onRetry={retry} kind={kind} />
+          ) : (
+            <>
+              {(!state || needs.length > 0 || recentDone.length > 0 || (state.currentRun && !state.lastRun)) && (
+                <section className="inbox" aria-labelledby="inbox-h" id="needs">
+                  <div className="sec-h">
+                    <h2 id="inbox-h">
+                      {own ? "Needs you" : "Would need its owner"}
+                      {needs.length > 0 && <span className="count">{needs.length}</span>}
+                    </h2>
+                  </div>
+                  {!state && <Skeleton kind="rows" count={2} label="Loading what needs you" />}
+                  {state && needs.length === 0 && recentDone.length === 0 && <p className="empty">Anything that needs a decision will land here when this look finishes.</p>}
+                  <div className="cards">
+                    {needs.map((c, i) => (
+                      <CardView key={c.id} card={c} canAct={canAct} index={i} />
+                    ))}
+                    {recentDone.map((c, i) => (
+                      <CardView key={c.id} card={c} canAct={canAct} index={needs.length + i} />
+                    ))}
+                  </div>
                 </section>
               )}
-              <TradingPanel canAct={canAct} />
-            </div>
-            <aside className="col-side col-stack" aria-label="Your standing orders and what I've learned">
-              <Orders canAct={canAct} />
-              <Memory />
-            </aside>
-          </div>
+              {notes.length > 0 && (
+                <section className="inbox notes" aria-labelledby="notes-h">
+                  <div className="sec-h">
+                    <h2 id="notes-h">For your information</h2>
+                  </div>
+                  <div className="cards">
+                    {notes.map((c, i) => (
+                      <CardView key={c.id} card={c} canAct={canAct} index={i} />
+                    ))}
+                  </div>
+                </section>
+              )}
+              <BriefPanel />
+              <Holdings canAct={canAct} onTrade={(mint) => setSheet({ kind: "trade", mint })} />
+            </>
+          )}
+        </div>
 
-          <div className="layout-2 folds">
-            <details className="panel fold">
-              <summary>
-                <span className="panel-h">Housekeeping</span>
-                <span className="fold-sub">{openChores ? "SOL sitting in empty token accounts, whenever you want it back" : "Nothing to tidy right now"}</span>
-              </summary>
-              <div className="fold-body">
-                <Counter />
-                {chores.map((c, i) => (
-                  <CardView key={c.id} card={c} canAct={canAct} index={i} />
-                ))}
-              </div>
-            </details>
-            <details className="panel fold">
-              <summary>
-                <span className="panel-h">How I work</span>
-                <span className="fold-sub">The last look, call by call, and every hourly check-in</span>
-              </summary>
-              <div className="fold-body">
+        {!(source === "offline" && !state) && (
+          <aside className="wallet-side" aria-labelledby="works-h">
+            <h2 id="works-h" className="works-h">
+              Chief works for you
+            </h2>
+            <Details card summary={<SumLine icon="bell" t="Alerts" />} sum={alertsSum(state)} className="works-alerts">
+              {canAct && (
+                <button type="button" className="btn btn-small" onClick={() => setSheet({ kind: "alerts" })}>
+                  <Icon name="bell" />
+                  Add an alert
+                </button>
+              )}
+              <AlertList canAct={canAct} />
+              <Memory />
+            </Details>
+            {own && state && (
+              <Details card summary={<SumLine icon="activity" t="Your trading habits" />} sum={state.trading?.status === "ok" ? `${state.trading.findings.length} found` : undefined}>
+                <TradingPanel canAct={canAct} />
+              </Details>
+            )}
+            <Details card summary={<SumLine icon="coins" t="Get SOL back" />} sum={openChores.length ? (solPrice ? solUsd(cleanupLamports, solPrice) : solUsd(cleanupLamports, null)) : "Nothing to tidy"} className="works-cleanup">
+              <Counter />
+              {openChores.length > 0 ? (
+                <>
+                  <p className="works-p">
+                    {solUsd(cleanupLamports, solPrice)} is sitting in empty or dust accounts. Closing them returns it to you.
+                  </p>
+                  {canAct ? (
+                    <button type="button" className="btn btn-primary btn-small" onClick={() => setSheet({ kind: "cleanup" })}>
+                      Review and get it back
+                    </button>
+                  ) : (
+                    <p className="ro-note">Only this wallet's owner can do this.</p>
+                  )}
+                </>
+              ) : (
+                <p className="works-p muted">Nothing to clean up right now. Chief checks again on every look.</p>
+              )}
+            </Details>
+            <Details card summary={<SumLine icon="pulse" t="Activity" />} sum={state?.timeline?.length ? `${state.timeline.length} check-in${state.timeline.length === 1 ? "" : "s"}` : undefined}>
+              <Timeline />
+            </Details>
+            {INSIDE && (
+              <Details card summary={<SumLine icon="spark" t="Inside Chief: the run console" />} defaultOpen>
                 <Console />
-                <Timeline />
-              </div>
-            </details>
-          </div>
-        </>
-      )}
+              </Details>
+            )}
+          </aside>
+        )}
+      </div>
+
+      <SheetBusy.Provider value={setBusy}>
+        <Sheet
+          open={sheet?.kind === "trade"}
+          onClose={close}
+          busy={busy}
+          hash={tradeH ? `trade-${tradeH.symbol ?? "token"}` : "trade"}
+          lead={tradeH ? <TokenLogo symbol={tradeH.symbol} mint={tradeH.mint} src={tradeH.imageUrl} /> : undefined}
+          title={tradeH ? `Trade ${tradeH.symbol ?? shortAddr(tradeH.mint)}` : "Trade"}
+          sub={tradeH ? `You have ${tradeH.amount.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${tradeH.symbol ?? ""} (${money(tradeH.valueUsd)})` : "Pick what to sell or buy more of."}
+        >
+          {tradeH ? (
+            <TradePanel key={tradeH.mint} h={tradeH} onClose={close} onBusy={setBusy} />
+          ) : tradable.length ? (
+            <ul className="pick-holding">
+              {tradable.map((h) => (
+                <li key={h.mint}>
+                  <button type="button" className="pick-holding-btn" onClick={() => setSheet({ kind: "trade", mint: h.mint })}>
+                    <TokenLogo symbol={h.symbol} mint={h.mint} src={h.imageUrl} size="sm" />
+                    <span className="pick-holding-n">{h.symbol ?? shortAddr(h.mint)}</span>
+                    <span className="pick-holding-v">{money(h.valueUsd)}</span>
+                    <span className={`chg ${toneOf(h.change24hPct)}`}>{h.change24hPct !== null ? movePct(h.change24hPct) : ""}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="empty">Nothing here can be traded yet: Chief trades tokens with a price, other than SOL and USDC.</p>
+          )}
+        </Sheet>
+        <Sheet open={sheet?.kind === "alerts"} onClose={close} hash="alerts" title="Add an alert" sub="Tell Chief what to watch for, in your own words. It checks every 4 hours, and right away on a sharp move.">
+          <AlertForm canAct={canAct} onDone={close} />
+          <AlertList canAct={canAct} compact />
+        </Sheet>
+        <Sheet open={sheet?.kind === "cleanup"} onClose={close} busy={busy} hash="clean-up" title="Clean up" sub="Close empty accounts and get their SOL back. You pick exactly what goes.">
+          <Counter />
+          {chores.length === 0 ? (
+            <p className="empty">Nothing to clean up right now.</p>
+          ) : (
+            <div className="cards">
+              {chores.map((c, i) => (
+                <CardView key={c.id} card={c} canAct={canAct} index={i} />
+              ))}
+            </div>
+          )}
+        </Sheet>
+      </SheetBusy.Provider>
     </main>
   );
+}
+
+function SumLine({ icon, t }: { icon: "bell" | "activity" | "coins" | "pulse" | "spark"; t: string }) {
+  return (
+    <span className="sum-line">
+      <span className="ico ico-cobalt">
+        <Icon name={icon} />
+      </span>
+      {t}
+    </span>
+  );
+}
+
+function alertsSum(state: ReturnType<typeof useChief>["state"]): string | undefined {
+  const n = (state?.orders ?? []).filter((o) => o.active).length;
+  return n ? `${n} on` : "None yet";
 }

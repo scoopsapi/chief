@@ -1,4 +1,4 @@
-// Addresses the landing page offers: the demo wallet (its agent runs hourly while people visit) and three samples.
+// Addresses the landing page offers: the demo wallet (its agent checks it every 4 hours while people visit) and three samples.
 export const DEMO_WALLET = "FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT"; // an active public trader's wallet, read-only
 
 // Public wallets chosen on Dec 3 2026 because each tells a different story; shown read-only, by address only. The

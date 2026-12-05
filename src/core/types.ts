@@ -109,6 +109,9 @@ export type GuardrailBlock = {
 
 export type CardStatus = "open" | "signed" | "rejected" | "expired" | "failed";
 
+/** What a sale or a permission is about, in tokens and dollars, for the card's face. Never used to build anything. */
+export type CardSale = { mint: string; symbol: string | null; amount: number; usd: number | null };
+
 export type Card = {
   id: string;
   candidateId: string;
@@ -123,6 +126,8 @@ export type Card = {
   simulation?: { ok: boolean; unitsConsumed: number | null; at: string; solChangeLamports?: number };
   caseFile?: CaseFile; // insight cards
   orderId?: string; // order cards
+  /** For the page only: the token, the amount and its dollars at the look's prices (sales and permissions). */
+  sale?: CardSale;
   signature?: string;
   createdAt: string;
   updatedAt: string;
@@ -178,6 +183,7 @@ export type HoldingRow = {
   decimals?: number; // for the Trade tab: raw amounts
   maxSellRaw?: string; // the largest single account's raw balance (a sale comes from one account)
   uiScale?: number; // that account's raw-to-shown multiplier, only when above 1 (scaled or interest-bearing Token-2022)
+  imageUrl?: string; // the token's logo (CoinGecko's or GeckoTerminal's own host), for the page only
 };
 
 /** The wallet at the end of a run: what it holds and what that is worth. */
@@ -220,6 +226,20 @@ export type Brief = {
 };
 
 /** The live state one wallet's agent pushes to the page. */
+/**
+ * What a signed card did, for its receipt's headline (display only): the kind, the token and amount, and dollars at the
+ * prices of the look it was signed from. Never used to build or check anything.
+ */
+export type ReceiptCard = {
+  kind: CardKind;
+  title: string;
+  at: string;
+  symbol: string | null;
+  amount: number | null; // tokens sold, or at risk for a permission removed
+  solLamports: number | null; // SOL back from a clean-up
+  usd: number | null;
+};
+
 export type ChiefState = {
   wallet: string | null;
   status: "idle" | "running" | "sleeping";

@@ -53,8 +53,8 @@ export function Lockup({ href = "/", onClick }: { href?: string; onClick?: () =>
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"]), summary';
 
-// A sheet put away by React's development double-mount comes straight back: its history entry is kept, not undone.
-let pendingBack: ReturnType<typeof setTimeout> | null = null;
+/** Content inside a sheet says a signature is under way (true) or over (false), so the sheet refuses to close meanwhile. */
+export const SheetBusy = createContext<(busy: boolean) => void>(() => {});
 
 /** Lets content inside a sheet close it (a "Done" button), going back through history like the × does. */
 const SheetCtx = createContext<{ close: () => void } | null>(null);
@@ -115,11 +115,7 @@ function SheetBody({ onClose, title, sub, hash, footer, busy = false, wide, lead
   useEffect(() => {
     if (!hash) return;
     const h = `#${hash}`;
-    if (pendingBack) {
-      clearTimeout(pendingBack);
-      pendingBack = null;
-      pushed.current = location.hash === h;
-    } else if (location.hash !== h) {
+    if (location.hash !== h) {
       history.pushState(history.state, "", `${location.pathname}${location.search}${h}`);
       pushed.current = true;
     }
@@ -136,14 +132,10 @@ function SheetBody({ onClose, title, sub, hash, footer, busy = false, wide, lead
     addEventListener("popstate", onPop);
     return () => {
       removeEventListener("popstate", onPop);
-      // Closed from inside (Done, a finished step): take its entry back off, unless the page has moved on since.
-      if (pushed.current && location.hash === h) {
-        pushed.current = false;
-        pendingBack = setTimeout(() => {
-          pendingBack = null;
-          if (location.hash === h) history.back();
-        }, 0);
-      }
+      // Closed from inside (Done, signing out, a finished step): drop the #hash where it is. Going back instead would
+      // race with any navigation that closed it (the back would land after it).
+      if (pushed.current && location.hash === h) history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+      pushed.current = false;
     };
   }, [hash]);
 
