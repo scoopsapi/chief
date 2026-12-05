@@ -11,7 +11,7 @@ import type { SharedCache } from "./sharedCache";
 import type { Budget, BudgetKind } from "./budget";
 import { sessionAddress } from "./session";
 
-export type LimitKey = "looks" | "looked" | "network_looks" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
+export type LimitKey = "looks" | "looked" | "network_looks" | "sign_ins" | "wallet_sign_ins" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
 export type LimitWindow = "hour" | "day";
 export type Who = "wallet" | "visitor";
 export type Rule = { limit: number; window: LimitWindow };
@@ -47,6 +47,12 @@ export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
 export const NETWORK_LOOKS: Rule = { limit: 75, window: "day" };
 /** A person's own look at one wallet: once a UTC day; after that the saved look is shown. */
 const LOOKED: Rule = { limit: 1, window: "day" };
+/**
+ * Sign-ins: from one network an hour, and of one wallet a day. A sign-in never starts a run of its own unless the last one
+ * is older than the check interval (schedule.ts), so these only stop scripts signing in over and over.
+ */
+export const SIGN_INS_PER_NETWORK: Rule = { limit: 20, window: "hour" };
+export const SIGN_INS_PER_WALLET: Rule = { limit: 10, window: "day" };
 /** Sign-in: new wallets (an agent that never ran for that wallet before) per network a day. Above it, sign-in is refused. */
 export const NEW_WALLETS_PER_NETWORK: Rule = { limit: 25, window: "day" };
 /**
@@ -71,6 +77,8 @@ export const LABELS: Record<LimitKey, string> = {
   looks: "Wallets looked at (not your own)",
   looked: "This wallet, looked at today",
   network_looks: "Looks from your network, everyone on it",
+  sign_ins: "Sign-ins from your network, everyone on it",
+  wallet_sign_ins: "Sign-ins of your wallet",
   run_now: "Run now on your wallet",
   why: "Why? on different holdings",
   order_preview: "Different orders read",
@@ -217,6 +225,24 @@ export async function takeLook(env: AppEnv, person: Person, wallet: string, now 
   };
 }
 
+/** One sign-in: one of the network's for the hour, then one of the wallet's for the day (the first given back if refused). */
+export async function takeSignIn(env: AppEnv, network: string, walletId: string, now = Date.now()): Promise<Taken> {
+  const net = await takeRule(env, "sign_ins", SIGN_INS_PER_NETWORK, network, shardName(network), now);
+  if (!net.ok) return net;
+  const mine = await takeRule(env, "wallet_sign_ins", SIGN_INS_PER_WALLET, walletId, shardName(walletId), now);
+  if (!mine.ok) {
+    await net.giveBack();
+    return mine;
+  }
+  return {
+    ok: true,
+    status: mine.status,
+    giveBack: async () => {
+      await Promise.all([net.giveBack(), mine.giveBack()]);
+    },
+  };
+}
+
 /** One new wallet from this network today (signing in a wallet that never had an agent). */
 export function takeNewWallet(env: AppEnv, network: string, now = Date.now()): Promise<Taken> {
   return takeRule(env, "new_wallets", NEW_WALLETS_PER_NETWORK, network, shardName(network), now);
@@ -237,6 +263,8 @@ export async function statusFor(env: AppEnv, person: Person, now = Date.now()): 
     ...rules.map(([k, r]) => [k, r, person.id] as [LimitKey, Rule, string]),
     ["network_looks", NETWORK_LOOKS, person.network],
     ["new_wallets", NEW_WALLETS_PER_NETWORK, person.network],
+    ["sign_ins", SIGN_INS_PER_NETWORK, person.network],
+    ...(person.who === "wallet" ? [["wallet_sign_ins", SIGN_INS_PER_WALLET, person.id] as [LimitKey, Rule, string]] : []),
   ];
   const byShard = new Map<string, number[]>();
   all.forEach(([, , id], i) => byShard.set(shardName(id), [...(byShard.get(shardName(id)) ?? []), i]));

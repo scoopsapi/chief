@@ -1,7 +1,7 @@
 import { getAgentByName, routeAgentRequest } from "agents";
 import { budgetStub, watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
 import { CallLog } from "../core/calls";
-import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersRefusal, networkOf, personFor, recordLookOthers, statusFor, take, takeLook, takeNewAgent, takeNewWallet, TX_BUILD_RPC_CREDITS, windowOf, type Person, type Taken } from "./limits";
+import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersRefusal, networkOf, personFor, recordLookOthers, statusFor, take, takeLook, takeNewAgent, takeNewWallet, takeSignIn, TX_BUILD_RPC_CREDITS, windowOf, type Person, type Taken } from "./limits";
 import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
@@ -139,10 +139,17 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const agent = await agentFor(env, result.address);
       // A wallet signing in for the first time starts a new agent: a set number a day per network (above it, refused).
       // Past the day's new agents for everyone it still signs in, but its hourly runs start only at the next 00:00 UTC.
+      // Sign-ins are counted too (per network an hour, per wallet a day), so signing in over and over can't be scripted.
+      const network = networkOf(request.headers.get("cf-connecting-ip"));
+      const signIn = await takeSignIn(env, network, `w:${result.address}`);
+      if (!signIn.ok) return limitRefusal(signIn.status);
       let deferHourlyUntil: number | undefined;
       if (!(await agent.enrolled())) {
-        const mine = await takeNewWallet(env, networkOf(request.headers.get("cf-connecting-ip")));
-        if (!mine.ok) return limitRefusal(mine.status);
+        const mine = await takeNewWallet(env, network);
+        if (!mine.ok) {
+          await signIn.giveBack();
+          return limitRefusal(mine.status);
+        }
         if (!(await takeNewAgent(env)).ok) deferHourlyUntil = windowOf("day").end;
       }
       const cookie = await sessionCookie(env.SESSION_SECRET, result.address, url.protocol === "https:");
