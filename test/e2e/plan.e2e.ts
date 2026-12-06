@@ -312,24 +312,49 @@ describe("plans, through the Worker", () => {
 
   it("one shared price watcher: one CoinGecko call a minute for many desks, for the union of their tokens", async () => {
     const pw = await chief.priceWatch();
+    // The shared watcher's own calls: CoinGecko's batched price path, no query, nothing but the desks' tokens. (The
+    // wallets' agents and price watchers call the same path for their own holdings; those are not the desks'.)
+    const watcherCalls = (from: number) =>
+      world.since(from, "coingecko").filter((r) => {
+        const u = new URL(r.url);
+        const at = u.pathname.indexOf("/token_price/");
+        return at >= 0 && !u.search && decodeURIComponent(u.pathname.slice(at + "/token_price/".length)).split(",").every((m) => m === BREAKOUT_MINT || m === OTHER_MINT);
+      });
+    const tokensOf = (url: string) => decodeURIComponent(new URL(url).pathname.split("/token_price/")[1]).split(",").sort();
+    // 25 desks: one holds only OTHER_MINT, the others only BREAKOUT_MINT. No desk holds both, so a call with both is
+    // the union over different desks.
+    const desks = Array.from({ length: 25 }, (_, i) => ({ name: `plan-load-${i}`, mints: i === 0 ? [OTHER_MINT] : [BREAKOUT_MINT] }));
+    const ask = () => Promise.all(desks.map((d) => pw.read(d.name, d.mints)));
+    // Every desk asks once, so the watcher knows them all; the first of these polls (forget() makes it due), which
+    // leaves the last poll fresh: until the minute below starts, nobody (its own alarm, a desk's own pass) can poll.
     await pw.forget();
-    const from = world.mark();
-    const before = (await pw.stats()).calls;
-    const desks = Array.from({ length: 25 }, (_, i) => `plan-load-${i}`);
-    const answers = await Promise.all(desks.map((d, i) => pw.read(d, i % 2 ? [BREAKOUT_MINT] : [BREAKOUT_MINT, OTHER_MINT])));
+    await ask();
+    // A new minute, and the many desks ask at once. Whoever polls first in it (one of them, the watcher's alarm or a
+    // desk's own pass), the poll is for every registered desk's tokens, and nothing polls again that minute.
+    let from = world.mark();
+    let before = (await pw.stats()).calls;
+    await pw.age(60_000);
+    const answers = await ask();
     // And the real desks ask too, within the same minute.
     for (const key of planners.slice(0, 2)) await pass(key, true);
-    for (const d of desks) await pw.read(d, [BREAKOUT_MINT]);
-    const calls = world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"));
+    let calls = watcherCalls(from);
     expect(calls).toHaveLength(1);
     expect((await pw.stats()).calls - before).toBe(1);
-    expect(decodeURIComponent(calls[0].url)).toContain(BREAKOUT_MINT);
-    expect(decodeURIComponent(calls[0].url)).toContain(OTHER_MINT);
-    expect(answers.every((a) => a.prices[BREAKOUT_MINT] === BREAKOUT_PRICE)).toBe(true);
-    // A minute later: one more call for everyone.
+    expect(tokensOf(calls[0].url)).toEqual([BREAKOUT_MINT, OTHER_MINT].sort());
+    expect(answers.slice(1).every((a) => a.prices[BREAKOUT_MINT] === BREAKOUT_PRICE)).toBe(true);
+    expect(answers[0].prices[BREAKOUT_MINT]).toBeUndefined(); // a desk is given only the tokens it asked for
+    // A minute later: one more call for everyone, again for both.
+    from = world.mark();
+    before = (await pw.stats()).calls;
     await pw.age(60_000);
-    await Promise.all(desks.map((d) => pw.read(d, [BREAKOUT_MINT])));
-    expect(world.since(from, "coingecko").filter((r) => r.url.includes("/token_price/"))).toHaveLength(2);
+    const later = await ask();
+    calls = watcherCalls(from);
+    expect(calls).toHaveLength(1);
+    expect((await pw.stats()).calls - before).toBe(1);
+    expect(tokensOf(calls[0].url)).toEqual([BREAKOUT_MINT, OTHER_MINT].sort());
+    expect(later.slice(1).every((a) => a.prices[BREAKOUT_MINT] === BREAKOUT_PRICE)).toBe(true);
+    // As before this test: every load desk asks for BREAKOUT_MINT only (the tests after it poll for that).
+    await pw.read(desks[0].name, [BREAKOUT_MINT]);
   });
 
   it("each price reading counts once (the real watcher's reading times); every desk RPC request and Jupiter call is counted as made", async () => {
