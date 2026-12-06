@@ -550,7 +550,31 @@ export type BreakoutPublic = {
   trades: BreakoutPublicTrade[];
   /** Closed trades only. winRatePct null when none closed. pnlUsd is the sum of the closed trades' published dollars. */
   totals: { closed: number; open: number; wins: number; winRatePct: number | null; pnlUsd: number; inUsd: number };
+  /** The builder's own Breakout follow account (the Worker variable BUILDER_FOLLOW_OWNER names its owner), shown to
+   * anyone as proof it follows live with real money. Absent when the variable is unset or that desk has no account. */
+  builder?: BreakoutBuilder;
 };
+/**
+ * The builder's follow account, public: exactly these fields and no others (no journal, settings, rules, keys or owner
+ * wallet). Addresses are on chain anyway; the dollars are what the owner's own page shows (AccountMoney).
+ */
+export type BreakoutBuilder = {
+  /** The vault (holds the funds: every trade is on Solscan) and the Squads smart account settings address. */
+  vault: string;
+  smartAccount: string;
+  status: Exclude<FollowState["status"], "not_set_up">;
+  /** When the account was set up. */
+  since: string;
+  putInUsd: number;
+  takenOutUsd: number;
+  nowUsd: number | null;
+  /** The account's value, oldest first: at most the last BUILDER_SERIES_DAYS, thinned to BUILDER_SERIES_MAX points. */
+  series: { at: string; usd: number }[];
+  /** Breakout trades copied and still open. */
+  openCopies: number;
+};
+export const BUILDER_SERIES_DAYS = 30;
+export const BUILDER_SERIES_MAX = 120;
 /** How long a public record is reused before site.json is read again. */
 export const BREAKOUT_PUBLIC_TTL_S = 300;
 
