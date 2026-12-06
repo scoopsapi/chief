@@ -7,7 +7,7 @@ import { REJECT_REASONS, type RejectReason, type SignResult, type SignStep } fro
 import { useChief } from "../live/ChiefProvider";
 import { ReclaimPicker } from "./ReclaimPicker";
 import { FactChip, INSIDE, oursLabel, SourceTag, useCalls, useFactText, useNow, useView } from "./shared";
-import { age, ago, ms, sol, SOURCE_NAME } from "./format";
+import { age, ago, movePct, ms, sol, SOURCE_NAME, windowText } from "./format";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
 import { ErrorWhy } from "./ErrorWhy";
@@ -227,6 +227,12 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
       <h3 className="card-title" id={`${ids}-t`}>
         {maskSpam(card.title, spam)}
       </h3>
+      {/* A card woken by a sharp move says its window, so it never reads against the holdings row's 24-hour change. */}
+      {caseFile?.trigger.kind === "move" && (
+        <p className="card-window">
+          Moved {movePct(caseFile.trigger.changePct)} in {windowText(caseFile.trigger.windowMinutes)}
+        </p>
+      )}
       {card.kind === "order" && <OrderQuote card={card} />}
       <p className="card-body">{parts.map((p, i) => (typeof p === "string" ? <span key={i}>{tidy(p)}</span> : <FactChip key={i} fact={{ ...p, display: tidy(p.display) }} onOpen={() => setWhy(true)} />))}</p>
       {m && (

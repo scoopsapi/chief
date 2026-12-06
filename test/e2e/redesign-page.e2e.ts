@@ -165,6 +165,10 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await page.locator(".qa").count()).toBe(0); // no Trade, Add alert, Clean up
     expect(await page.locator(".h-trade-btn").count()).toBe(0);
     expect(await page.locator(".ro-note").first().textContent()).toBe("Only this wallet's owner can act on this.");
+    // It is someone else's wallet in the words too: "What it holds", and the brief says "This wallet".
+    expect(await page.locator("#holdings-h").textContent()).toBe("What it holds");
+    await expect.poll(() => page.locator(".brief-panel").innerText(), { timeout: 15_000 }).toMatch(/This wallet is \$/);
+    expect(await page.locator(".brief-panel").innerText()).not.toMatch(/\b[Yy]our wallet\b/);
     // Why? and Check now still work for anyone.
     await page.locator(".card-why").first().click();
     await page.locator(".why").first().waitFor();
@@ -246,6 +250,19 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await page.getByRole("button", { name: "Open Chief on your phone" }).click();
     const sheet = page.locator('[data-sheet="phone"]');
     await sheet.getByRole("img", { name: /^QR code for https:\/\/phantom\.app\/ul\/browse\// }).waitFor();
+  });
+
+  it("a card woken by a sharp move says its window; a holding's change says it is the day's", async () => {
+    await fresh(390, 844);
+    await page.goto(`${chief.url.origin}/?mock=1&w=${DEMO_WALLET}`);
+    await page.locator(".holdings-total").waitFor({ timeout: 20_000 });
+    // The mock's MOSSY case file: woken by +23.4% in 15 minutes (moves of 10% or more read whole).
+    const card = page.locator("article.card-open").filter({ has: page.locator(".card-window") }).first();
+    expect(await card.locator(".card-window").textContent()).toBe("Moved +23% in 15 min");
+    // Every holding's change is marked as the last 24 hours.
+    const rows = page.locator(".holding .h-chg");
+    expect(await rows.count()).toBeGreaterThan(0);
+    for (const t of await rows.allTextContents()) expect(t).toMatch(/(^—|%) 24h$/);
   });
 
   it("alerts: add one in your own words, Chief reads it back, turn it on; delete it and undo", async () => {

@@ -67,7 +67,9 @@ function WhyAnswer({ why, h, all }: { why: HoldingWhy; h: HoldingRow; all: Holdi
 }
 
 export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrade: (mint: string) => void }) {
-  const { state, wallet, source } = useChief();
+  const { state, wallet, source, kind } = useChief();
+  // Someone else's wallet (a read-only look, an example): "What it holds".
+  const heading = kind === "own" ? "What you hold" : "What it holds";
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [asking, setAsking] = useState<Record<string, string>>({});
@@ -85,7 +87,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
 
   if (!state)
     return (
-      <section className="holdings-sec" aria-label="What you hold">
+      <section className="holdings-sec" aria-label={heading}>
         <Skeleton kind="rows" count={4} label="Loading the holdings" />
       </section>
     );
@@ -93,7 +95,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
     return (
       <section className="holdings-sec" aria-labelledby="holdings-h">
         <div className="sec-h">
-          <h2 id="holdings-h">What you hold</h2>
+          <h2 id="holdings-h">{heading}</h2>
         </div>
         {state.currentRun ? <Skeleton kind="rows" count={4} label="Chief is reading this wallet's holdings" /> : <p className="empty">Chief hasn't looked at this wallet yet. Its holdings show up after the first look.</p>}
       </section>
@@ -133,7 +135,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
   return (
     <section className="holdings-sec holdings" aria-labelledby="holdings-h">
       <div className="sec-h">
-        <h2 id="holdings-h">What you hold</h2>
+        <h2 id="holdings-h">{heading}</h2>
         <span className="sec-aside">
           {count} token{count === 1 ? "" : "s"}
         </span>
@@ -161,7 +163,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
               <span className="h-value">
                 <span className="h-usd">{money(h.valueUsd)}</span>
                 <span className={`h-chg chg ${toneOf(h.change24hPct)}`} title="Change over the last 24 hours">
-                  {h.change24hPct !== null ? pct(h.change24hPct) : "—"}
+                  {h.change24hPct !== null ? pct(h.change24hPct) : "—"} <span className="h-win">24h</span>
                 </span>
               </span>
               <p className="h-line">
