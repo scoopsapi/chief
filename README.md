@@ -143,6 +143,9 @@ npm test            # unit tests (no network)
 npm run test:e2e    # the real Worker and agents in workerd, a fake outside world, and Chrome if installed
 ```
 
+The link preview card (`public/og.png`, named by the Open Graph and X tags in `index.html`) is made from
+`scripts/og-card.html` with the real logo files: after changing its wording or look, run `node scripts/make-og.mjs`.
+
 To deploy your own copy:
 1. Change the Worker `name` in `wrangler.jsonc` and in `scripts/check-target.mjs` (the deploy guard only allows one
    name).

@@ -1,0 +1,129 @@
+<!doctype html>
+<!--
+  The link preview card (public/og.png, 1200x630), rendered by scripts/make-og.mjs. Colours and type are the app's own
+  (src/web/brand.css light tokens; the home page's headline from styles.css .home-h). The mark is the real Bumpwise "b":
+  the two masks in public/brand/ (cut from public/bumpwise-logo.png) filled with ink and cobalt, as ChiefMark does in
+  src/web/ui/kit.tsx. Never redraw it. {{B_INK}} and {{B_BLUE}} are filled in by the script.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      :root {
+        --bg: #f7f6f2;
+        --ink: #1c1c1a;
+        --ink-2: #45443f;
+        --muted: #67655e;
+        --rule: #e6e3da;
+        --accent: #2b4fb3;
+        --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+        --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      .card {
+        position: relative;
+        width: 1200px;
+        height: 630px;
+        padding: 64px 80px 60px;
+        display: flex;
+        flex-direction: column;
+      }
+      /* The "chief / by bumpwise" lockup, at card size (brand.css .brand, .brand-name, .brand-by). */
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+      .chief-mark {
+        position: relative;
+        display: inline-block;
+        flex: none;
+        height: 80px;
+        width: 47px; /* 80 x 176/300: the logo's own proportions */
+      }
+      .chief-mark > span {
+        position: absolute;
+        inset: 0;
+        -webkit-mask: url({{B_INK}}) center / contain no-repeat;
+        mask: url({{B_INK}}) center / contain no-repeat;
+        background: var(--ink);
+      }
+      .chief-mark > .cm-blue {
+        -webkit-mask-image: url({{B_BLUE}});
+        mask-image: url({{B_BLUE}});
+        background: var(--accent);
+      }
+      .brand-word {
+        display: grid;
+        line-height: 1;
+      }
+      .brand-name {
+        font: 800 50px/1 var(--display);
+        letter-spacing: -0.03em;
+      }
+      .brand-by {
+        font-size: 24px;
+        font-weight: 500;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+      .h {
+        margin: auto 0 0;
+        font: 800 80px/1.04 var(--display);
+        letter-spacing: -0.035em;
+        max-width: 960px;
+      }
+      .h em {
+        font-style: normal;
+        color: var(--accent);
+      }
+      .sub {
+        margin: 26px 0 0;
+        font-size: 30px;
+        line-height: 1.35;
+        color: var(--ink-2);
+        max-width: 900px;
+      }
+      .foot {
+        margin-top: auto;
+        padding-top: 22px;
+        border-top: 2px solid var(--rule);
+        display: flex;
+        justify-content: space-between;
+        font-size: 24px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+      .foot b {
+        color: var(--ink);
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="brand">
+        <span class="chief-mark"><span class="cm-ink"></span><span class="cm-blue"></span></span>
+        <span class="brand-word"><span class="brand-name">chief</span><span class="brand-by">by bumpwise</span></span>
+      </div>
+      <h1 class="h">Know what's happening in your wallet, and <em>why.</em></h1>
+      <p class="sub">Chief watches your Solana wallet, tells you what changed and why, and helps you act. Nothing moves without your signature.</p>
+      <div class="foot"><b>chief.bumpwise.trade</b><span>Free · on Solana</span></div>
+    </div>
+  </body>
+</html>
