@@ -81,7 +81,7 @@ import {
   type TokenClass,
 } from "./rules";
 import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from "./swap";
-import { FLAG_MISSING, JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS, permissionGone } from "../squads/chain";
+import { FLAG_MISSING, JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS, OTHER_PERMISSION, permissionGone } from "../squads/chain";
 import { emptyTicketMemory, memoFor, ruleIdOf, ticketsFor, type TicketMemory } from "./tickets";
 import type { ChiefSigner } from "./chief";
 import { evaluateRule, freshMemory, isPriceBased, MAX_RULES, readRuleWords, RULE_HOLD_CHECKS, RULE_PREVIEW_TTL_MS, understoodRule, validateRule, type RuleHolding, type RuleMemory, type RuleShape, type RuleToken } from "./ownerRules";
@@ -112,6 +112,8 @@ export const PLAN_CHECKS_HELIUS_OUT = "Token checks wait until 00:00 UTC: the de
 export const PLAN_CHECKS_NETWORK_FULL = "Token checks from your network are at today's limit; try again tomorrow.";
 /** What the owner is told after a revoke landed. */
 export const REVOKED_WORDS = "You revoked both permissions: nothing can trade from this account again. Withdraw what is left whenever you like.";
+/** What the owner is told when a permission is still live after a revoke (or after part of one). */
+export const REVOKE_LEFT_WORDS = "A permission is still in place on this account after your revoke: press Remove the key again to remove it. Nothing is bought meanwhile.";
 /** A desk with nothing to watch (no open position, no rule, nothing in the vault to act on) looks in this often. */
 export const IDLE_PASS_MS = 30 * 60_000;
 /** While a desk watches something (an open position, an active rule) it reads the chain this often; sales and buys
@@ -204,6 +206,9 @@ type Built = { at: string; used: boolean; transactions: string[] };
  * end isn't known yet (each pass asks Solana). Kept apart from the journal, which drops old rows. */
 type Money = { putInUsd: number; takenOutUsd: number; estimated: boolean; unpricedOut: boolean; transfers: Transfer[]; pending: (Transfer & { signature: string; usdPending: number })[] };
 const TRANSFERS_MAX = 200;
+/** What a buy-permission change ("tokens" or "limits") was built against: the buy permission on record then, and whether
+ * it finishes a change half done. Checked again at the send: a change built for another state is never sent. */
+type BuiltAgainst = { buyPolicy: string; finish: boolean };
 type SetupAmounts = { depositUsd: number; usdcDailyCapUsd: number; perSwapMaxUsd: number; buyMints?: string[] };
 
 /** Which Danger Zone feature a desk carries out: Breakout copies (no owner rules) or the owner's plan (rules only). */
@@ -251,7 +256,7 @@ type Data = {
   sells: SellOrder[];
   positions: Position[];
   breakout: SiteTrade[];
-  actions: Record<string, Built & { kind: string; buyMints?: string[]; limits?: ChainLimits; account?: FollowAccount; more?: boolean; mint?: string; amountRaw?: string }>;
+  actions: Record<string, Built & { kind: string; buyMints?: string[]; limits?: ChainLimits; account?: FollowAccount; more?: boolean; mint?: string; amountRaw?: string; against?: BuiltAgainst }>;
   /** Put in, taken out, the transfers (see Money). Absent on desks from before deposits were recorded. */
   money?: Money;
   /** When the setup's deposit was last looked for on Solana (for desks from before deposits were recorded). */
@@ -288,8 +293,12 @@ type Data = {
   revokedAt?: string | null;
   /** The day the desks' Solana allowance was found used up (no new buys or scheduled reads; sales go on). */
   heliusOutDay?: string | null;
-  /** A revoke sent whose end wasn't known: each pass asks Solana until it is. */
-  revokePending?: { signature: string; at: string } | null;
+  /** A revoke sent whose end wasn't known: each pass asks Solana until it is. `more`: it removes only part of the live
+   * permissions (more than fit one transaction). */
+  revokePending?: { signature: string; at: string; more?: boolean } | null;
+  /** A revoke landed that removed only part of the live permissions (more than fit one transaction): no buys, and the
+   * owner is asked to revoke again. */
+  revokeLeft?: string | null;
   /** Per token, the time of the last price reading a hold check or backstop counted (each reading counts once). */
   priceAt?: Record<string, number>;
   /** The day the desk last said it asks for more tokens' prices than it may. */
@@ -444,7 +453,12 @@ export class Desk {
     const flagMissing = d.chain.problems.includes(FLAG_MISSING);
     const heliusOut = d.heliusOutDay === iso(this.io.now()).slice(0, 10);
     // A closed stop flag reads as stopped on chain, but it is a problem to fix, not the owner's stop: said plainly.
-    const status: FollowState["status"] = !d.account ? "not_set_up" : d.revokedAt || flagMissing ? "problem" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
+    // A permission still live after a revoke (or a revoke that removed only part of them): a problem, never "revoked",
+    // so the page keeps offering Remove the key.
+    const left = d.chain.problems.filter((x) => x.startsWith(OTHER_PERMISSION));
+    const revokeLeft = (!!d.revokedAt && left.length > 0) || !!d.revokeLeft;
+    const revokedAt = d.revokedAt && !revokeLeft ? d.revokedAt : null;
+    const status: FollowState["status"] = !d.account ? "not_set_up" : d.revokedAt || revokeLeft || flagMissing ? "problem" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
     const pushing = d.feed.lastPushAt !== null && this.io.now() - Date.parse(d.feed.lastPushAt) < PUSH_FRESH_MS;
     const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why, ...(e.source ? { source: e.source, ruleId: e.ruleId ?? null } : {}), ...(e.transfer ? { transfer: e.transfer } : {}) });
     const journal = this.journal();
@@ -452,9 +466,11 @@ export class Desk {
       allowed: true,
       accepted: d.accepted,
       status,
-      problem: d.revokedAt ? REVOKED_WORDS : flagMissing ? FLAG_HALTED : !d.chain.ok ? d.chain.problems.join(" ") || "the follow account could not be read" : heliusOut ? HELIUS_OUT_WORDS : null,
-      revokedAt: d.revokedAt ?? null,
-      limitsChange: d.limitsChange ?? null,
+      problem: revokeLeft ? [REVOKE_LEFT_WORDS, ...left].join(" ") : d.revokedAt ? REVOKED_WORDS : flagMissing ? FLAG_HALTED : !d.chain.ok ? d.chain.problems.join(" ") || "the follow account could not be read" : heliusOut ? HELIUS_OUT_WORDS : null,
+      revokedAt,
+      // After a revoke nothing half done can be finished: never offered.
+      limitsChange: d.revokedAt || d.revokePending || d.revokeLeft ? null : (d.limitsChange ?? null),
+      pendingChange: d.limitsPending ? "limits" : d.tokensPending ? "tokens" : null,
       account: d.account,
       settings: d.settings,
       feed: { source: pushing ? "push" : "site", lastEventAt: d.feed.lastEventAt, lastCheckedAt: d.feed.lastCheckedAt },
@@ -1094,6 +1110,7 @@ export class Desk {
         if (d.tokenChange && !sameList(d.tokenChange.buyMints, v.buyMints ?? [])) return { status: 409, body: { error: `a token change is half done: finish it first with the same tokens (${d.tokenChange.buyMints.join(", ")}); no buys until it is` } };
         if (d.tokensPending) return { status: 409, body: { error: "the last token change was sent and its end isn't known yet: try again in a minute" } };
         if (d.limitsChange || d.limitsPending) return { status: 409, body: { error: "a change of the plan's limits is under way: finish it first, then change the tokens" } };
+        if (d.revokedAt || d.revokePending || d.revokeLeft) return { status: 409, body: { error: "You removed the key: nothing can trade from this plan again, so its tokens can't be changed." } };
         if (!d.tokenChange) {
           const bad = await this.checkBuyMints(v.buyMints ?? [], d, o.network);
           if (bad) return this.refusedChecks(d, bad);
@@ -1113,12 +1130,15 @@ export class Desk {
       } catch (e) {
         // A deposit the chain can't build (the wallet holds too little USDC, say) is said plainly; nothing was sent.
         if (kind === "deposit") return { status: 400, body: { error: String((e as Error).message).slice(0, 200), notSent: true } };
+        // A change of the buy permission the chain refuses to build (a newer permission than the one on record, the
+        // account's signers, the bounds): its words, plainly; nothing was built.
+        if (kind === "limits" || kind === "tokens") return { status: 409, body: { error: String((e as Error).message).slice(0, 300), notSent: true } };
         throw e;
       }
       const id = crypto.randomUUID();
       const now = this.io.now();
       d.actions = Object.fromEntries(Object.entries(d.actions).filter(([, a]) => now - Date.parse(a.at) < BUILT_TTL_MS));
-      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}), ...(limits ? { limits } : {}), ...(built.account ? { account: built.account } : {}), ...(built.more ? { more: true } : {}), ...((kind === "withdraw" || kind === "deposit") && mint && amountRaw !== undefined ? { mint, amountRaw: amountRaw.toString() } : {}) };
+      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}), ...(limits ? { limits } : {}), ...(kind === "limits" || kind === "tokens" ? { against: { buyPolicy: d.account.buyPolicy, finish: kind === "limits" ? !!d.limitsChange : !!d.tokenChange } } : {}), ...(built.account ? { account: built.account } : {}), ...(built.more ? { more: true } : {}), ...((kind === "withdraw" || kind === "deposit") && mint && amountRaw !== undefined ? { mint, amountRaw: amountRaw.toString() } : {}) };
       this.save(d);
       return { status: 200, body: { actionId: id, transaction: built.transaction, ...(built.more ? { more: true } : {}) } };
     });
@@ -1133,7 +1153,7 @@ export class Desk {
    */
   private limitsRefusalNow(d: Data, account: FollowAccount, want: { usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): ChainLimits | RouteResult {
     const money = (v: number) => `$${v.toFixed(2)}`;
-    if (d.revokedAt) return { status: 409, body: { error: "This account's permissions were revoked: nothing can trade from it again, so its limits can't be changed." } };
+    if (d.revokedAt || d.revokePending || d.revokeLeft) return { status: 409, body: { error: "This account's permissions were revoked: nothing can trade from it again, so its limits can't be changed." } };
     if (d.tokenChange || d.tokensPending) return { status: 409, body: { error: "a change of the plan's tokens is under way: finish it first, then change the limits" } };
     if (d.limitsPending) return { status: 409, body: { error: "the last limits change was sent and its end isn't known yet: try again in a minute" } };
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : NaN);
@@ -1172,11 +1192,22 @@ export class Desk {
       if (typeof signed !== "string") return { status: 400, body: { error: "bad request", notSent: true } };
       const tx = this.checkOwnerSigned(a.transactions[0], signed);
       if (typeof tx === "string") return { status: 403, body: { error: tx, notSent: true } };
-      // Never two changes of the buy permission in flight: a limits change and a token change each replace it.
-      if ((a.kind === "limits" && (d.tokenChange || d.tokensPending || d.limitsPending)) || (a.kind === "tokens" && (d.limitsChange || d.limitsPending || d.tokensPending))) {
-        a.used = true;
-        this.save(d);
-        return { status: 409, body: { error: "Not sent: another change of the buy permission is under way. Nothing left your wallet; start again once it is done.", notSent: true } };
+      if (a.kind === "limits" || a.kind === "tokens") {
+        const refuse = (error: string): RouteResult => {
+          a.used = true;
+          this.save(d);
+          return { status: 409, body: { error, notSent: true } };
+        };
+        // Never after a revoke (sent or landed): a new buy permission would be live on an account the owner closed.
+        if (d.revokedAt || d.revokePending || d.revokeLeft) return refuse("Not sent: you removed the key, so no new buy permission is put in place. Nothing left your wallet.");
+        // Never two changes of the buy permission in flight: a limits change and a token change each replace it.
+        if ((a.kind === "limits" && (d.tokenChange || d.tokensPending || d.limitsPending)) || (a.kind === "tokens" && (d.limitsChange || d.limitsPending || d.tokensPending)))
+          return refuse("Not sent: another change of the buy permission is under way. Nothing left your wallet; start again once it is done.");
+        // Only what it was built against: the same buy permission on record, and a finish only while that change is
+        // still half done. A change built before another one landed (another tab, an older build) is never sent.
+        const finishing = a.kind === "limits" ? !!d.limitsChange : !!d.tokenChange;
+        if (!a.against || !d.account || a.against.buyPolicy !== d.account.buyPolicy || a.against.finish !== finishing)
+          return refuse("Not sent: the account changed since this was built (another change landed first). Nothing left your wallet; start again.");
       }
       if (a.kind === "deposit" && a.amountRaw) {
         // Checked again as it is sent: what landed and what is on its way, with this one, within the limit.
@@ -1203,9 +1234,9 @@ export class Desk {
           this.save(dd);
         }
         if (out.ok && a.kind === "revoke") {
-          // Both permissions are gone: nothing can trade from here on, so the desk stops its passes.
+          // Every live permission is gone (or, with `more`, the first part of them): nothing can trade from here on.
           const dd = this.load();
-          dd.revokedAt = iso(this.io.now());
+          this.revokeLanded(dd, a.more === true);
           this.save(dd);
         }
         if (out.ok && tokens) {
@@ -1230,7 +1261,7 @@ export class Desk {
           await this.readTrader(dd);
           this.save(dd);
         }
-        return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true, ...(out.ok && (tokens?.more || limits?.more) ? { more: true } : {}) } };
+        return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true, ...(out.ok && (tokens?.more || limits?.more || (a.kind === "revoke" && a.more)) ? { more: true } : {}) } };
       }
       if (transfer) {
         // Sent, end unknown: shown as under way; each pass asks Solana until it is known (counted only once landed).
@@ -1246,7 +1277,7 @@ export class Desk {
         const dd = this.load();
         if (tokens) dd.tokensPending = tokens;
         else if (limits) dd.limitsPending = limits;
-        else dd.revokePending = { signature: tx.signature!, at: iso(this.io.now()) };
+        else dd.revokePending = { signature: tx.signature!, at: iso(this.io.now()), ...(a.more ? { more: true } : {}) };
         this.save(dd);
       }
       return { status: 202, body: { ok: false, signature: tx.signature, confirmed: false } };
@@ -1260,6 +1291,7 @@ export class Desk {
    */
   private tokensLanded(d: Data, t: NonNullable<Data["tokensPending"]>) {
     d.tokensPending = null;
+    if (this.revokeSent(d)) return this.changeAfterRevoke(d, t.signature, "token");
     if (t.account) {
       d.account = t.account;
       d.tokenChange = null;
@@ -1268,6 +1300,39 @@ export class Desk {
       d.tokenChange = { buyMints: t.buyMints, removedAt: iso(this.io.now()) };
       this.write({ ticketId: `note:tokens:${t.signature}`, tradeSeq: 0, action: "STORE", side: "buy", state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why: "Step 1 of 2 of your token change landed (the old buy permission is removed). Sign step 2 with the same tokens to put the new one in place; no buys until then, sells go on." });
     }
+  }
+
+  /** A revoke was sent (its end not known yet) or landed, or part of one landed. */
+  private revokeSent(d: Data): boolean {
+    return !!(d.revokedAt || d.revokePending || d.revokeLeft);
+  }
+
+  /**
+   * A buy-permission change that landed after the owner revoked (it was sent before, or its end was learnt after): never
+   * recorded, so the desk never names a buy permission again. If it left a permission live, read() reports it and the
+   * page asks for Remove the key again.
+   */
+  private changeAfterRevoke(d: Data, signature: string, what: "token" | "limits") {
+    d.tokenChange = null;
+    d.limitsChange = null;
+    this.write({ ticketId: `note:${what === "token" ? "tokens" : "limits"}:${signature}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature, why: `Your ${what} change landed after you removed the key: it isn't used. If it left a permission in place, the page asks you to remove the key again.` });
+  }
+
+  /**
+   * A revoke landed. Every live permission is gone (`more`: only the first part of them, the rest still to remove): from
+   * now on nothing is bought or recorded. A change half done can never be finished; a change whose end isn't known is
+   * still looked up, but only noted when it lands, never recorded.
+   */
+  private revokeLanded(d: Data, more: boolean) {
+    d.revokePending = null;
+    d.tokenChange = null;
+    d.limitsChange = null;
+    if (more) {
+      d.revokeLeft = iso(this.io.now());
+      return;
+    }
+    d.revokedAt = iso(this.io.now());
+    d.revokeLeft = null;
   }
 
   /**
@@ -1279,8 +1344,9 @@ export class Desk {
    */
   private limitsLanded(d: Data, t: NonNullable<Data["limitsPending"]>) {
     d.limitsPending = null;
+    if (this.revokeSent(d)) return this.changeAfterRevoke(d, t.signature, "limits");
     const money = (v: number) => `$${v.toFixed(2)}`;
-    const note = (why: string) => this.write({ ticketId: `note:limits:${t.signature}`, tradeSeq: 0, action: "STORE", side: "buy", state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why });
+    const note = (why: string) => this.write({ ticketId: `note:limits:${t.signature}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why });
     if (t.account) {
       const was = d.account;
       d.account = t.account;
@@ -1402,8 +1468,12 @@ export class Desk {
       revokedAt: s.revokedAt ?? null,
       money: s.money ?? null,
       transfers: s.transfers ?? [],
-      tokenChange: this.load().tokenChange ?? null,
-      limitsChange: this.load().limitsChange ?? null,
+      tokenChange: (() => {
+        const d = this.load();
+        return d.revokedAt || d.revokePending || d.revokeLeft ? null : (d.tokenChange ?? null);
+      })(),
+      limitsChange: s.limitsChange ?? null,
+      pendingChange: s.pendingChange ?? null,
       full,
     };
   }
@@ -1505,8 +1575,8 @@ export class Desk {
       // A revoke sent with no known end: Solana says whether it landed.
       try {
         const st = await this.io.status(d.revokePending.signature);
-        if (st.found && st.ok) d.revokedAt = iso(this.io.now());
-        if (st.found || this.io.now() - Date.parse(d.revokePending.at) > 30 * 60_000) d.revokePending = null;
+        if (st.found && st.ok) this.revokeLanded(d, d.revokePending.more === true);
+        else if (st.found || this.io.now() - Date.parse(d.revokePending.at) > 30 * 60_000) d.revokePending = null;
       } catch {
         /* the next pass asks again */
       }
@@ -1537,15 +1607,18 @@ export class Desk {
     }
     try {
       const r = await this.chain.read(d.account);
-      // Half way through a token or limits change the old buy permission is gone by design: not a problem to show.
+      // Half way through a token or limits change the old buy permission is gone by design, and while one is sent with
+      // no known end the new one may already be live under an address not recorded yet: neither is a problem to show.
+      // (After a revoke nothing is filtered: every live permission is shown.)
       const halfDone = !!(d.tokenChange || d.limitsChange);
-      const problems = halfDone ? r.problems.filter((x) => !x.startsWith("buy permission")) : r.problems;
-      // Both permissions gone (a revoke here whose end wasn't found, or one made outside Chief): the account can't
-      // trade again. Only the slow balance reads go on.
-      if (!d.revokedAt && !halfDone && r.problems.includes(permissionGone("buy permission")) && r.problems.includes(permissionGone("sell permission"))) {
-        d.revokedAt = iso(this.io.now());
-        d.revokePending = null;
-      }
+      const coming = [d.tokensPending?.account?.buyPolicy, d.limitsPending?.account?.buyPolicy].filter((x): x is string => !!x);
+      const changing = !this.revokeSent(d) && (halfDone || !!d.tokensPending || !!d.limitsPending);
+      const problems = (changing ? r.problems.filter((x) => !x.startsWith("buy permission") && !coming.some((c) => x.startsWith(OTHER_PERMISSION) && x.includes(c))) : r.problems).sort((x, y) => Number(y.startsWith(OTHER_PERMISSION)) - Number(x.startsWith(OTHER_PERMISSION)));
+      // Both permissions gone (a revoke here whose end wasn't found, or one made outside Chief) and no other live: the
+      // account can't trade again. Only the slow balance reads go on.
+      const others = r.problems.some((x) => x.startsWith(OTHER_PERMISSION));
+      if (!d.revokedAt && !halfDone && !others && r.problems.includes(permissionGone("buy permission")) && r.problems.includes(permissionGone("sell permission"))) this.revokeLanded(d, false);
+      if (d.revokeLeft && !others && r.problems.includes(permissionGone("buy permission")) && r.problems.includes(permissionGone("sell permission"))) this.revokeLanded(d, false);
       d.chain = { ok: problems.length === 0, stopped: r.stopped, problems: problems.slice(0, 5), checkedAt: iso(this.io.now()), balances: r.balancesRaw };
     } catch (e) {
       d.chain = { ...d.chain, ok: false, problems: [`the follow account could not be read (${String((e as Error).message).slice(0, 80)})`], checkedAt: iso(this.io.now()) };
@@ -1780,6 +1853,7 @@ export class Desk {
     if (!this.isPlan && !o.rule && !this.following()) throw new Refused("skipped", "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on");
     // A limits change replaces the buy permission: between its two steps there is none, and while one is sent its end
     // decides which permission a buy goes through. No buys until it is settled.
+    if (d.revokePending || d.revokeLeft) throw new Refused("skipped", "you are removing the key: no buys; sells go on until it is done");
     if (d.limitsChange || d.limitsPending) throw new Refused("skipped", this.isPlan ? "the plan's limits are being changed: no buys until the new buy permission is in place; sells go on" : "your account's limits are being changed: no buys until the new buy permission is in place; sells and backstops go on");
     if (this.isPlan) {
       if (d.tokenChange || d.tokensPending) throw new Refused("skipped", "the plan's token list is being changed: no buys until the change is in place; sells go on");

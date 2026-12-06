@@ -39,6 +39,8 @@ export type FakeChainDeps = {
   flagged(addr: string): Promise<boolean>;
   /** The fake Squads' account counter: the next account takes index + 1 (as Squads' program config counts). */
   squadsIndex(): Promise<bigint>;
+  /** Tests: a limits change takes two transactions whatever the account (as one too large for one would). */
+  twoSteps?(): boolean;
 };
 
 /** A made-up but valid address for a label (sha256 of the label). */
@@ -191,7 +193,7 @@ export class FakeFollowChain implements FollowChain {
       const next: FollowAccount = { ...a, usdcDailyCapUsd: o.usdcDailyCapUsd!, perSwapMaxUsd: o.perSwapMaxUsd!, buyPolicy: await fakeAddress(`${a.settings}:buy:limits:${o.usdcDailyCapUsd}:${o.perSwapMaxUsd}:${await this.deps.blockhash().then((b) => b.blockhash)}`) };
       const memo = (part: string, extra: string) => getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=limits part=${part} vault=${a.vault} ${limits}${extra}` });
       if (await this.deps.flagged(removed)) return { transaction: await this.tx(a.owner, [memo("create", ` marker=${next.buyPolicy}`)]), account: next };
-      if ((a.buyMints ?? []).length > FAKE_TOKENS_IN_ONE_TX) return { transaction: await this.tx(a.owner, [memo("remove", ` flag=${removed}`)]), more: true };
+      if ((a.buyMints ?? []).length > FAKE_TOKENS_IN_ONE_TX || this.deps.twoSteps?.()) return { transaction: await this.tx(a.owner, [memo("remove", ` flag=${removed}`)]), more: true };
       return { transaction: await this.tx(a.owner, [memo("both", ` flag=${removed} marker=${next.buyPolicy}`)]), account: next };
     }
     // stop and resume move the stop flag; revoke raises a flag on the buy permission's address (the fake's way to say

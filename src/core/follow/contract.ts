@@ -312,6 +312,9 @@ export type FollowState = {
   /** A change of the on-chain limits half done: the old buy permission's removal landed and the new one isn't in place
    * yet (no buys until it is; sells go on). The same numbers finish it (owner action "limits"). Null otherwise. */
   limitsChange?: (ChainLimits & { removedAt: string }) | null;
+  /** A change of the buy permission sent whose end isn't known yet ("tokens" for a plan's list, "limits"): no new change
+   * is offered until Solana says. Null otherwise. */
+  pendingChange?: "tokens" | "limits" | null;
   account: FollowAccount | null;
   settings: FollowSettings;
   feed: { source: "push" | "site"; lastEventAt: string | null; lastCheckedAt: string | null };
@@ -514,8 +517,9 @@ export type PlanState = {
   /** A token change half done: the old buy permission's removal landed and the new list isn't in place yet (no buys
    * until it is; sells go on). The same list finishes it (owner action "tokens" with these buyMints). Null otherwise. */
   tokenChange?: { buyMints: string[]; removedAt: string } | null;
-  /** As FollowState.limitsChange. */
+  /** As FollowState.limitsChange and .pendingChange. */
   limitsChange?: (ChainLimits & { removedAt: string }) | null;
+  pendingChange?: "tokens" | "limits" | null;
   /** Plans are full: PLAN_ACCOUNT_CAP plan accounts exist (or are being set up), and this wallet holds none of them.
    * New setups are refused with PLANS_FULL; a wallet that already has a plan (or one under way) is never affected. */
   full?: boolean;

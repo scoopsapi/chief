@@ -202,8 +202,11 @@ export class FakeDeskWorld implements DeskIo {
       },
       flagged: async (a) => this.flags.has(a),
       squadsIndex: async () => this.squads,
+      twoSteps: () => this.twoStepChanges,
     });
   }
+  /** A limits change takes two transactions whatever the account (FakeChainDeps.twoSteps). */
+  twoStepChanges = false;
   /** How many times the account was read from the (fake) chain. */
   chainReads = 0;
   /** The fake Squads' account counter (the next account takes squads + 1). */
