@@ -73,9 +73,10 @@ describe.skipIf(!chrome.available)("Change limits on the page", () => {
     const said = (await sure().textContent()) ?? "";
     expect(said).toContain("Most per swap$5.00$15.00");
     expect(said).toContain("Most bought a day$15.00$50.00");
-    expect(said).toContain("Signing replaces this account's buy permission with one that has these limits. Your sell permission, your money and who controls the account stay as they are, and Chief's key gets no other new power.");
-    expect(said).toContain("Higher limits also put more at risk: if Chief's key were stolen, it could spend up to $50.00 a day ($15.00 at a time) buying at bad prices.");
-    expect(said).toContain("The new limits start a fresh day on the blockchain: up to $50.00 can be bought from now, whatever was bought earlier today. Chief's own daily setting still counts the last 24 hours.");
+    expect(said).toContain("Signing replaces this account's buy permission with one that has these limits. Your sell permission, your money and who controls the account stay as they are.");
+    expect(said).toContain("From then on, if Chief's key were stolen, it could spend up to $50.00 a day ($15.00 at a time) buying at bad prices.");
+    expect(said).toContain("The new limits start a fresh day on the blockchain: up to $50.00 can be bought from the moment they are in place, whatever was bought earlier today. Chief's own daily setting still counts the last 24 hours.");
+    expect(said).not.toMatch(/less at risk/);
     expect(said).toContain("first the old permission is removed, then the new one is put in place. Between them nothing is bought; sales go on.");
     expect(said).not.toMatch(SAFE_CLAIM);
     await shot("3-review");
@@ -141,7 +142,7 @@ describe.skipIf(!chrome.available)("Change limits on the page", () => {
     await panel().getByLabel("Most bought a day ($)").fill("40");
     await panel().getByLabel("Most per swap ($)").fill("20");
     await panel().getByRole("button", { name: "Review" }).click();
-    expect(await sure().textContent()).toContain("if the plan's trading key were stolen, it could spend up to $40.00 a day ($20.00 at a time) buying at bad prices.");
+    expect(await sure().textContent()).toContain("From then on, if the plan's trading key were stolen, it could spend up to $40.00 a day ($20.00 at a time) buying at bad prices.");
     await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
     await panel().locator(".dz-note").waitFor();
     expect(await panel().locator(".dz-parts li").allTextContents()).toEqual(["1 of 2: remove the old buy permission Confirmed", "2 of 2: the new buy permission Confirmed"]);
@@ -159,6 +160,60 @@ describe.skipIf(!chrome.available)("Change limits on the page", () => {
     await panel().locator(".notsent").waitFor();
     expect(await panel().locator(".notsent").textContent()).toContain("the server refused it before anything was signed (sample data)");
     expect(await panel().locator(".dz-text").textContent()).toBe("$5.00 a swap and $15.00 of buys a day, enforced on the blockchain. Sales back into USDC are never capped.");
+  });
+
+  it("a comma turns into a point as it is typed; more than cents is refused, never read as dollars", async () => {
+    await d().open("running");
+    await d().manage("breakout");
+    await panel().getByRole("button", { name: "Change limits" }).click();
+    const day = panel().getByLabel("Most bought a day ($)");
+    await day.fill("");
+    await day.pressSequentially("1,000");
+    expect(await day.inputValue()).toBe("1.000");
+    expect(await panel().locator(".err").textContent()).toBe("Use at most two digits after the point (no thousands separators).");
+    expect(await panel().getByRole("button", { name: "Review" }).isEnabled()).toBe(false);
+    await day.fill("");
+    await day.pressSequentially("12,5");
+    expect(await day.inputValue()).toBe("12.5");
+    expect(await panel().locator(".err").count()).toBe(0);
+    await day.fill("abc");
+    expect(await panel().locator(".err").textContent()).toBe("Type an amount in dollars, like 50 or 12.50.");
+  });
+
+  it("part 1 came back unconfirmed and landed later: the half-done banner comes back with the next reload", async () => {
+    await d().open("running", "&limfail=late");
+    await d().manage("breakout");
+    await panel().getByRole("button", { name: "Change limits" }).click();
+    await panel().getByLabel("Most per swap ($)").fill("15");
+    await panel().getByLabel("Most bought a day ($)").fill("50");
+    await panel().getByRole("button", { name: "Review" }).click();
+    await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
+    await panel().getByText("Sent: waiting for Solana to confirm").waitFor();
+    expect(await panel().getByRole("button", { name: "Change limits" }).count()).toBe(0);
+    await expect.poll(() => panel().textContent()).toContain("A change of this account's buy permission was sent and isn't confirmed yet.");
+    // It lands a second later; the page's next reload (live: every 30 s; here, saving the settings in the same sheet)
+    // shows the change half done, with the panel still showing part 1 as unconfirmed.
+    await page.waitForTimeout(1_500);
+    await page.locator(".dz-settings").getByRole("button", { name: "Save limits" }).click();
+    await panel().getByRole("button", { name: "Sign 2 of 2: the new limits" }).waitFor({ timeout: 15_000 });
+    expect(await panel().locator(".dz-between").textContent()).toContain("If it can't be finished, Remove Chief's key (under Emergency) removes every permission of this account; you can still withdraw your money after.");
+    expect(await panel().locator(".dz-between").textContent()).not.toMatch(SAFE_CLAIM);
+  });
+
+  it("a revoke while half done: no Sign 2 of 2, no Change limits", async () => {
+    await d().open("running", "&limfail=half");
+    await d().manage("breakout");
+    await panel().getByRole("button", { name: "Change limits" }).click();
+    await panel().getByLabel("Most per swap ($)").fill("15");
+    await panel().getByLabel("Most bought a day ($)").fill("50");
+    await panel().getByRole("button", { name: "Review" }).click();
+    await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
+    await panel().locator(".dz-between").waitFor();
+    await d().emergency();
+    await page.getByRole("button", { name: /Remove Chief's key/ }).first().click();
+    await page.getByRole("button", { name: "Yes, remove it and sign" }).click();
+    await expect.poll(() => panel().locator(".dz-between").count(), { timeout: 15_000 }).toBe(0);
+    expect(await panel().getByRole("button", { name: /Sign 2 of 2|Change limits/ }).count()).toBe(0);
   });
 
   it("no Change limits after a revoke, or before a new wording is accepted (the limits still show)", async () => {

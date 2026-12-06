@@ -286,7 +286,7 @@ export function mockPlanActions(): PlanActions {
         if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "running", problem: null };
         if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "running" };
         // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
-        if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
+        if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", limitsChange: null, tokenChange: null, ...revokedAtField() };
         if (o.kind === "gas" && s.trader && o.amountRaw) return { ...s, trader: { ...s.trader, solLamports: (BigInt(s.trader.solLamports) + BigInt(o.amountRaw)).toString() }, status: s.status === "problem" ? "running" : s.status, problem: s.status === "problem" ? null : s.problem };
         if (o.kind === "deposit" && o.amountRaw) {
           const usd = Number(o.amountRaw) / 1e6;

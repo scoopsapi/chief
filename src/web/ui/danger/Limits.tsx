@@ -9,8 +9,12 @@ import { AreYouSure, Failure, money, Sent, wasRevoked } from "./parts";
 
 const PART_NAME = ["remove the old buy permission", "the new buy permission"];
 const done = (x: FollowSent) => !x.unknown && !x.pending && !x.failed;
-/** Dollars typed into a field: a number, or NaN (commas read as points). */
-const dollars = (v: string) => (/^\s*\d*[.,]?\d+\s*$/.test(v) ? Number(v.trim().replace(",", ".")) : NaN);
+/** Dollars and cents typed into a field (a comma already turned into a point as it was typed): a number, or NaN. */
+const DOLLARS = /^\d+(\.\d{1,2})?$/;
+const dollars = (v: string) => (DOLLARS.test(v.trim()) ? Number(v.trim()) : NaN);
+/** What's wrong with what was typed, before the limits' own bounds: more than cents ("1,000" typed as a thousand reads
+ * "1.000" here and is refused, never taken as $1), or not a number at all. */
+const typed = (v: string) => (DOLLARS.test(v.trim()) ? null : /^\d*\.\d{3,}$/.test(v.trim()) ? "Use at most two digits after the point (no thousands separators)." : "Type an amount in dollars, like 50 or 12.50.");
 
 export function LimitsPanel({
   feature,
@@ -43,17 +47,26 @@ export function LimitsPanel({
     c && account ? { parts: [{ signatures: [] }], of: 2, limits: { usdcDailyCapUsd: c.usdcDailyCapUsd, perSwapMaxUsd: c.perSwapMaxUsd }, was: account, settingsAbove: false } : null;
   const [result, setResult] = useState<Result | null>(() => halfDone(state.limitsChange));
   useEffect(() => {
-    if (state.limitsChange && !result) setResult(halfDone(state.limitsChange));
+    // Half done on the server (also when part 1 came back unconfirmed here and landed later): the banner, unless this
+    // panel already shows part 1 as landed.
+    const shown = result !== null && result.of === 2 && result.parts.length >= 1 && done(result.parts[0]!);
+    if (state.limitsChange && !shown) setResult(halfDone(state.limitsChange));
   }, [state.limitsChange]); // eslint-disable-line react-hooks/exhaustive-deps
   const [error, setError] = useState<unknown>(null);
   if (!account) return null;
 
   const want: ChainLimits = { usdcDailyCapUsd: dollars(perDay), perSwapMaxUsd: dollars(perSwap) };
-  const problem = changing ? limitsRefusal(account.feature, account, want) : null;
+  const typedProblem = typed(perSwap) ?? typed(perDay);
+  const problem = changing ? (typedProblem ?? limitsRefusal(account.feature, account, want)) : null;
+  const revoked = wasRevoked(state);
+  // Something else is changing the buy permission: a change sent and not confirmed yet, or a plan's token change.
+  const elsewhere = state.pendingChange ? "A change of this account's buy permission was sent and isn't confirmed yet. Change limits comes back once Solana says." : "tokenChange" in state && state.tokenChange ? "The plan's tokens are being changed: finish that first." : null;
   const b = limitBounds(account.feature);
   const complete = result !== null && result.parts.length === result.of && result.parts.every(done);
   // The old buy permission is gone and the new one isn't in place: nothing is bought until it is; sales go on.
-  const between = result !== null && result.of === 2 && result.parts.length >= 1 && done(result.parts[0]!) && !complete;
+  // A part sent here whose end isn't known yet: no new change until it is (the server says so too, once it reloads).
+  const unsettled = !!result?.parts.some((x) => x.pending || x.unknown);
+  const between = result !== null && result.of === 2 && result.parts.length >= 1 && done(result.parts[0]!) && !complete && !revoked;
   const keyName = plan ? "the plan's trading key" : "Chief's key";
   const settingsName = plan ? "How much your rules may buy" : "How much Chief copies";
 
@@ -69,7 +82,8 @@ export function LimitsPanel({
       // Finishing after the removal landed: the server builds only the new permission; it is still step 2 of 2.
       const r = between && result ? { parts: [result.parts[0]!, ...got.parts], of: 2 } : got;
       setResult({ ...r, limits, was: between && result ? result.was : was, settingsAbove: between && result ? result.settingsAbove || settingsAbove : settingsAbove });
-      if (r.parts.length === r.of && r.parts.every(done)) {
+      // Anything sent closes the review (done, or sent and not confirmed yet: never offered to sign again meanwhile).
+      if (r.parts.length > 0) {
         setAsking(false);
         setChanging(false);
       }
@@ -120,6 +134,9 @@ export function LimitsPanel({
           <p className="notsent-why">
             Until they are, nothing is bought, but sales go on. Sign the second step to finish: {money(result.limits.perSwapMaxUsd)} a swap and {money(result.limits.usdcDailyCapUsd)} a day.
           </p>
+          <p className="notsent-why">
+            If it can't be finished, {plan ? "Remove the trading key" : "Remove Chief's key"} (under Emergency) removes every permission of this account; you can still withdraw your money after.
+          </p>
           <button className="btn btn-primary" disabled={busy} onClick={() => void run(result.limits)}>
             {busy ? "Working…" : "Sign 2 of 2: the new limits"}
           </button>
@@ -139,7 +156,8 @@ export function LimitsPanel({
         </div>
       )}
 
-      {!changing && !between && !state.limitsChange && canChange && !wasRevoked(state) && (
+      {!changing && !between && !state.limitsChange && elsewhere && !revoked && <p className="dz-small muted">{elsewhere}</p>}
+      {!changing && !between && !state.limitsChange && !elsewhere && !unsettled && canChange && !revoked && (
         <div className="card-actions">
           <button className="btn" onClick={() => (setChanging(true), setAsking(false), setResult(null), setError(null), setPerSwap(String(account.perSwapMaxUsd)), setPerDay(String(account.usdcDailyCapUsd)))}>
             Change limits
@@ -151,21 +169,21 @@ export function LimitsPanel({
           <div className="dz-form">
             <label className="dz-field">
               <span>Most per swap ($)</span>
-              <input inputMode="decimal" value={perSwap} onChange={(e) => setPerSwap(e.target.value)} aria-label="Most per swap ($)" />
+              <input inputMode="decimal" value={perSwap} onChange={(e) => setPerSwap(e.target.value.replace(/,/g, "."))} aria-label="Most per swap ($)" />
               <small>
                 {money(b.minUsd)} to {money(b.maxPerSwapUsd)}, and no more than the daily cap
               </small>
             </label>
             <label className="dz-field">
               <span>Most bought a day ($)</span>
-              <input inputMode="decimal" value={perDay} onChange={(e) => setPerDay(e.target.value)} aria-label="Most bought a day ($)" />
+              <input inputMode="decimal" value={perDay} onChange={(e) => setPerDay(e.target.value.replace(/,/g, "."))} aria-label="Most bought a day ($)" />
               <small>
                 {money(b.minUsd)} to {money(b.maxDailyCapUsd)}
                 {plan ? " while plans are in beta" : ""}
               </small>
             </label>
           </div>
-          {problem && <p className="err">{problem.charAt(0).toUpperCase() + problem.slice(1)}.</p>}
+          {problem && <p className="err">{typedProblem ?? `${problem.charAt(0).toUpperCase() + problem.slice(1)}.`}</p>}
           <div className="card-actions">
             <button className="btn btn-primary" disabled={problem !== null} onClick={() => setAsking(true)}>
               Review
@@ -204,19 +222,14 @@ export function LimitsPanel({
             </tbody>
           </table>
           <p className="confirm-sum">
-            Signing replaces this account's buy permission with one that has these limits. Your sell permission, your money and who controls the account stay as they are, and {keyName} gets no
-            other new power.
+            Signing replaces this account's buy permission with one that has these limits. Your sell permission, your money and who controls the account stay as they are.
           </p>
-          {want.usdcDailyCapUsd > account.usdcDailyCapUsd || want.perSwapMaxUsd > account.perSwapMaxUsd ? (
-            <p className="confirm-sum">
-              Higher limits also put more at risk: if {keyName} were stolen, it could spend up to {money(want.usdcDailyCapUsd)} a day ({money(want.perSwapMaxUsd)} at a time) buying at bad prices.
-            </p>
-          ) : (
-            <p className="confirm-sum">Lower limits also put less at risk if {keyName} were ever stolen.</p>
-          )}
           <p className="confirm-sum">
-            The new limits start a fresh day on the blockchain: up to {money(want.usdcDailyCapUsd)} can be bought from now, whatever was bought earlier today. Chief's own daily setting still counts the
-            last 24 hours.
+            From then on, if {keyName} were stolen, it could spend up to {money(want.usdcDailyCapUsd)} a day ({money(want.perSwapMaxUsd)} at a time) buying at bad prices.
+          </p>
+          <p className="confirm-sum">
+            The new limits start a fresh day on the blockchain: up to {money(want.usdcDailyCapUsd)} can be bought from the moment they are in place, whatever was bought earlier today. Chief's own daily
+            setting still counts the last 24 hours.
           </p>
           <p className="confirm-sum">This can take two transactions, signed one after the other: first the old permission is removed, then the new one is put in place. Between them nothing is bought; sales go on.</p>
         </AreYouSure>

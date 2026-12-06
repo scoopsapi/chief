@@ -1,7 +1,8 @@
 // "Change limits" in the ?mock=1 world, for both features: as the server does it, one transaction, or two when the
 // buy permission doesn't fit with the removal (a plan with more than four tokens, as the fake chain has it), the
 // account's limits and buy permission replaced once it lands, the owner's settings clamped to them (never raised), and
-// the half-done state in between. URL switches: limfail=pending (the first part sent, not confirmed), limfail=half (the
+// the half-done state in between. URL switches: limfail=pending (the first part sent, not confirmed), limfail=late (the
+// first part sent, not confirmed, then it lands a second later: the server's state turns half done), limfail=half (the
 // removal lands, then the new permission can't be built: the page's half-done state), limfail=two (two parts even for
 // Breakout), limfail=refused (the server refuses before anything is signed).
 import { limitsRefusal, type ChainLimits, type FollowState, type PlanState } from "../../core/follow/contract";
@@ -52,7 +53,7 @@ export async function mockChangeLimits<S extends FollowState | PlanState>(read: 
     landed();
     return { parts: [{ signatures: [sig("create")] }], of: 1 };
   }
-  const two = mode() === "two" || mode() === "half" || mode() === "pending" || (a.buyMints ?? []).length > 4;
+  const two = mode() === "two" || mode() === "half" || mode() === "pending" || mode() === "late" || (a.buyMints ?? []).length > 4;
   if (!two) {
     await step(1, 1);
     landed();
@@ -67,9 +68,14 @@ export async function mockChangeLimits<S extends FollowState | PlanState>(read: 
       return { parts, of: 2 }; // the removal landed; the new permission wasn't built
     }
     await step(part, 2);
-    const sent: FollowSent = { signatures: [sig(`part-${part}`)], ...(part === 1 && mode() === "pending" ? { pending: true } : {}) };
+    const sent: FollowSent = { signatures: [sig(`part-${part}`)], ...(part === 1 && (mode() === "pending" || mode() === "late") ? { pending: true } : {}) };
     parts.push(sent);
-    if (sent.pending) break;
+    if (sent.pending) {
+      patch((x) => ({ ...x, pendingChange: "limits" }) as S);
+      // late: Solana confirms the removal a moment later; the next refresh shows the change half done.
+      if (mode() === "late") setTimeout(() => patch((x) => ({ ...x, pendingChange: null, limitsChange: { ...limits, removedAt: new Date().toISOString() } }) as S), 1_000);
+      break;
+    }
     if (part === 1) patch((x) => ({ ...x, limitsChange: { ...limits, removedAt: new Date().toISOString() } }) as S);
     else landed();
   }

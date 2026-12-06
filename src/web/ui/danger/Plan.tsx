@@ -291,7 +291,8 @@ export function TokensPanel({ state, actions, onChanged, onBusy }: { state: Plan
         </p>
       )}
 
-      {!changing && !between && (
+      {!changing && !between && (state.limitsChange || state.pendingChange === "limits") && <p className="dz-small muted">The plan's limits are being changed: finish that first.</p>}
+      {!changing && !between && !state.limitsChange && state.pendingChange !== "limits" && (
         <div className="card-actions">
           <button className="btn" onClick={() => (setChanging(true), setResult(null), setError(null))}>
             Change tokens

@@ -380,7 +380,8 @@ export function mockFollowActions(): FollowActions {
           if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "watching", problem: null };
           if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "watching" };
           // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
-          if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
+          // A change half done can't be finished after a revoke: the server no longer offers it.
+          if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", limitsChange: null, ...revokedAtField() };
           if (o.kind === "deposit" && o.amountRaw) {
             const usd = Number(o.amountRaw) / 1e6;
             const usdc = s.vaultBalances.find((b) => b.mint === USDC_MINT);

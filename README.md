@@ -209,10 +209,15 @@ Signing in or opening the page starts a fresh look only when the last one is old
   can be changed later by the owner ("Change limits" in the account's Manage sheet, both Breakout and plans): the
   owner's wallet signs the old buy permission's removal and a new one with the new numbers (one transaction, or two
   when they don't fit; nothing is bought in between, sales go on). The sell permission, the money, the stop flag and
-  who controls the account are untouched. Bounds as at setup: at least $1 a swap and never more than the day; Breakout
-  up to $1,000 a day and $250 a swap, a plan up to $100 a day. The new permission starts a fresh day on chain; Chief's
+  who controls the account are untouched. Bounds: at least $1 a swap and never more than the day; Breakout up to $1,000
+  a day and $250 a swap (as at setup); a plan up to $100 a day, its beta limit, even above what it holds (at setup a
+  plan's daily cap can't exceed its deposit). The new permission starts a fresh day on chain; Chief's
   own daily setting keeps counting the last 24 hours, and the owner's settings are lowered to fit new lower limits but
   never raised by a change.
+- **Remove the key** (revoke) removes every live permission of the account, found from the smart account's own
+  numbering, not only the two on record; about fourteen fit one transaction, and any more go in a second. After a revoke
+  is sent, no change of the buy permission is sent or recorded, and the page shows a problem (never "revoked") while any
+  permission is still live.
 - **Plan token checks** (naming tokens, setting up a plan, changing its tokens): 300 a day for everyone together, at
   most 60 of them from one network and 30 from one wallet; they need plans open to the wallet (`PLAN_OPEN`) and the
   plan's warning accepted. A wallet may ask for 20 token checks an hour.
