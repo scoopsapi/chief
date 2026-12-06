@@ -13,6 +13,7 @@ import type { SharedCache } from "./sharedCache";
 import { handleFollow } from "./follow";
 import { handlePlan } from "./plan";
 import { publicBreakout } from "./publicBreakout";
+import { publicPlans } from "./publicPlans";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
@@ -129,6 +130,11 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     if (path === "/api/public/breakout" && request.method === "GET") {
       // Breakout's published record for anyone (publicBreakout.ts): public data only, cached.
       return publicBreakout(env, null, networkOf(request.headers.get("cf-connecting-ip")));
+    }
+
+    if (path === "/api/public/plans" && request.method === "GET") {
+      // Whether new plans are open, the cap and the seats held, for anyone (publicPlans.ts): settings only, cached.
+      return publicPlans(env, networkOf(request.headers.get("cf-connecting-ip")));
     }
 
     if (path === "/api/health") {

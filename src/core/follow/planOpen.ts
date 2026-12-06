@@ -19,6 +19,11 @@ export function planOpenFor(setting: string | undefined, wallet: string): boolea
   return ADDRESS.test(wallet) && listed.has(wallet);
 }
 
+/** Whether PLAN_OPEN opens new plans to every signed-in wallet (exactly "1"), as the public facts say before a sign-in. */
+export function planOpenToAll(setting: string | undefined): boolean {
+  return setting !== undefined && setting.trim() === "1";
+}
+
 /** The plan account cap from the Worker variable PLAN_ACCOUNT_CAP (a whole number, 0 or more); unset or not a whole
  * number: PLAN_ACCOUNT_CAP_DEFAULT. Changing the variable needs no deploy. */
 export function planAccountCap(setting: string | undefined, fallback: number): number {

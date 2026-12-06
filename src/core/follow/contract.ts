@@ -647,6 +647,21 @@ export const BUILDER_SERIES_MAX = 120;
 /** How long a public record is reused before site.json is read again. */
 export const BREAKOUT_PUBLIC_TTL_S = 300;
 
+// GET /api/public/plans: the plans' public facts for anyone, signed in or not, so the Danger Zone can say before a
+//   sign-in whether new plans are open. Only these fields, from the Worker's own settings; nothing about any owner.
+//   Reused for PLANS_PUBLIC_TTL_S for everyone; each network may ask PUBLIC_RECORD_PER_NETWORK_HOUR times an hour.
+export type PlansPublic = {
+  /** New plans are open to every signed-in wallet: plans are configured and PLAN_OPEN is exactly "1". A list of wallets
+   * (the owner trying a plan alone) reads as closed here; those wallets see their own `PlanState.open` once signed in. */
+  open: boolean;
+  /** The plan account cap the Worker uses (PLAN_ACCOUNT_CAP, or PLAN_ACCOUNT_CAP_DEFAULT). */
+  cap: number;
+  /** Seats held now (plan accounts, and setups under way), or null when they couldn't be counted. */
+  taken: number | null;
+  readAt: string;
+};
+export const PLANS_PUBLIC_TTL_S = 60;
+
 // The rule form's market panel: GET /api/plan/market?mint=<address>, signed in. One token's name, logo, price, 24-hour
 //   and 7-day change and a 7-day hourly chart from CoinGecko. Saved for MARKET_PANEL_TTL_S per token for everyone (a
 //   saved answer is free); a new one is counted against the day's CoinGecko budget and the wallet's hourly allowance

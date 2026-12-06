@@ -1,7 +1,7 @@
 // PLAN_OPEN, per wallet: "1" opens plans to every signed-in wallet; a comma-separated list of addresses only to those;
 // unset or anything else to nobody. Malformed entries are ignored and never open plans to all.
 import { describe, expect, it } from "vitest";
-import { planOpenFor } from "../src/core/follow/planOpen";
+import { planOpenFor, planOpenToAll } from "../src/core/follow/planOpen";
 
 const A = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const B = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
@@ -33,5 +33,18 @@ describe("PLAN_OPEN", () => {
     // Matching is exact: no case folding, no partial matches.
     expect(planOpenFor(A.toLowerCase(), A)).toBe(false);
     expect(planOpenFor(`${A}`, A.slice(0, 40))).toBe(false);
+  });
+});
+
+describe("PLAN_OPEN, as the public facts say it before a sign-in (GET /api/public/plans)", () => {
+  it("open to the public only when it is exactly \"1\" (spaces around it allowed): a list of wallets reads as closed", () => {
+    for (const v of ["1", " 1 ", "1\n"]) expect(planOpenToAll(v), JSON.stringify(v)).toBe(true);
+    for (const v of [undefined, "", "0", "true", "all", "11", "1,", `${A}`, `${A},${B}`, `1,${A}`]) expect(planOpenToAll(v), JSON.stringify(v)).toBe(false);
+  });
+  it("never says open when no wallet at all could start a plan", () => {
+    for (const v of [undefined, "", "0", "true", "all", "11", "1,"]) {
+      expect(planOpenToAll(v)).toBe(false);
+      expect(planOpenFor(v, C)).toBe(false);
+    }
   });
 });
