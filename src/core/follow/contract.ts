@@ -165,6 +165,14 @@ export type SetupParams = {
 /** The owner-signed actions (see FollowChain.ownerAction). */
 export type OwnerActionKind = "withdraw" | "deposit" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag" | "limits";
 
+/**
+ * What read() found of the permissions that count: every live one naming the account's trading key, plus the two on
+ * record (addresses). `complete` false: the scan couldn't look at every permission (the settings unreadable, or more
+ * numbers than it looks through), so an empty `live` proves nothing. The desk calls an account revoked only on a read
+ * with `complete` true and `live` empty.
+ */
+export type LivePermissions = { live: string[]; complete: boolean };
+
 /** The account's on-chain limits: the most one buy may spend and the most all buys may spend a day, in dollars. */
 export type ChainLimits = { usdcDailyCapUsd: number; perSwapMaxUsd: number };
 
@@ -236,7 +244,7 @@ export interface FollowChain {
   /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances
    * (`balancesRaw`: mint address → raw amount as a decimal string, USDC included, a mint the vault has no account for
    * left out). */
-  read(account: FollowAccount): Promise<{ ok: boolean; stopped: boolean; balancesRaw: Record<string, string>; problems: string[] }>;
+  read(account: FollowAccount): Promise<{ ok: boolean; stopped: boolean; balancesRaw: Record<string, string>; problems: string[]; permissions: LivePermissions }>;
 }
 
 // ------------------------------------------------------------------------------------------------ the desk's record
@@ -309,6 +317,12 @@ export type FollowState = {
   /** When the owner's revoke landed (both permissions removed: nothing can trade from the account again; withdrawals
    * still work). Null otherwise. Lets the page tell a revoke apart from a raised (or missing) stop flag. */
   revokedAt?: string | null;
+  /** The account is revoked, as a fact a read of the chain checked: no permission naming its trading key is live, the
+   * two on record included. The page hides Remove the key (and treats the account as revoked) on this alone. */
+  revoked?: boolean;
+  /** A revoke was sent (or landed) and no read has confirmed it yet, or a revoked account was found with a permission
+   * live again: a problem, nothing is bought, and Remove the key stays offered. */
+  revoking?: boolean;
   /** A change of the on-chain limits half done: the old buy permission's removal landed and the new one isn't in place
    * yet (no buys until it is; sells go on). The same numbers finish it (owner action "limits"). Null otherwise. */
   limitsChange?: (ChainLimits & { removedAt: string }) | null;
@@ -509,8 +523,10 @@ export type PlanState = {
   vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
   /** The plan's trading key: its address and its SOL for fees (the owner tops it up from their wallet). */
   trader: { address: string; solLamports: string } | null;
-  /** As FollowState.revokedAt. */
+  /** As FollowState.revokedAt, .revoked and .revoking. */
   revokedAt?: string | null;
+  revoked?: boolean;
+  revoking?: boolean;
   /** As FollowState.money and .transfers. The plan's beta limit (PLAN_MAX_DEPOSIT_USD) counts everything put in. */
   money?: AccountMoney | null;
   transfers?: Transfer[];

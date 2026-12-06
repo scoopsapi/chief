@@ -180,13 +180,18 @@ describe("a revoke whose end isn't known yet", () => {
     let s = r.desk.state();
     expect(s.account).toEqual(before);
     expect(s.journal.find((e) => e.ticketId.includes("tk:900:opened"))).toMatchObject({ state: "skipped", why: "you are removing the key: no buys; sells go on until it is done" });
-    // Then the revoke's end: landed.
+    // Then the revoke's end: landed. It was built before the limits change landed, so the new buy permission is still
+    // live: not revoked (a read says so), "still in place", nothing bought; a second revoke removes it and a read
+    // confirms the account revoked.
     landLast(r);
     r.w.clock += 61_000;
     await r.desk.tick();
     s = r.desk.state();
-    expect(s.revokedAt).not.toBe(null);
     expect(s.account).toEqual(before);
+    expect(s).toMatchObject({ revoked: false, revoking: true, revokedAt: null, status: "problem" });
+    expect(s.problem).toMatch(new RegExp(`^${REVOKE_LEFT_WORDS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    await revoke(r);
+    expect(r.desk.state()).toMatchObject({ revoked: true, revoking: false, problem: REVOKED_WORDS });
   });
 });
 
@@ -301,28 +306,20 @@ describe("a limits change whose end isn't known: failed, or expired", () => {
 
 describe("after a revoke, a permission still live", () => {
   it("is a problem, never 'revoked': the page keeps offering Remove the key", async () => {
-    let extra: string | null = null;
-    const r = await breakout((w) => {
-      const c = w.chain();
-      return wrapped(w, { read: async (a: FollowAccount) => {
-        const x = await c.read(a);
-        return extra ? { ...x, ok: false, problems: [...x.problems, otherPermission(extra, 3)] } : x;
-      } });
-    });
+    const r = await breakout();
     await revoke(r);
-    expect(r.desk.state().problem).toBe(REVOKED_WORDS);
-    extra = "FHDGCeFRLrpg86iV9nyJkyVV2Sw94xTanPe1wEGEBbeM"; // a stale create landed after the revoke
+    expect(r.desk.state()).toMatchObject({ revoked: true, problem: REVOKED_WORDS });
+    // A stale create naming the trading key lands after the revoke.
+    const extra = "FHDGCeFRLrpg86iV9nyJkyVV2Sw94xTanPe1wEGEBbeM";
+    r.w.permissions.set(r.desk.state().account!.vault, [{ address: extra, namesKey: true, ownerRent: true }]);
     r.w.clock += 61 * 60_000;
     await r.desk.tick();
     const s = r.desk.state();
-    expect(s.status).toBe("problem");
-    expect(s.revokedAt).toBe(null);
+    expect(s).toMatchObject({ status: "problem", revokedAt: null, revoked: false, revoking: true });
     expect(s.problem).toBe(`${REVOKE_LEFT_WORDS} ${otherPermission(extra, 3)}`);
-    expect(s.problem).not.toMatch(/not in place/);
-    // Revoking again is allowed and clears it.
-    extra = null;
+    // Revoking again removes it, and a read confirms the account revoked.
     await revoke(r);
-    expect(r.desk.state().revokedAt).not.toBe(null);
+    expect(r.desk.state()).toMatchObject({ revoked: true, problem: REVOKED_WORDS });
   });
 });
 
@@ -348,16 +345,9 @@ describe("smaller", () => {
 });
 
 describe("a step 2 sent with no known end, then a revoke that lands first, then the step 2 lands", () => {
-  /** The fake chain, whose read() also reports the permission a create left live (its marker on chain) until `cleared`. */
-  const lateCreate = (live: { marker: string | null; cleared: boolean }) => (w: FakeDeskWorld) => {
-    const c = w.chain();
-    return wrapped(w, {
-      read: async (a: FollowAccount) => {
-        const x = await c.read(a);
-        return live.marker && !live.cleared && w.flags.has(live.marker) ? { ...x, ok: false, problems: [...x.problems, otherPermission(live.marker, 3)] } : x;
-      },
-    });
-  };
+  // The fake chain knows the create's permission once it lands (it names the trading key): read() reports it, and the
+  // second revoke removes it.
+  const lateCreate = (_live: { marker: string | null; cleared: boolean }) => (w: FakeDeskWorld) => w.chain();
   const cases: [string, (live: { marker: string | null; cleared: boolean }) => Promise<Rig>, (r: Rig) => Record<string, unknown>, string][] = [
     [
       "Breakout, limits",
@@ -397,13 +387,16 @@ describe("a step 2 sent with no known end, then a revoke that lands first, then 
       expect(s.revokedAt).toBe(null);
       expect(s.problem).toBe(`${REVOKE_LEFT_WORDS} ${otherPermission(live.marker, 3)}`);
       expect(s.account!.buyPolicy).not.toBe(live.marker); // never recorded
-      // Settled: back to hourly.
-      expect(next.next! - r.w.clock).toBe(REVOKED_PASS_MS);
-      // A second revoke removes it (the new Revoke takes every live permission): revoked, cleanly.
-      live.cleared = true;
+      // Settled, but a permission is live, so not revoked: still every minute.
+      expect(next.next! - r.w.clock).toBe(DESK_PASS_MS);
+      // A second revoke removes it (the new Revoke takes every live permission): confirmed revoked by the read after it,
+      // and then hourly.
       await revoke(r);
-      expect(r.desk.state()).toMatchObject({ problem: REVOKED_WORDS });
+      expect(r.desk.state()).toMatchObject({ revoked: true, problem: REVOKED_WORDS });
       expect(r.desk.state().revokedAt).not.toBe(null);
+      r.w.clock += DESK_PASS_MS;
+      next = await r.desk.tick();
+      expect(next.next! - r.w.clock).toBe(REVOKED_PASS_MS);
     });
 
   it("a revoked desk with nothing pending stays hourly", async () => {

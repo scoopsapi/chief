@@ -621,50 +621,70 @@ export class SquadsFollowChain implements FollowChain {
   }
 
   /**
-   * Every live permission of the account, whatever the record says: Squads numbers a smart account's policies 1, 2, ...
-   * and the settings keep the last number, so each policy address 1..last is looked at (100 to a request) and each that
-   * Squads still holds is live. Falls back to the two on record if the settings can't be read (a revoke is never refused
-   * for that). Sorted for removal: every permission but the sell one, newest first, then the sell permission.
+   * The permissions that count for a revoke: every live Squads policy of these settings that names the account's trading
+   * key as a signer, plus the two on record whatever they name. The settings keep the last policy number Squads gave,
+   * so each policy address 1..last is looked at (100 to a request) and each live one decoded. A policy that doesn't
+   * name the trading key is the owner's own business: left alone and never reported. `complete` is false when the
+   * settings can't be read or give more than SCAN_CAP numbers: then only the two on record are looked at.
+   * `settingsData`: the settings' bytes when the caller has read them already (read() has), else read here.
    */
-  async livePermissions(a: FollowAccount): Promise<{ address: Address; seed: bigint | null }[]> {
+  async keyPermissions(a: FollowAccount, settingsData?: Uint8Array | null): Promise<{ live: KeyPermission[]; complete: boolean; problems: string[] }> {
     const settingsAddr = address(a.settings);
     const recorded = [address(a.buyPolicy), address(a.sellPolicy)];
-    let candidates: { address: Address; seed: bigint | null }[] = recorded.map((x) => ({ address: x, seed: null }));
+    const problems: string[] = [];
+    let seeds: bigint[] | null = null;
     try {
-      const info = (await this.rpc.getAccountInfo(settingsAddr, { encoding: "base64" }).send()).value;
-      if (info && info.owner === SQUADS_PROGRAM) {
-        const last = settingsPolicySeed(getBase64Encoder().encode(info.data[0]) as Uint8Array);
-        const seeds = Array.from({ length: Number(last) }, (_, i) => BigInt(i + 1));
-        const scanned = await Promise.all(seeds.map(async (seed) => ({ address: await policyPda(settingsAddr, seed), seed })));
-        // The two on record are always looked at too, even if (somehow) above the settings' last number.
-        candidates = [...scanned, ...candidates.filter((c) => !scanned.some((x) => x.address === c.address))];
+      let data = settingsData;
+      if (data === undefined) {
+        const info = (await this.rpc.getAccountInfo(settingsAddr, { encoding: "base64" }).send()).value;
+        data = info && info.owner === SQUADS_PROGRAM ? (getBase64Encoder().encode(info.data[0]) as Uint8Array) : null;
+      }
+      if (data) {
+        const last = settingsPolicySeed(data);
+        if (last > BigInt(SCAN_CAP)) problems.push(`the smart account has ${last} permission numbers, more than Chief looks through (${SCAN_CAP}): only the two on record were checked`);
+        else seeds = Array.from({ length: Number(last) }, (_, i) => BigInt(i + 1));
       }
     } catch {
-      /* the two on record */
+      /* below */
     }
-    const live: { address: Address; seed: bigint | null }[] = [];
+    if (!seeds && !problems.length) problems.push("the smart account's permissions could not all be read: only the two on record were checked");
+    const scanned = seeds ? await Promise.all(seeds.map(async (seed) => ({ address: await policyPda(settingsAddr, seed), seed: seed as bigint | null }))) : [];
+    const candidates = [...scanned, ...recorded.filter((r) => !scanned.some((x) => x.address === r)).map((x) => ({ address: x, seed: null as bigint | null }))];
+    const live: KeyPermission[] = [];
     for (let i = 0; i < candidates.length; i += 100) {
       const batch = candidates.slice(i, i + 100);
       const found = (await this.rpc.getMultipleAccounts(batch.map((c) => c.address), { encoding: "base64" }).send()).value;
       batch.forEach((c, j) => {
-        if (found[j] && found[j]!.owner === SQUADS_PROGRAM) live.push(c);
+        const acc = found[j];
+        if (!acc || acc.owner !== SQUADS_PROGRAM) return;
+        const isRecorded = recorded.includes(c.address);
+        const h = policyHeader(getBase64Encoder().encode(acc.data[0]) as Uint8Array);
+        if (!isRecorded && !h?.signers.includes(a.chiefKey)) return; // the owner's own policy
+        // The owner can remove only what the owner pays the rent of (Squads returns a removed policy's rent to its rent
+        // collector, who must be the one paying here): the two on record always (setup made them so).
+        const removable = isRecorded || h?.rentCollector === a.owner;
+        live.push({ address: c.address, seed: c.seed ?? h?.seed ?? null, recorded: isRecorded, removable });
+        if (!removable) problems.push(`a permission naming the trading key is in place that Remove the key can't remove (number ${c.seed ?? h?.seed ?? "?"}, ${c.address}; its rent goes to ${h?.rentCollector ?? "an account Chief can't read"}): remove it with that account in Squads`);
       });
     }
     const sell = address(a.sellPolicy);
     const rank = (c: { seed: bigint | null }) => c.seed ?? -1n;
-    return [...live.filter((c) => c.address !== sell).sort((x, y) => (rank(y) > rank(x) ? 1 : rank(y) < rank(x) ? -1 : 0)), ...live.filter((c) => c.address === sell)];
+    const sorted = [...live.filter((c) => c.address !== sell).sort((x, y) => (rank(y) > rank(x) ? 1 : rank(y) < rank(x) ? -1 : 0)), ...live.filter((c) => c.address === sell)];
+    return { live: sorted, complete: seeds !== null, problems };
   }
 
   /**
-   * "revoke": the owner removes EVERY live permission of the account (not only the two on record), in one transaction.
-   * Each removal costs about 66 bytes, so about fifteen fit; with more than fit, the transaction removes as many as fit,
-   * buy permissions first (newest first) and the sell permission last, and says `more`: once it lands, the same call
-   * removes the rest. Owner-only, like every settings change here.
+   * "revoke": the owner removes every permission that counts (keyPermissions) and can be removed by the owner, in one
+   * transaction. Each removal costs about 66 bytes, so about fourteen fit; with more, the transaction removes as many as
+   * fit, buy permissions first (newest first) and the sell permission last, and says `more`: once it lands, the same
+   * call removes the rest. One the owner can't remove (its rent goes elsewhere) is left out so it can't fail the rest;
+   * read() reports it. Owner-only. Always buildable while one recorded permission is live.
    */
   private async revokeAll(a: FollowAccount): Promise<{ transaction: string; more?: boolean }> {
     const owner = address(a.owner);
-    const live = (await this.livePermissions(a)).map((c) => c.address);
-    if (!live.length) throw new Error("no permission is in place on this account: nothing to remove");
+    const found = await this.keyPermissions(a);
+    const live = found.live.filter((c) => c.removable).map((c) => c.address);
+    if (!live.length) throw new Error(found.live.length ? found.problems.join("; ") : "no permission is in place on this account: nothing to remove");
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
     const build = (list: Address[]) => this.wire(owner, blockhash, [settingsSyncIx({ settings: address(a.settings), rentPayer: owner, signers: [owner], actions: list.map(policyRemoveAction), extra: list })], 80_000 + 20_000 * list.length, this.ownerMicroLamports);
     for (let n = live.length; n >= 1; n--) {
@@ -691,26 +711,7 @@ export class SquadsFollowChain implements FollowChain {
     if (!settings || settings.owner !== SQUADS_PROGRAM) problems.push("the smart account is missing");
     else {
       problems.push(...settingsProblems(bytes(settings)!, a.owner));
-      // Any other live permission (one the record doesn't name): read only when Squads has given more than the two on
-      // record could account for, so an account that never changed costs no extra request.
-      try {
-        const last = settingsPolicySeed(bytes(settings)!);
-        if (last > 2n) {
-          const recorded = new Set([a.buyPolicy, a.sellPolicy]);
-          const others = (await Promise.all(Array.from({ length: Number(last) }, (_, i) => policyPda(address(a.settings), BigInt(i + 1))))).map((x, i) => ({ x, seed: i + 1 })).filter((c) => !recorded.has(c.x));
-          for (let i = 0; i < others.length; i += 100) {
-            const batch = others.slice(i, i + 100);
-            const found = (await this.rpc.getMultipleAccounts(batch.map((c) => c.x), { encoding: "base64" }).send()).value;
-            batch.forEach((c, j) => {
-              if (found[j] && found[j]!.owner === SQUADS_PROGRAM) problems.push(otherPermission(c.x, c.seed));
-            });
-          }
-        }
-      } catch {
-        problems.push("the smart account's permissions could not all be read");
-      }
     }
-
     const checkPolicy = (name: "buy permission" | "sell permission", acc: typeof buy, creation: PolicyCreation) => {
       if (!acc || acc.owner !== SQUADS_PROGRAM) return problems.push(permissionGone(name));
       try {
@@ -721,6 +722,28 @@ export class SquadsFollowChain implements FollowChain {
     };
     checkPolicy("buy permission", buy, d.buy);
     checkPolicy("sell permission", sell, d.sell);
+
+    // Every permission that counts (keyPermissions): the two on record were just read; the others only when Squads has
+    // given more numbers than the two on record account for, so an account that never changed costs no extra request.
+    let permissions: { live: string[]; complete: boolean };
+    {
+      const settingsData = settings && settings.owner === SQUADS_PROGRAM ? bytes(settings) : null;
+      const recordedLive = [buy && buy.owner === SQUADS_PROGRAM ? a.buyPolicy : null, sell && sell.owner === SQUADS_PROGRAM ? a.sellPolicy : null].filter((x): x is string => !!x);
+      let last: bigint | null = null;
+      try {
+        last = settingsData ? settingsPolicySeed(settingsData) : null;
+      } catch {
+        last = null;
+      }
+      const onlyRecorded = last !== null && last <= 2n && (await Promise.all([1n, 2n].slice(0, Number(last)).map((n) => policyPda(address(a.settings), n)))).every((x) => x === a.buyPolicy || x === a.sellPolicy);
+      if (onlyRecorded) permissions = { live: recordedLive, complete: true };
+      else {
+        const k = await this.keyPermissions(a, settingsData);
+        for (const c of k.live) if (!c.recorded && c.removable) problems.push(otherPermission(c.address, Number(c.seed ?? 0n)));
+        problems.push(...k.problems);
+        permissions = { live: k.live.map((c) => c.address), complete: k.complete };
+      }
+    }
 
     let stopped = true;
     const flagData = bytes(flag);
@@ -747,7 +770,7 @@ export class SquadsFollowChain implements FollowChain {
         balancesRaw[mint] = (BigInt(balancesRaw[mint] ?? "0") + amount).toString();
       }
     }
-    return { ok: problems.length === 0, stopped, balancesRaw, problems };
+    return { ok: problems.length === 0, stopped, balancesRaw, problems, permissions };
   }
 
   private async tokenAmount(account: Address): Promise<bigint | null> {
@@ -770,6 +793,39 @@ export class SquadsFollowChain implements FollowChain {
     const size = getTransactionEncoder().encode(tx).length;
     if (size > TX_LIMIT_V0) throw new Error(`transaction too large: ${size} bytes (the limit is ${TX_LIMIT_V0})`);
     return getBase64EncodedWireTransaction(tx);
+  }
+}
+
+/** A live permission that counts for a revoke (see keyPermissions). */
+export type KeyPermission = { address: Address; seed: bigint | null; recorded: boolean; removable: boolean };
+/** The most policy numbers keyPermissions looks through; above it, only the two on record (and a problem). */
+export const SCAN_CAP = 256;
+
+/** A Squads policy's signers and rent collector, whatever its kind (null when it can't be read). The rent collector is
+ * read from a program interaction policy only (the only kind Chief makes); for another kind it is null. */
+export function policyHeader(data: Uint8Array): { seed: bigint; signers: string[]; rentCollector: string | null } | null {
+  try {
+    if (!sameBytes(data.subarray(0, 8), DISC.policy)) return null;
+    const r = new Reader(data, 8);
+    r.pubkey(); // settings
+    const seed = r.u64();
+    r.u8();
+    r.u64();
+    r.u64();
+    const signers = r.vec((r) => {
+      const key = r.pubkey();
+      r.u8(); // permissions mask
+      return key;
+    });
+    let rentCollector: string | null = null;
+    try {
+      rentCollector = decodePolicy(data).rentCollector;
+    } catch {
+      rentCollector = null;
+    }
+    return { seed, signers, rentCollector };
+  } catch {
+    return null;
   }
 }
 

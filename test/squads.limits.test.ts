@@ -88,12 +88,12 @@ const settingsBytes = (lastSeed: bigint, signers: Address[] = [OWNER]) =>
     .opt(lastSeed, (w, v) => w.u64(v))
     .done();
 /** A Policy account as Squads stores it, holding `c` as granted (state/policies/policy_core/policy.rs). */
-const policyBytes = (c: PolicyCreation, seed: bigint) => {
+const policyBytes = (c: PolicyCreation, seed: bigint, o: { signers?: Address[]; rent?: Address } = {}) => {
   const w = new Writer().bytes(DISC.policy).pubkey(SETTINGS).u64(seed).u8(255).u64(0n).u64(0n);
-  w.vec([{ key: CHIEF, mask: 7 }], (w, s) => w.pubkey(s.key).u8(s.mask)).u16(1).u32(0);
+  w.vec((o.signers ?? [CHIEF]).map((key) => ({ key, mask: 7 })), (w, s) => w.pubkey(s.key).u8(s.mask)).u16(1).u32(0);
   w.u8(3).bytes(encodePolicyCore(c));
   w.vec(c.spendingLimits, (w, l) => w.pubkey(l.mint).i64(1_700_000_000n).opt(null, () => {}).u8(1).bool(false).u64(l.maxPerPeriod).u64(0n).bool(false).u64(l.maxPerPeriod).i64(1_700_000_000n));
-  w.i64(1_700_000_000n).opt(null, () => {}).pubkey(OWNER);
+  w.i64(1_700_000_000n).opt(null, () => {}).pubkey(o.rent ?? OWNER);
   return w.done();
 };
 const tableBytes = (addrs: Address[]) => {
@@ -211,7 +211,9 @@ describe("owner action \"limits\": the new buy permission", () => {
     expect(world.tables.get(TABLE)).toContain(account.buyPolicy);
     expect(world.tables.get(TABLE)).not.toContain(next.buyPolicy);
     // The old account record now reads its buy permission as gone, and the new one as a permission it doesn't name.
-    expect((await chain.read(account)).problems).toEqual([`another permission is in place on this account (number 3, ${next.buyPolicy}): Remove the key removes every permission`, "buy permission: not in place"]);
+    const stale = await chain.read(account);
+    expect(stale.problems).toEqual(["buy permission: not in place", `another permission is in place on this account (number 3, ${next.buyPolicy}): Remove the key removes every permission`]);
+    expect(stale.permissions).toEqual({ live: [next.buyPolicy, account.sellPolicy], complete: true });
     // The permission at the new address with the old numbers is not what was granted.
     world.accounts.set(next.buyPolicy, { data: policyBytes(d.buy, 3n), owner: SQUADS_PROGRAM });
     expect((await chain.read(next)).problems).toEqual(["buy permission: rules or hooks differ from what was granted", "buy permission: spending limit differs from what was granted"]);
@@ -470,10 +472,50 @@ describe("owner action \"revoke\" removes every live permission of the account",
     console.log(`revoke: ${gone.length} removals fit one transaction (${decode(first.transaction).size} bytes)`);
   });
 
+  it("only permissions naming the trading key count: the owner's own policy is left alone and not reported", async () => {
+    const { world, chain, account, d } = await rig();
+    const own = await policyPda(SETTINGS, 3n);
+    world.accounts.set(own, { data: policyBytes(d.buy, 3n, { signers: [OWNER] }), owner: SQUADS_PROGRAM });
+    world.accounts.set(SETTINGS, { data: settingsBytes(3n), owner: SQUADS_PROGRAM });
+    expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([account.buyPolicy, account.sellPolicy]);
+    const r = await chain.read(account);
+    expect(r.problems).toEqual([]);
+    expect(r.permissions).toEqual({ live: [account.buyPolicy, account.sellPolicy], complete: true });
+  });
+
+  it("one naming the key whose rent goes elsewhere: left out of the removal (so it can't fail the rest), reported plainly", async () => {
+    const { world, chain, account, d } = await rig();
+    const theirs = await policyPda(SETTINGS, 3n);
+    const other = (await generateKeyPairSigner()).address;
+    world.accounts.set(theirs, { data: policyBytes(d.buy, 3n, { rent: other }), owner: SQUADS_PROGRAM });
+    world.accounts.set(SETTINGS, { data: settingsBytes(3n), owner: SQUADS_PROGRAM });
+    expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([account.buyPolicy, account.sellPolicy]);
+    const r = await chain.read(account);
+    expect(r.problems).toEqual([`a permission naming the trading key is in place that Remove the key can't remove (number 3, ${theirs}; its rent goes to ${other}): remove it with that account in Squads`]);
+    expect(r.permissions.live).toEqual([theirs, account.buyPolicy, account.sellPolicy]);
+    // Once the two on record are gone, only it is left: refused in those words, nothing built.
+    world.accounts.delete(account.buyPolicy);
+    world.accounts.delete(account.sellPolicy);
+    await expect(chain.ownerAction({ account, kind: "revoke" })).rejects.toThrow("Remove the key can't remove");
+  });
+
+  it("more policy numbers than the cap (256): only the two on record, reported, never confirmable as revoked; Revoke still builds", async () => {
+    const { world, chain, account } = await rig();
+    world.accounts.set(SETTINGS, { data: settingsBytes(300n), owner: SQUADS_PROGRAM });
+    expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([account.buyPolicy, account.sellPolicy]);
+    const r = await chain.read(account);
+    expect(r.problems).toEqual(["the smart account has 300 permission numbers, more than Chief looks through (256): only the two on record were checked"]);
+    expect(r.permissions).toEqual({ live: [account.buyPolicy, account.sellPolicy], complete: false });
+    world.accounts.delete(account.buyPolicy);
+    world.accounts.delete(account.sellPolicy);
+    expect((await chain.read(account)).permissions).toEqual({ live: [], complete: false });
+  });
+
   it("nothing live: refused, nothing built; settings unreadable: the two on record, never a refusal for that", async () => {
     const { world, chain, account } = await rig();
     world.accounts.set(SETTINGS, { data: Uint8Array.of(1, 2, 3), owner: SQUADS_PROGRAM });
     expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([account.buyPolicy, account.sellPolicy]);
+    expect((await chain.read(account)).permissions.complete).toBe(false);
     world.accounts.delete(account.buyPolicy);
     world.accounts.delete(account.sellPolicy);
     await expect(chain.ownerAction({ account, kind: "revoke" })).rejects.toThrow("no permission is in place on this account: nothing to remove");
