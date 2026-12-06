@@ -121,7 +121,8 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
             Read-only, about 25 seconds.{" "}
             <button type="button" className="linklike" onClick={() => onOpen(DEMO_WALLET, "demo")}>
               See an example wallet →
-            </button>
+            </button>{" "}
+            Examples are free and don't count toward your looks.
           </p>
           <Details summary="More examples" className="home-more">
             <ul className="samples">

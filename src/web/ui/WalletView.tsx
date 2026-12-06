@@ -16,10 +16,10 @@ import { TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
 import { ago, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
-import { DEMO_WALLET, SAMPLE_WALLETS, solscanAccount } from "../config";
+import { DEMO_WALLET, isExampleWallet, SAMPLE_WALLETS, solscanAccount } from "../config";
 import { localTime, madeAt, refreshLimits } from "../limits";
 import { errorText, plainError } from "../wallet";
-import { LimitNote } from "./Limits";
+import { ExampleFreeNote, LimitNote } from "./Limits";
 import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
 import { Icon } from "./icons";
 import { solPriceOf } from "./cardMoney";
@@ -62,7 +62,7 @@ function Offline({ onRetry, kind }: { onRetry: () => void; kind: ViewKind }) {
 
 /** Check now: a fresh look at this wallet (Run now), with its limit beside it. */
 function CheckNow({ kind }: { kind: ViewKind }) {
-  const { state, actions, source } = useChief();
+  const { state, actions, source, wallet } = useChief();
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const running = !!state?.currentRun;
@@ -86,7 +86,7 @@ function CheckNow({ kind }: { kind: ViewKind }) {
         <Icon name="refresh" />
         {running ? "Checking…" : asking ? "Starting…" : "Check now"}
       </button>
-      {source === "live" && <LimitNote k={kind === "own" ? "run_now" : "looks"} />}
+      {source === "live" && (kind !== "own" && isExampleWallet(wallet) ? <ExampleFreeNote /> : <LimitNote k={kind === "own" ? "run_now" : "looks"} />)}
       {note && (
         <p className="check-note" role="status">
           {note}

@@ -12,6 +12,7 @@ import { installWallet } from "./support/fake-wallet";
 import { newKey } from "./support/keys";
 import { standardWallet } from "./support/wallets";
 import { World } from "./support/world";
+import { DEMO_WALLET } from "../../src/web/config";
 
 const SHOTS = join(ROOT, "test-results/limits");
 const chrome = await openChrome("limits-page.e2e.ts");
@@ -108,6 +109,29 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     await openConsole();
     await expect.poll(() => runNote.textContent(), { timeout: 15_000 }).toBe(`None of 3 left today, ${resetsNy(dayEnd)}`);
     expect(await runNote.getAttribute("class")).toMatch(/\blimit-out\b/);
+    expect(errors).toEqual([]);
+  });
+
+  it("a visitor opening the example wallet: free, the count stays where it was, and Check now says examples are free", async () => {
+    await clearOfTheHour();
+    await standardWallet(world, DEMO_WALLET);
+    await page.goto(chief.url.href);
+    const dayEnd = new Date(windowOf("day").end).toISOString();
+    const note = page.locator('.limit-note[data-limit="looks"]');
+    await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
+    expect(await page.locator(".home-example").innerText()).toMatch(/Examples are free and don't count toward your looks\.$/);
+    await page.getByRole("button", { name: "See an example wallet →" }).click();
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    await openConsole();
+    await expect.poll(() => page.locator('.check-now .limit-note[data-limit="example"]').textContent(), { timeout: 15_000 }).toBe("Example wallets are free to open.");
+    expect(await page.locator('.check-now .limit-note[data-limit="looks"]').count()).toBe(0);
+    expect((await myNetwork()).filter((l) => l.key === "looks" || l.key === "network_looks").map((l) => l.used)).toEqual([0, 0]);
+    await page.locator(".check-now").screenshot({ path: join(SHOTS, "7-example-free.png") });
+    // Back home: still all three.
+    await page.goto(chief.url.href);
+    await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
+    await page.locator("details.your-limits > summary").click();
+    expect(await page.locator("details.your-limits").innerText()).toMatch(/Example wallets are free to open\. Signing in gives you more\./);
     expect(errors).toEqual([]);
   });
 

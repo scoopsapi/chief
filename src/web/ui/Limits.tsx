@@ -5,6 +5,15 @@ import { DATA_KINDS, limitLine, limitWorthShowing, localTime, refreshLimits, res
 import { useNow } from "./shared";
 import { Icon } from "./icons";
 
+/** Beside Check now on an example wallet (the demo or a sample): opening one is free, so there is no count to show. */
+export function ExampleFreeNote() {
+  return (
+    <p className="limit-note" data-limit="example">
+      Example wallets are free to open.
+    </p>
+  );
+}
+
 /**
  * "4 of 10 left this hour, resets at 3:00 PM" beside one limited action, when it matters (limitWorthShowing): a
  * once-a-day action, a low count, or used up. Nothing when the allowance is comfortable or there is no such limit.
@@ -70,8 +79,8 @@ export function YourLimits({ me, open }: { me: string | null; open?: boolean }) 
       <summary>Your limits</summary>
       <p className="your-limits-who">
         {v.who === "wallet"
-          ? "Counted for your signed-in wallet, by UTC day. Each look, Why? or order reading is saved: opening it again that day is free and not counted."
-          : "Counted for your network (you're not signed in), by UTC day. Each look is saved: opening it again today is free. Signing in gives you more."}
+          ? "Counted for your signed-in wallet, by UTC day. Each look, Why? or order reading is saved: opening it again that day is free and not counted. Example wallets are free to open."
+          : "Counted for your network (you're not signed in), by UTC day. Each look is saved: opening it again today is free. Example wallets are free to open. Signing in gives you more."}
       </p>
       <ul>
         {v.limits.map((l) => (

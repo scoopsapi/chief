@@ -19,3 +19,6 @@ export const walletLogo = (w: { name: string; icon?: string }): string | null =>
 export const solscanTx = (sig: string) => `https://solscan.io/tx/${sig}`;
 export const solscanAccount = (a: string) => `https://solscan.io/account/${a}`;
 export const solscanToken = (mint: string) => `https://solscan.io/token/${mint}`;
+
+/** An example wallet (the demo or a sample): free to open, never counted against anyone's looks (the Worker's exampleLook). */
+export const isExampleWallet = (address: string | null | undefined) => !!address && (address === DEMO_WALLET || SAMPLE_WALLETS.some((s) => s.address === address));

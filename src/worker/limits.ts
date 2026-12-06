@@ -24,11 +24,12 @@ export type Rule = { limit: number; window: LimitWindow };
  * its result is saved: opening it again that UTC day shows the saved result, free and uncounted. So a look counts once
  * per wallet a day, a Why? once per holding a day, an order read once per order text a day; the numbers below cap how
  * many different ones a day. Trade quotes, card builds and receipt checks are not runs: they keep hourly limits so a
- * trade never gets stuck. Chief's automatic check of your own wallet (every 4 hours) is never counted.
+ * trade never gets stuck. Chief's automatic check of your own wallet (every 4 hours) is never counted, and neither is
+ * opening an example wallet (the demo or a sample: index.ts exampleLook).
  */
 export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
   wallet: {
-    looks: { limit: 5, window: "day" }, // different wallets other than your own (pasted, demo, sample), once each a day
+    looks: { limit: 5, window: "day" }, // different pasted wallets other than your own, once each a day (example wallets are free)
     run_now: { limit: 1, window: "day" }, // Run now on your own wallet
     why: { limit: 30, window: "day" }, // different holdings; each once a day (its answer is saved for the day)
     order_preview: { limit: 20, window: "day" }, // different order texts read by Claude; each once a day (saved)
@@ -37,7 +38,7 @@ export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
     card_build: { limit: 30, window: "hour" }, // building a card's transaction to sign
   },
   visitor: {
-    looks: { limit: 3, window: "day" }, // different wallets a day, once each: demo or sample wallets or pasted ones
+    looks: { limit: 3, window: "day" }, // different pasted wallets a day, once each (example wallets are free)
     why: { limit: 10, window: "day" }, // different holdings of the wallet looked at; each once a day
     receipt: { limit: 30, window: "hour" },
   },

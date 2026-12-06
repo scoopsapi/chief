@@ -50,6 +50,9 @@ export default {
 const isAddress = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 const PUBLIC_WALLETS = new Set([DEMO_WALLET, ...SAMPLE_WALLETS.map((w) => w.address)]);
 
+/** An example wallet (the demo or a sample) that isn't the signed-in owner's own: free to open (exampleLook). */
+const isExample = (wallet: string, owner: string | null) => PUBLIC_WALLETS.has(wallet) && wallet !== owner;
+
 /** The owner's own wallet and the public demo and sample wallets have their own agent; anything else is a peek. */
 function agentNameFor(wallet: string, owner: string | null): string {
   return wallet === owner || PUBLIC_WALLETS.has(wallet) ? wallet : `peek-${wallet}`;
@@ -273,7 +276,10 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
       const agent = await agentFor(env, name);
-      const r = await countedLook(env, request, agent, wallet === owner, wallet, () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
+      // An example wallet (not your own): free, and no faster than its half-hour gap (exampleLook).
+      const r = isExample(wallet, owner)
+        ? await exampleLook(env, agent, wallet)
+        : await countedLook(env, request, agent, wallet === owner, wallet, () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
       return r instanceof Response ? r : json({ ...r, agentName: name });
     }
 
@@ -284,10 +290,10 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
       const agent = await agentFor(env, name);
-      // The demo and sample wallets keep a light hourly loop of their own while people visit them.
-      const r = await countedLook(env, request, agent, wallet === owner, wallet, () =>
-        PUBLIC_WALLETS.has(wallet) && wallet !== owner ? agent.visitPublic(wallet) : agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner),
-      );
+      // The demo and sample wallets are free to open (exampleLook); any other wallet is a counted look.
+      const r = isExample(wallet, owner)
+        ? await exampleLook(env, agent, wallet)
+        : await countedLook(env, request, agent, wallet === owner, wallet, () => agent.runNow(wallet, name.startsWith("peek-") ? "peek" : "run_now", wallet === owner));
       return r instanceof Response ? r : json({ ...r, agentName: name });
     }
 
@@ -429,7 +435,7 @@ async function startLimited(env: AppEnv, person: Person, key: Parameters<typeof 
 
 /**
  * A run on a wallet, counted. Run now on your own wallet takes your Run now for the day. A look at any other wallet (a
- * read-only look, the demo and sample wallets) is once a day per wallet: a wallet this person already looked at today
+ * pasted one; the example wallets go through exampleLook instead) is once a day per wallet: a wallet this person already looked at today
  * shows that saved look, free and uncounted. A new one takes one of the person's different wallets for the day and one
  * of their network's looks, and must fit in the looks-at-others share of the day's budget; what it spent is recorded
  * there. A use is given back when no run started (the agent's own gap, or one already running).
@@ -462,11 +468,35 @@ async function countedLook(env: AppEnv, request: Request, agent: Awaited<ReturnT
     await t?.giveBack();
     return r;
   }
-  if (!own) {
-    const run = r.runId ? await agent.getRun(r.runId) : null;
-    const claude = Math.max(0, (await agent.claudeSpentToday()) - claudeBefore);
-    await recordLookOthers(env, { coingecko_credits: run?.credits.coingecko ?? 0, helius_credits: run?.credits.helius ?? 0, claude_usd: claude });
-  }
+  if (!own) await recordLookSpend(env, agent, r, claudeBefore);
+  return r;
+}
+
+/** What a started look at a wallet that isn't the caller's spent, recorded against the looks-at-others share. */
+async function recordLookSpend(env: AppEnv, agent: Awaited<ReturnType<typeof agentFor>>, r: LookResult, claudeBefore: number) {
+  const run = r.runId ? await agent.getRun(r.runId) : null;
+  const claude = Math.max(0, (await agent.claudeSpentToday()) - claudeBefore);
+  await recordLookOthers(env, { coingecko_credits: run?.credits.coingecko ?? 0, helius_credits: run?.credits.helius ?? 0, claude_usd: claude });
+}
+
+/**
+ * A look at an example wallet (the demo or a sample), by anyone but its owner: free. It takes none of the person's looks
+ * and none of their network's, so nobody is refused for being out of them. The example's agent starts a fresh look only
+ * when its last one is over half an hour old (publicLookDue in schedule.ts): however many people or scripts open it,
+ * visits start at most one look per example per half hour; otherwise everyone gets the saved look. What a look spends
+ * is recorded against the looks-at-others share of the day's budget, like any look at a wallet that isn't yours, and
+ * when that share is used up no new look starts: the saved one is shown.
+ */
+async function exampleLook(env: AppEnv, agent: Awaited<ReturnType<typeof agentFor>>, wallet: string): Promise<LookResult> {
+  const saved = async (reason: string): Promise<LookResult> => {
+    const last = await agent.lastLook();
+    return { started: false, saved: last !== null, savedAt: last?.at ?? null, runId: last?.runId ?? null, reason };
+  };
+  if (await lookOthersRefusal(env)) return saved("looks at other wallets have used today's share of the budget; this is the last look");
+  const claudeBefore = await agent.claudeSpentToday();
+  const r = (await agent.visitPublic(wallet)) as LookResult;
+  if (!r.started) return saved(r.reason ?? "this is the last look");
+  await recordLookSpend(env, agent, r, claudeBefore);
   return r;
 }
 

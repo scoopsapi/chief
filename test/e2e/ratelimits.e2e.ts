@@ -6,11 +6,11 @@
 // of the UTC hour (clearOfTheHour), so it never straddles two windows.
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { USDC_MINT } from "../../src/core/jupiter";
-import { DEMO_WALLET } from "../../src/web/config";
+import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
 import { counterKey, LIMITS, NETWORK_LOOKS, SIGN_INS_PER_NETWORK, SIGN_INS_PER_WALLET, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, OTHERS_SHARE, shardName, windowOf, type LimitKey, type LimitStatus, type Rule, type Who } from "../../src/worker/limits";
 import type { ChiefState } from "../../src/core/types";
 import { clearOfTheHour, sleep, startChief, type Chief, type Res } from "./support/harness";
-import { CHECK_INTERVAL_S } from "../../src/worker/schedule";
+import { CHECK_INTERVAL_S, PUBLIC_LOOK_GAP_MS } from "../../src/worker/schedule";
 import { newKey } from "./support/keys";
 import { JUP_PRICE, mintOf, standardWallet } from "./support/wallets";
 import { compliantClaude, JUP_MINT, jupiterRoute, World, type ClaudeRequest } from "./support/world";
@@ -459,6 +459,72 @@ describe("the receipt check", SLOW, () => {
   });
 });
 
+describe("example wallets (the demo and the samples) are free to open", SLOW, () => {
+  const runNow = (address: string, o: { ip?: string; cookie?: string } = {}) =>
+    chief.call<{ started: boolean; saved?: boolean; savedAt?: string | null; reason?: string } & Refusal>("/api/agent/run-now", { method: "POST", body: { wallet: address }, cookie: o.cookie, headers: o.ip ? hdr(o.ip) : undefined });
+  const counts = async (o: { ip?: string; cookie?: string }) => ({ looks: await used("looks", o), network: await used("network_looks", o) });
+
+  it("a visitor with no looks left opens one; no looks counter moves; however many open it, visits start one look per half hour", async ({ expect }) => {
+    await clearOfTheHour();
+    const ex = SAMPLE_WALLETS[0].address;
+    await standardWallet(world, ex);
+    const me = ip();
+    // This network has used all its looks: a pasted wallet is refused.
+    await useAllBut("looks", own("visitor", "looks"), `v4:${me}`, 0);
+    const pasted = (await newKey()).address;
+    expectLimitRefusal(expect, await peek(pasted, { ip: me }), "looks", 3);
+    expect(await counts({ ip: me })).toEqual({ looks: 3, network: 0 });
+    // The example: opened, its first look started, and nothing counted.
+    const others0 = await (await chief.budget()).usageFor("others");
+    const first = await peek(ex, { ip: me });
+    expect(first.status).toBe(200);
+    expect(first.body.started).toBe(true);
+    expect(await counts({ ip: me })).toEqual({ looks: 3, network: 0 });
+    // What it spent counts against the looks-at-others share of the day's budget.
+    const others1 = await (await chief.budget()).usageFor("others");
+    expect(others1.coingecko_credits + others1.helius_credits).toBeGreaterThan(others0.coingecko_credits + others0.helius_credits);
+    const look = (await chief.state(ex)).lastRun!;
+    // Many people (and Check now) at once, from many networks: the saved look, free, with no outside call.
+    const many = (await expectFree(expect, () =>
+      Promise.all([...Array.from({ length: 12 }, () => peek(ex, { ip: ip() })), ...Array.from({ length: 12 }, () => runNow(ex, { ip: ip() })), peek(ex, { ip: me }), runNow(ex, { ip: me })]),
+    )) as Res<{ started: boolean; saved?: boolean; savedAt?: string | null }>[];
+    for (const r of many) {
+      expect(r.status).toBe(200);
+      expect(r.body).toMatchObject({ started: false, saved: true, savedAt: look.startedAt });
+    }
+    expect((await chief.state(ex)).lastRun!.id).toBe(look.id);
+    expect(await counts({ ip: me })).toEqual({ looks: 3, network: 0 });
+    // Just under half an hour later: still the saved look. At half an hour: one fresh look, and only one.
+    await chief.ageLastRun(ex, PUBLIC_LOOK_GAP_MS / 1000 - 60);
+    expect((await runNow(ex, { ip: ip() })).body.started).toBe(false);
+    expect((await peek(ex, { ip: ip() })).body.started).toBe(false);
+    await chief.ageLastRun(ex, PUBLIC_LOOK_GAP_MS / 1000);
+    const again = await Promise.all(Array.from({ length: 6 }, (_, i) => (i % 2 ? runNow(ex, { ip: ip() }) : peek(ex, { ip: ip() }))));
+    expect(again.filter((r) => r.body.started).length).toBe(1);
+    expect((await chief.state(ex)).lastRun!.id).not.toBe(look.id);
+    expect(await counts({ ip: me })).toEqual({ looks: 3, network: 0 });
+  });
+
+  it("signed in with no looks left: an example still opens and nothing is counted; a pasted wallet counts exactly as before", async ({ expect }) => {
+    await clearOfTheHour();
+    const ex = SAMPLE_WALLETS[2].address;
+    await standardWallet(world, ex);
+    const key = await newKey();
+    await standardWallet(world, key.address);
+    const net = ip();
+    const { cookie } = await chief.signIn(key, "siws", net);
+    await useAllBut("looks", own("wallet", "looks"), `w:${key.address}`, 0);
+    for (const r of [await peek(ex, { cookie, ip: net }), await runNow(ex, { cookie, ip: net })]) expect(r.status).toBe(200);
+    expect(await counts({ cookie, ip: net })).toEqual({ looks: 5, network: 0 });
+    // A pasted wallet, from a fresh person on a fresh network: one look and one of the network's, as before.
+    const other = ip();
+    const w = (await newKey()).address;
+    await standardWallet(world, w);
+    expect((await peek(w, { ip: other })).body.started).toBe(true);
+    expect(await counts({ ip: other })).toEqual({ looks: 1, network: 1 });
+  });
+});
+
 describe("GET /api/limits", SLOW, () => {
   it("lists a visitor's and a wallet's own limits, in the numbers the server enforces, and nothing about new agents", async ({ expect }) => {
     await clearOfTheHour();
@@ -518,6 +584,12 @@ describe("the shared budget and sign-in", SLOW, () => {
       expect(Number(r.headers.get("retry-after"))).toBeGreaterThan(0);
     }
     expect((await chief.call<Refusal>("/api/why", { method: "POST", body: { wallet: w, mint: JUP_MINT }, cookie })).status).toBe(429);
+    // An example wallet still opens (free), with its saved look; no new look starts against the used-up share.
+    const ex = SAMPLE_WALLETS[1].address;
+    for (const r of [await peek(ex, { ip: ip() }), await peek(ex, { cookie })]) {
+      expect(r.status).toBe(200);
+      expect(r.body.started).toBe(false);
+    }
     expect(world.since(m)).toEqual([]);
     // Refused looks give their uses back.
     expect(await used("looks", { cookie })).toBe(1);

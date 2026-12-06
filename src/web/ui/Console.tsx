@@ -7,7 +7,8 @@ import { CgAttribution, SourceTag, useNow, useView } from "./shared";
 import { age, ago, clock, eventText, movePct, ms, windowText } from "./format";
 import { errorText } from "../wallet";
 import { refreshLimits } from "../limits";
-import { LimitNote } from "./Limits";
+import { ExampleFreeNote, LimitNote } from "./Limits";
+import { isExampleWallet } from "../config";
 
 const STAGES: { id: RunStage; label: string }[] = [
   { id: "look", label: "Look" },
@@ -225,7 +226,7 @@ export function fold(calls: CallRecord[]): Item[] {
 }
 
 export function Console() {
-  const { state, actions, source, kind } = useChief();
+  const { state, actions, source, kind, wallet } = useChief();
   const { focused } = useView();
   const running = !!state?.currentRun;
   const now = useNow(running ? 100 : 5000);
@@ -289,7 +290,7 @@ export function Console() {
           <button className="btn btn-small" onClick={runNow} disabled={running || asking}>
             {running ? "Running…" : asking ? "Starting…" : "Run now"}
           </button>
-          {source === "live" && <LimitNote k={kind === "own" ? "run_now" : "looks"} />}
+          {source === "live" && (kind !== "own" && isExampleWallet(wallet) ? <ExampleFreeNote /> : <LimitNote k={kind === "own" ? "run_now" : "looks"} />)}
         </div>
       )}
     </header>

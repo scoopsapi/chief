@@ -165,7 +165,8 @@ from 2:14 PM"). A refused request, or one that started no new work, is given bac
 |---|---|---|
 | Chief's automatic check of your own wallet (every 4 hours) | not counted | — |
 | Run now on your own wallet | 1 a day | — |
-| Look at another wallet (pasted, demo or sample) | 1 a day per wallet, at most 5 different wallets a day | the same, at most 3 different wallets a day per network |
+| Look at another wallet you paste | 1 a day per wallet, at most 5 different wallets a day | the same, at most 3 different wallets a day per network |
+| Open an example wallet (the demo or a sample) | free, not counted | free, not counted |
 | Why? on a holding | 1 a day per holding (the answer is saved for the day); at most 30 different holdings a day | the same, at most 10 a day |
 | Claude reading a standing order | 1 a day per order text (Confirm uses that reading); at most 20 different orders a day | — |
 | Looks from one network, everyone on it together | 75 a day | 75 a day |
@@ -176,6 +177,12 @@ from 2:14 PM"). A refused request, or one that started no new work, is given bac
 
 Signing in or opening the page starts a fresh look only when the last one is older than the wallet's check interval
 (`CHECK_INTERVAL_S` in `src/worker/schedule.ts`, now every 4 hours); otherwise you see the saved look.
+
+- **Example wallets are free to open.** The demo and sample wallets on the home page take none of your looks and none
+  of your network's, and work when you have none left. Everyone sees the same saved look: a visit starts a fresh one
+  only when the last began over half an hour ago (`PUBLIC_LOOK_GAP_MS`), however many people open it, so visits start
+  at most one look per example per half hour (4 examples: at most 8 an hour), on top of each example's own check every
+  4 hours and the price watcher's wake-ups. What they spend counts against the looks-at-others share below.
 
 - **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new agents a day
   in all; past that a new wallet still signs in, and its scheduled checks start at the next 00:00 UTC (the page says

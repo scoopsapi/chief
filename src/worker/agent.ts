@@ -33,7 +33,7 @@ import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
 import type { Connection, ConnectionContext } from "agents";
 import type { AppEnv } from "./env";
-import { CHECK_INTERVAL_MS, CHECK_INTERVAL_S } from "./schedule";
+import { CHECK_INTERVAL_MS, CHECK_INTERVAL_S, publicLookDue } from "./schedule";
 import { takeNewAgent, windowOf } from "./limits";
 
 export type { ChiefState } from "../core/types";
@@ -919,7 +919,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   /**
    * A visit to one of the public demo or sample wallets: keeps its hourly loop going while people look (it sleeps after
-   * a week without visits, like any agent) and starts a look when the last one is over half an hour old.
+   * a week without visits, like any agent) and starts a look only when the last one is over half an hour old
+   * (publicLookDue): visits never start looks faster than that, however many there are.
    */
   async visitPublic(wallet: string) {
     if (this.state.wallet && this.state.wallet !== wallet) return { started: false, reason: "wrong wallet" };
@@ -932,8 +933,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(now + CHECK_INTERVAL_MS).toISOString() });
     }
     this.clearStuckRun();
-    const last = this.state.lastRun?.startedAt;
-    if (this.state.status === "running" || (last && now - Date.parse(last) < 30 * 60_000)) return { started: false, reason: "looked at recently", runId: this.state.lastRun?.id ?? null };
+    // Checked and started with no await between them (run() marks itself running before its first await), so two visits
+    // at once can't both start a look.
+    if (!publicLookDue(this.state.lastRun?.startedAt, this.state.status === "running", now)) return { started: false, reason: "Chief looked at this example in the last half hour; this is that look", runId: this.state.lastRun?.id ?? null };
     await this.run("peek");
     return { started: true, runId: this.state.lastRun?.id ?? null };
   }
