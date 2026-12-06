@@ -103,7 +103,7 @@ describe("1. one misleading read never strands a healthy account", () => {
     await pass(r, REVOKED_PASS_MS); // a true read: both permissions in place
     const s = r.desk.state();
     expect(s).toMatchObject({ revoked: false, revoking: false, status: "watching", problem: null });
-    expect(s.journal.some((e) => e.why === "Chief had read this account as revoked, but a later read found its permissions in place, so it is running again as before. No revoke was sent from here.")).toBe(true);
+    expect(s.journal.some((e) => e.why === "Chief had read this account as revoked, but a later read found its permissions in place, so it is running again as before. No revoke from here took effect.")).toBe(true);
     expect(await boughtOk(r, 971)).toMatchObject({ state: "landed" });
     expect((await build(r, { kind: "limits", usdcDailyCapUsd: 60, perSwapMaxUsd: 20 })).status).toBe(200);
     expect(String((await build(r, { kind: "deposit", amountRaw: "1000000" })).body.error ?? "")).not.toMatch(/revoked/);
@@ -150,6 +150,65 @@ describe("1. one misleading read never strands a healthy account", () => {
     // Remove the key: removes both, and the read confirms it.
     expect((await revoke(r)).status).toBe(200);
     expect(r.desk.state()).toMatchObject({ revoked: true, problem: REVOKED_WORDS });
+  });
+});
+
+describe("1b. a revoke sent from here whose end isn't known", () => {
+  it("counts as this app's revoke: two empty reads confirm it; a step 2 landing after makes it 'still in place', never 'running again'", async () => {
+    const r = await breakout();
+    r.w.twoStepChanges = true;
+    const change = { kind: "limits", usdcDailyCapUsd: 100, perSwapMaxUsd: 40 };
+    expect((await submit(r, await build(r, change))).body).toMatchObject({ more: true }); // step 1 landed
+    const step2 = await build(r, change);
+    r.w.sendPlan = ["lost"];
+    expect((await submit(r, step2)).status).toBe(202); // step 2: end unknown
+    const create = r.w.sent.at(-1)!;
+    const rv = await build(r, { kind: "revoke" });
+    r.w.sendPlan = ["lost"];
+    expect((await submit(r, rv)).status).toBe(202); // the revoke: end unknown
+    r.w.apply(r.w.sent.at(-1)!.effect); // it landed; Solana hasn't said so
+    await pass(r);
+    expect(r.desk.state().revoked).toBe(false); // one empty read: not yet, its end is unknown
+    await pass(r);
+    expect(r.desk.state()).toMatchObject({ revoked: true, problem: REVOKED_WORDS });
+    // The step 2 sent before the revoke lands now.
+    r.w.landed.set(create.signature, true);
+    r.w.apply(create.effect);
+    await pass(r);
+    const s = r.desk.state();
+    expect(s).toMatchObject({ revoked: false, revoking: true, status: "problem" });
+    expect(s.problem).toMatch(LEFT);
+    expect(s.journal.some((e) => /running again as before/.test(e.why ?? ""))).toBe(false);
+    expect(await boughtOk(r, 980)).toMatchObject({ state: "skipped" });
+  });
+
+  it("reported failed by Solana: no revoke was sent; the account stays healthy and buys", async () => {
+    const r = await breakout();
+    const rv = await build(r, { kind: "revoke" });
+    r.w.sendPlan = ["lost"];
+    expect((await submit(r, rv)).status).toBe(202);
+    expect(r.desk.state().revoking).toBe(true);
+    r.w.landed.set(r.w.sent.at(-1)!.signature, false); // Solana: it failed, nothing changed
+    await pass(r);
+    expect(r.desk.state()).toMatchObject({ revoked: false, revoking: false, status: "watching" });
+    expect(await boughtOk(r, 981)).toMatchObject({ state: "landed" });
+  });
+
+  it("reported failed after misleading reads had confirmed it: reads alone, so a later live read makes it healthy again", async () => {
+    const r = await breakout();
+    const rv = await build(r, { kind: "revoke" });
+    r.w.sendPlan = ["lost"];
+    expect((await submit(r, rv)).status).toBe(202);
+    r.lie.push(allGone, allGone);
+    await pass(r);
+    await pass(r);
+    expect(r.desk.state().revoked).toBe(true);
+    r.w.landed.set(r.w.sent.at(-1)!.signature, false); // then Solana: it failed
+    await pass(r, REVOKED_PASS_MS); // settle (failed) and a true read: permissions in place
+    const s = r.desk.state();
+    expect(s).toMatchObject({ revoked: false, revoking: false, status: "watching" });
+    expect(s.journal.some((e) => e.why === "Chief had read this account as revoked, but a later read found its permissions in place, so it is running again as before. No revoke from here took effect.")).toBe(true);
+    expect(await boughtOk(r, 982)).toMatchObject({ state: "landed" });
   });
 });
 

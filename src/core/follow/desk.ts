@@ -1377,6 +1377,9 @@ export class Desk {
    */
   private confirmRevoked(d: Data, p: { live: string[]; complete: boolean }) {
     const now = this.io.now();
+    // A revoke sent from here whose end isn't known yet (revokePending) counts as this app's revoke for what a later live
+    // read means ("still in place", never "running again"), but takes two reads to confirm: it may yet be reported failed,
+    // and then one misleading read would have marked a healthy account. Once Solana says it landed (revokeAsked), one.
     if (p.live.length === 0 && p.complete) {
       if (d.revokedAt) return;
       if (!d.revokeAsked) {
@@ -1387,16 +1390,16 @@ export class Desk {
         if (now - Date.parse(d.emptySeenAt) < REVOKE_SECOND_READ_MS) return;
       }
       d.revokedAt = iso(now);
-      d.revokedByRead = !d.revokeAsked;
+      d.revokedByRead = !d.revokeAsked && !d.revokePending;
       d.emptySeenAt = null;
-      d.revokePending = null;
+      // revokePending stays: its settle still says whether this app's revoke landed (or failed: then reads alone).
       d.tokenChange = null;
       d.limitsChange = null;
     } else if (p.live.length > 0) {
       d.emptySeenAt = null;
       if (!d.revokedAt) return;
-      if (d.revokedByRead && !d.revokeAsked) {
-        this.write({ ticketId: `note:unrevoked:${iso(now)}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Chief had read this account as revoked, but a later read found its permissions in place, so it is running again as before. No revoke was sent from here." });
+      if (d.revokedByRead && !d.revokeAsked && !d.revokePending) {
+        this.write({ ticketId: `note:unrevoked:${iso(now)}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Chief had read this account as revoked, but a later read found its permissions in place, so it is running again as before. No revoke from here took effect." });
       } else d.revokeAsked = iso(now); // found live again: a new window of minute passes, "still in place" first
       d.revokedAt = null;
       d.revokedByRead = null;
@@ -1656,7 +1659,16 @@ export class Desk {
       try {
         const st = await this.io.status(d.revokePending.signature);
         if (st.found && st.ok) this.revokeLanded(d);
-        else if (st.found || this.io.now() - Date.parse(d.revokePending.at) > 30 * 60_000) d.revokePending = null;
+        else if (st.found) {
+          // Solana says it failed: it was no revoke. If reads had called the account revoked meanwhile, that rests on
+          // reads alone (a later live read makes it healthy again).
+          if (d.revokedAt && !d.revokeAsked) d.revokedByRead = true;
+          d.revokePending = null;
+        } else if (this.io.now() - Date.parse(d.revokePending.at) > 30 * 60_000) {
+          // Never found: it may have landed. Still this app's revoke, never undone by a later live read.
+          d.revokeAsked ??= d.revokePending.at;
+          d.revokePending = null;
+        }
       } catch {
         /* the next pass asks again */
       }
