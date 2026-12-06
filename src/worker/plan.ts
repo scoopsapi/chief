@@ -70,7 +70,7 @@ export async function handlePlan(request: Request, env: AppEnv, url: URL, json: 
       r = await desk.submitSetupStep(owner, body.setupId, body.index, body.signedTransaction, "plan");
       break;
     case "/api/plan/owner":
-      r = await desk.prepareOwnerAction(owner, { kind: body.kind, mint: body.mint, amountRaw: body.amountRaw, buyMints: body.buyMints, network }, "plan");
+      r = await desk.prepareOwnerAction(owner, { kind: body.kind, mint: body.mint, amountRaw: body.amountRaw, buyMints: body.buyMints, usdcDailyCapUsd: body.usdcDailyCapUsd, perSwapMaxUsd: body.perSwapMaxUsd, network }, "plan");
       break;
     case "/api/plan/owner/submit":
       r = await desk.submitOwnerAction(owner, body.actionId, body.signedTransaction, "plan");

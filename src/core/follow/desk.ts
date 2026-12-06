@@ -32,6 +32,8 @@ import {
   PLAN_MAX_DEPOSIT_USD,
   BREAKOUT_MAX_PUT_IN_USD,
   PLANS_FULL,
+  limitsRefusal,
+  type ChainLimits,
   type AccountMoney,
   type Transfer,
   type PlanState,
@@ -249,7 +251,7 @@ type Data = {
   sells: SellOrder[];
   positions: Position[];
   breakout: SiteTrade[];
-  actions: Record<string, Built & { kind: string; buyMints?: string[]; account?: FollowAccount; more?: boolean; mint?: string; amountRaw?: string }>;
+  actions: Record<string, Built & { kind: string; buyMints?: string[]; limits?: ChainLimits; account?: FollowAccount; more?: boolean; mint?: string; amountRaw?: string }>;
   /** Put in, taken out, the transfers (see Money). Absent on desks from before deposits were recorded. */
   money?: Money;
   /** When the setup's deposit was last looked for on Solana (for desks from before deposits were recorded). */
@@ -273,6 +275,11 @@ type Data = {
   tokenChange?: { buyMints: string[]; removedAt: string } | null;
   /** Plans: a token change sent whose end wasn't known; each pass asks Solana until it is. */
   tokensPending?: { signature: string; buyMints: string[]; account: FollowAccount | null; more: boolean; at: string } | null;
+  /** Both features: a limits change (owner action "limits") whose first step (the old buy permission's removal) landed
+   * and whose second (the new one) hasn't: no buys meanwhile, and only the same numbers may finish it. */
+  limitsChange?: (ChainLimits & { removedAt: string }) | null;
+  /** A limits change sent whose end wasn't known; each pass asks Solana until it is. */
+  limitsPending?: (ChainLimits & { signature: string; account: FollowAccount | null; more: boolean; at: string }) | null;
   /** Plans: recent token-check previews (rate limit). */
   tokenPreviews?: number[];
   /** Plans: token checks used today by this wallet (its share of the global cap). */
@@ -447,6 +454,7 @@ export class Desk {
       status,
       problem: d.revokedAt ? REVOKED_WORDS : flagMissing ? FLAG_HALTED : !d.chain.ok ? d.chain.problems.join(" ") || "the follow account could not be read" : heliusOut ? HELIUS_OUT_WORDS : null,
       revokedAt: d.revokedAt ?? null,
+      limitsChange: d.limitsChange ?? null,
       account: d.account,
       settings: d.settings,
       feed: { source: pushing ? "push" : "site", lastEventAt: d.feed.lastEventAt, lastCheckedAt: d.feed.lastCheckedAt },
@@ -591,10 +599,16 @@ export class Desk {
     return d.account !== null || !!d.setupRun?.unknownAt;
   }
 
+  /** A change of the buy permission under way: a plan's tokens or either feature's limits, sent with its end not known
+   * yet, or half done (the old permission removed, the new one not in place). No buys meanwhile; sells go on. */
+  private buyChanging(d: Data): boolean {
+    return !!(d.tokenChange || d.tokensPending || d.limitsChange || d.limitsPending);
+  }
+
   /** Something a pass every minute is for: an open position or a sale or buy under way, an active rule, a token change
    * under way, or (Breakout) a balance to copy with, or (plan) a token to act on. Otherwise passes are rare. */
   private somethingToWatch(d: Data): boolean {
-    if (d.positions.some((p) => p.status !== "closed") || d.buys.length || d.sells.length || d.tokensPending || d.tokenChange || d.setupRun?.unknownAt) return true;
+    if (d.positions.some((p) => p.status !== "closed") || d.buys.length || d.sells.length || this.buyChanging(d) || d.setupRun?.unknownAt) return true;
     // A plan watches its active rules and the tokens it can act on (its listed tokens); a dust token sent to the vault
     // is not one of them. A Breakout desk with nothing open has only Breakout's next trade to wait for (the site, read
     // every minute for free, and pushes wake it).
@@ -605,7 +619,7 @@ export class Desk {
   /** Whether this pass reads the chain: something to act on now, or the last read older than its cadence. */
   private chainDue(d: Data): boolean {
     // A raised (or missing) stop flag is looked at on every stopped pass (every STOPPED_PASS_MS), to see it come down.
-    if (!d.chain.checkedAt || d.chain.stopped || d.inbox.length || d.buys.length || d.sells.length || d.tokensPending || d.revokePending || d.money?.pending.length || d.setupRun?.unknownAt) return true;
+    if (!d.chain.checkedAt || d.chain.stopped || d.inbox.length || d.buys.length || d.sells.length || d.tokensPending || d.limitsPending || d.revokePending || d.money?.pending.length || d.setupRun?.unknownAt) return true;
     const every = this.somethingToWatch(d) ? CHAIN_WATCH_MS : IDLE_PASS_MS;
     return this.io.now() - Date.parse(d.chain.checkedAt) >= every - 5_000;
   }
@@ -1037,7 +1051,7 @@ export class Desk {
     });
   }
 
-  prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown; network?: string }): Promise<RouteResult> {
+  prepareOwnerAction(o: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; network?: string }): Promise<RouteResult> {
     return this.serial(async () => {
       const d = this.load();
       if (!d.account) return { status: 409, body: { error: this.isPlan ? "there is no plan account yet" : "there is no follow account yet" } };
@@ -1046,10 +1060,12 @@ export class Desk {
       if (kind === "gas_back") return this.isPlan ? this.gasBack(d) : { status: 400, body: { error: "unknown action" } };
       const planOnly = kind === "gas" || kind === "tokens";
       // "flag" (both kinds): puts a closed stop flag's account back, owner-signed, checked like every owner action.
-      if ((kind !== "withdraw" && kind !== "deposit" && kind !== "revoke" && kind !== "stop" && kind !== "resume" && kind !== "flag" && !planOnly) || (planOnly && !this.isPlan)) return { status: 400, body: { error: "unknown action" } };
+      // "limits" (both kinds): a new buy permission with a new per-swap maximum and daily cap, owner-signed.
+      if ((kind !== "withdraw" && kind !== "deposit" && kind !== "revoke" && kind !== "stop" && kind !== "resume" && kind !== "flag" && kind !== "limits" && !planOnly) || (planOnly && !this.isPlan)) return { status: 400, body: { error: "unknown action" } };
       let mint: string | undefined;
       let amountRaw: bigint | undefined;
       let buyMints: string[] | undefined;
+      let limits: ChainLimits | undefined;
       if (kind === "withdraw" || kind === "gas" || kind === "deposit") {
         if (typeof o.amountRaw !== "string" || !/^\d{1,20}$/.test(o.amountRaw) || big(o.amountRaw) <= 0n) return { status: 400, body: { error: "give a whole-number amount (a decimal string)" } };
         amountRaw = big(o.amountRaw);
@@ -1077,17 +1093,23 @@ export class Desk {
         // Half done (the old permission removed, the new one not yet in place): only the same list may finish it.
         if (d.tokenChange && !sameList(d.tokenChange.buyMints, v.buyMints ?? [])) return { status: 409, body: { error: `a token change is half done: finish it first with the same tokens (${d.tokenChange.buyMints.join(", ")}); no buys until it is` } };
         if (d.tokensPending) return { status: 409, body: { error: "the last token change was sent and its end isn't known yet: try again in a minute" } };
+        if (d.limitsChange || d.limitsPending) return { status: 409, body: { error: "a change of the plan's limits is under way: finish it first, then change the tokens" } };
         if (!d.tokenChange) {
           const bad = await this.checkBuyMints(v.buyMints ?? [], d, o.network);
           if (bad) return this.refusedChecks(d, bad);
         }
         buyMints = v.buyMints;
       }
+      if (kind === "limits") {
+        const refused = this.limitsRefusalNow(d, d.account, { usdcDailyCapUsd: o.usdcDailyCapUsd, perSwapMaxUsd: o.perSwapMaxUsd });
+        if (typeof refused !== "object" || "status" in refused) return refused as RouteResult;
+        limits = refused;
+      }
       // "gas" and "tokens" are the plan's owner actions. "tokens" comes with the account as it will be once it lands,
       // or, when the removal and the new permission don't fit one transaction, `more` (the removal alone first).
       let built: Awaited<ReturnType<FollowChain["ownerAction"]>>;
       try {
-        built = await this.chain.ownerAction({ account: d.account, kind, mint: kind === "deposit" ? undefined : mint, amountRaw, ...(buyMints ? { buyMints } : {}) });
+        built = await this.chain.ownerAction({ account: d.account, kind, mint: kind === "deposit" ? undefined : mint, amountRaw, ...(buyMints ? { buyMints } : {}), ...(limits ?? {}) });
       } catch (e) {
         // A deposit the chain can't build (the wallet holds too little USDC, say) is said plainly; nothing was sent.
         if (kind === "deposit") return { status: 400, body: { error: String((e as Error).message).slice(0, 200), notSent: true } };
@@ -1096,10 +1118,36 @@ export class Desk {
       const id = crypto.randomUUID();
       const now = this.io.now();
       d.actions = Object.fromEntries(Object.entries(d.actions).filter(([, a]) => now - Date.parse(a.at) < BUILT_TTL_MS));
-      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}), ...(built.account ? { account: built.account } : {}), ...(built.more ? { more: true } : {}), ...((kind === "withdraw" || kind === "deposit") && mint && amountRaw !== undefined ? { mint, amountRaw: amountRaw.toString() } : {}) };
+      d.actions[id] = { at: iso(now), used: false, transactions: [built.transaction], kind, ...(buyMints ? { buyMints } : {}), ...(limits ? { limits } : {}), ...(built.account ? { account: built.account } : {}), ...(built.more ? { more: true } : {}), ...((kind === "withdraw" || kind === "deposit") && mint && amountRaw !== undefined ? { mint, amountRaw: amountRaw.toString() } : {}) };
       this.save(d);
       return { status: 200, body: { actionId: id, transaction: built.transaction, ...(built.more ? { more: true } : {}) } };
     });
+  }
+
+  /**
+   * Owner action "limits": the numbers to build with, or the refusal. A change already half done (the old buy permission
+   * removed) is finished only with the same numbers, whatever else holds now (finishing it is the way back to buying);
+   * a new change needs an account that can still trade, the current warning accepted, (Breakout) the wallet on the
+   * allowlist, no token change under way, and numbers within limitsRefusal's bounds that differ from today's. A raised
+   * stop flag or a pause doesn't stop it: both are safe states, and the owner may set new limits before resuming.
+   */
+  private limitsRefusalNow(d: Data, account: FollowAccount, want: { usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): ChainLimits | RouteResult {
+    const money = (v: number) => `$${v.toFixed(2)}`;
+    if (d.revokedAt) return { status: 409, body: { error: "This account's permissions were revoked: nothing can trade from it again, so its limits can't be changed." } };
+    if (d.tokenChange || d.tokensPending) return { status: 409, body: { error: "a change of the plan's tokens is under way: finish it first, then change the limits" } };
+    if (d.limitsPending) return { status: 409, body: { error: "the last limits change was sent and its end isn't known yet: try again in a minute" } };
+    const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 100) / 100 : NaN);
+    if (d.limitsChange) {
+      const c = d.limitsChange;
+      if (n(want.usdcDailyCapUsd) !== c.usdcDailyCapUsd || n(want.perSwapMaxUsd) !== c.perSwapMaxUsd)
+        return { status: 409, body: { error: `a limits change is half done: finish it first with the same numbers (${money(c.perSwapMaxUsd)} a swap, ${money(c.usdcDailyCapUsd)} a day); no buys until it is`, limitsChange: c } };
+      return { usdcDailyCapUsd: c.usdcDailyCapUsd, perSwapMaxUsd: c.perSwapMaxUsd };
+    }
+    if (!this.isPlan && !this.following()) return { status: 403, body: { error: "Following Breakout is no longer open to this wallet, so its limits can't be changed. Your sales and withdrawals go on." } };
+    if (d.accepted?.version !== this.acceptVersion) return { status: 409, body: { error: this.isPlan ? "accept the plan's warning first" : "accept the Danger Zone warning first" } };
+    const why = limitsRefusal(account.feature, account, want);
+    if (why) return { status: 400, body: { error: why } };
+    return { usdcDailyCapUsd: n(want.usdcDailyCapUsd), perSwapMaxUsd: n(want.perSwapMaxUsd) };
   }
 
   /** Why a deposit of `amountRaw` USDC can't be added now (null: it can). */
@@ -1124,6 +1172,12 @@ export class Desk {
       if (typeof signed !== "string") return { status: 400, body: { error: "bad request", notSent: true } };
       const tx = this.checkOwnerSigned(a.transactions[0], signed);
       if (typeof tx === "string") return { status: 403, body: { error: tx, notSent: true } };
+      // Never two changes of the buy permission in flight: a limits change and a token change each replace it.
+      if ((a.kind === "limits" && (d.tokenChange || d.tokensPending || d.limitsPending)) || (a.kind === "tokens" && (d.limitsChange || d.limitsPending || d.tokensPending))) {
+        a.used = true;
+        this.save(d);
+        return { status: 409, body: { error: "Not sent: another change of the buy permission is under way. Nothing left your wallet; start again once it is done.", notSent: true } };
+      }
       if (a.kind === "deposit" && a.amountRaw) {
         // Checked again as it is sent: what landed and what is on its way, with this one, within the limit.
         const max = this.isPlan ? PLAN_MAX_DEPOSIT_USD : BREAKOUT_MAX_PUT_IN_USD;
@@ -1138,6 +1192,7 @@ export class Desk {
       const out = await this.io.send(tx.wire, tx.signature!);
       if (out.kind === "refused") return { status: 422, body: { error: `Solana refused it before sending (${out.why})`, notSent: true } };
       const tokens = a.kind === "tokens" && a.buyMints ? { signature: tx.signature!, buyMints: a.buyMints, account: a.account ?? null, more: a.more === true, at: iso(this.io.now()) } : null;
+      const limits = a.kind === "limits" && a.limits ? { ...a.limits, signature: tx.signature!, account: a.account ?? null, more: a.more === true, at: iso(this.io.now()) } : null;
       // Money moved by the owner: valued now (USDC exactly; a token at its last price), recorded once its end is known.
       const transfer: (Transfer & { signature: string }) | null =
         (a.kind === "deposit" || a.kind === "withdraw") && a.mint && a.amountRaw ? { at: iso(this.io.now()), kind: a.kind === "deposit" ? "deposit" : "withdrawal", usd: this.usdOf(this.load(), a.mint, a.amountRaw), mint: a.mint, amountRaw: a.amountRaw, signature: tx.signature!, state: "sent" } : null;
@@ -1158,6 +1213,11 @@ export class Desk {
           this.tokensLanded(dd, tokens);
           this.save(dd);
         }
+        if (out.ok && limits) {
+          const dd = this.load();
+          this.limitsLanded(dd, limits);
+          this.save(dd);
+        }
         await this.refreshChain();
         if (transfer && out.ok) {
           // A fresh value point at once, so the money moved never shows as a gain or a loss in between.
@@ -1170,7 +1230,7 @@ export class Desk {
           await this.readTrader(dd);
           this.save(dd);
         }
-        return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true, ...(out.ok && tokens?.more ? { more: true } : {}) } };
+        return { status: 200, body: { ok: out.ok, signature: tx.signature, confirmed: true, ...(out.ok && (tokens?.more || limits?.more) ? { more: true } : {}) } };
       }
       if (transfer) {
         // Sent, end unknown: shown as under way; each pass asks Solana until it is known (counted only once landed).
@@ -1180,11 +1240,12 @@ export class Desk {
         this.write(this.transferRow(dd, transfer));
         this.save(dd);
       }
-      if (tokens || a.kind === "revoke") {
-        // Sent, end unknown: each pass asks Solana until the end is known (a token change: no buys meanwhile; a revoke:
-        // the passes stop once it is confirmed).
+      if (tokens || limits || a.kind === "revoke") {
+        // Sent, end unknown: each pass asks Solana until the end is known (a token or limits change: no buys meanwhile;
+        // a revoke: the passes stop once it is confirmed).
         const dd = this.load();
         if (tokens) dd.tokensPending = tokens;
+        else if (limits) dd.limitsPending = limits;
         else dd.revokePending = { signature: tx.signature!, at: iso(this.io.now()) };
         this.save(dd);
       }
@@ -1206,6 +1267,35 @@ export class Desk {
     } else if (t.more) {
       d.tokenChange = { buyMints: t.buyMints, removedAt: iso(this.io.now()) };
       this.write({ ticketId: `note:tokens:${t.signature}`, tradeSeq: 0, action: "STORE", side: "buy", state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why: "Step 1 of 2 of your token change landed (the old buy permission is removed). Sign step 2 with the same tokens to put the new one in place; no buys until then, sells go on." });
+    }
+  }
+
+  /**
+   * A limits change landed. With the account the chain gave (the new buy permission's address and limits), the desk
+   * stores it and re-clamps the owner's own settings to the new limits: lowering the limits lowers any setting above
+   * them; raising them raises nothing (the owner does that in Settings). With `more` (only the old permission's removal
+   * landed), the change is half done: no buys until the same numbers' second step lands. The desk's own count of the
+   * last 24 hours' buys is the journal's, so it is not reset by the new permission's fresh on-chain day.
+   */
+  private limitsLanded(d: Data, t: NonNullable<Data["limitsPending"]>) {
+    d.limitsPending = null;
+    const money = (v: number) => `$${v.toFixed(2)}`;
+    const note = (why: string) => this.write({ ticketId: `note:limits:${t.signature}`, tradeSeq: 0, action: "STORE", side: "buy", state: "note", at: iso(this.io.now()), mint: USDC_MINT, symbol: null, usd: null, signature: t.signature, why });
+    if (t.account) {
+      const was = d.account;
+      d.account = t.account;
+      d.limitsChange = null;
+      const before = d.settings;
+      d.settings = clampSettings(d.settings, { perSwapMaxUsd: t.account.perSwapMaxUsd, usdcDailyCapUsd: t.account.usdcDailyCapUsd });
+      const names: [keyof FollowSettings, string][] = [["perTradeUsd", "each buy"], ["minUsd", "the smallest buy"], ["maxOpenUsd", "the most held at once"], ["perDayUsd", "the most bought a day"]];
+      const lowered = names.filter(([k]) => before[k] !== d.settings[k]).map(([k, label]) => `${label} ${money(before[k] as number)} to ${money(d.settings[k] as number)}`);
+      note(
+        `Your account's limits on chain are now ${money(t.account.perSwapMaxUsd)} a swap and ${money(t.account.usdcDailyCapUsd)} a day${was ? ` (they were ${money(was.perSwapMaxUsd)} and ${money(was.usdcDailyCapUsd)})` : ""}. ` +
+          (lowered.length ? `Your own settings were lowered to fit: ${lowered.join(", ")}.` : "Your own settings were not changed: raise them in Settings for bigger buys."),
+      );
+    } else if (t.more) {
+      d.limitsChange = { usdcDailyCapUsd: t.usdcDailyCapUsd, perSwapMaxUsd: t.perSwapMaxUsd, removedAt: iso(this.io.now()) };
+      note("Step 1 of 2 of your limits change landed (the old buy permission is removed). Sign step 2 with the same numbers to put the new one in place; no buys until then, sells go on.");
     }
   }
 
@@ -1313,6 +1403,7 @@ export class Desk {
       money: s.money ?? null,
       transfers: s.transfers ?? [],
       tokenChange: this.load().tokenChange ?? null,
+      limitsChange: this.load().limitsChange ?? null,
       full,
     };
   }
@@ -1433,13 +1524,25 @@ export class Desk {
         /* the next pass asks again */
       }
     }
+    if (d.limitsPending) {
+      // A limits change sent with no known end: Solana says whether it landed.
+      try {
+        const st = await this.io.status(d.limitsPending.signature);
+        if (st.found && st.ok) this.limitsLanded(d, d.limitsPending);
+        else if (st.found) d.limitsPending = null;
+        else if (this.io.now() - Date.parse(d.limitsPending.at) > 30 * 60_000) d.limitsPending = null;
+      } catch {
+        /* the next pass asks again */
+      }
+    }
     try {
       const r = await this.chain.read(d.account);
-      // Half way through a token change the old buy permission is gone by design: not a problem to show.
-      const problems = d.tokenChange ? r.problems.filter((x) => !x.startsWith("buy permission")) : r.problems;
+      // Half way through a token or limits change the old buy permission is gone by design: not a problem to show.
+      const halfDone = !!(d.tokenChange || d.limitsChange);
+      const problems = halfDone ? r.problems.filter((x) => !x.startsWith("buy permission")) : r.problems;
       // Both permissions gone (a revoke here whose end wasn't found, or one made outside Chief): the account can't
       // trade again. Only the slow balance reads go on.
-      if (!d.revokedAt && !d.tokenChange && r.problems.includes(permissionGone("buy permission")) && r.problems.includes(permissionGone("sell permission"))) {
+      if (!d.revokedAt && !halfDone && r.problems.includes(permissionGone("buy permission")) && r.problems.includes(permissionGone("sell permission"))) {
         d.revokedAt = iso(this.io.now());
         d.revokePending = null;
       }
@@ -1675,6 +1778,9 @@ export class Desk {
     if (d.traderPaused && !o.rule) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
     if (this.heliusOutNow) throw new Refused("skipped", "the desks' daily Solana allowance is used up: no new buys until 00:00 UTC; sales and stop-losses go on");
     if (!this.isPlan && !o.rule && !this.following()) throw new Refused("skipped", "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on");
+    // A limits change replaces the buy permission: between its two steps there is none, and while one is sent its end
+    // decides which permission a buy goes through. No buys until it is settled.
+    if (d.limitsChange || d.limitsPending) throw new Refused("skipped", this.isPlan ? "the plan's limits are being changed: no buys until the new buy permission is in place; sells go on" : "your account's limits are being changed: no buys until the new buy permission is in place; sells and backstops go on");
     if (this.isPlan) {
       if (d.tokenChange || d.tokensPending) throw new Refused("skipped", "the plan's token list is being changed: no buys until the change is in place; sells go on");
       if (!(d.account?.buyMints ?? []).includes(e.mint)) throw new Refused("refused", "this plan can only buy the tokens it lists");

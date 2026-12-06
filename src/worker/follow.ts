@@ -70,7 +70,7 @@ export async function handleFollow(request: Request, env: AppEnv, url: URL, json
       r = await desk.submitSetupStep(owner, body.setupId, body.index, body.signedTransaction);
       break;
     case "/api/follow/owner":
-      r = await desk.prepareOwnerAction(owner, { kind: body.kind, mint: body.mint, amountRaw: body.amountRaw });
+      r = await desk.prepareOwnerAction(owner, { kind: body.kind, mint: body.mint, amountRaw: body.amountRaw, usdcDailyCapUsd: body.usdcDailyCapUsd, perSwapMaxUsd: body.perSwapMaxUsd });
       break;
     case "/api/follow/owner/submit":
       r = await desk.submitOwnerAction(owner, body.actionId, body.signedTransaction);

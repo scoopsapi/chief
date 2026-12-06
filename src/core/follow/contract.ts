@@ -308,6 +308,9 @@ export type FollowState = {
   /** When the owner's revoke landed (both permissions removed: nothing can trade from the account again; withdrawals
    * still work). Null otherwise. Lets the page tell a revoke apart from a raised (or missing) stop flag. */
   revokedAt?: string | null;
+  /** A change of the on-chain limits half done: the old buy permission's removal landed and the new one isn't in place
+   * yet (no buys until it is; sells go on). The same numbers finish it (owner action "limits"). Null otherwise. */
+  limitsChange?: (ChainLimits & { removedAt: string }) | null;
   account: FollowAccount | null;
   settings: FollowSettings;
   feed: { source: "push" | "site"; lastEventAt: string | null; lastCheckedAt: string | null };
@@ -364,6 +367,14 @@ export type FollowSetupProgress = {
  *                                  following step, built fresh. A failed step answers { error, failedStep, notSent?,
  *                                  ...FollowSetupProgress } with that step built fresh again in `next`.)
  *   POST /api/follow/owner        { kind, mint?, amountRaw? }            → { actionId, transaction }
+ *                                  kind "limits" { usdcDailyCapUsd, perSwapMaxUsd } (both features; /api/plan/owner too):
+ *                                  a new buy permission with these on-chain limits, owner-signed, answered as "tokens" is
+ *                                  ({ actionId, transaction, more? }: with more, the first transaction only removes the old
+ *                                  buy permission and the same call once it landed gives the new one; a different pair
+ *                                  mid-change is refused, 409). Refused after a revoke, while a token change is under way,
+ *                                  before the current warning is accepted (a half-done change excepted), (Breakout) off the
+ *                                  allowlist, outside limitsRefusal's bounds, or equal to today's limits. Once it lands the
+ *                                  owner's settings are clamped to the new limits (never raised) and the journal says so.
  *   POST /api/follow/owner/submit { actionId, signedTransaction }       → { ok, signature }
  *   POST /api/follow/events       SignedPush + x-chief-signature          → { accepted, ignored }
  */
@@ -502,6 +513,8 @@ export type PlanState = {
   /** A token change half done: the old buy permission's removal landed and the new list isn't in place yet (no buys
    * until it is; sells go on). The same list finishes it (owner action "tokens" with these buyMints). Null otherwise. */
   tokenChange?: { buyMints: string[]; removedAt: string } | null;
+  /** As FollowState.limitsChange. */
+  limitsChange?: (ChainLimits & { removedAt: string }) | null;
   /** Plans are full: PLAN_ACCOUNT_CAP plan accounts exist (or are being set up), and this wallet holds none of them.
    * New setups are refused with PLANS_FULL; a wallet that already has a plan (or one under way) is never affected. */
   full?: boolean;
