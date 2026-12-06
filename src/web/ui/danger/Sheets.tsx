@@ -12,6 +12,7 @@ import { ACCEPT_VERSION, PLAN_ACCEPT_VERSION, type FollowRule, type FollowState,
 import type { FollowActions, PlanActions } from "../../live/types";
 import { Sheet } from "../kit";
 import { Gate } from "./Gate";
+import { LimitsPanel } from "./Limits";
 import { MarketPanel } from "./MarketPanel";
 import { money } from "./parts";
 import { GasPanel, PlanLimits, planValue, TokensPanel } from "./Plan";
@@ -111,12 +112,14 @@ export function ManageSheet(
   const busy = Object.values(busyParts).some(Boolean);
   const busyOf = useMemo(() => {
     const of = (k: string) => (b: boolean) => setBusyParts((p) => (p[k] === b ? p : { ...p, [k]: b }));
-    return { controls: of("controls"), gas: of("gas"), tokens: of("tokens") };
+    return { controls: of("controls"), gas: of("gas"), tokens: of("tokens"), limits: of("limits") };
   }, []);
   const { feature, open, onClose, start, reload } = props;
   const plan = props.feature === "plan";
   const value = plan ? planValue(props.state) : (props.state.money?.nowUsd ?? [...props.state.vaultValue].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).pop()?.usd ?? null);
   const accepted = props.state.accepted?.version === (plan ? PLAN_ACCEPT_VERSION : ACCEPT_VERSION);
+  const a = props.state.account;
+  const settingsKey = a ? `${a.perSwapMaxUsd}:${a.usdcDailyCapUsd}` : "none";
   return (
     <Sheet
       open={open}
@@ -138,19 +141,17 @@ export function ManageSheet(
         onBusy={busyOf.controls}
         middle={
           <>
+            {/* Keyed on the account's limits: a limits change can lower the settings, and the form then shows what the
+                server kept. */}
             {props.feature === "plan" ? (
-              <PlanLimits state={props.state} actions={props.actions} onSaved={reload} />
+              <PlanLimits key={settingsKey} state={props.state} actions={props.actions} onSaved={reload} />
             ) : (
-              accepted && <SettingsPanel state={props.state} actions={props.actions} onSaved={reload} />
+              accepted && <SettingsPanel key={settingsKey} state={props.state} actions={props.actions} onSaved={reload} />
             )}
-            {props.state.account && (
-              <section className="dz-msec" aria-label="Limits on chain">
-                <h3 className="dz-sec-h">Limits on chain</h3>
-                <p className="dz-text">
-                  {money(props.state.account.usdcDailyCapUsd)} of buys a day and {money(props.state.account.perSwapMaxUsd)} a swap, set at setup and enforced on the blockchain. Sales back into USDC
-                  are never capped.
-                </p>
-              </section>
+            {props.feature === "plan" ? (
+              <LimitsPanel feature="plan" state={props.state} actions={props.actions} onChanged={reload} onBusy={busyOf.limits} canChange={accepted} />
+            ) : (
+              <LimitsPanel feature="breakout" state={props.state} actions={props.actions} onChanged={reload} onBusy={busyOf.limits} canChange={accepted} />
             )}
             {props.feature === "plan" && (
               <>

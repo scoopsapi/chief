@@ -9,6 +9,7 @@ import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMP
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
 import { fakeB58, MOCK_HELIUS_OUT_WORDS, MOCK_OWNER, MOCK_REVOKED_WORDS, revokedAtField } from "./follow";
+import { mockChangeLimits } from "./limits";
 import { moneyOf, withTransfer } from "./money";
 import { lastWeekday, previewMock, sampleRules, takePreview } from "./followRules";
 import { planScenario, type PlanScenario } from "./followScenario";
@@ -315,6 +316,9 @@ export function mockPlanActions(): PlanActions {
     async ruleAction(id, kind) {
       await sleep(250);
       patch((s) => ({ ...s, rules: kind === "delete" ? s.rules.filter((r) => r.id !== id) : s.rules.map((r) => (r.id === id ? { ...r, active: kind === "resume" } : r)) }));
+    },
+    async changeLimits(limits, onStep) {
+      return mockChangeLimits(read, patch, limits, onStep);
     },
     async changeTokens(buyMints, onStep) {
       const mode = new URLSearchParams(location.search).get("tokfail");

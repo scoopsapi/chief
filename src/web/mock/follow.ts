@@ -7,6 +7,7 @@ import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type Break
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowActions, FollowFail, FollowSent, FollowStep } from "../live/types";
 import { followScenario, type FollowScenario } from "./followScenario";
+import { mockChangeLimits } from "./limits";
 import { moneyOf, withTransfer } from "./money";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -399,6 +400,9 @@ export function mockFollowActions(): FollowActions {
           return s;
         });
       return sent;
+    },
+    async changeLimits(limits, onStep) {
+      return mockChangeLimits(read, patch, limits, onStep);
     },
   };
 }

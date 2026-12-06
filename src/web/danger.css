@@ -1222,6 +1222,26 @@
   gap: 6px;
 }
 
+/* "Change limits": the limits now and after, side by side */
+.dz-limits-table {
+  border-collapse: collapse;
+  margin: 8px 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+.dz-limits-table th,
+.dz-limits-table td {
+  padding: 4px 14px 4px 0;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+.dz-limits-table thead th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.dz-limits .dz-note p {
+  margin: 0 0 4px;
+}
+
 /* a missing stop flag: in the chapter, at once */
 .dz-flagmissing {
   display: grid;
