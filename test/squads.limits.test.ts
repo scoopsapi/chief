@@ -210,8 +210,8 @@ describe("owner action \"limits\": the new buy permission", () => {
     // The lookup table still holds the first buy permission's address: that is what read() checks it against.
     expect(world.tables.get(TABLE)).toContain(account.buyPolicy);
     expect(world.tables.get(TABLE)).not.toContain(next.buyPolicy);
-    // The old account record now reads its buy permission as gone (and nothing else wrong).
-    expect((await chain.read(account)).problems).toEqual(["buy permission: not in place"]);
+    // The old account record now reads its buy permission as gone, and the new one as a permission it doesn't name.
+    expect((await chain.read(account)).problems).toEqual([`another permission is in place on this account (number 3, ${next.buyPolicy}): Remove the key removes every permission`, "buy permission: not in place"]);
     // The permission at the new address with the old numbers is not what was granted.
     world.accounts.set(next.buyPolicy, { data: policyBytes(d.buy, 3n), owner: SQUADS_PROGRAM });
     expect((await chain.read(next)).problems).toEqual(["buy permission: rules or hooks differ from what was granted", "buy permission: spending limit differs from what was granted"]);
@@ -393,4 +393,89 @@ describe("a swap after the buy permission was replaced (its address no longer in
       console.log(`size, ${pool} pool accounts: swap ${before.swap} -> ${after.swap} bytes, probe ${before.probe} -> ${after.probe} bytes (limit ${TX_LIMIT_V0})`);
     });
   }
+});
+
+// ------------------------------------------------------------------------------------------------ revoke
+
+/** The policy addresses a revoke removes, in its order (the settings changes' extra accounts). */
+function removed(wire: string): string[] {
+  const t = decode(wire);
+  return t.squads.flatMap((x) => {
+    const n = new DataView(x.data.buffer, x.data.byteOffset).getUint32(9, true);
+    expect(Array.from({ length: n }, (_, i) => x.data[13 + i * 33])).toEqual(Array(n).fill(9)); // remove actions only
+    return x.accounts.slice(5); // settings, rent payer, system, Squads, the owner; then the policies
+  });
+}
+
+describe("owner action \"revoke\" removes every live permission of the account", () => {
+  it("a normal account: exactly its two permissions, the buy permission first, owner-signed, one transaction", async () => {
+    const { chain, account } = await rig();
+    const built = await chain.ownerAction({ account, kind: "revoke" });
+    expect(built.more).toBeUndefined();
+    expect(removed(built.transaction)).toEqual([account.buyPolicy, account.sellPolicy]);
+    const tx = decode(built.transaction);
+    expect(tx.feePayer).toBe(OWNER);
+    expect(tx.signers).toEqual([OWNER]);
+  });
+
+  it("after a change: the permission on record, never the removed one", async () => {
+    const { chain, account, land } = await rig();
+    const built = await chain.ownerAction({ account, kind: "limits", ...limits(50, 15) });
+    await land(account, built);
+    expect(removed((await chain.ownerAction({ account: built.account!, kind: "revoke" })).transaction)).toEqual([built.account!.buyPolicy, account.sellPolicy]);
+  });
+
+  it("a buy permission the record doesn't name (a change landed but never recorded): removed too", async () => {
+    const { chain, account, land } = await rig();
+    const built = await chain.ownerAction({ account, kind: "limits", ...limits(50, 15) });
+    await land(account, built); // the record still names policy 1, which is gone; policy 3 is live
+    expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([built.account!.buyPolicy, account.sellPolicy]);
+  });
+
+  it("an older one still live beside the one on record (a stale create landed): both buy permissions, then the sell permission", async () => {
+    const { world, chain, account, d } = await rig();
+    const stray = await policyPda(SETTINGS, 3n);
+    world.accounts.set(stray, { data: policyBytes(d.buy, 3n), owner: SQUADS_PROGRAM });
+    world.accounts.set(SETTINGS, { data: settingsBytes(3n), owner: SQUADS_PROGRAM });
+    expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([stray, account.buyPolicy, account.sellPolicy]);
+    expect((await chain.read(account)).problems).toEqual([`another permission is in place on this account (number 3, ${stray}): Remove the key removes every permission`]);
+  });
+
+  it("more than fit one transaction: as many as fit, buy permissions first, the sell permission last; the rest after it lands", async () => {
+    const { world, chain, account, d } = await rig();
+    const n = 30n;
+    for (let seed = 3n; seed <= n; seed++) world.accounts.set(await policyPda(SETTINGS, seed), { data: policyBytes(d.buy, seed), owner: SQUADS_PROGRAM });
+    world.accounts.set(SETTINGS, { data: settingsBytes(n), owner: SQUADS_PROGRAM });
+    const first = await chain.ownerAction({ account, kind: "revoke" });
+    expect(first.more).toBe(true);
+    const gone = removed(first.transaction);
+    expect(gone.length).toBeGreaterThan(10);
+    expect(gone[0]).toBe(await policyPda(SETTINGS, n)); // newest first
+    expect(gone).not.toContain(account.sellPolicy);
+    expect(decode(first.transaction).size).toBeLessThanOrEqual(TX_LIMIT_V0);
+    // Each landed part leaves fewer; the last part holds the sell permission, and together they removed all n.
+    const all = [...gone];
+    let last = first;
+    for (let round = 0; last.more && round < 5; round++) {
+      for (const x of removed(last.transaction)) world.accounts.delete(x);
+      last = await chain.ownerAction({ account, kind: "revoke" });
+      all.push(...removed(last.transaction));
+    }
+    expect(last.more).toBeUndefined();
+    expect(all.at(-1)).toBe(account.sellPolicy);
+    expect(all.filter((x) => x === account.sellPolicy)).toHaveLength(1);
+    expect(new Set(all).size).toBe(Number(n));
+    expect(all.length).toBe(Number(n));
+    // eslint-disable-next-line no-console
+    console.log(`revoke: ${gone.length} removals fit one transaction (${decode(first.transaction).size} bytes)`);
+  });
+
+  it("nothing live: refused, nothing built; settings unreadable: the two on record, never a refusal for that", async () => {
+    const { world, chain, account } = await rig();
+    world.accounts.set(SETTINGS, { data: Uint8Array.of(1, 2, 3), owner: SQUADS_PROGRAM });
+    expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([account.buyPolicy, account.sellPolicy]);
+    world.accounts.delete(account.buyPolicy);
+    world.accounts.delete(account.sellPolicy);
+    await expect(chain.ownerAction({ account, kind: "revoke" })).rejects.toThrow("no permission is in place on this account: nothing to remove");
+  });
 });

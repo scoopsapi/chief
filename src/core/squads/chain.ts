@@ -76,6 +76,9 @@ export const usdToRaw = (usd: number) => BigInt(Math.round(usd * 100)) * 10n ** 
 /** read()'s words for a closed stop flag, and what fixes it (owner action "flag"). */
 /** read()'s words for a permission that isn't there (both gone: the owner revoked them, here or elsewhere). */
 export const permissionGone = (name: "buy permission" | "sell permission") => `${name}: not in place`;
+/** read()'s words for a live permission the account's record doesn't name (number `seed`, at `addr`). */
+export const OTHER_PERMISSION = "another permission is in place";
+export const otherPermission = (addr: string, seed: number) => `${OTHER_PERMISSION} on this account (number ${seed}, ${addr}): Remove the key removes every permission`;
 export const FLAG_MISSING =
   "the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this): every trade, sells included, fails until you put it back (Put the stop flag back)";
 /** Setup can't go on: someone sent SOL to the guard's scratch address for this account. */
@@ -546,11 +549,7 @@ export class SquadsFollowChain implements FollowChain {
         vaultExecIx({ settings: address(a.settings), signers: [owner], inner: [transferCheckedIx({ source, mint, destination: dest, authority: d.vault, amount, decimals, tokenProgram: program })] }),
       ];
     } else if (o.kind === "revoke") {
-      const policies = [address(a.buyPolicy), address(a.sellPolicy)];
-      const found = (await this.rpc.getMultipleAccounts(policies, { encoding: "base64" }).send()).value;
-      const live = policies.filter((_, i) => found[i] !== null);
-      if (!live.length) throw new Error("both permissions are already removed");
-      ixs = [settingsSyncIx({ settings: address(a.settings), rentPayer: owner, signers: [owner], actions: live.map(policyRemoveAction), extra: live })];
+      return this.revokeAll(a);
     } else if (o.kind === "flag") {
       // The flag's token account was closed (a wallet's "close empty accounts" tool can: it is an empty account in the
       // owner's wallet). Put back at the same address, empty; the mint can't be closed, so it is still there.
@@ -621,6 +620,63 @@ export class SquadsFollowChain implements FollowChain {
     }
   }
 
+  /**
+   * Every live permission of the account, whatever the record says: Squads numbers a smart account's policies 1, 2, ...
+   * and the settings keep the last number, so each policy address 1..last is looked at (100 to a request) and each that
+   * Squads still holds is live. Falls back to the two on record if the settings can't be read (a revoke is never refused
+   * for that). Sorted for removal: every permission but the sell one, newest first, then the sell permission.
+   */
+  async livePermissions(a: FollowAccount): Promise<{ address: Address; seed: bigint | null }[]> {
+    const settingsAddr = address(a.settings);
+    const recorded = [address(a.buyPolicy), address(a.sellPolicy)];
+    let candidates: { address: Address; seed: bigint | null }[] = recorded.map((x) => ({ address: x, seed: null }));
+    try {
+      const info = (await this.rpc.getAccountInfo(settingsAddr, { encoding: "base64" }).send()).value;
+      if (info && info.owner === SQUADS_PROGRAM) {
+        const last = settingsPolicySeed(getBase64Encoder().encode(info.data[0]) as Uint8Array);
+        const seeds = Array.from({ length: Number(last) }, (_, i) => BigInt(i + 1));
+        const scanned = await Promise.all(seeds.map(async (seed) => ({ address: await policyPda(settingsAddr, seed), seed })));
+        // The two on record are always looked at too, even if (somehow) above the settings' last number.
+        candidates = [...scanned, ...candidates.filter((c) => !scanned.some((x) => x.address === c.address))];
+      }
+    } catch {
+      /* the two on record */
+    }
+    const live: { address: Address; seed: bigint | null }[] = [];
+    for (let i = 0; i < candidates.length; i += 100) {
+      const batch = candidates.slice(i, i + 100);
+      const found = (await this.rpc.getMultipleAccounts(batch.map((c) => c.address), { encoding: "base64" }).send()).value;
+      batch.forEach((c, j) => {
+        if (found[j] && found[j]!.owner === SQUADS_PROGRAM) live.push(c);
+      });
+    }
+    const sell = address(a.sellPolicy);
+    const rank = (c: { seed: bigint | null }) => c.seed ?? -1n;
+    return [...live.filter((c) => c.address !== sell).sort((x, y) => (rank(y) > rank(x) ? 1 : rank(y) < rank(x) ? -1 : 0)), ...live.filter((c) => c.address === sell)];
+  }
+
+  /**
+   * "revoke": the owner removes EVERY live permission of the account (not only the two on record), in one transaction.
+   * Each removal costs about 66 bytes, so about fifteen fit; with more than fit, the transaction removes as many as fit,
+   * buy permissions first (newest first) and the sell permission last, and says `more`: once it lands, the same call
+   * removes the rest. Owner-only, like every settings change here.
+   */
+  private async revokeAll(a: FollowAccount): Promise<{ transaction: string; more?: boolean }> {
+    const owner = address(a.owner);
+    const live = (await this.livePermissions(a)).map((c) => c.address);
+    if (!live.length) throw new Error("no permission is in place on this account: nothing to remove");
+    const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
+    const build = (list: Address[]) => this.wire(owner, blockhash, [settingsSyncIx({ settings: address(a.settings), rentPayer: owner, signers: [owner], actions: list.map(policyRemoveAction), extra: list })], 80_000 + 20_000 * list.length, this.ownerMicroLamports);
+    for (let n = live.length; n >= 1; n--) {
+      try {
+        return { transaction: build(live.slice(0, n)), ...(n < live.length ? { more: true } : {}) };
+      } catch (e) {
+        if (!/too large/.test((e as Error).message)) throw e;
+      }
+    }
+    throw new Error("the removal does not fit one transaction");
+  }
+
   async read(a: FollowAccount) {
     const problems: string[] = [];
     const d = await this.derive(a);
@@ -633,7 +689,27 @@ export class SquadsFollowChain implements FollowChain {
     if (d.vault !== a.vault) problems.push("the vault does not belong to these settings");
     if (a.guardProgram !== this.guardProgram) problems.push("the account names another guard program");
     if (!settings || settings.owner !== SQUADS_PROGRAM) problems.push("the smart account is missing");
-    else problems.push(...settingsProblems(bytes(settings)!, a.owner));
+    else {
+      problems.push(...settingsProblems(bytes(settings)!, a.owner));
+      // Any other live permission (one the record doesn't name): read only when Squads has given more than the two on
+      // record could account for, so an account that never changed costs no extra request.
+      try {
+        const last = settingsPolicySeed(bytes(settings)!);
+        if (last > 2n) {
+          const recorded = new Set([a.buyPolicy, a.sellPolicy]);
+          const others = (await Promise.all(Array.from({ length: Number(last) }, (_, i) => policyPda(address(a.settings), BigInt(i + 1))))).map((x, i) => ({ x, seed: i + 1 })).filter((c) => !recorded.has(c.x));
+          for (let i = 0; i < others.length; i += 100) {
+            const batch = others.slice(i, i + 100);
+            const found = (await this.rpc.getMultipleAccounts(batch.map((c) => c.x), { encoding: "base64" }).send()).value;
+            batch.forEach((c, j) => {
+              if (found[j] && found[j]!.owner === SQUADS_PROGRAM) problems.push(otherPermission(c.x, c.seed));
+            });
+          }
+        }
+      } catch {
+        problems.push("the smart account's permissions could not all be read");
+      }
+    }
 
     const checkPolicy = (name: "buy permission" | "sell permission", acc: typeof buy, creation: PolicyCreation) => {
       if (!acc || acc.owner !== SQUADS_PROGRAM) return problems.push(permissionGone(name));
