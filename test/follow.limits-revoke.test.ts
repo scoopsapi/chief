@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { getBase58Decoder } from "@solana/kit";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, type FollowAccount, type FollowChain } from "../src/core/follow/contract";
-import { Desk, REVOKE_LEFT_WORDS, REVOKED_WORDS, type DeskStore } from "../src/core/follow/desk";
+import { Desk, DESK_PASS_MS, REVOKE_LEFT_WORDS, REVOKED_PASS_MS, REVOKED_WORDS, type DeskStore } from "../src/core/follow/desk";
 import { planKeyRing } from "../src/core/follow/planKey";
 import { otherPermission } from "../src/core/squads/chain";
 import { BREAKOUT_MINT, FakeDeskWorld, OTHER_MINT, pushEvent, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
@@ -54,12 +54,12 @@ async function breakout(chainOf: (w: FakeDeskWorld) => FollowChain = (w) => w.ch
   return { w, desk, store, owner, following, chain };
 }
 const EXTRA = Array.from({ length: 6 }, (_, i) => getBase58Decoder().decode(new Uint8Array(32).fill(80 + i)));
-async function plan(buyMints: string[] = [BREAKOUT_MINT]): Promise<Rig> {
+async function plan(buyMints: string[] = [BREAKOUT_MINT], chainOf: (w: FakeDeskWorld) => FollowChain = (w) => w.chain()): Promise<Rig> {
   const w = await FakeDeskWorld.create();
   w.prices_[OTHER_MINT] = 2;
   const store = new MapStore();
   const owner = await newKey();
-  const chain = w.chain();
+  const chain = chainOf(w);
   const desk = new Desk(store, w, chain, owner.address, { kind: "plan", keys: planKeyRing(store, testWrapSecret(), owner.address), planOpen: () => true });
   await desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
   const { last } = await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), { depositUsd: 100, usdcDailyCapUsd: 50, perSwapMaxUsd: 25, buyMints } as never);
@@ -344,5 +344,72 @@ describe("smaller", () => {
     const notes = r.desk.state().journal.filter((e) => e.ticketId.startsWith("note:limits:"));
     expect(notes).toHaveLength(2);
     expect(notes.every((e) => e.side === null && e.usd === null)).toBe(true);
+  });
+});
+
+describe("a step 2 sent with no known end, then a revoke that lands first, then the step 2 lands", () => {
+  /** The fake chain, whose read() also reports the permission a create left live (its marker on chain) until `cleared`. */
+  const lateCreate = (live: { marker: string | null; cleared: boolean }) => (w: FakeDeskWorld) => {
+    const c = w.chain();
+    return wrapped(w, {
+      read: async (a: FollowAccount) => {
+        const x = await c.read(a);
+        return live.marker && !live.cleared && w.flags.has(live.marker) ? { ...x, ok: false, problems: [...x.problems, otherPermission(live.marker, 3)] } : x;
+      },
+    });
+  };
+  const cases: [string, (live: { marker: string | null; cleared: boolean }) => Promise<Rig>, (r: Rig) => Record<string, unknown>, string][] = [
+    [
+      "Breakout, limits",
+      async (live) => {
+        const r = await breakout(lateCreate(live));
+        r.w.twoStepChanges = true;
+        return r;
+      },
+      () => LIMITS,
+      "limits",
+    ],
+    ["a plan, tokens", (live) => plan([BREAKOUT_MINT], lateCreate(live)), () => ({ kind: "tokens", buyMints: [BREAKOUT_MINT, OTHER_MINT, ...EXTRA.slice(0, 3)] }), "tokens"],
+  ];
+  for (const [name, make, change, action] of cases)
+    it(`${name}: the desk looks every minute until it is settled, then reports the live permission; a second revoke clears it`, async () => {
+      const live = { marker: null as string | null, cleared: false };
+      const r = await make(live);
+      expect((await submit(r, await build(r, change(r)))).body).toMatchObject({ ok: true, more: true }); // step 1 landed
+      const step2 = await build(r, change(r));
+      r.w.sendPlan = ["lost"];
+      expect((await submit(r, step2)).status).toBe(202); // step 2 sent, end unknown
+      const create = sentOf(r, action).at(-1)!;
+      expect(create.effect).toMatchObject({ part: "create" });
+      live.marker = create.effect!.marker!;
+      await revoke(r); // lands first
+      expect(r.desk.state().problem).toBe(REVOKED_WORDS);
+      // Revoked, but a change is still pending: the next pass comes within a minute, not an hour.
+      let next = await r.desk.tick();
+      expect(next.next! - r.w.clock).toBe(DESK_PASS_MS);
+      // Then the create lands.
+      r.w.landed.set(create.signature, true);
+      r.w.apply(create.effect);
+      r.w.clock += DESK_PASS_MS;
+      next = await r.desk.tick();
+      const s = r.desk.state();
+      expect(s.status).toBe("problem");
+      expect(s.revokedAt).toBe(null);
+      expect(s.problem).toBe(`${REVOKE_LEFT_WORDS} ${otherPermission(live.marker, 3)}`);
+      expect(s.account!.buyPolicy).not.toBe(live.marker); // never recorded
+      // Settled: back to hourly.
+      expect(next.next! - r.w.clock).toBe(REVOKED_PASS_MS);
+      // A second revoke removes it (the new Revoke takes every live permission): revoked, cleanly.
+      live.cleared = true;
+      await revoke(r);
+      expect(r.desk.state()).toMatchObject({ problem: REVOKED_WORDS });
+      expect(r.desk.state().revokedAt).not.toBe(null);
+    });
+
+  it("a revoked desk with nothing pending stays hourly", async () => {
+    const r = await breakout();
+    await revoke(r);
+    const next = await r.desk.tick();
+    expect(next.next! - r.w.clock).toBe(REVOKED_PASS_MS);
   });
 });

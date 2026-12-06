@@ -1302,6 +1302,17 @@ export class Desk {
     }
   }
 
+  /**
+   * How soon a revoked desk looks again: hourly (balances only), but every minute while a change of the buy permission
+   * sent before the revoke still has no known end. Such a change (a step 2 that creates a permission, say) can land
+   * after the revoke; each pass settles it first and then reads the chain, so a permission it left live is reported
+   * within minutes and the page asks for Remove the key again. Once it is settled (landed, failed, or not found for 30
+   * minutes), back to hourly.
+   */
+  private revokedPassMs(d: Data): number {
+    return d.tokensPending || d.limitsPending ? DESK_PASS_MS : REVOKED_PASS_MS;
+  }
+
   /** A revoke was sent (its end not known yet) or landed, or part of one landed. */
   private revokeSent(d: Data): boolean {
     return !!(d.revokedAt || d.revokePending || d.revokeLeft);
@@ -1489,7 +1500,7 @@ export class Desk {
         await this.readChain(d);
         await this.learnDecimals(d);
         this.save(d);
-        return { next: this.io.now() + REVOKED_PASS_MS };
+        return { next: this.io.now() + this.revokedPassMs(d) };
       }
       await this.recover(d);
       // The desks' Solana allowance: when it is used up, no scheduled reads and no new buys; what protects money
@@ -1514,7 +1525,7 @@ export class Desk {
         // only the slow balance reads.
         await this.learnDecimals(d);
         this.save(d);
-        return { next: this.io.now() + REVOKED_PASS_MS };
+        return { next: this.io.now() + this.revokedPassMs(d) };
       }
       if (heliusOut) {
         // No new buys today: each is told so at once.
