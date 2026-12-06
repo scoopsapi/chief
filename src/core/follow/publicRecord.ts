@@ -9,6 +9,14 @@ export const PUBLIC_RECORD_PER_NETWORK_HOUR = 120;
 /** How long a failed read of the site (with no last good copy) is remembered. */
 export const DOWN_TTL_S = 30;
 
+/** When a trade was last heard of, as the recent trades list shows it: bought (still open), or sold. */
+export const tradeShownAt = (t: Pick<BreakoutPublicTrade, "open" | "openedAt" | "closedAt">) => Date.parse(t.open ? t.openedAt : (t.closedAt ?? t.openedAt));
+
+/** Breakout's trades newest first by the time each row shows (its latest event), so the list reads in order. Pure. */
+export function tradesByLatest<T extends Pick<BreakoutPublicTrade, "open" | "openedAt" | "closedAt">>(trades: T[]): T[] {
+  return [...trades].sort((a, b) => tradeShownAt(b) - tradeShownAt(a));
+}
+
 /**
  * The builder's follow account for anyone, from its owner's FollowState: each field picked by name (never a spread), so
  * nothing else of the desk's can reach the public answer. Null when there is no account.

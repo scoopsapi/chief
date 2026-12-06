@@ -58,6 +58,9 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await d.open("denied");
     await d.publicOnly();
     expect(await d.chapter("breakout").locator(".dz-ptrade").count()).toBeGreaterThan(0); // its published trades
+    // Newest first by the time each row shows (bought, or sold).
+    const shown = (await d.chapter("breakout").locator(".dz-ptrade").evaluateAll((els) => els.map((e) => e.getAttribute("data-at") ?? ""))).map((t) => Date.parse(t));
+    for (let i = 1; i < shown.length; i++) expect(shown[i - 1]).toBeGreaterThanOrEqual(shown[i]);
 
     // Allowlisted: Breakout's tile leads to its chapter (the samples travel with it); no rules in it anywhere.
     await page.goto(`${chief.url.origin}/?mock=1&dz=running&plan=running`);

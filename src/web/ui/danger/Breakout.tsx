@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { ACCEPT_VERSION, type BreakoutBuilder, type BreakoutPublic, type FollowPosition, type FollowState } from "../../../core/follow/contract";
 import { solscanAccount } from "../../config";
 import { USDC_MINT } from "../../../core/jupiter";
+import { tradesByLatest, tradeShownAt } from "../../../core/follow/publicRecord";
 import type { FollowActions, PublicRecordLoader } from "../../live/types";
 import { Details, Notice, TokenLogo } from "../kit";
 import { Icon } from "../icons";
@@ -443,10 +444,12 @@ export function PublicBreakout({ load, signedIn }: { load: PublicRecordLoader; s
                   <p className="empty-block dz-empty">No trades published yet.</p>
                 ) : (
                   <ul className="c-card flush dz-ptrades">
-                    {rec.trades.slice(0, 6).map((x) => {
+                    {tradesByLatest(rec.trades)
+                      .slice(0, 6)
+                      .map((x) => {
                       const sym = x.symbol ?? shortAddr(x.mint);
                       return (
-                        <li key={x.seq} className="dz-ptrade">
+                        <li key={x.seq} className="dz-ptrade" data-at={new Date(tradeShownAt(x)).toISOString()}>
                           <TokenLogo symbol={x.symbol} mint={x.mint} />
                           <span className="dz-latest-t">
                             <span className="dz-latest-title">{x.open ? `Bought ${sym}` : `Sold ${sym}`}</span>

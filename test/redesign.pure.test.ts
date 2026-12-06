@@ -1,7 +1,7 @@
 // The redesign's pure pieces: the public Breakout record (Breakout's own trades only, public fields only, totals) and
 // the market panel (logo addresses kept only when plain https, the 7-day change only from a chart spanning a week).
 import { describe, expect, it } from "vitest";
-import { breakoutPublic, builderPublic, PUBLIC_TRADES_MAX } from "../src/core/follow/publicRecord";
+import { breakoutPublic, builderPublic, PUBLIC_TRADES_MAX, tradesByLatest, tradeShownAt } from "../src/core/follow/publicRecord";
 import { BUILDER_SERIES_MAX, type FollowState } from "../src/core/follow/contract";
 import { buildMarketPanel, safeLogo } from "../src/core/follow/marketPanel";
 import { BREAKOUT_MINT, siteBody, siteCard } from "./e2e/support/follow";
@@ -111,5 +111,25 @@ describe("the market panel", () => {
   it("logos: plain https only", () => {
     for (const bad of ["http://x.com/a.png", "javascript:alert(1)", "data:image/png;base64,AA", "https://u:p@x.com/a.png", "https://x.com/missing.png", 5, null]) expect(safeLogo(bad), String(bad)).toBeNull();
     expect(safeLogo("https://assets.coingecko.com/a.png?1")).toBe("https://assets.coingecko.com/a.png?1");
+  });
+});
+
+describe("Breakout's recent trades, in the order their rows read", () => {
+  it("newest first by the time each row shows: bought (still open) or sold", () => {
+    const h = (n: number) => new Date(Date.parse("2026-12-06T22:00:00Z") - n * 3600_000).toISOString();
+    // As on the live page: each row's time is its latest event, but the record's order was by opening.
+    const trades = [
+      { seq: 1, sym: "BOME", open: true, openedAt: h(4), closedAt: null },
+      { seq: 2, sym: "RAY", open: false, openedAt: h(30), closedAt: h(5) },
+      { seq: 3, sym: "PYTH", open: false, openedAt: h(40), closedAt: h(2) },
+      { seq: 4, sym: "ORE", open: false, openedAt: h(50), closedAt: h(2.2) },
+      { seq: 5, sym: "ORE", open: false, openedAt: h(60), closedAt: h(13) },
+    ];
+    const sorted = tradesByLatest(trades);
+    expect(sorted.map((t) => t.sym)).toEqual(["PYTH", "ORE", "BOME", "RAY", "ORE"]);
+    for (let i = 1; i < sorted.length; i++) expect(tradeShownAt(sorted[i - 1])).toBeGreaterThanOrEqual(tradeShownAt(sorted[i]));
+    expect(trades.map((t) => t.seq)).toEqual([1, 2, 3, 4, 5]); // the record itself is left as it was
+    // A sold trade with no close time reads at its opening, as its row does.
+    expect(tradeShownAt({ open: false, openedAt: h(1), closedAt: null })).toBe(Date.parse(h(1)));
   });
 });
