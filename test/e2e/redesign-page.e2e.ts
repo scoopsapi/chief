@@ -252,6 +252,23 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await sheet.getByRole("img", { name: /^QR code for https:\/\/phantom\.app\/ul\/browse\// }).waitFor();
   });
 
+  it("the home page's badges at 375 px: \"Chief charges no fees\" fits, each badge on one line, nothing wider than the screen", async () => {
+    await fresh(375, 812);
+    await page.goto(chief.url.href);
+    const trust = page.locator("p.trust");
+    expect(await trust.locator("span").allTextContents()).toEqual(["You stay the only signer", "Chief charges no fees", "Prices from CoinGecko"]);
+    const fit = await trust.evaluate((el) => ({
+      over: el.scrollWidth - el.clientWidth,
+      page: document.documentElement.scrollWidth,
+      lines: [...el.querySelectorAll("span")].map((s) => s.getClientRects().length),
+      right: Math.max(...[...el.querySelectorAll("span")].map((s) => s.getBoundingClientRect().right)),
+    }));
+    expect(fit.over).toBe(0);
+    expect(fit.page).toBeLessThanOrEqual(375);
+    expect(fit.lines).toEqual([1, 1, 1]);
+    expect(fit.right).toBeLessThanOrEqual(375);
+  });
+
   it("a card woken by a sharp move says its window; a holding's change says it is the day's", async () => {
     await fresh(390, 844);
     await page.goto(`${chief.url.origin}/?mock=1&w=${DEMO_WALLET}`);

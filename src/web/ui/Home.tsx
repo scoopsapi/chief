@@ -156,7 +156,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
         </div>
         <p className="trust">
           <span>You stay the only signer</span>
-          <span>No fees</span>
+          <span>Chief charges no fees</span>
           <span>Prices from CoinGecko</span>
         </p>
         <a
