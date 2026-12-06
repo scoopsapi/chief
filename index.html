@@ -2,6 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script id="https-guard">
+      // A page that loaded over plain http on a real host moves itself to https before anything else runs: from an
+      // http page the agent's socket and every POST are refused as cross-site. Never on local or test hosts
+      // (localhost, *.localhost, *.test, or a bare IP address such as 127.0.0.1 or [::1]).
+      (function (l) {
+        var h = l.hostname;
+        var local = h === "localhost" || /\.localhost$/.test(h) || /\.test$/.test(h) || /^[\d.]+$/.test(h) || h.indexOf(":") >= 0 || h.charAt(0) === "[";
+        if (l.protocol === "http:" && h && !local) l.replace("https://" + l.host + l.pathname + l.search + l.hash);
+      })(location);
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Chief by Bumpwise · what's happening in your wallet, and why</title>
     <meta name="description" content="Chief watches your Solana wallet, tells you plainly what changed and why, and helps you act. Nothing moves without your signature. By Bumpwise Traders." />

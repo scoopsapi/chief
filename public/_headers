@@ -1,0 +1,4 @@
+# Served with the page and every file in public/ (Workers Assets). HTTPS only, for 30 days: see HSTS in
+# src/worker/index.ts, which sends the same header on everything the Worker answers.
+/*
+  Strict-Transport-Security: max-age=2592000

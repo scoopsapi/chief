@@ -146,6 +146,12 @@ npm run test:e2e    # the real Worker and agents in workerd, a fake outside worl
 The link preview card (`public/og.png`, named by the Open Graph and X tags in `index.html`) is made from
 `scripts/og-card.html` with the real logo files: after changing its wording or look, run `node scripts/make-og.mjs`.
 
+HTTPS doesn't depend on a Cloudflare rule: the page and its files (`public/_headers`) and every Worker answer
+(`src/worker/hsts.ts`) send `Strict-Transport-Security: max-age=2592000`, and a page that loads over plain http on a
+real host moves itself to https before anything else runs (the first script in `index.html`; never on localhost,
+`*.localhost`, `*.test` or a bare IP address). From an http page the agent's socket and every POST are refused as
+cross-site.
+
 To deploy your own copy:
 1. Change the Worker `name` in `wrangler.jsonc` and in `scripts/check-target.mjs` (the deploy guard only allows one
    name).

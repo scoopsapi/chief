@@ -14,6 +14,7 @@ import { handleFollow } from "./follow";
 import { handlePlan } from "./plan";
 import { publicBreakout } from "./publicBreakout";
 import { publicPlans } from "./publicPlans";
+import { withHsts } from "./hsts";
 
 export { ChiefAgent } from "./agent";
 export { Budget } from "./budget";
@@ -39,11 +40,11 @@ async function readJson<T>(request: Request): Promise<T | null> {
 export default {
   async fetch(request: Request, env: AppEnv): Promise<Response> {
     try {
-      return await handle(request, env);
+      return withHsts(await handle(request, env));
     } catch (e) {
       // Outside services (Solana RPC, CoinGecko, Claude) fail sometimes; answer with a clean error, never a stack trace.
       console.error("request failed", (e as Error).message);
-      return json({ error: "an outside service did not answer; try again shortly" }, 502);
+      return withHsts(json({ error: "an outside service did not answer; try again shortly" }, 502));
     }
   },
 } satisfies ExportedHandler<AppEnv>;
