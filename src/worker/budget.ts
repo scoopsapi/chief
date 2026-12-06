@@ -6,7 +6,7 @@ import { DurableObject } from "cloudflare:workers";
 export type BudgetKind = "claude_usd" | "coingecko_credits" | "helius_credits" | "helius_desk_credits" | "jupiter_calls" | "plan_checks";
 
 export const DAILY_CAPS: Record<BudgetKind, number> = {
-  claude_usd: 15, // dollars per UTC day across all users
+  claude_usd: 25, // dollars per UTC day across all users
   coingecko_credits: 15_000, // the 500k monthly plan is about 16k a day
   // The shared Helius plan's 10,000 a day, split so the hourly agents and the follow desks can't use up each other's
   // share: the agents check helius_credits before their runs; the desks only record into their own (a desk's sale is

@@ -178,7 +178,7 @@ Signing in or opening the page starts a fresh look only when the last one is old
   in all; past that a new wallet still signs in, and its scheduled checks start at the next 00:00 UTC (the page says
   when), taking from that day's 50; if that day is full too, it waits for the next. Until then it looks when you open
   the page or tap Run now. A wallet that signed in before is never held back.
-- **The shared daily budget** (Claude $15, CoinGecko 15,000 credits, Helius 7,000 credits a day) is spent by everyone
+- **The shared daily budget** (Claude $25, CoinGecko 15,000 credits, Helius 7,000 credits a day) is spent by everyone
   together. Looks at wallets other than your own (signed in or not, the demo and sample wallets too, and Why? on them)
   may use at most 40% of each, so your own wallet's runs, the regular checks, cards and trades always keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, regular checks,
   Why? and trade quotes pause until 00:00 UTC, and the page says when they start again in your time. When Claude is used

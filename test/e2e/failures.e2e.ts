@@ -83,9 +83,10 @@ describe("daily caps", () => {
     expect(next.lastRun!.calls.find((c) => c.source === "claude")).toMatchObject({ status: "skipped", note: "spending cap reached: plain wording instead" });
   });
 
-  it("the global Claude cap ($15 a day): the same, for every wallet", async () => {
+  it("the global Claude cap ($25 a day): the same, for every wallet", async () => {
     const budget = await chief.budget();
-    await budget.record("claude_usd", 15);
+    expect((await budget.usage()).claude_usd.cap).toBe(25);
+    await budget.record("claude_usd", 25);
     const key = await newKey();
     await standardWallet(world, key.address);
     const m = world.mark();
