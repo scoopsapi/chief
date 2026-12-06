@@ -2,8 +2,9 @@
 //   Set up    the warning (five short lines, the full text a fold away, the typed sentence), then the amounts (and the
 //             tokens, for a plan) and the four signing steps, one at a time.
 //   Manage    one per account, named with its value so the two can't be confused: Add money, Withdraw, Pause up front;
-//             how much it buys; for a plan, the tokens it may buy and its fees; under Emergency, stop all trading and
-//             remove the key. Usable whatever the warning's wording: these protect money.
+//             how much it buys; its limits on chain (Change limits); for a plan, the tokens it may buy and its fees;
+//             under Emergency, stop all trading and remove the key. Usable whatever the warning's wording: these protect
+//             money (Change limits waits for the current wording, except to finish a change half done).
 //   Add a rule  the rule form (or your own words) with the token's market panel and how far the trigger is from today.
 // Each flow inside runs Choose -> Review ("Are you sure?") -> Approve in your wallet -> Result, and a sheet can't be
 // closed while a signature is under way.

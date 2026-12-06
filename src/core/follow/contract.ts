@@ -90,7 +90,8 @@ export type FollowTicket = { id: string; action: FollowAction; event: FollowEven
 
 // ------------------------------------------------------------------------------------------------ the owner's choices
 
-/** Sizing and limits, all in dollars. Chief's own limits; the account's on-chain caps are set at setup and bound them. */
+/** Sizing and limits, all in dollars. Chief's own limits; the account's on-chain caps (set at setup, changed by owner
+ * action "limits") bound them. */
 export type FollowSettings = {
   /** Each copied buy, in dollars, when `sharePct` is null. */
   perTradeUsd: number;
@@ -133,7 +134,7 @@ export type FollowAccount = {
    * permissions, the guard's accounts, the stop flag), which every swap through a permission uses to fit in one
    * transaction. Its authority is the owner wallet, so the Chief key can never change or close it. */
   lookupTable: string;
-  /** On-chain limits chosen at setup. */
+  /** On-chain limits: chosen at setup, changed only by owner action "limits" (which also gives a new buyPolicy). */
   usdcDailyCapUsd: number;
   perSwapMaxUsd: number;
   createdAt: string;
@@ -573,7 +574,7 @@ export const PLANS_FULL = "Plans are full for now, check back soon.";
 //   amountRaw }, USDC raw as a decimal string), signed by the owner and checked with matchesBuilt like every owner action.
 //   Only for an account that can still trade (not revoked), with the current warning accepted; for Breakout, only while
 //   the wallet is on the allowlist. Everything put in counts toward the limit (PLAN_MAX_DEPOSIT_USD for a plan,
-//   BREAKOUT_MAX_PUT_IN_USD for Breakout), deposits under way included. The on-chain caps stay as set at setup.
+//   BREAKOUT_MAX_PUT_IN_USD for Breakout), deposits under way included. Adding money leaves the on-chain caps as they are (owner action "limits" changes them).
 //   The journal gets a row with `transfer: "deposit"` (withdrawals get `transfer: "withdrawal"`).
 //
 // The public Breakout record: GET /api/public/breakout, no session, cached. Built only from bumpwise.dev's public

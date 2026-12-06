@@ -205,6 +205,14 @@ Signing in or opening the page starts a fresh look only when the last one is old
   back at our size may lose at most 1% on Jupiter's quotes (with the test sale simulated through the sell permission),
   a buy asks for at most 1% slippage, our price may be at most 1.5% over Breakout's fill and must stay above
   Breakout's stop, and a ticket older than 5 minutes is never chased. Plans keep their own, fuller token rules.
+- **The on-chain limits** (the most one buy may spend and the most all buys may spend a day) are chosen at setup and
+  can be changed later by the owner ("Change limits" in the account's Manage sheet, both Breakout and plans): the
+  owner's wallet signs the old buy permission's removal and a new one with the new numbers (one transaction, or two
+  when they don't fit; nothing is bought in between, sales go on). The sell permission, the money, the stop flag and
+  who controls the account are untouched. Bounds as at setup: at least $1 a swap and never more than the day; Breakout
+  up to $1,000 a day and $250 a swap, a plan up to $100 a day. The new permission starts a fresh day on chain; Chief's
+  own daily setting keeps counting the last 24 hours, and the owner's settings are lowered to fit new lower limits but
+  never raised by a change.
 - **Plan token checks** (naming tokens, setting up a plan, changing its tokens): 300 a day for everyone together, at
   most 60 of them from one network and 30 from one wallet; they need plans open to the wallet (`PLAN_OPEN`) and the
   plan's warning accepted. A wallet may ask for 20 token checks an hour.
