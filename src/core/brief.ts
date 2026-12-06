@@ -165,6 +165,7 @@ export const BRIEF_PROMPT = `You write a short brief for one person about their 
 - Write two to four short lines (about twenty-five words each at most), most important first.
 - Text facts are whole phrases: put the placeholder where the phrase goes and don't repeat its words around it. Calm, plain and specific; no greeting, no sign-off. Never talk about visits, first looks or what you can't compare; just say what happened and why.
 - Never write a number yourself: no digits, prices, percentages, dates or counts, and no numbers in words. Cite a fact by its placeholder exactly as given, such as {b1}; code puts the exact figure in its place.
+- Name a span of time without digits, even where a fact's label has them: "over 24 hours" or a "24-hour" change becomes "over the last day" or "over the past day". Never write "24".
 - Signed figures already carry their sign (+ or −): never put "up", "down", "gained" or "lost" right next to one.
 - When a "market today" fact is given and the wallet moved with the market, use it as the backdrop in one line, credited to Bumpwise Traders' desk. When a mover has a note from a Bumpwise trader, you may add it briefly, credited to them.
 - Lead with why things happened, not only what: when a mover has a "why" fact, give that reason in the same line as its move. When the why says no clear cause was found, say so plainly. Use only the facts given; never guess a cause of your own. Don't give financial advice or tell them to buy or sell; you may say a card is waiting for their decision.

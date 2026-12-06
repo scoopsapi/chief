@@ -2,11 +2,11 @@
 // what makes a card "the same" (so SOL's price drifting never asks Claude again, and "Got it" sticks).
 import { describe, expect, it } from "vitest";
 import { CallLog } from "../src/core/calls";
-import { briefFacts, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
+import { BRIEF_PROMPT, briefFacts, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
 import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
 import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
-import type { AnthropicLike } from "../src/core/decide";
+import { checkText, type AnthropicLike } from "../src/core/decide";
 import type { Portfolio } from "../src/core/types";
 import { JUP, WIF, snapshot } from "./support/wallet";
 
@@ -159,6 +159,27 @@ describe("Claude writes the brief, code fills the numbers", () => {
     expect(claude.calls).toBe(2);
     expect(r.brief.wording).toBe("template");
     expect(r.brief.lines[0]).toMatch(/^Your wallet is \$900\.00/);
+  });
+
+  it("is told to name a span of time without digits, though the facts' labels say \"24 hours\"", () => {
+    expect(BRIEF_PROMPT).toContain(`- Name a span of time without digits, even where a fact's label has them: "over 24 hours" or a "24-hour" change becomes "over the last day" or "over the past day". Never write "24".`);
+    expect(briefFacts(input()).facts.some((f) => /24 hours|24-hour/.test(f.label))).toBe(true); // why the rule is needed
+  });
+
+  it("still refuses \"24 hours\" in a line and takes \"the last day\": the digit check is unchanged", async () => {
+    const allowed = new Set(["b3"]);
+    expect(checkText("Its value moved {b3} over the last 24 hours.", allowed, "line 1", 200)).toEqual(['line 1: digits outside a placeholder ("Its value moved {b3} over the last 24 hours.")']);
+    expect(checkText("Its value moved {b3} over the last day.", allowed, "line 1", 200)).toEqual([]);
+    expect(checkText("Its value moved {b3} over the past day.", allowed, "line 1", 200)).toEqual([]);
+    // In writeBrief: "24 hours" is sent back once; "the last day" is taken on the first answer.
+    const echoed = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the last 24 hours."] }), JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the last day."] })]);
+    const r1 = await writeBrief(input(), { anthropic: echoed, budget, log: new CallLog(1) });
+    expect(echoed.calls).toBe(2);
+    expect(r1.brief.wording).toBe("claude");
+    const plain = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the last day."] })]);
+    const r2 = await writeBrief(input(), { anthropic: plain, budget, log: new CallLog(1) });
+    expect(plain.calls).toBe(1);
+    expect(r2.brief.lines[0]).toBe("Your wallet is $900.00, +2.0% over the last day.");
   });
 
   it("doesn't ask Claude at all when little changed", async () => {
