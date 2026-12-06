@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { counterKey, LIMITS, NEW_AGENTS_PER_DAY, shardName, windowOf } from "../../src/worker/limits";
-import { clearOfTheHour, ROOT, startChief, type Chief } from "./support/harness";
+import { clearOfTheHour, freshIp, ROOT, startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { newKey } from "./support/keys";
@@ -22,6 +22,8 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
   let context: BrowserContext;
   let page: Page;
   const errors: string[] = [];
+  /** The network this test's browser comes from (each test has its own), as its counters are keyed. */
+  let net = "";
 
   beforeAll(async () => {
     mkdirSync(SHOTS, { recursive: true });
@@ -32,7 +34,9 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     await chrome.close();
   });
   beforeEach(async () => {
-    ({ context, page } = await chrome.freshPage({ viewport: { width: 1280, height: 900 }, timezoneId: "America/New_York", locale: "en-US" }));
+    const ip = freshIp();
+    net = `v4:${ip}`;
+    ({ context, page } = await chrome.freshPage({ viewport: { width: 1280, height: 900 }, timezoneId: "America/New_York", locale: "en-US", extraHTTPHeaders: { "cf-connecting-ip": ip } }));
     page.on("pageerror", (e) => errors.push(e.message));
     return async () => {
       await context.close();
@@ -50,22 +54,22 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
   }
   const myNetwork = () => page.evaluate(async () => ((await (await fetch("/api/limits")).json()) as { limits: { key: string; used: number }[] }).limits);
 
-  it("a visitor: one look a day, shown as used with when it resets; the saved look says when it was made; reopening is free", async () => {
+  it("a visitor: three looks a day, counted down with when they reset, then shown as none left; the saved look says when it was made; reopening is free", async () => {
     await clearOfTheHour();
     const w = (await newKey()).address;
     await standardWallet(world, w);
     await page.goto(chief.url.href);
     const note = page.locator('.limit-note[data-limit="looks"]');
     const dayEnd = new Date(windowOf("day").end).toISOString();
-    await expect.poll(() => note.textContent()).toBe("1 left today");
+    await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
 
-    // Paste a wallet: the page starts the day's one look, and the count under Run now says it is used.
+    // Paste a wallet: the page starts one of the day's three looks, and the count under Run now says two are left.
     await page.locator("#paste").fill(w);
     await page.getByRole("button", { name: "Look", exact: true }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
     await openConsole();
     const runNote = page.locator('.check-now .limit-note[data-limit="looks"]');
-    await expect.poll(() => runNote.textContent(), { timeout: 15_000 }).toBe(`Used today, ${resetsNy(dayEnd)}`);
+    await expect.poll(() => runNote.textContent(), { timeout: 15_000 }).toBe(`2 of 3 left today, ${resetsNy(dayEnd)}`);
     expect((await myNetwork()).find((l) => l.key === "looks")?.used).toBe(1);
     const look = (await chief.state(`peek-${w}`)).lastRun!;
     await expect.poll(() => page.locator(".saved-look").textContent()).toBe(`Chief's look from ${nyTime(look.startedAt)}`);
@@ -76,7 +80,7 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     const list = page.locator("details.your-limits");
     await list.locator("summary").click();
     await expect.poll(() => list.locator("li").count()).toBe(Object.keys(LIMITS.visitor).length + 4);
-    expect(await list.locator('li[data-limit="looks"]').innerText()).toBe(`Wallets looked at (not your own) Used today, ${resetsNy(dayEnd)}`);
+    expect(await list.locator('li[data-limit="looks"]').innerText()).toBe(`Wallets looked at (not your own) 2 of 3 left today, ${resetsNy(dayEnd)}`);
     expect(await list.locator('li[data-limit="why"]').innerText()).toMatch(/^Why\? on different holdings 10 of 10 left today, resets (at|tomorrow at) /);
     expect(await list.locator('li[data-limit="new_wallets"]').innerText()).toMatch(/^New wallets signed in from your network 25 of 25 left today, resets (at|tomorrow at) /);
     expect(await list.locator('li[data-limit="network_looks"]').innerText()).toBe(`Looks from your network, everyone on it 74 of 75 left today, ${resetsNy(dayEnd)}`);
@@ -95,6 +99,15 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     expect((await chief.state(`peek-${w}`)).lastRun!.id).toBe(look.id);
     expect(world.since(m).filter((r) => r.service !== "bumpwise")).toEqual([]);
     expect((await myNetwork()).find((l) => l.key === "looks")?.used).toBe(1);
+
+    // The other two used (in other tabs): the count says none are left, with when they come back.
+    const { start, end } = windowOf("day");
+    await chief.useUp(shardName(net), counterKey("looks", net, start), LIMITS.visitor.looks!.limit, end, 2);
+    await page.reload();
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    await openConsole();
+    await expect.poll(() => runNote.textContent(), { timeout: 15_000 }).toBe(`None of 3 left today, ${resetsNy(dayEnd)}`);
+    expect(await runNote.getAttribute("class")).toMatch(/\blimit-out\b/);
     expect(errors).toEqual([]);
   });
 

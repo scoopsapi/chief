@@ -162,7 +162,7 @@ from 2:14 PM"). A refused request, or one that started no new work, is given bac
 |---|---|---|
 | Chief's automatic check of your own wallet (every 4 hours) | not counted | — |
 | Run now on your own wallet | 1 a day | — |
-| Look at another wallet (pasted, demo or sample) | 1 a day per wallet, at most 3 different wallets a day | 1 wallet a day per network |
+| Look at another wallet (pasted, demo or sample) | 1 a day per wallet, at most 5 different wallets a day | the same, at most 3 different wallets a day per network |
 | Why? on a holding | 1 a day per holding (the answer is saved for the day); at most 30 different holdings a day | the same, at most 10 a day |
 | Claude reading a standing order | 1 a day per order text (Confirm uses that reading); at most 20 different orders a day | — |
 | Looks from one network, everyone on it together | 75 a day | 75 a day |

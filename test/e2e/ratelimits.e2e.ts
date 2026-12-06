@@ -77,12 +77,11 @@ async function expectFree(expect: import("vitest").ExpectStatic, go: () => Promi
 
 // One test at a time: the "free" checks compare the whole fake world and ledger, which a test beside it would move.
 describe("looks at wallets, without signing in", SLOW, () => {
-  it("one look a day per network; reopening it is free and uncounted; another wallet is refused; another network is not", async ({ expect }) => {
+  it("three different wallets a day per network; reopening one is free and uncounted; a fourth is refused; another network is not", async ({ expect }) => {
     await clearOfTheHour();
     const me = ip();
-    const [x, y] = [(await newKey()).address, (await newKey()).address];
-    await standardWallet(world, x);
-    await standardWallet(world, y);
+    const [x, x2, x3, y] = [(await newKey()).address, (await newKey()).address, (await newKey()).address, (await newKey()).address];
+    for (const w of [x, x2, x3, y]) await standardWallet(world, w);
     expect((await peek(x, { ip: me })).body.started).toBe(true);
     expect(await used("looks", { ip: me })).toBe(1);
     // Reopening it (the page's look, or Run now on it): the saved look, with no outside call and no count.
@@ -92,10 +91,15 @@ describe("looks at wallets, without signing in", SLOW, () => {
     const rn = (await expectFree(expect, () => chief.call<{ saved?: boolean }>("/api/agent/run-now", { method: "POST", body: { wallet: x }, headers: hdr(me) }))) as Res<{ saved?: boolean }>;
     expect(rn.body.saved).toBe(true);
     expect(await used("looks", { ip: me })).toBe(1);
-    // Another wallet: refused, and nothing reached outside.
+    // Two more different wallets: each a new look, counted.
+    expect((await peek(x2, { ip: me })).body.started).toBe(true);
+    expect((await peek(x3, { ip: me })).body.started).toBe(true);
+    expect(await used("looks", { ip: me })).toBe(3);
+    // A fourth wallet: refused, and nothing reached outside. The three already looked at still open, free.
     const m = world.mark();
-    expectLimitRefusal(expect, await peek(y, { ip: me }), "looks", 1);
+    expectLimitRefusal(expect, await peek(y, { ip: me }), "looks", 3);
     expect(world.since(m)).toEqual([]);
+    for (const w of [x, x2, x3]) expect(((await expectFree(expect, () => peek(w, { ip: me }))) as Res<{ saved?: boolean }>).body.saved).toBe(true);
     // Someone on another network still looks at it.
     expect((await peek(y, { ip: ip() })).body.started).toBe(true);
   });
@@ -112,16 +116,17 @@ describe("looks at wallets, without signing in", SLOW, () => {
     expect(again.body.saved).toBeUndefined();
     expect(await used("looks", { ip: me })).toBe(0);
     expect(await used("network_looks", { ip: me })).toBe(0);
-    // Their one look of the day is still there.
+    // None of their looks of the day was spent: the next one is the first counted.
     expect((await peek(y, { ip: me })).body.started).toBe(true);
+    expect(await used("looks", { ip: me })).toBe(1);
   });
 
   it("IPv6 addresses in one /64 are one person", async ({ expect }) => {
     await clearOfTheHour();
     await useAllBut("looks", own("visitor", "looks"), "v6:2001:db8:aa:1::/64", 0);
     const w = (await newKey()).address;
-    expectLimitRefusal(expect, await peek(w, { ip: "2001:db8:aa:1:1111:2222:3333:4444" }), "looks", 1);
-    expectLimitRefusal(expect, await peek(w, { ip: "2001:db8:aa:1::9" }), "looks", 1);
+    expectLimitRefusal(expect, await peek(w, { ip: "2001:db8:aa:1:1111:2222:3333:4444" }), "looks", 3);
+    expectLimitRefusal(expect, await peek(w, { ip: "2001:db8:aa:1::9" }), "looks", 3);
   });
 
   it("a new UTC day: yesterday's look and its mark count for nothing, so the same wallet is looked at again", async ({ expect }) => {
@@ -130,11 +135,16 @@ describe("looks at wallets, without signing in", SLOW, () => {
     const id = `v4:${me}`;
     const w = (await newKey()).address;
     await standardWallet(world, w);
-    // Today's counters, with their time already up: as at 00:00 UTC.
+    // Today's counters all used up, then their time runs out: as at 00:00 UTC. (A counter is written full while its time
+    // is still to come, so the day that ends is a full one.)
     const { start } = windowOf("day");
-    await chief.useUp(shardName(id), counterKey("looks", id, start), 1, Date.now() - 1, 1);
-    await chief.useUp(shardName(id), counterKey("looked", `${id}:${w}`, start), 1, Date.now() - 1, 1);
-    await chief.useUp(shardName(id), counterKey("network_looks", id, start), 75, Date.now() - 1, 75);
+    const ends = Date.now() + 6_000;
+    await chief.useUp(shardName(id), counterKey("looks", id, start), 3, ends, 3);
+    await chief.useUp(shardName(id), counterKey("looked", `${id}:${w}`, start), 1, ends, 1);
+    await chief.useUp(shardName(id), counterKey("network_looks", id, start), 75, ends, 75);
+    expect(await used("looks", { ip: me })).toBe(3);
+    expect(await used("network_looks", { ip: me })).toBe(75);
+    await sleep(Math.max(0, ends - Date.now()) + 300);
     expect(await used("looks", { ip: me })).toBe(0);
     const r = await peek(w, { ip: me });
     expect(r.body).toMatchObject({ started: true });
@@ -155,13 +165,13 @@ describe("looks at wallets, without signing in", SLOW, () => {
 });
 
 describe("signed in", SLOW, () => {
-  it("a look is once per wallet a day and at most 3 different wallets, whatever network; reopening is free", async ({ expect }) => {
+  it("a look is once per wallet a day and at most 5 different wallets, whatever network; reopening is free", async ({ expect }) => {
     await clearOfTheHour();
     const key = await newKey();
     await standardWallet(world, key.address);
     const { cookie } = await chief.signInAndFirstRun(key);
     const ws: string[] = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6; i++) {
       const w = (await newKey()).address;
       await standardWallet(world, w);
       ws.push(w);
@@ -170,13 +180,12 @@ describe("signed in", SLOW, () => {
     const saved = (await expectFree(expect, () => peek(ws[0], { cookie, ip: ip() }))) as Res<{ saved?: boolean }>;
     expect(saved.body.saved).toBe(true);
     expect(await used("looks", { cookie })).toBe(1);
-    expect((await peek(ws[1], { cookie, ip: ip() })).body.started).toBe(true);
-    expect((await peek(ws[2], { cookie, ip: ip() })).body.started).toBe(true);
-    expect(await used("looks", { cookie })).toBe(3);
-    // A fourth wallet: refused from any network. The three already looked at still open, free.
-    expectLimitRefusal(expect, await peek(ws[3], { cookie, ip: ip() }), "looks", 3);
-    expectLimitRefusal(expect, await peek(ws[3], { cookie, ip: ip() }), "looks", 3);
-    for (const w of ws.slice(0, 3)) expect(((await expectFree(expect, () => peek(w, { cookie }))) as Res<{ saved?: boolean }>).body.saved).toBe(true);
+    for (const w of ws.slice(1, 5)) expect((await peek(w, { cookie, ip: ip() })).body.started).toBe(true);
+    expect(await used("looks", { cookie })).toBe(5);
+    // A sixth wallet: refused from any network. The five already looked at still open, free.
+    expectLimitRefusal(expect, await peek(ws[5], { cookie, ip: ip() }), "looks", 5);
+    expectLimitRefusal(expect, await peek(ws[5], { cookie, ip: ip() }), "looks", 5);
+    for (const w of ws.slice(0, 5)) expect(((await expectFree(expect, () => peek(w, { cookie }))) as Res<{ saved?: boolean }>).body.saved).toBe(true);
   });
 
   it("Run now on your own wallet is once a day; yesterday's doesn't count; the automatic hourly check is never counted", async ({ expect }) => {

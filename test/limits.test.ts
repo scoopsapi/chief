@@ -54,7 +54,7 @@ describe("fixed windows", () => {
 describe("the numbers table", () => {
   it("holds the starting numbers", () => {
     expect(LIMITS.wallet).toEqual({
-      looks: { limit: 3, window: "day" },
+      looks: { limit: 5, window: "day" },
       run_now: { limit: 1, window: "day" },
       why: { limit: 30, window: "day" },
       order_preview: { limit: 20, window: "day" },
@@ -62,7 +62,7 @@ describe("the numbers table", () => {
       trade_quote: { limit: 30, window: "hour" },
       card_build: { limit: 30, window: "hour" },
     });
-    expect(LIMITS.visitor).toEqual({ looks: { limit: 1, window: "day" }, why: { limit: 10, window: "day" }, receipt: { limit: 30, window: "hour" } });
+    expect(LIMITS.visitor).toEqual({ looks: { limit: 3, window: "day" }, why: { limit: 10, window: "day" }, receipt: { limit: 30, window: "hour" } });
     expect(NETWORK_LOOKS).toEqual({ limit: 75, window: "day" });
     expect(NEW_WALLETS_PER_NETWORK).toEqual({ limit: 25, window: "day" });
     expect(NEW_AGENTS_PER_DAY).toBe(50);

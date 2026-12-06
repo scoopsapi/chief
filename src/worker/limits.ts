@@ -28,7 +28,7 @@ export type Rule = { limit: number; window: LimitWindow };
  */
 export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
   wallet: {
-    looks: { limit: 3, window: "day" }, // different wallets other than your own (pasted, demo, sample), once each a day
+    looks: { limit: 5, window: "day" }, // different wallets other than your own (pasted, demo, sample), once each a day
     run_now: { limit: 1, window: "day" }, // Run now on your own wallet
     why: { limit: 30, window: "day" }, // different holdings; each once a day (its answer is saved for the day)
     order_preview: { limit: 20, window: "day" }, // different order texts read by Claude; each once a day (saved)
@@ -37,13 +37,16 @@ export const LIMITS: Record<Who, Partial<Record<LimitKey, Rule>>> = {
     card_build: { limit: 30, window: "hour" }, // building a card's transaction to sign
   },
   visitor: {
-    looks: { limit: 1, window: "day" }, // one wallet a day: a demo or sample wallet or any one pasted wallet
+    looks: { limit: 3, window: "day" }, // different wallets a day, once each: demo or sample wallets or pasted ones
     why: { limit: 10, window: "day" }, // different holdings of the wallet looked at; each once a day
     receipt: { limit: 30, window: "hour" },
   },
 };
 
-/** Looks at other wallets from one network a day, everyone on it together (25 new wallets a day there, 3 looks each). */
+/**
+ * Looks at other wallets from one network a day, everyone on it together: room for 15 signed-in wallets' 5 looks each
+ * (visitors on one network already share its 3).
+ */
 export const NETWORK_LOOKS: Rule = { limit: 75, window: "day" };
 /** A person's own look at one wallet: once a UTC day; after that the saved look is shown. */
 const LOOKED: Rule = { limit: 1, window: "day" };
