@@ -22,7 +22,7 @@ import {
 } from "@solana/kit";
 import { getRequestHeapFrameInstruction, getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction } from "@solana-program/memo";
-import { PLAN_MAX_BUY_MINTS, SETUP_STEPS, type FollowAccount, type FollowChain, type OwnerActionKind, type SetupParams } from "../follow/contract";
+import { limitsRefusal, PLAN_MAX_BUY_MINTS, SETUP_STEPS, type ChainLimits, type FollowAccount, type FollowChain, type OwnerActionKind, type SetupParams } from "../follow/contract";
 import { chainMinOut, decodeRouteArgs, parseBuild, SHARED_ACCOUNTS_ROUTE_V2, toKitInstruction, USDC_DECIMALS, type JupBuild } from "../jupiter";
 import { Reader, sameBytes } from "./bytes";
 import { DISC, GUARD, HOOK_AUTHORITY, JUPITER, SHARED_ROUTE, SQUADS_PROGRAM, SYSTEM_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM, TX_LIMIT_V0, USDC } from "./constants";
@@ -501,11 +501,20 @@ export class SquadsFollowChain implements FollowChain {
     return { transaction, lookupTables: t.contents };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
+  async ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[]; usdcDailyCapUsd?: number; perSwapMaxUsd?: number }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
     const a = o.account;
     const owner = address(a.owner);
+    if (o.kind === "tokens") {
+      if (!isPlan(a)) throw new Error("only a plan's tokens can be changed");
+      return this.replaceBuy(a, { buyMints: [...checkBuyMints(o.buyMints)] });
+    }
+    if (o.kind === "limits") {
+      // The same bounds the desk checks, again here: nothing outside them is ever built.
+      const why = limitsRefusal(a.feature, a, o);
+      if (why) throw new Error(why);
+      return this.replaceBuy(a, { usdcDailyCapUsd: o.usdcDailyCapUsd!, perSwapMaxUsd: o.perSwapMaxUsd! });
+    }
     const d = await this.derive(a);
-    if (o.kind === "tokens") return this.replaceTokens(a, d, o.buyMints);
     let ixs: Instruction[];
     if (o.kind === "gas") {
       if (!isPlan(a)) throw new Error("gas is for a plan's trading key only");
@@ -561,26 +570,41 @@ export class SquadsFollowChain implements FollowChain {
   }
 
   /**
-   * "tokens" for a plan: the buy permission replaced by one allowing `list`. Squads gives every new policy the next
-   * number, so the new one has a new address (returned in `account`). The removal of the old one and the new one go in
-   * one transaction when they fit; otherwise the removal first (`more: true`: no buy permission until the new one
-   * lands, which is the safe side), and the same call once it landed gives the new one.
+   * "tokens" (a plan's list) and "limits" (either feature's per-swap maximum and daily cap): the buy permission replaced
+   * by one with `change` applied and nothing else different (derive() builds it exactly as setup would). Squads gives
+   * every new policy the next number, so the new one has a new address (returned in `account`). The removal of the old
+   * one and the new one go in one transaction when they fit; otherwise the removal first (`more: true`: no buy permission
+   * until the new one lands, which is the safe side), and the same call once it landed gives the new one. The owner is
+   * the only signer and the fee payer, and pays the new permission's rent (so only the owner can ever remove it). The
+   * sell permission, the guard's accounts, the stop flag and the lookup table are not touched.
    */
-  private async replaceTokens(a: FollowAccount, d: Derived, list: readonly string[] | undefined): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
-    if (!isPlan(a)) throw new Error("only a plan's tokens can be changed");
-    const buyMints = checkBuyMints(list);
+  private async replaceBuy(a: FollowAccount, change: { buyMints: string[] } | ChainLimits): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }> {
     const owner = address(a.owner);
     const settingsAddr = address(a.settings);
     const [settingsAcc, oldAcc, sellAcc] = (await this.rpc.getMultipleAccounts([settingsAddr, address(a.buyPolicy), address(a.sellPolicy)], { encoding: "base64" }).send()).value;
-    if (!settingsAcc || settingsAcc.owner !== SQUADS_PROGRAM) throw new Error("the plan's account is missing");
-    if (!sellAcc) throw new Error("the plan's permissions were revoked: set up a new plan");
-    const seed = settingsPolicySeed(getBase64Encoder().encode(settingsAcc.data[0]) as Uint8Array) + 1n;
-    const newPolicy = await policyPda(settingsAddr, seed);
-    const nd = await this.derive({ ...a, buyMints });
-    const create = policyCreateAction({ seed, creation: nd.buy, signers: [address(a.chiefKey)] });
+    if (!settingsAcc || settingsAcc.owner !== SQUADS_PROGRAM) throw new Error("the account is missing");
+    if (!sellAcc) throw new Error("the account's permissions were revoked: nothing can trade from it again");
+    const settingsData = getBase64Encoder().encode(settingsAcc.data[0]) as Uint8Array;
+    // The settings must still be the owner's alone (the transaction's only signer).
+    const problems = settingsProblems(settingsData, a.owner);
+    if (problems.length) throw new Error(problems.join("; "));
+    const lastSeed = settingsPolicySeed(settingsData);
     const oldExists = oldAcc !== null && oldAcc.owner === SQUADS_PROGRAM;
+    if (!oldExists) {
+      // The second step of a change (the old permission's removal landed), or a first step whose removal landed while
+      // its end wasn't known. Squads' newest policy is then the removed buy permission or the sell permission: anything
+      // else means a buy permission this account has no record of (a change that landed but was never recorded, or
+      // one made outside Chief). A second one would sit beside it, each with its own daily limit: refused instead.
+      const newest = await policyPda(settingsAddr, lastSeed);
+      if (newest !== address(a.buyPolicy) && newest !== address(a.sellPolicy) && (await this.rpc.getAccountInfo(newest, { encoding: "base64" }).send()).value)
+        throw new Error(`the account already has a newer buy permission than the one on record (${newest}): nothing was built, so there are never two`);
+    }
+    const seed = lastSeed + 1n;
+    const newPolicy = await policyPda(settingsAddr, seed);
+    const next: FollowAccount = { ...a, ...("buyMints" in change ? { buyMints: [...change.buyMints] } : { usdcDailyCapUsd: change.usdcDailyCapUsd, perSwapMaxUsd: change.perSwapMaxUsd }), buyPolicy: newPolicy };
+    const nd = await this.derive(next);
+    const create = policyCreateAction({ seed, creation: nd.buy, signers: [address(a.chiefKey)] });
     const { value: blockhash } = await this.rpc.getLatestBlockhash({ commitment: "confirmed" }).send();
-    const next: FollowAccount = { ...a, buyMints: [...buyMints], buyPolicy: newPolicy };
     const ix = (actions: Uint8Array[], extra: Address[]) => settingsSyncIx({ settings: settingsAddr, rentPayer: owner, signers: [owner], actions, extra });
     const removeIx = ix([policyRemoveAction(address(a.buyPolicy))], [address(a.buyPolicy)]);
     const createIx = ix([create], [newPolicy]);

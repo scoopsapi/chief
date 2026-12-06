@@ -162,7 +162,38 @@ export type SetupParams = {
 };
 
 /** The owner-signed actions (see FollowChain.ownerAction). */
-export type OwnerActionKind = "withdraw" | "deposit" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag";
+export type OwnerActionKind = "withdraw" | "deposit" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag" | "limits";
+
+/** The account's on-chain limits: the most one buy may spend and the most all buys may spend a day, in dollars. */
+export type ChainLimits = { usdcDailyCapUsd: number; perSwapMaxUsd: number };
+
+/**
+ * The bounds on the on-chain limits, the same at setup and for owner action "limits": per swap at least $1 and no more
+ * than the daily cap; Breakout: a daily cap of $1 to $1,000 and at most $250 a swap; a plan: a daily cap of at most
+ * PLAN_MAX_DEPOSIT_USD. Whole cents only.
+ */
+export function limitBounds(feature: DangerFeature | undefined): { minUsd: number; maxDailyCapUsd: number; maxPerSwapUsd: number } {
+  return feature === "plan" ? { minUsd: 1, maxDailyCapUsd: PLAN_MAX_DEPOSIT_USD, maxPerSwapUsd: PLAN_MAX_DEPOSIT_USD } : { minUsd: 1, maxDailyCapUsd: 1_000, maxPerSwapUsd: 250 };
+}
+
+/**
+ * Why `want` can't be an account's new on-chain limits (plain words), or null when it can. `current` is what the account
+ * has now: the same numbers are "nothing to change". Checked by the desk before building and by the chain code again.
+ */
+export function limitsRefusal(feature: DangerFeature | undefined, current: ChainLimits | null, want: { usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): string | null {
+  const b = limitBounds(feature);
+  const cap = want.usdcDailyCapUsd;
+  const swap = want.perSwapMaxUsd;
+  const money = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
+  if (typeof cap !== "number" || typeof swap !== "number" || !Number.isFinite(cap) || !Number.isFinite(swap)) return "give the new daily cap and the most per swap, in dollars";
+  const cents = (v: number) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
+  if (!cents(cap) || !cents(swap)) return "use whole cents (at most two digits after the point)";
+  if (cap < b.minUsd || cap > b.maxDailyCapUsd) return `the daily cap must be between ${money(b.minUsd)} and ${money(b.maxDailyCapUsd)}${feature === "plan" ? " while plans are in beta" : ""}`;
+  if (swap < b.minUsd || swap > b.maxPerSwapUsd) return `the most per swap must be between ${money(b.minUsd)} and ${money(b.maxPerSwapUsd)}`;
+  if (swap > cap) return "the most per swap can't be more than the daily cap";
+  if (current && Math.round(current.usdcDailyCapUsd * 100) === Math.round(cap * 100) && Math.round(current.perSwapMaxUsd * 100) === Math.round(swap * 100)) return "these are already the account's limits: nothing to change";
+  return null;
+}
 
 /** What the on-chain part offers the desk and the routes. Implemented in src/core/squads/; faked in tests. */
 export interface FollowChain {
@@ -195,8 +226,12 @@ export interface FollowChain {
    * buy permission with one allowing `buyMints` (1 to PLAN_MAX_BUY_MINTS). A new buy permission has a new address, so
    * "tokens" returns `account`, the account as it is once that transaction lands (the desk stores it then). When the
    * removal and the new permission don't fit one transaction, the first call returns the removal with `more: true`;
-   * once it lands, the same call (same buyMints) returns the new permission with `account`. */
-  ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
+   * once it lands, the same call (same buyMints) returns the new permission with `account`.
+   * Both features: "limits" replaces the buy permission the same way, with one whose per-swap maximum and daily cap
+   * are `perSwapMaxUsd` and `usdcDailyCapUsd` (within limitsRefusal's bounds) and nothing else changed (a plan keeps its
+   * tokens); the returned `account` carries the new buy permission and the new limits. The sell permission, the guard,
+   * the stop flag, the vault, the account's signers and its lookup table are never touched. */
+  ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[]; usdcDailyCapUsd?: number; perSwapMaxUsd?: number }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
   /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances
    * (`balancesRaw`: mint address → raw amount as a decimal string, USDC included, a mint the vault has no account for
    * left out). */

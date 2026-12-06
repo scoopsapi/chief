@@ -22,7 +22,7 @@ import {
 import { getSetComputeUnitLimitInstruction, getSetComputeUnitPriceInstruction } from "@solana-program/compute-budget";
 import { getAddMemoInstruction, MEMO_PROGRAM_ADDRESS } from "@solana-program/memo";
 import type { JupBuild } from "../jupiter";
-import { SETUP_STEPS, type FollowAccount, type FollowChain, type OwnerActionKind, type SetupParams } from "./contract";
+import { limitsRefusal, SETUP_STEPS, type FollowAccount, type FollowChain, type OwnerActionKind, type SetupParams } from "./contract";
 
 const FAKE_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 import { FLAG_MISSING, permissionGone } from "../squads/chain";
@@ -148,7 +148,7 @@ export class FakeFollowChain implements FollowChain {
     return { transaction: await this.tx(o.account.chiefKey, ixs), lookupTables: {} };
   }
 
-  async ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[] }) {
+  async ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[]; usdcDailyCapUsd?: number; perSwapMaxUsd?: number }) {
     // A closed stop flag (a wallet's "close empty accounts" tool): "flag" puts it back, empty, at the same address; stop
     // and resume refuse until it is back (as the real one).
     const closed = await fakeAddress(`${o.account.stopFlag}:closed`);
@@ -177,6 +177,21 @@ export class FakeFollowChain implements FollowChain {
       const memo = (part: string, extra: string) => getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=tokens part=${part} vault=${a.vault} mints=${list.join(",")}${extra}` });
       if (await this.deps.flagged(removed)) return { transaction: await this.tx(a.owner, [memo("create", ` marker=${next.buyPolicy}`)]), account: next };
       if (list.length > FAKE_TOKENS_IN_ONE_TX) return { transaction: await this.tx(a.owner, [memo("remove", ` flag=${removed}`)]), more: true };
+      return { transaction: await this.tx(a.owner, [memo("both", ` flag=${removed} marker=${next.buyPolicy}`)]), account: next };
+    }
+    if (o.kind === "limits") {
+      // As the real one: the same bounds, then a new buy permission at a new address with the new limits. A plan with more
+      // than FAKE_TOKENS_IN_ONE_TX tokens doesn't fit with the removal: the removal first (`more`), then the same call.
+      const a = o.account;
+      const why = limitsRefusal(a.feature, a, o);
+      if (why) throw new Error(why);
+      if (await this.deps.flagged(await fakeAddress(`${a.settings}:revoked`))) throw new Error("the account's permissions were revoked: nothing can trade from it again");
+      const removed = await fakeAddress(`${a.buyPolicy}:removed`);
+      const limits = `cap=${o.usdcDailyCapUsd} swap=${o.perSwapMaxUsd}`;
+      const next: FollowAccount = { ...a, usdcDailyCapUsd: o.usdcDailyCapUsd!, perSwapMaxUsd: o.perSwapMaxUsd!, buyPolicy: await fakeAddress(`${a.settings}:buy:limits:${o.usdcDailyCapUsd}:${o.perSwapMaxUsd}:${await this.deps.blockhash().then((b) => b.blockhash)}`) };
+      const memo = (part: string, extra: string) => getAddMemoInstruction({ memo: `${FAKE_TAG} owner action=limits part=${part} vault=${a.vault} ${limits}${extra}` });
+      if (await this.deps.flagged(removed)) return { transaction: await this.tx(a.owner, [memo("create", ` marker=${next.buyPolicy}`)]), account: next };
+      if ((a.buyMints ?? []).length > FAKE_TOKENS_IN_ONE_TX) return { transaction: await this.tx(a.owner, [memo("remove", ` flag=${removed}`)]), more: true };
       return { transaction: await this.tx(a.owner, [memo("both", ` flag=${removed} marker=${next.buyPolicy}`)]), account: next };
     }
     // stop and resume move the stop flag; revoke raises a flag on the buy permission's address (the fake's way to say
