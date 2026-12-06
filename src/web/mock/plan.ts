@@ -8,7 +8,8 @@
 import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type MarketPanel, type PlanState } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
-import { fakeB58, MOCK_HELIUS_OUT_WORDS, MOCK_OWNER, MOCK_REVOKED_WORDS, revokedAtField } from "./follow";
+import { afterRevoke, fakeB58, MOCK_HELIUS_OUT_WORDS, MOCK_OWNER, MOCK_REVOKED_WORDS } from "./follow";
+import { mockChangeLimits } from "./limits";
 import { moneyOf, withTransfer } from "./money";
 import { lastWeekday, previewMock, sampleRules, takePreview } from "./followRules";
 import { planScenario, type PlanScenario } from "./followScenario";
@@ -162,7 +163,7 @@ export function samplePlanState(s: PlanScenario, now = Date.now()): PlanState {
   if (s === "stopped") return { ...running, status: "stopped" };
   if (s === "reaccept") return { ...running, accepted: { at: iso(now - 12 * D), version: PLAN_ACCEPT_VERSION - 1 } };
   if (s === "flag-missing") return { ...running, status: "problem", problem: "the stop flag is missing" };
-  if (s === "revoked") return { ...running, status: "problem", problem: MOCK_REVOKED_WORDS, revokedAt: iso(now - 3 * H) };
+  if (s === "revoked") return { ...running, status: "problem", problem: MOCK_REVOKED_WORDS, revokedAt: iso(now - 3 * H), revoked: true };
   if (s === "helius-out") return { ...running, problem: MOCK_HELIUS_OUT_WORDS };
   if (s === "problem") {
     const note: JournalEntry = { ticketId: "note:gas", tradeSeq: 0, action: "BUY", side: null, state: "note", at: iso(now - 25 * 60_000), mint: mint("ORBIT"), symbol: "ORBIT", usd: null, signature: null, why: "The plan's trading key has 0.0011 SOL left, too little for the next swap's fees. Top it up from your wallet." };
@@ -284,8 +285,8 @@ export function mockPlanActions(): PlanActions {
         if (o.kind === "stop") return { ...s, status: "stopped" };
         if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "running", problem: null };
         if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "running" };
-        // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
-        if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
+        // As the server shows it once a read confirmed it (or, revokeleft=1, found a permission still live).
+        if (o.kind === "revoke") return { ...s, ...afterRevoke(), limitsChange: null, tokenChange: null };
         if (o.kind === "gas" && s.trader && o.amountRaw) return { ...s, trader: { ...s.trader, solLamports: (BigInt(s.trader.solLamports) + BigInt(o.amountRaw)).toString() }, status: s.status === "problem" ? "running" : s.status, problem: s.status === "problem" ? null : s.problem };
         if (o.kind === "deposit" && o.amountRaw) {
           const usd = Number(o.amountRaw) / 1e6;
@@ -315,6 +316,9 @@ export function mockPlanActions(): PlanActions {
     async ruleAction(id, kind) {
       await sleep(250);
       patch((s) => ({ ...s, rules: kind === "delete" ? s.rules.filter((r) => r.id !== id) : s.rules.map((r) => (r.id === id ? { ...r, active: kind === "resume" } : r)) }));
+    },
+    async changeLimits(limits, onStep) {
+      return mockChangeLimits(read, patch, limits, onStep);
     },
     async changeTokens(buyMints, onStep) {
       const mode = new URLSearchParams(location.search).get("tokfail");

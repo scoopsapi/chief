@@ -348,7 +348,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
   async previewTokens(owner: string, mints: unknown, network?: string) {
     return (await this.deskFor(owner, "plan")).previewTokens(mints, network);
   }
-  async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown; network?: string }, kind: DeskKind = "breakout") {
+  async prepareOwnerAction(owner: string, body: { kind: unknown; mint?: unknown; amountRaw?: unknown; buyMints?: unknown; usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown; network?: string }, kind: DeskKind = "breakout") {
     return (await this.deskFor(owner, kind)).prepareOwnerAction(body);
   }
   async submitOwnerAction(owner: string, actionId: unknown, signed: unknown, kind: DeskKind = "breakout") {

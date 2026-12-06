@@ -108,7 +108,9 @@ export function GasPanel({ state, actions, onChanged, solUsd, onBusy }: { state:
   const add = Number(PLAN_GAS_LAMPORTS) / 1e9;
   const returnable = held > TRANSFER_FEE_LAMPORTS ? held - TRANSFER_FEE_LAMPORTS : 0n;
   // After a revoke the key can't trade any more, so its SOL is of no use to the plan: put the return forward.
-  const revoked = wasRevoked(state as PlanState & { revokedAt?: string | null });
+  // Put forward only once the revoke is confirmed, not while one is under way ("revoking"): then a permission may still
+  // be live, the sell permission included, and a sale through it pays its fee from this SOL.
+  const revoked = wasRevoked(state);
   const topUpMax = 1; // SOL: the desk refuses a bigger top-up (src/core/follow/desk.ts PLAN_MAX_GAS_TOPUP_LAMPORTS)
   // While the plan holds anything, its sells (stop-losses included) pay their fees from this SOL.
   const holding = state.vaultBalances.filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0");
@@ -291,7 +293,8 @@ export function TokensPanel({ state, actions, onChanged, onBusy }: { state: Plan
         </p>
       )}
 
-      {!changing && !between && (
+      {!changing && !between && (state.limitsChange || state.pendingChange === "limits") && <p className="dz-small muted">The plan's limits are being changed: finish that first.</p>}
+      {!changing && !between && !state.limitsChange && state.pendingChange !== "limits" && (
         <div className="card-actions">
           <button className="btn" onClick={() => (setChanging(true), setResult(null), setError(null))}>
             Change tokens

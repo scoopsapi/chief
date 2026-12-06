@@ -2,8 +2,9 @@
 //   Set up    the warning (five short lines, the full text a fold away, the typed sentence), then the amounts (and the
 //             tokens, for a plan) and the four signing steps, one at a time.
 //   Manage    one per account, named with its value so the two can't be confused: Add money, Withdraw, Pause up front;
-//             how much it buys; for a plan, the tokens it may buy and its fees; under Emergency, stop all trading and
-//             remove the key. Usable whatever the warning's wording: these protect money.
+//             how much it buys; its limits on chain (Change limits); for a plan, the tokens it may buy and its fees;
+//             under Emergency, stop all trading and remove the key. Usable whatever the warning's wording: these protect
+//             money (Change limits waits for the current wording, except to finish a change half done).
 //   Add a rule  the rule form (or your own words) with the token's market panel and how far the trigger is from today.
 // Each flow inside runs Choose -> Review ("Are you sure?") -> Approve in your wallet -> Result, and a sheet can't be
 // closed while a signature is under way.
@@ -12,6 +13,7 @@ import { ACCEPT_VERSION, PLAN_ACCEPT_VERSION, type FollowRule, type FollowState,
 import type { FollowActions, PlanActions } from "../../live/types";
 import { Sheet } from "../kit";
 import { Gate } from "./Gate";
+import { LimitsPanel } from "./Limits";
 import { MarketPanel } from "./MarketPanel";
 import { money } from "./parts";
 import { GasPanel, PlanLimits, planValue, TokensPanel } from "./Plan";
@@ -111,12 +113,14 @@ export function ManageSheet(
   const busy = Object.values(busyParts).some(Boolean);
   const busyOf = useMemo(() => {
     const of = (k: string) => (b: boolean) => setBusyParts((p) => (p[k] === b ? p : { ...p, [k]: b }));
-    return { controls: of("controls"), gas: of("gas"), tokens: of("tokens") };
+    return { controls: of("controls"), gas: of("gas"), tokens: of("tokens"), limits: of("limits") };
   }, []);
   const { feature, open, onClose, start, reload } = props;
   const plan = props.feature === "plan";
   const value = plan ? planValue(props.state) : (props.state.money?.nowUsd ?? [...props.state.vaultValue].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).pop()?.usd ?? null);
   const accepted = props.state.accepted?.version === (plan ? PLAN_ACCEPT_VERSION : ACCEPT_VERSION);
+  const a = props.state.account;
+  const settingsKey = a ? `${a.perSwapMaxUsd}:${a.usdcDailyCapUsd}` : "none";
   return (
     <Sheet
       open={open}
@@ -138,19 +142,17 @@ export function ManageSheet(
         onBusy={busyOf.controls}
         middle={
           <>
+            {/* Keyed on the account's limits: a limits change can lower the settings, and the form then shows what the
+                server kept. */}
             {props.feature === "plan" ? (
-              <PlanLimits state={props.state} actions={props.actions} onSaved={reload} />
+              <PlanLimits key={settingsKey} state={props.state} actions={props.actions} onSaved={reload} />
             ) : (
-              accepted && <SettingsPanel state={props.state} actions={props.actions} onSaved={reload} />
+              accepted && <SettingsPanel key={settingsKey} state={props.state} actions={props.actions} onSaved={reload} />
             )}
-            {props.state.account && (
-              <section className="dz-msec" aria-label="Limits on chain">
-                <h3 className="dz-sec-h">Limits on chain</h3>
-                <p className="dz-text">
-                  {money(props.state.account.usdcDailyCapUsd)} of buys a day and {money(props.state.account.perSwapMaxUsd)} a swap, set at setup and enforced on the blockchain. Sales back into USDC
-                  are never capped.
-                </p>
-              </section>
+            {props.feature === "plan" ? (
+              <LimitsPanel feature="plan" state={props.state} actions={props.actions} onChanged={reload} onBusy={busyOf.limits} canChange={accepted} />
+            ) : (
+              <LimitsPanel feature="breakout" state={props.state} actions={props.actions} onChanged={reload} onBusy={busyOf.limits} canChange={accepted} />
             )}
             {props.feature === "plan" && (
               <>

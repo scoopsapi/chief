@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { getBase58Decoder } from "@solana/kit";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, type FollowRule } from "../src/core/follow/contract";
-import { Desk, FLAG_HALTED, HELIUS_OUT_WORDS, IDLE_PASS_MS, PLAN_CHECKS_HELIUS_OUT, PLAN_CHECKS_NETWORK_FULL, REVOKED_PASS_MS, type DeskStore } from "../src/core/follow/desk";
+import { Desk, DESK_PASS_MS, FLAG_HALTED, HELIUS_OUT_WORDS, IDLE_PASS_MS, PLAN_CHECKS_HELIUS_OUT, PLAN_CHECKS_NETWORK_FULL, REVOKED_PASS_MS, type DeskStore } from "../src/core/follow/desk";
 import { fakeAddress } from "../src/core/follow/fakeChain";
 import { planKeyRing } from "../src/core/follow/planKey";
 import { FLAG_MISSING } from "../src/core/squads/chain";
@@ -138,6 +138,10 @@ describe("4: a revoke read from the chain", () => {
     const r = await breakout();
     r.w.flags.add(await fakeAddress(`${r.desk.state().account!.settings}:revoked`)); // revoked from another app
     r.w.clock += IDLE_PASS_MS;
+    // No revoke from here: a second empty read on the next pass (a minute later) confirms it (round 4).
+    expect((await r.desk.tick()).next).toBe(r.w.clock + DESK_PASS_MS);
+    expect(r.desk.state().revokedAt).toBeNull();
+    r.w.clock += DESK_PASS_MS;
     expect((await r.desk.tick()).next).toBe(r.w.clock + REVOKED_PASS_MS);
     expect(r.desk.state()).toMatchObject({ status: "problem", revokedAt: expect.any(String) });
     expect((await r.desk.prepareOwnerAction({ kind: "withdraw", mint: USDC_MINT, amountRaw: "1000000" })).status).toBe(200);
@@ -155,6 +159,8 @@ describe("4: a revoke read from the chain", () => {
     const sent = r.w.sent.at(-1)!;
     r.w.apply(sent.effect);
     r.w.clock += IDLE_PASS_MS;
+    await r.desk.tick();
+    r.w.clock += DESK_PASS_MS; // its end never found: a second empty read confirms it (round 4)
     await r.desk.tick();
     expect(r.desk.state().revokedAt).toBeTruthy();
   });

@@ -90,7 +90,8 @@ export type FollowTicket = { id: string; action: FollowAction; event: FollowEven
 
 // ------------------------------------------------------------------------------------------------ the owner's choices
 
-/** Sizing and limits, all in dollars. Chief's own limits; the account's on-chain caps are set at setup and bound them. */
+/** Sizing and limits, all in dollars. Chief's own limits; the account's on-chain caps (set at setup, changed by owner
+ * action "limits") bound them. */
 export type FollowSettings = {
   /** Each copied buy, in dollars, when `sharePct` is null. */
   perTradeUsd: number;
@@ -133,7 +134,7 @@ export type FollowAccount = {
    * permissions, the guard's accounts, the stop flag), which every swap through a permission uses to fit in one
    * transaction. Its authority is the owner wallet, so the Chief key can never change or close it. */
   lookupTable: string;
-  /** On-chain limits chosen at setup. */
+  /** On-chain limits: chosen at setup, changed only by owner action "limits" (which also gives a new buyPolicy). */
   usdcDailyCapUsd: number;
   perSwapMaxUsd: number;
   createdAt: string;
@@ -162,7 +163,46 @@ export type SetupParams = {
 };
 
 /** The owner-signed actions (see FollowChain.ownerAction). */
-export type OwnerActionKind = "withdraw" | "deposit" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag";
+export type OwnerActionKind = "withdraw" | "deposit" | "revoke" | "stop" | "resume" | "gas" | "tokens" | "flag" | "limits";
+
+/**
+ * What read() found of the permissions that count: every live one naming the account's trading key, plus the two on
+ * record (addresses). `complete` false: the scan couldn't look at every permission (the settings unreadable, or more
+ * numbers than it looks through), so an empty `live` proves nothing. The desk calls an account revoked only on a read
+ * with `complete` true and `live` empty.
+ */
+export type LivePermissions = { live: string[]; complete: boolean };
+
+/** The account's on-chain limits: the most one buy may spend and the most all buys may spend a day, in dollars. */
+export type ChainLimits = { usdcDailyCapUsd: number; perSwapMaxUsd: number };
+
+/**
+ * The bounds on the on-chain limits, the same at setup and for owner action "limits": per swap at least $1 and no more
+ * than the daily cap; Breakout: a daily cap of $1 to $1,000 and at most $250 a swap; a plan: a daily cap of at most
+ * PLAN_MAX_DEPOSIT_USD. Whole cents only.
+ */
+export function limitBounds(feature: DangerFeature | undefined): { minUsd: number; maxDailyCapUsd: number; maxPerSwapUsd: number } {
+  return feature === "plan" ? { minUsd: 1, maxDailyCapUsd: PLAN_MAX_DEPOSIT_USD, maxPerSwapUsd: PLAN_MAX_DEPOSIT_USD } : { minUsd: 1, maxDailyCapUsd: 1_000, maxPerSwapUsd: 250 };
+}
+
+/**
+ * Why `want` can't be an account's new on-chain limits (plain words), or null when it can. `current` is what the account
+ * has now: the same numbers are "nothing to change". Checked by the desk before building and by the chain code again.
+ */
+export function limitsRefusal(feature: DangerFeature | undefined, current: ChainLimits | null, want: { usdcDailyCapUsd?: unknown; perSwapMaxUsd?: unknown }): string | null {
+  const b = limitBounds(feature);
+  const cap = want.usdcDailyCapUsd;
+  const swap = want.perSwapMaxUsd;
+  const money = (v: number) => `$${v.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 })}`;
+  if (typeof cap !== "number" || typeof swap !== "number" || !Number.isFinite(cap) || !Number.isFinite(swap)) return "give the new daily cap and the most per swap, in dollars";
+  const cents = (v: number) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6;
+  if (!cents(cap) || !cents(swap)) return "use whole cents (at most two digits after the point)";
+  if (cap < b.minUsd || cap > b.maxDailyCapUsd) return `the daily cap must be between ${money(b.minUsd)} and ${money(b.maxDailyCapUsd)}${feature === "plan" ? " while plans are in beta" : ""}`;
+  if (swap < b.minUsd || swap > b.maxPerSwapUsd) return `the most per swap must be between ${money(b.minUsd)} and ${money(b.maxPerSwapUsd)}`;
+  if (swap > cap) return "the most per swap can't be more than the daily cap";
+  if (current && Math.round(current.usdcDailyCapUsd * 100) === Math.round(cap * 100) && Math.round(current.perSwapMaxUsd * 100) === Math.round(swap * 100)) return "these are already the account's limits: nothing to change";
+  return null;
+}
 
 /** What the on-chain part offers the desk and the routes. Implemented in src/core/squads/; faked in tests. */
 export interface FollowChain {
@@ -195,12 +235,16 @@ export interface FollowChain {
    * buy permission with one allowing `buyMints` (1 to PLAN_MAX_BUY_MINTS). A new buy permission has a new address, so
    * "tokens" returns `account`, the account as it is once that transaction lands (the desk stores it then). When the
    * removal and the new permission don't fit one transaction, the first call returns the removal with `more: true`;
-   * once it lands, the same call (same buyMints) returns the new permission with `account`. */
-  ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[] }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
+   * once it lands, the same call (same buyMints) returns the new permission with `account`.
+   * Both features: "limits" replaces the buy permission the same way, with one whose per-swap maximum and daily cap
+   * are `perSwapMaxUsd` and `usdcDailyCapUsd` (within limitsRefusal's bounds) and nothing else changed (a plan keeps its
+   * tokens); the returned `account` carries the new buy permission and the new limits. The sell permission, the guard,
+   * the stop flag, the vault, the account's signers and its lookup table are never touched. */
+  ownerAction(o: { account: FollowAccount; kind: OwnerActionKind; mint?: string; amountRaw?: bigint; buyMints?: string[]; usdcDailyCapUsd?: number; perSwapMaxUsd?: number }): Promise<{ transaction: string; account?: FollowAccount; more?: boolean }>;
   /** Reads the account from the chain: both permissions in place and as granted, the stop flag, the vault's balances
    * (`balancesRaw`: mint address → raw amount as a decimal string, USDC included, a mint the vault has no account for
    * left out). */
-  read(account: FollowAccount): Promise<{ ok: boolean; stopped: boolean; balancesRaw: Record<string, string>; problems: string[] }>;
+  read(account: FollowAccount): Promise<{ ok: boolean; stopped: boolean; balancesRaw: Record<string, string>; problems: string[]; permissions: LivePermissions }>;
 }
 
 // ------------------------------------------------------------------------------------------------ the desk's record
@@ -273,6 +317,18 @@ export type FollowState = {
   /** When the owner's revoke landed (both permissions removed: nothing can trade from the account again; withdrawals
    * still work). Null otherwise. Lets the page tell a revoke apart from a raised (or missing) stop flag. */
   revokedAt?: string | null;
+  /** The account is revoked, as a fact a read of the chain checked: no permission naming its trading key is live, the
+   * two on record included. The page hides Remove the key (and treats the account as revoked) on this alone. */
+  revoked?: boolean;
+  /** A revoke was sent (or landed) and no read has confirmed it yet, or a revoked account was found with a permission
+   * live again: a problem, nothing is bought, and Remove the key stays offered. */
+  revoking?: boolean;
+  /** A change of the on-chain limits half done: the old buy permission's removal landed and the new one isn't in place
+   * yet (no buys until it is; sells go on). The same numbers finish it (owner action "limits"). Null otherwise. */
+  limitsChange?: (ChainLimits & { removedAt: string }) | null;
+  /** A change of the buy permission sent whose end isn't known yet ("tokens" for a plan's list, "limits"): no new change
+   * is offered until Solana says. Null otherwise. */
+  pendingChange?: "tokens" | "limits" | null;
   account: FollowAccount | null;
   settings: FollowSettings;
   feed: { source: "push" | "site"; lastEventAt: string | null; lastCheckedAt: string | null };
@@ -329,6 +385,14 @@ export type FollowSetupProgress = {
  *                                  following step, built fresh. A failed step answers { error, failedStep, notSent?,
  *                                  ...FollowSetupProgress } with that step built fresh again in `next`.)
  *   POST /api/follow/owner        { kind, mint?, amountRaw? }            → { actionId, transaction }
+ *                                  kind "limits" { usdcDailyCapUsd, perSwapMaxUsd } (both features; /api/plan/owner too):
+ *                                  a new buy permission with these on-chain limits, owner-signed, answered as "tokens" is
+ *                                  ({ actionId, transaction, more? }: with more, the first transaction only removes the old
+ *                                  buy permission and the same call once it landed gives the new one; a different pair
+ *                                  mid-change is refused, 409). Refused after a revoke, while a token change is under way,
+ *                                  before the current warning is accepted (a half-done change excepted), (Breakout) off the
+ *                                  allowlist, outside limitsRefusal's bounds, or equal to today's limits. Once it lands the
+ *                                  owner's settings are clamped to the new limits (never raised) and the journal says so.
  *   POST /api/follow/owner/submit { actionId, signedTransaction }       → { ok, signature }
  *   POST /api/follow/events       SignedPush + x-chief-signature          → { accepted, ignored }
  */
@@ -459,14 +523,19 @@ export type PlanState = {
   vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
   /** The plan's trading key: its address and its SOL for fees (the owner tops it up from their wallet). */
   trader: { address: string; solLamports: string } | null;
-  /** As FollowState.revokedAt. */
+  /** As FollowState.revokedAt, .revoked and .revoking. */
   revokedAt?: string | null;
+  revoked?: boolean;
+  revoking?: boolean;
   /** As FollowState.money and .transfers. The plan's beta limit (PLAN_MAX_DEPOSIT_USD) counts everything put in. */
   money?: AccountMoney | null;
   transfers?: Transfer[];
   /** A token change half done: the old buy permission's removal landed and the new list isn't in place yet (no buys
    * until it is; sells go on). The same list finishes it (owner action "tokens" with these buyMints). Null otherwise. */
   tokenChange?: { buyMints: string[]; removedAt: string } | null;
+  /** As FollowState.limitsChange and .pendingChange. */
+  limitsChange?: (ChainLimits & { removedAt: string }) | null;
+  pendingChange?: "tokens" | "limits" | null;
   /** Plans are full: PLAN_ACCOUNT_CAP plan accounts exist (or are being set up), and this wallet holds none of them.
    * New setups are refused with PLANS_FULL; a wallet that already has a plan (or one under way) is never affected. */
   full?: boolean;
@@ -525,7 +594,7 @@ export const PLANS_FULL = "Plans are full for now, check back soon.";
 //   amountRaw }, USDC raw as a decimal string), signed by the owner and checked with matchesBuilt like every owner action.
 //   Only for an account that can still trade (not revoked), with the current warning accepted; for Breakout, only while
 //   the wallet is on the allowlist. Everything put in counts toward the limit (PLAN_MAX_DEPOSIT_USD for a plan,
-//   BREAKOUT_MAX_PUT_IN_USD for Breakout), deposits under way included. The on-chain caps stay as set at setup.
+//   BREAKOUT_MAX_PUT_IN_USD for Breakout), deposits under way included. Adding money leaves the on-chain caps as they are (owner action "limits" changes them).
 //   The journal gets a row with `transfer: "deposit"` (withdrawals get `transfer: "withdrawal"`).
 //
 // The public Breakout record: GET /api/public/breakout, no session, cached. Built only from bumpwise.dev's public

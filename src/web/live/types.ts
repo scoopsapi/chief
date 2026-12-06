@@ -2,7 +2,7 @@
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
 import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
-import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
+import type { BreakoutPublic, ChainLimits, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
@@ -104,6 +104,11 @@ export interface DangerActions<S> {
   setupStep(progress: FollowSetupProgress, onStep: (s: FollowStep) => void): Promise<FollowSetupStepDone>;
   /** An owner action: built by the server, signed in the wallet, sent. */
   owner(o: OwnerRequest, onStep: (s: FollowStep) => void): Promise<FollowSent>;
+  /** Replaces the account's buy permission with one that has these on-chain limits (owner action "limits"), as a plan's
+   * token change does: one transaction, or two when the server answers `more` (the old permission's removal first, which
+   * must land before the new one is built and signed; between them nothing is bought, sales go on). Stops after a part
+   * that didn't land (its outcome is the last of `parts`). */
+  changeLimits(limits: ChainLimits, onStep: (s: TokenChangeStep) => void): Promise<{ parts: FollowSent[]; of: number }>;
 }
 export type FollowActions = DangerActions<FollowState>;
 

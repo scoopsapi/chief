@@ -7,6 +7,7 @@ import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type Break
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowActions, FollowFail, FollowSent, FollowStep } from "../live/types";
 import { followScenario, type FollowScenario } from "./followScenario";
+import { mockChangeLimits } from "./limits";
 import { moneyOf, withTransfer } from "./money";
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -246,7 +247,7 @@ export function sampleFollowState(s: FollowScenario, now = Date.now()): FollowSt
   if (s === "paused") return { ...running, status: "paused", settings: { ...running.settings, paused: true } };
   if (s === "stopped") return { ...running, status: "stopped" };
   if (s === "flag-missing") return { ...running, status: "problem", problem: "the stop flag is missing" };
-  if (s === "revoked") return { ...running, status: "problem", problem: MOCK_REVOKED_WORDS, revokedAt: iso(now - 2 * H), positions: [] };
+  if (s === "revoked") return { ...running, status: "problem", problem: MOCK_REVOKED_WORDS, revokedAt: iso(now - 2 * H), revoked: true, positions: [] };
   if (s === "helius-out") return { ...running, problem: MOCK_HELIUS_OUT_WORDS };
   if (s === "problem")
     return {
@@ -278,6 +279,15 @@ const patch = (f: (s: FollowState) => FollowState) => {
 /** dzfail=cancel|notsent|unknown: the next sign-and-send fails that way (the wording is what is being shown). */
 /** revokedat=1: the state carries the desk's revokedAt after a revoke; revokedat=null: it carries revokedAt null (the
  * desk didn't record the revoke) while the chain shows both permissions gone; without it, no revokedAt at all. */
+/** What the server shows after a revoke landed: revoked (a read confirmed every permission gone), or with revokeleft=1 a
+ * permission still in place (a problem, not revoked, Remove the key still offered). */
+export const MOCK_REVOKE_LEFT_WORDS = "A permission is still in place on this account after your revoke: press Remove the key again to remove it. Nothing is bought meanwhile.";
+export const afterRevoke = (): { status: "problem"; problem: string; revoked: boolean; revoking: boolean; revokedAt?: string | null } => {
+  const left = new URLSearchParams(location.search).get("revokeleft");
+  // revokeleft=2: the chain's words name both recorded permissions gone, yet another is live (the server: not revoked).
+  if (left === "1" || left === "2") return { status: "problem", problem: left === "2" ? `${MOCK_REVOKE_LEFT_WORDS} buy permission: not in place sell permission: not in place another permission is in place on this account (number 3, ${fakeB58("extra")}): Remove the key removes every permission` : MOCK_REVOKE_LEFT_WORDS, revoked: false, revoking: true, revokedAt: null };
+  return { status: "problem", problem: MOCK_REVOKED_WORDS, revoked: true, revoking: false, ...revokedAtField() };
+};
 export const revokedAtField = (): { revokedAt?: string | null } => {
   const v = new URLSearchParams(location.search).get("revokedat");
   return v === "1" ? { revokedAt: new Date().toISOString() } : v === "null" ? { revokedAt: null } : {};
@@ -378,8 +388,9 @@ export function mockFollowActions(): FollowActions {
           if (o.kind === "stop") return { ...s, status: "stopped" };
           if (o.kind === "flag") return { ...s, status: s.settings.paused ? "paused" : "watching", problem: null };
           if (o.kind === "resume") return { ...s, status: s.settings.paused ? "paused" : "watching" };
-          // As the server shows it: both permissions gone is a problem the chain reports (and, once the desk exposes it, revokedAt).
-          if (o.kind === "revoke") return { ...s, status: "problem", problem: "buy permission: not in place sell permission: not in place", ...revokedAtField() };
+          // As the server shows it once a read confirmed it (or, revokeleft=1, found a permission still live). A change half
+          // done can't be finished after a revoke: the server no longer offers it.
+          if (o.kind === "revoke") return { ...s, ...afterRevoke(), limitsChange: null };
           if (o.kind === "deposit" && o.amountRaw) {
             const usd = Number(o.amountRaw) / 1e6;
             const usdc = s.vaultBalances.find((b) => b.mint === USDC_MINT);
@@ -399,6 +410,9 @@ export function mockFollowActions(): FollowActions {
           return s;
         });
       return sent;
+    },
+    async changeLimits(limits, onStep) {
+      return mockChangeLimits(read, patch, limits, onStep);
     },
   };
 }

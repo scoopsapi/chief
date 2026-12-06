@@ -173,12 +173,11 @@ export function rawToText(raw: string, decimals: number): string {
   return frac ? `${r / d}.${frac}` : `${r / d}`;
 }
 
-/** The trading key was revoked: the desk's `revokedAt`, or the chain's own report that both permissions are gone
- * ("…permission: not in place", in the state's problem), whatever `revokedAt` says: a revoke made outside Chief, or one
- * whose answer was lost, shows on chain before the desk records it. */
-export function wasRevoked(s: { problem: string | null; revokedAt?: string | null }): boolean {
-  const goneOnChain = (s.problem?.match(/permission: not in place/gi)?.length ?? 0) >= 2;
-  return goneOnChain || !!s.revokedAt;
+/** The trading key was revoked: only the server's checked fact (`revoked`: a read of the chain found no permission
+ * naming the trading key live). Never read from the problem's words: while a revoke is sent but not confirmed, or a
+ * permission is still live after one, the account is not revoked and Remove the key stays offered. */
+export function wasRevoked(s: { revoked?: boolean }): boolean {
+  return s.revoked === true;
 }
 
 /** The chain reports a closed stop flag in the state's problem (e.g. "the stop flag is missing"): matched loosely. */

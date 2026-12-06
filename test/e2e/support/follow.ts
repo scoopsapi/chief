@@ -202,8 +202,18 @@ export class FakeDeskWorld implements DeskIo {
       },
       flagged: async (a) => this.flags.has(a),
       squadsIndex: async () => this.squads,
+      twoSteps: () => this.twoStepChanges,
+      permissions: async (vault) => this.permissions.get(vault) ?? [],
+      revokeMax: () => this.revokeMax,
     });
   }
+  /** Permissions on chain besides the two on record, by vault (FakeChainDeps.permissions): every limits or tokens change
+   * that landed adds its new one; a test may add others (one naming the key, or the owner's own). */
+  permissions = new Map<string, { address: string; namesKey: boolean; ownerRent: boolean; readable?: boolean }[]>();
+  /** The most removals one revoke holds (FakeChainDeps.revokeMax). */
+  revokeMax = Number.POSITIVE_INFINITY;
+  /** A limits change takes two transactions whatever the account (FakeChainDeps.twoSteps). */
+  twoStepChanges = false;
   /** How many times the account was read from the (fake) chain. */
   chainReads = 0;
   /** The fake Squads' account counter (the next account takes squads + 1). */
@@ -242,6 +252,8 @@ export class FakeDeskWorld implements DeskIo {
       if (e.flag && e.action === "resume") this.flags.delete(e.flag);
       else if (e.flag) this.flags.add(e.flag);
       if (e.marker) this.flags.add(e.marker);
+      for (const f of e.flags ? e.flags.split(",") : []) this.flags.add(f);
+      if (e.marker && (e.action === "limits" || e.action === "tokens")) this.permissions.set(e.vault, [...(this.permissions.get(e.vault) ?? []), { address: e.marker, namesKey: true, ownerRent: true }]);
     }
   }
 
@@ -500,6 +512,7 @@ function applyToWorld(world: World, e: Record<string, string> | null, fw: Follow
     if (e.flag && e.action === "resume") world.setWallet(e.flag, []);
     else if (e.flag) world.setWallet(e.flag, [{ label: `${e.flag}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.flag }]);
     if (e.marker) world.setWallet(e.marker, [{ label: `${e.marker}:on-chain`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: e.marker }]);
+    for (const f of e.flags ? e.flags.split(",") : []) world.setWallet(f, [{ label: `${f}:flag`, mint: USDC_MINT, amount: 1n, decimals: 6, owner: f }]);
   }
 }
 

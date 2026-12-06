@@ -1,7 +1,7 @@
 // The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
+import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenChangeStep, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
 import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState } from "../core/follow/contract";
 import type { ReceiptCard, OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
@@ -358,7 +358,38 @@ function dangerActions<S>(base: "/api/follow" | "/api/plan", state: () => Promis
       onStep({ kind: "send" });
       return submitFollow(`${base}/owner/submit`, { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
     },
+    changeLimits(limits, onStep) {
+      return replaceBuyPermission(base, { kind: "limits", ...limits }, getSigner, owner, onStep);
+    },
   };
+}
+
+/**
+ * A new buy permission (owner action "tokens" or "limits"): built, signed and sent one part at a time. When the server
+ * answers `more`, the first part only removes the old permission; it must land before the same request builds the
+ * second. Stops after a part that didn't land.
+ */
+async function replaceBuyPermission(base: "/api/follow" | "/api/plan", body: Record<string, unknown>, getSigner: () => Promise<Signer>, owner: string, onStep: (s: TokenChangeStep) => void): Promise<{ parts: FollowSent[]; of: number }> {
+  const parts: FollowSent[] = [];
+  let of = 1;
+  for (let part = 1; part <= of; part++) {
+    onStep({ part, of, step: { kind: "build" } });
+    let built: { actionId: string; transaction: string; more?: boolean };
+    try {
+      built = await post<{ actionId: string; transaction: string; more?: boolean }>(`${base}/owner`, body);
+    } catch (e) {
+      if (parts.length) return { parts, of }; // the removal landed; the new permission wasn't built (the page says so)
+      throw fail(e, "build");
+    }
+    if (built.more && part === 1) of = 2;
+    const signer = await ownerSigner(getSigner, owner);
+    const [signedTransaction] = await signAll(signer, [built.transaction], (step) => onStep({ part, of, step }));
+    onStep({ part, of, step: { kind: "send" } });
+    const sent = await submitFollow(`${base}/owner/submit`, { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
+    parts.push(sent);
+    if (sent.unknown || sent.pending || sent.failed) break; // the next part waits until this one has landed
+  }
+  return { parts, of };
 }
 
 export const liveFollowActions = (getSigner: () => Promise<Signer>, owner: string): FollowActions => dangerActions("/api/follow", fetchFollowState, getSigner, owner);
@@ -394,27 +425,8 @@ export function livePlanActions(getSigner: () => Promise<Signer>, owner: string)
       if (r.ok === false) return { signatures, failed: true, lamports: r.lamports };
       return { signatures, lamports: r.lamports };
     },
-    async changeTokens(buyMints, onStep) {
-      const parts: FollowSent[] = [];
-      let of = 1;
-      for (let part = 1; part <= of; part++) {
-        onStep({ part, of, step: { kind: "build" } });
-        let built: { actionId: string; transaction: string; more?: boolean };
-        try {
-          built = await post<{ actionId: string; transaction: string; more?: boolean }>("/api/plan/owner", { kind: "tokens", buyMints });
-        } catch (e) {
-          if (parts.length) return { parts, of }; // the removal landed; the new list wasn't built (the page says so)
-          throw fail(e, "build");
-        }
-        if (built.more && part === 1) of = 2;
-        const signer = await ownerSigner(getSigner, owner);
-        const [signedTransaction] = await signAll(signer, [built.transaction], (step) => onStep({ part, of, step }));
-        onStep({ part, of, step: { kind: "send" } });
-        const sent = await submitFollow("/api/plan/owner/submit", { actionId: built.actionId, signedTransaction }, [signedTransaction!]);
-        parts.push(sent);
-        if (sent.unknown || sent.pending || sent.failed) break; // the next part waits until this one has landed
-      }
-      return { parts, of };
+    changeTokens(buyMints, onStep) {
+      return replaceBuyPermission("/api/plan", { kind: "tokens", buyMints }, getSigner, owner, onStep);
     },
   };
 }
