@@ -1244,6 +1244,35 @@
 .dz-record p {
   margin: 0;
 }
+/* The builder's own account on the public view: a quiet card, never a banner. */
+.dz-builder {
+  display: grid;
+  gap: 6px;
+}
+.dz-builder p {
+  margin: 0;
+}
+.dz-builder-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.dz-builder-line {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.dz-builder-spark {
+  flex: none;
+  width: 132px;
+  height: 40px;
+}
+.dz-builder-spark .dz-line {
+  stroke-width: 2;
+}
+.dz-builder-money {
+  font-variant-numeric: tabular-nums;
+}
 .dz-follow-locked {
   display: grid;
   gap: 10px;

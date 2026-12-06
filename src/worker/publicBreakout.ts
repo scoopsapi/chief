@@ -4,15 +4,19 @@
 // When the site can't be read, the last good record (up to a day old) is answered with its own readAt; with none, the
 // failure itself is remembered for DOWN_TTL_S, so a site that is down is asked at most that often. Each network (an IP
 // address, or an IPv6 /64) may ask PUBLIC_RECORD_PER_NETWORK_HOUR times an hour, cached answers included.
-import { BREAKOUT_PUBLIC_TTL_S, type BreakoutPublic } from "../core/follow/contract";
+// With BUILDER_FOLLOW_OWNER set, the answer carries `builder`: that owner's follow account, its public fields only
+// (FollowDesk.publicBuilder), read at most once per BREAKOUT_PUBLIC_TTL_S for everyone and kept apart from the site's copy.
+import { BREAKOUT_PUBLIC_TTL_S, type BreakoutBuilder, type BreakoutPublic } from "../core/follow/contract";
 import { siteUrlAt } from "../core/follow/feed";
 import { breakoutPublic, DOWN_TTL_S, PUBLIC_RECORD_PER_NETWORK_HOUR } from "../core/follow/publicRecord";
 import { workersCache } from "./agent";
+import { deskFor } from "./follow";
 import type { AppEnv } from "./env";
 import { shardName, windowOf } from "./limits";
 import type { SharedCache } from "./sharedCache";
 
 const DOWN_KEY = "public:breakout:down";
+const BUILDER_KEY = "public:breakout:builder";
 
 const KEY = "public:breakout";
 const LAST_KEY = "public:breakout:last";
@@ -24,6 +28,26 @@ function answer(body: BreakoutPublic, maxAge: number): Response {
 
 const refuse = (status: number, error: string, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
+
+/** The builder's account (null: none named, no account, or its desk couldn't be read), cached for everyone. */
+async function builderOf(env: AppEnv): Promise<BreakoutBuilder | null> {
+  const owner = env.BUILDER_FOLLOW_OWNER?.trim();
+  if (!owner) return null;
+  const cache = workersCache(env);
+  const hit = (await cache.get(BUILDER_KEY))?.value as { owner: string; builder: BreakoutBuilder | null } | undefined;
+  if (hit && hit.owner === owner) return hit.builder;
+  const builder = await deskFor(env, owner)
+    .publicBuilder(owner)
+    .catch(() => null);
+  await cache.put(BUILDER_KEY, { owner, builder }, BREAKOUT_PUBLIC_TTL_S);
+  return builder;
+}
+
+/** The site's record with the builder's account, when there is one. */
+async function withBuilder(env: AppEnv, body: BreakoutPublic): Promise<BreakoutPublic> {
+  const builder = await builderOf(env);
+  return builder ? { ...body, builder } : body;
+}
 
 export async function publicBreakout(env: AppEnv, ctx: { waitUntil(p: Promise<unknown>): void } | null, network: string, now = Date.now()): Promise<Response> {
   // This network's hourly asks (in its own counter shard), before anything else.
@@ -48,14 +72,14 @@ export async function publicBreakout(env: AppEnv, ctx: { waitUntil(p: Promise<un
       await cache.put(LAST_KEY, body, 86_400);
     } catch {
       const last = await cache.get(LAST_KEY);
-      if (last) return answer(last.value as BreakoutPublic, 60);
+      if (last) return answer(await withBuilder(env, last.value as BreakoutPublic), 60);
       await cache.put(DOWN_KEY, { at: new Date(now).toISOString() }, DOWN_TTL_S);
       return refuse(502, "Breakout's record couldn't be read just now. Try again in a minute.");
     }
   }
   const age = Math.max(0, Math.floor((now - Date.parse(body.readAt)) / 1000));
   const maxAge = Math.max(10, BREAKOUT_PUBLIC_TTL_S - age);
-  const out = answer(body, maxAge);
+  const out = answer(await withBuilder(env, body), maxAge);
   const put = edge?.put(EDGE_KEY, out.clone()).catch(() => {});
   if (put) ctx ? ctx.waitUntil(put) : await put;
   return out;

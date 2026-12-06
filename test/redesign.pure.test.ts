@@ -1,7 +1,8 @@
 // The redesign's pure pieces: the public Breakout record (Breakout's own trades only, public fields only, totals) and
 // the market panel (logo addresses kept only when plain https, the 7-day change only from a chart spanning a week).
 import { describe, expect, it } from "vitest";
-import { breakoutPublic, PUBLIC_TRADES_MAX } from "../src/core/follow/publicRecord";
+import { breakoutPublic, builderPublic, PUBLIC_TRADES_MAX } from "../src/core/follow/publicRecord";
+import { BUILDER_SERIES_MAX, type FollowState } from "../src/core/follow/contract";
 import { buildMarketPanel, safeLogo } from "../src/core/follow/marketPanel";
 import { BREAKOUT_MINT, siteBody, siteCard } from "./e2e/support/follow";
 
@@ -18,6 +19,73 @@ describe("the public Breakout record", () => {
   });
   it("an unreadable site gives an empty record, never an error", () => {
     expect(breakoutPublic(null, "x").totals).toEqual({ closed: 0, open: 0, wins: 0, winRatePct: null, pnlUsd: 0, inUsd: 0 });
+  });
+});
+
+describe("the builder's account, public", () => {
+  const NOW = Date.parse("2026-12-06T12:00:00.000Z");
+  const D = 86_400_000;
+  // A full owner state, with everything that must never go public (journal, settings, rules, keys, the owner wallet).
+  const state = (o: Partial<FollowState> = {}) =>
+    ({
+      allowed: true,
+      accepted: { at: "2026-11-01T00:00:00.000Z", version: 2 },
+      status: "watching",
+      problem: null,
+      account: { owner: "OWNERwallet1111111111111111111111111111111", settings: "SETTINGS11111111111111111111111111111111111", vault: "VAULT111111111111111111111111111111111111111", chiefKey: "CHIEFkey111", buyPolicy: "BUYp", sellPolicy: "SELLp", guardProgram: "GUARD", stopFlag: "FLAG", lookupTable: "LUT", usdcDailyCapUsd: 50, perSwapMaxUsd: 25, createdAt: "2026-10-01T00:00:00.000Z", createdSignatures: ["sig1"] },
+      settings: { paused: false },
+      feed: { source: "site", lastEventAt: null, lastCheckedAt: null },
+      positions: [{ status: "open" }, { status: "closed" }, { status: "exiting" }],
+      journal: [{ ticketId: "t1" }],
+      results: [],
+      vaultValue: [
+        { at: new Date(NOW - 40 * D).toISOString(), usd: 90 },
+        { at: new Date(NOW - 2 * D).toISOString(), usd: 101 },
+        { at: new Date(NOW - 1 * D).toISOString(), usd: 104 },
+      ],
+      setup: null,
+      vaultBalances: [],
+      rules: [{ id: "r1" }],
+      money: { putInUsd: 100, takenOutUsd: 5, nowUsd: 104, gainUsd: 9, estimated: false, unpricedOut: false },
+      transfers: [],
+      ...o,
+    }) as unknown as FollowState;
+
+  it("exactly the public fields, picked by name: addresses, status, since, the money, the last 30 days of value, open copies", () => {
+    const b = builderPublic(state(), NOW)!;
+    expect(Object.keys(b).sort()).toEqual(["nowUsd", "openCopies", "putInUsd", "series", "since", "smartAccount", "status", "takenOutUsd", "vault"]);
+    expect(b).toEqual({
+      vault: "VAULT111111111111111111111111111111111111111",
+      smartAccount: "SETTINGS11111111111111111111111111111111111",
+      status: "watching",
+      since: "2026-10-01T00:00:00.000Z",
+      putInUsd: 100,
+      takenOutUsd: 5,
+      nowUsd: 104,
+      series: [
+        { at: new Date(NOW - 2 * D).toISOString(), usd: 101 },
+        { at: new Date(NOW - 1 * D).toISOString(), usd: 104 },
+      ],
+      openCopies: 2,
+    });
+    const text = JSON.stringify(b);
+    for (const secret of ["OWNERwallet", "CHIEFkey", "BUYp", "FLAG", "LUT", "t1", "r1", "sig1", "paused", "accepted"]) expect(text).not.toContain(secret);
+  });
+
+  it("no account (or not set up): nothing; no money record yet: the value's last point", () => {
+    expect(builderPublic(state({ account: null, status: "not_set_up" }), NOW)).toBeNull();
+    const b = builderPublic(state({ money: null }), NOW)!;
+    expect([b.putInUsd, b.takenOutUsd, b.nowUsd]).toEqual([0, 0, 104]);
+    expect(builderPublic(state({ money: null, vaultValue: [] }), NOW)!.nowUsd).toBeNull();
+  });
+
+  it(`a long series is thinned to ${BUILDER_SERIES_MAX} points, oldest first, the first and the last kept`, () => {
+    const vaultValue = Array.from({ length: 1500 }, (_, i) => ({ at: new Date(NOW - (1500 - i) * 60_000 * 20).toISOString(), usd: 100 + i / 100 }));
+    const b = builderPublic(state({ vaultValue: [...vaultValue].reverse() }), NOW)!;
+    expect(b.series).toHaveLength(BUILDER_SERIES_MAX);
+    expect(b.series[0]).toEqual(vaultValue[0]);
+    expect(b.series[BUILDER_SERIES_MAX - 1]).toEqual(vaultValue[1499]);
+    for (let i = 1; i < b.series.length; i++) expect(Date.parse(b.series[i]!.at)).toBeGreaterThan(Date.parse(b.series[i - 1]!.at));
   });
 });
 

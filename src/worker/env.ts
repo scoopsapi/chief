@@ -20,6 +20,9 @@ export interface AppEnv extends Env {
   FOLLOW_FAKE_CHAIN?: string;
   FollowDesk: DurableObjectNamespace<import("./followDesk").FollowDesk>;
   PriceWatch: DurableObjectNamespace<import("./priceWatch").PriceWatch>;
+  /** The owner wallet whose Breakout follow account the public Breakout view shows (its public addresses, status and
+   * value; contract BreakoutBuilder). Unset: nothing is shown. No deploy needed to change it. */
+  BUILDER_FOLLOW_OWNER?: string;
   /** "Set your plan": "1" opens new plan setups (existing plans always keep working). */
   PLAN_OPEN?: string;
   /** How many plan accounts may exist (a whole number; unset: 25, contract PLAN_ACCOUNT_CAP_DEFAULT). No deploy needed. */

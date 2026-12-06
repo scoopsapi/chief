@@ -3,7 +3,8 @@
 // (folded). For anyone else, signed in or not: Breakout's public record, on paper, from bumpwise.dev's public data, and
 // "Following is invite-only for now". The owner's own results never appear in the public view.
 import { useEffect, useState } from "react";
-import { ACCEPT_VERSION, type BreakoutPublic, type FollowPosition, type FollowState } from "../../../core/follow/contract";
+import { ACCEPT_VERSION, type BreakoutBuilder, type BreakoutPublic, type FollowPosition, type FollowState } from "../../../core/follow/contract";
+import { solscanAccount } from "../../config";
 import { USDC_MINT } from "../../../core/jupiter";
 import type { FollowActions, PublicRecordLoader } from "../../live/types";
 import { Details, Notice, TokenLogo } from "../kit";
@@ -310,6 +311,75 @@ function PaperChart({ points }: { points: { at: string; usd: number }[] }) {
   );
 }
 
+/** The builder's account value as a sparkline (the owner's chart, small): no axes, the last point marked. */
+function MiniValue({ points, days }: { points: { at: string; usd: number }[]; days: number }) {
+  if (points.length < 2) return null;
+  const W = 132;
+  const H = 40;
+  const ts = points.map((p) => Date.parse(p.at));
+  const ys = points.map((p) => p.usd);
+  const t0 = Math.min(...ts);
+  const t1 = Math.max(...ts);
+  let lo = Math.min(...ys);
+  let hi = Math.max(...ys);
+  if (hi - lo < 0.01) {
+    lo -= 1;
+    hi += 1;
+  }
+  const x = (t: number) => 3 + (t1 === t0 ? 0.5 : (t - t0) / (t1 - t0)) * (W - 6);
+  const y = (v: number) => 4 + (1 - (v - lo) / (hi - lo)) * (H - 8);
+  const d = points.map((p, i) => `${i ? "L" : "M"}${x(ts[i]!).toFixed(1)},${y(p.usd).toFixed(1)}`).join(" ");
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  return (
+    <svg className="dz-builder-spark" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`The builder's account value over the last ${days} days: ${money(first.usd)} on ${when(first.at)}, ${money(last.usd)} on ${when(last.at)}.`}>
+      <path d={d} className="dz-line" fill="none" />
+      <circle cx={x(ts[ts.length - 1]!)} cy={y(last.usd)} r={3} className="dz-pt" />
+    </svg>
+  );
+}
+
+const BUILDER_NOT_LIVE: Record<Exclude<BreakoutBuilder["status"], "watching">, string> = {
+  paused: "Paused right now: no new copies.",
+  stopped: "Stopped on chain right now.",
+  problem: "Not copying right now.",
+};
+
+/** The builder's own follow account, real money: what it put in, what it's worth, and the vault to check on chain. */
+function BuilderCard({ b }: { b: BreakoutBuilder }) {
+  const gain = b.nowUsd === null ? null : b.nowUsd - b.putInUsd + b.takenOutUsd;
+  const pct = gain !== null && b.putInUsd > 0 ? (gain / b.putInUsd) * 100 : null;
+  const days = Math.max(1, Math.round((Date.parse(b.series[b.series.length - 1]?.at ?? b.since) - Date.parse(b.series[0]?.at ?? b.since)) / 86_400_000));
+  return (
+    <div className="c-card dz-builder" aria-label="The builder's own account">
+      <div className="dz-builder-top">
+        <p className="dz-builder-line">
+          {b.status === "watching" ? "The builder's own account follows Breakout live, with real money, under the same rules." : "The builder's own account follows Breakout with real money, under the same rules."}
+          {b.status !== "watching" && <span className="muted"> {BUILDER_NOT_LIVE[b.status]}</span>}
+        </p>
+        <MiniValue points={b.series} days={days} />
+      </div>
+      <p className="dz-builder-money">
+        Put in {money(b.putInUsd)}
+        {b.nowUsd !== null && (
+          <>
+            {" "}
+            · now worth {money(b.nowUsd)}
+            {pct !== null && <span className={pct > 0 ? "up" : pct < 0 ? "down" : ""}> ({signedPct(pct)})</span>}
+          </>
+        )}
+      </p>
+      <p className="dz-small muted">
+        Since {when(b.since)}
+        {b.openCopies ? ` · ${b.openCopies} open cop${b.openCopies === 1 ? "y" : "ies"}` : ""} ·{" "}
+        <a href={solscanAccount(b.vault)} target="_blank" rel="noreferrer" title={b.vault}>
+          <span className="mono">{shortAddr(b.vault)}</span>: see every trade on chain ↗
+        </a>
+      </p>
+    </div>
+  );
+}
+
 /** Breakout for anyone: its own published trades, on paper, and following locked. */
 export function PublicBreakout({ load, signedIn }: { load: PublicRecordLoader; signedIn: boolean }) {
   const now = useNow(60_000);
@@ -346,6 +416,7 @@ export function PublicBreakout({ load, signedIn }: { load: PublicRecordLoader; s
               <div className="skeleton dz-skel" aria-hidden="true" />
             ) : (
               <>
+                {rec.builder && <BuilderCard b={rec.builder} />}
                 <div className="c-card dz-record">
                   <p className="dz-value-k">Breakout's record, on paper</p>
                   <p className={`dz-value-now big-num ${pct === null ? "" : pct > 0 ? "up" : pct < 0 ? "down" : ""}`}>{pct === null ? "—" : signedPct(pct)}</p>

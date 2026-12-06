@@ -3,7 +3,7 @@
 // their own mock (plan.ts), and rules live only on plans. dzfail=inuse makes setup step 1 fail because an address it
 // creates is already in use. Signing is simulated and
 // nothing is sent. `dzfail=cancel|notsent|unknown` makes the next sign-and-send fail that way, for the outcome wording.
-import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type BreakoutPublic, type FollowAccount, type FollowSetupProgress, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
+import { ACCEPT_PHRASE, ACCEPT_VERSION, FOLLOW_DEFAULTS, SETUP_STEPS, type BreakoutBuilder, type BreakoutPublic, type FollowAccount, type FollowSetupProgress, type FollowPosition, type FollowResultRow, type FollowState, type JournalEntry } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowActions, FollowFail, FollowSent, FollowStep } from "../live/types";
 import { followScenario, type FollowScenario } from "./followScenario";
@@ -178,8 +178,21 @@ function vaultValue(now: number): FollowState["vaultValue"] {
 export const MOCK_REVOKED_WORDS = "You revoked both permissions: nothing can trade from this account again. Withdraw what is left whenever you like.";
 export const MOCK_HELIUS_OUT_WORDS = "The desks' daily Solana allowance is used up: no new buys, and the account is read only for sales, until 00:00 UTC. Sales, stop-losses and your controls (withdraw, stop, revoke) go on.";
 
+/** The builder's own account as the sample shows it: 30 days of value, $100 put in. ?builder=none: no account named;
+ * ?builder=paused: the account paused. */
+export function sampleBuilder(now = Date.now(), kind: "live" | "paused" = "live"): BreakoutBuilder {
+  const since = now - 30 * D;
+  const series = Array.from({ length: 121 }, (_, i) => {
+    const at = since + (i * 30 * D) / 120;
+    const usd = 100 + i * 0.07 + Math.sin(i / 6) * 2.2 - (i > 70 && i < 88 ? (i - 70) * 0.35 : i >= 88 ? 6.3 - (i - 88) * 0.12 : 0);
+    return { at: iso(at), usd: Math.round(usd * 100) / 100 };
+  });
+  const last = series[series.length - 1]!;
+  return { vault: fakeB58("vault"), smartAccount: fakeB58("settings"), status: kind === "paused" ? "paused" : "watching", since: iso(since), putInUsd: 100, takenOutUsd: 0, nowUsd: last.usd, series, openCopies: 2 };
+}
+
 /** Breakout's public record (GET /api/public/breakout) as the sample shows it: its own trades, on paper. */
-export function samplePublicRecord(now = Date.now()): BreakoutPublic {
+export function samplePublicRecord(now = Date.now(), builder: "live" | "paused" | "none" = "live"): BreakoutPublic {
   const list = [...trades(now)].reverse();
   const closed = list.filter((t) => t.closed !== null);
   const wins = closed.filter((t) => (t.bPnl ?? 0) > 0).length;
@@ -188,6 +201,7 @@ export function samplePublicRecord(now = Date.now()): BreakoutPublic {
     readAt: iso(now - 60_000),
     trades: list.map((t) => ({ seq: t.seq, mint: mint(t.sym), symbol: t.sym, open: t.closed === null, openedAt: iso(t.opened), closedAt: t.closed === null ? null : iso(t.closed), inUsd: t.bIn, pnlUsd: t.bPnl, pnlPct: t.bPnl === null ? null : Math.round((t.bPnl / t.bIn) * 1000) / 10, exitReason: t.closed === null ? null : (t.bPnl ?? 0) > 0 ? "take_profit" : "stop", plan: { stopUsd: 0.0036, targetUsd: 0.0055, exitBy: null, trailBps: null } })),
     totals: { closed: closed.length, open: list.length - closed.length, wins, winRatePct: closed.length ? Math.round((wins / closed.length) * 1000) / 10 : null, pnlUsd: closed.reduce((n, t) => n + (t.bPnl ?? 0), 0), inUsd: closed.reduce((n, t) => n + t.bIn, 0) },
+    ...(builder === "none" ? {} : { builder: sampleBuilder(now, builder) }),
   };
 }
 

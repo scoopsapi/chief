@@ -90,6 +90,15 @@ describe.skipIf(!on || !chrome.available)("Danger Zone screenshots", { timeout: 
       await page.locator("main.danger .skeleton").first().waitFor();
     }, { full: false });
     await shoot("07-nothing-set-up", open("/danger?mock=1&dz=setup&plan=setup"));
+    // The builder's own account on the public Breakout view (signed out): under the heading, before Breakout's record.
+    const builderCard = (q: string) => async (page: Page) => {
+      await open(q)(page);
+      const card = page.locator(".dz-builder");
+      await card.waitFor();
+      await page.evaluate(() => window.scrollTo(0, Math.max(0, document.querySelector("#dz-breakout")!.getBoundingClientRect().top + window.scrollY - 84)));
+    };
+    await shoot("08-public-builder", builderCard("/danger/breakout?mock=1&dz=denied&plan=gate"), { full: false });
+    await shoot("09-public-builder-paused", builderCard("/danger/breakout?mock=1&dz=denied&plan=gate&builder=paused"), { full: false });
     // Breakout's states (the plan at its warning, a button).
     for (const s of ["paused", "stopped", "problem", "flag-missing", "revoked", "helius-out", "reaccept"]) await shoot(`10-breakout-${s}`, open(`/danger/breakout?mock=1&dz=${s}&plan=gate`));
     // The plan's states.

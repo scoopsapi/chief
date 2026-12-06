@@ -267,7 +267,11 @@ export function DangerZone({
   const planScenario = usePlanScenario();
   const followActions = useMemo<FollowActions | null>(() => (mock ? mockFollowActions() : me ? liveFollowActions(getSigner, me) : null), [mock, me, getSigner]);
   const planActions = useMemo<PlanActions | null>(() => (mock ? mockPlanActions() : me ? livePlanActions(getSigner, me) : null), [mock, me, getSigner]);
-  const publicRecord = useMemo<PublicRecordLoader>(() => (mock ? async () => samplePublicRecord() : fetchBreakoutPublic), [mock]);
+  const publicRecord = useMemo<PublicRecordLoader>(() => {
+    if (!mock) return fetchBreakoutPublic;
+    const b = new URLSearchParams(location.search).get("builder");
+    return async () => samplePublicRecord(Date.now(), b === "none" || b === "paused" ? b : "live");
+  }, [mock]);
   const follow = useFeature(followActions, {
     mock,
     me,

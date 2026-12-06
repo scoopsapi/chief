@@ -13,7 +13,8 @@ import { CoinGecko } from "../core/cg";
 import { Jupiter, USDC_MINT } from "../core/jupiter";
 import { sendAndWatch } from "../core/solana";
 import { chiefSigner, type ChiefSigner } from "../core/follow/chief";
-import type { FollowChain, FollowEvent } from "../core/follow/contract";
+import type { BreakoutBuilder, FollowChain, FollowEvent } from "../core/follow/contract";
+import { builderPublic } from "../core/follow/publicRecord";
 import { jupiterHints, type DeskStore } from "../core/follow/desk";
 import { JUPITER_BUILD_HINTS } from "../core/squads/chain";
 import { pickFollowChain } from "../core/follow/pickChain";
@@ -253,6 +254,12 @@ export class FollowDesk extends DurableObject<AppEnv> {
   }
   async state(owner: string) {
     return (await this.deskFor(owner)).state();
+  }
+  /** The builder's account for the public Breakout view (BUILDER_FOLLOW_OWNER): read only, and only its public fields.
+   * Null when this desk isn't `owner`'s Breakout desk with an account (nothing is made for anyone). */
+  async publicBuilder(owner: string): Promise<BreakoutBuilder | null> {
+    if (!(await this.hasAccount(owner))) return null;
+    return builderPublic((await this.deskFor(owner)).state(), Date.now());
   }
   /** The plan page's state; `open`, `full` and the problem come from the Worker's own settings. */
   async planState(owner: string) {
