@@ -22,16 +22,22 @@ export type ChainCaps = { perSwapMaxUsd: number | null; usdcDailyCapUsd: number 
 export const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 export const USDC_RAW_PER_CENT = 10_000n;
 
+/** "14:05 UTC": a time in the next 24 hours, as a journal line says it (stored text, so never "in 3 h"). */
+const utcClock = (ms: number) => `${new Date(ms).toISOString().slice(11, 16)} UTC`;
+
 /**
  * The follow build's sizeBuy, in dollars: Breakout's paid amount times the owner's share (or the fixed amount per
  * trade), less what this account already put into the same trade; then cut to the most per trade, the room left under
  * the most held at once, the room left under the day's limit, and the account's on-chain per-swap and daily caps.
- * Below the minimum it is skipped, never rounded up.
+ * Below the minimum it is skipped, never rounded up. A limit with no room left at all says so plainly (which limit,
+ * and that nothing more is bought until it frees up); "too small" is kept for a size above nothing but under the
+ * minimum. When it frees up is said only for the owner's own most per day, from the desk's own 24-hour count of buys
+ * (`room.dayBuys`, with `room.now`); never for the on-chain daily limit, whose own window the desk doesn't read.
  */
 export function sizeBuy(
   s: FollowSettings,
   traderPaidUsd: number | null,
-  room: { openCents: number; dayCents: number; heldCents: number },
+  room: { openCents: number; dayCents: number; heldCents: number; dayBuys?: { atMs: number; cents: number }[]; now?: number },
   caps: ChainCaps = { perSwapMaxUsd: null, usdcDailyCapUsd: null },
 ): BuySize {
   const cents = (x: number) => Math.floor(x * 100 + 1e-6);
@@ -41,23 +47,54 @@ export function sizeBuy(
     if (traderPaidUsd === null || !(traderPaidUsd > 0)) return { skip: true, reason: "Breakout's paid amount is not known, so its share can't be worked out", wantCents: 0, cents: 0 };
     want = cents((s.sharePct / 100) * traderPaidUsd) - room.heldCents;
   }
-  const limits: [string, number][] = [
-    ["your most per trade", cents(s.perTradeUsd) - room.heldCents],
-    ["your most held at once", cents(s.maxOpenUsd) - room.openCents],
-    ["your most per day", cents(s.perDayUsd) - room.dayCents],
+  const min = cents(s.minUsd);
+  // When the day's own count frees room for at least the minimum: the oldest buys leave the 24-hour window first.
+  const dayFreesAt = (): number | null => {
+    if (!room.dayBuys?.length || room.now === undefined) return null;
+    const needed = room.dayCents - (cents(s.perDayUsd) - min);
+    let freed = 0;
+    for (const b of [...room.dayBuys].sort((x, y) => x.atMs - y.atMs)) {
+      freed += b.cents;
+      if (freed >= needed) return b.atMs + 24 * 3600_000;
+    }
+    return null;
+  };
+  // Each limit: its name in the owner's words, the room it leaves, and what to say when it leaves none.
+  const limits: [string, number, () => string][] = [
+    ["your most per trade", cents(s.perTradeUsd) - room.heldCents, () => `your most per trade (${usd(cents(s.perTradeUsd))}) is already in this trade: nothing more is bought for it`],
+    ["your most held at once", cents(s.maxOpenUsd) - room.openCents, () => `your most held at once (${usd(cents(s.maxOpenUsd))}) is used up: nothing more is bought until some of what the account holds is sold`],
+    [
+      "your most per day",
+      cents(s.perDayUsd) - room.dayCents,
+      () => {
+        const at = dayFreesAt();
+        return `your most per day (${usd(cents(s.perDayUsd))}) is used up: nothing more is bought until it frees up${at !== null ? `, after ${utcClock(at)}` : ""}`;
+      },
+    ],
   ];
-  if (caps.perSwapMaxUsd !== null) limits.push(["the account's per-swap limit", cents(caps.perSwapMaxUsd)]);
-  if (caps.usdcDailyCapUsd !== null) limits.push(["the account's daily cap", cents(caps.usdcDailyCapUsd) - room.dayCents]);
+  if (caps.perSwapMaxUsd !== null) limits.push(["the account's per-swap limit on chain", cents(caps.perSwapMaxUsd), () => `the account's per-swap limit on chain is ${usd(Math.max(0, cents(caps.perSwapMaxUsd!)))}: nothing can be bought`]);
+  if (caps.usdcDailyCapUsd !== null)
+    limits.push([
+      "the account's daily limit on chain",
+      cents(caps.usdcDailyCapUsd) - room.dayCents,
+      () => `the account's daily limit on chain (${usd(cents(caps.usdcDailyCapUsd!))}) is used up by its buys in the last 24 hours: nothing more is bought until it frees up`,
+    ]);
   let c = want;
   let cutBy: string | null = null;
-  for (const [name, cap] of limits) {
+  let usedUp: (() => string) | null = null;
+  for (const [name, cap, said] of limits) {
     if (cap < c) {
       c = Math.max(0, cap);
       cutBy = name;
+      usedUp = said;
     }
   }
-  const min = cents(s.minUsd);
-  if (c < min) return { skip: true, reason: cutBy ? `too small: ${cutBy} leaves ${usd(c)}, under your minimum ${usd(min)}` : `too small: ${usd(Math.max(0, c))} is under your minimum ${usd(min)}`, wantCents: want, cents: Math.max(0, c) };
+  // Nothing left and no limit cut it (the size asked for was already none): the limit that leaves nothing says why.
+  if (c <= 0 && !usedUp) usedUp = limits.find(([, cap]) => cap <= 0)?.[2] ?? null;
+  if (c < min) {
+    const reason = c <= 0 && usedUp ? usedUp() : cutBy ? `too small: ${cutBy} leaves ${usd(c)}, under your minimum ${usd(min)}` : `too small: ${usd(Math.max(0, c))} is under your minimum ${usd(min)}`;
+    return { skip: true, reason, wantCents: want, cents: Math.max(0, c) };
+  }
   return { skip: false, cents: c, usdcRaw: BigInt(c) * USDC_RAW_PER_CENT, cutBy, wantCents: want };
 }
 

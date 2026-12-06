@@ -1977,11 +1977,12 @@ export class Desk {
     const journalNow = this.journal();
     const inFlight = journalNow.filter((x) => x.side === "buy" && ["claimed", "sent", "unknown"].includes(x.state)).reduce((n, x) => n + Math.round((x.usd ?? 0) * 100), 0);
     const openCents = d.positions.filter((p) => p.status !== "closed").reduce((n, p) => n + Math.round(p.costUsd * 100 * (big(p.boughtRaw) > 0n ? Number(big(p.heldRaw)) / Number(big(p.boughtRaw)) : 1)), 0) + inFlight;
-    const dayCents = journalNow.filter((x) => x.side === "buy" && x.signature && x.state !== "failed" && now - Date.parse(x.at) < 24 * 3600_000).reduce((n, x) => n + Math.round((x.usd ?? 0) * 100), 0);
+    const dayBuys = journalNow.filter((x) => x.side === "buy" && x.signature && x.state !== "failed" && now - Date.parse(x.at) < 24 * 3600_000).map((x) => ({ atMs: Date.parse(x.at), cents: Math.round((x.usd ?? 0) * 100) }));
+    const dayCents = dayBuys.reduce((n, x) => n + x.cents, 0);
     // A rule's buy is its own amount, within the same limits (each rule buy is a new position, so nothing is held yet).
     const size = o.rule
-      ? sizeBuy({ ...d.settings, perTradeUsd: Math.min(o.rule.usd, d.settings.perTradeUsd), sharePct: null }, null, { openCents, dayCents, heldCents: 0 }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd })
-      : sizeBuy(d.settings, e.traderPaidUsd, { openCents, dayCents, heldCents: held ? Math.round(held.costUsd * 100) : 0 }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd });
+      ? sizeBuy({ ...d.settings, perTradeUsd: Math.min(o.rule.usd, d.settings.perTradeUsd), sharePct: null }, null, { openCents, dayCents, heldCents: 0, dayBuys, now }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd })
+      : sizeBuy(d.settings, e.traderPaidUsd, { openCents, dayCents, heldCents: held ? Math.round(held.costUsd * 100) : 0, dayBuys, now }, { perSwapMaxUsd: account.perSwapMaxUsd, usdcDailyCapUsd: account.usdcDailyCapUsd });
     if (size.skip) throw new Refused("skipped", size.reason);
 
     o.tries += 1;

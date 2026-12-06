@@ -37,14 +37,44 @@ describe("sizing (the follow build's sizeBuy, in dollars)", () => {
   it("cuts to the room under the most held and the day's limit, and the account's caps", () => {
     expect(sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, openCents: 1_200 })).toMatchObject({ cents: 300, cutBy: "your most held at once" });
     expect(sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, dayCents: 1_300 })).toMatchObject({ cents: 200, cutBy: "your most per day" });
-    expect(sizeBuy(FOLLOW_DEFAULTS, 100, room, { perSwapMaxUsd: 4, usdcDailyCapUsd: null })).toMatchObject({ cents: 400, cutBy: "the account's per-swap limit" });
-    expect(sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, dayCents: 900 }, { perSwapMaxUsd: null, usdcDailyCapUsd: 12 })).toMatchObject({ cents: 300, cutBy: "the account's daily cap" });
+    expect(sizeBuy(FOLLOW_DEFAULTS, 100, room, { perSwapMaxUsd: 4, usdcDailyCapUsd: null })).toMatchObject({ cents: 400, cutBy: "the account's per-swap limit on chain" });
+    expect(sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, dayCents: 900 }, { perSwapMaxUsd: null, usdcDailyCapUsd: 12 })).toMatchObject({ cents: 300, cutBy: "the account's daily limit on chain" });
   });
   it("skips below the minimum, never rounding up", () => {
     const r = sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, openCents: 1_450 });
     expect(r.skip).toBe(true);
     expect(r.cents).toBe(50);
     expect((r as { reason: string }).reason).toMatch(/too small: your most held at once leaves \$0\.50, under your minimum \$1\.00/);
+  });
+  it("a limit with no room left says which one, plainly, and that nothing more is bought until it frees up; never \"too small\"", () => {
+    const reason = (r: ReturnType<typeof sizeBuy>) => (r as { reason: string }).reason;
+    // FOLLOW_DEFAULTS: $5 a trade, $15 held at once, $15 a day, $1 minimum.
+    const held = sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, openCents: 1_500 });
+    expect(held).toMatchObject({ skip: true, cents: 0 });
+    expect(reason(held)).toBe("your most held at once ($15.00) is used up: nothing more is bought until some of what the account holds is sold");
+    const perTrade = sizeBuy(FOLLOW_DEFAULTS, 150, { ...room, heldCents: 500 });
+    expect(reason(perTrade)).toBe("your most per trade ($5.00) is already in this trade: nothing more is bought for it");
+    const perTradeShare = sizeBuy({ ...FOLLOW_DEFAULTS, sharePct: 10 }, 100, { ...room, heldCents: 500 });
+    expect(reason(perTradeShare)).toBe("your most per trade ($5.00) is already in this trade: nothing more is bought for it");
+    // The day's own count: it frees up when enough of the day's buys are 24 hours old to leave room for the minimum.
+    const dayBuys = [
+      { atMs: NOW - 20 * 3600_000, cents: 500 }, // leaves the window at 16:00 UTC: $5 of room, enough
+      { atMs: NOW - 2 * 3600_000, cents: 1_000 },
+    ];
+    const day = sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, dayCents: 1_500, dayBuys, now: NOW });
+    expect(reason(day)).toBe("your most per day ($15.00) is used up: nothing more is bought until it frees up, after 16:00 UTC");
+    // Without the day's buys (or the clock), no time is made up.
+    expect(reason(sizeBuy(FOLLOW_DEFAULTS, 100, { ...room, dayCents: 1_500 }))).toBe("your most per day ($15.00) is used up: nothing more is bought until it frees up");
+    // The on-chain daily limit: plain, and never a reset time (the desk doesn't read the chain's own window).
+    const onChain = sizeBuy({ ...FOLLOW_DEFAULTS, perDayUsd: 100, maxOpenUsd: 100 }, 100, { ...room, dayCents: 1_200, dayBuys, now: NOW }, { perSwapMaxUsd: null, usdcDailyCapUsd: 12 });
+    expect(reason(onChain)).toBe("the account's daily limit on chain ($12.00) is used up by its buys in the last 24 hours: nothing more is bought until it frees up");
+    expect(reason(onChain)).not.toMatch(/UTC|after/);
+    const perSwap = sizeBuy(FOLLOW_DEFAULTS, 100, room, { perSwapMaxUsd: 0, usdcDailyCapUsd: null });
+    expect(reason(perSwap)).toBe("the account's per-swap limit on chain is $0.00: nothing can be bought");
+    // Both account kinds size the same way: a plan's rule buy (no share, the rule's own amount) says the same.
+    const rule = sizeBuy({ ...FOLLOW_DEFAULTS, perTradeUsd: 5, sharePct: null }, null, { ...room, dayCents: 1_500, dayBuys, now: NOW });
+    expect(reason(rule)).toBe("your most per day ($15.00) is used up: nothing more is bought until it frees up, after 16:00 UTC");
+    for (const r of [held, perTrade, perTradeShare, day, onChain, perSwap, rule]) expect(reason(r)).not.toMatch(/too small|under your minimum/);
   });
   it("adds to a trade only up to the share of Breakout's new total, less what is held", () => {
     expect(sizeBuy({ ...FOLLOW_DEFAULTS, sharePct: 4, perTradeUsd: 20, maxOpenUsd: 100, perDayUsd: 100 }, 150, { ...room, heldCents: 400 })).toMatchObject({ skip: false, cents: 200 });

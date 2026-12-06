@@ -207,7 +207,7 @@ describe("the follow desk", () => {
     expect(journalOf(s, "tk:117")[0]).toMatchObject({ state: "landed", usd: 6 });
     expect(journalOf(s, "tk:118")[0]).toMatchObject({ state: "landed", usd: 4 });
     s = await push(r, pushEvent("opened", 119));
-    expect(journalOf(s, "tk:119")[0].why).toMatch(/too small: your most held at once leaves \$0\.00/);
+    expect(journalOf(s, "tk:119")[0].why).toBe("your most held at once ($10.00) is used up: nothing more is bought until some of what the account holds is sold");
   });
 
   it("when the day's CoinGecko budget is used up: no CoinGecko call, no buy, a note; sells go on", async () => {
