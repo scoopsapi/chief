@@ -4,7 +4,8 @@
 // the half-done state in between. URL switches: limfail=pending (the first part sent, not confirmed), limfail=late (the
 // first part sent, not confirmed, then it lands a second later: the server's state turns half done), limfail=half (the
 // removal lands, then the new permission can't be built: the page's half-done state), limfail=two (two parts even for
-// Breakout), limfail=refused (the server refuses before anything is signed).
+// Breakout), limfail=refused (the server refuses before anything is signed), limfail=settle (one transaction, sent and
+// not confirmed, landing a second later).
 import { limitsRefusal, type ChainLimits, type FollowState, type PlanState } from "../../core/follow/contract";
 import { clampSettings } from "../../core/follow/rules";
 import type { FollowFail, FollowSent, TokenChangeStep } from "../live/types";
@@ -56,6 +57,15 @@ export async function mockChangeLimits<S extends FollowState | PlanState>(read: 
   const two = mode() === "two" || mode() === "half" || mode() === "pending" || mode() === "late" || (a.buyMints ?? []).length > 4;
   if (!two) {
     await step(1, 1);
+    // settle: sent, not confirmed; it lands a second later (the server's state settles at its next reload).
+    if (mode() === "settle") {
+      patch((x) => ({ ...x, pendingChange: "limits" }) as S);
+      setTimeout(() => {
+        landed();
+        patch((x) => ({ ...x, pendingChange: null }) as S);
+      }, 1_000);
+      return { parts: [{ signatures: [sig("both")], pending: true }], of: 1 };
+    }
     landed();
     return { parts: [{ signatures: [sig("both")] }], of: 1 };
   }

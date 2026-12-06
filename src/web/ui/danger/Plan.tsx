@@ -108,7 +108,7 @@ export function GasPanel({ state, actions, onChanged, solUsd, onBusy }: { state:
   const add = Number(PLAN_GAS_LAMPORTS) / 1e9;
   const returnable = held > TRANSFER_FEE_LAMPORTS ? held - TRANSFER_FEE_LAMPORTS : 0n;
   // After a revoke the key can't trade any more, so its SOL is of no use to the plan: put the return forward.
-  const revoked = wasRevoked(state as PlanState & { revokedAt?: string | null });
+  const revoked = wasRevoked(state);
   const topUpMax = 1; // SOL: the desk refuses a bigger top-up (src/core/follow/desk.ts PLAN_MAX_GAS_TOPUP_LAMPORTS)
   // While the plan holds anything, its sells (stop-losses included) pay their fees from this SOL.
   const holding = state.vaultBalances.filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0");

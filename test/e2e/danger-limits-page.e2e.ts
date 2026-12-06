@@ -216,6 +216,37 @@ describe.skipIf(!chrome.available)("Change limits on the page", () => {
     expect(await panel().getByRole("button", { name: /Sign 2 of 2|Change limits/ }).count()).toBe(0);
   });
 
+  it("a change unconfirmed here and settled on the server: Change limits comes back with the next reload", async () => {
+    await d().open("running", "&limfail=settle");
+    await d().manage("breakout");
+    await panel().getByRole("button", { name: "Change limits" }).click();
+    await panel().getByLabel("Most per swap ($)").fill("15");
+    await panel().getByLabel("Most bought a day ($)").fill("50");
+    await panel().getByRole("button", { name: "Review" }).click();
+    await sure().getByRole("button", { name: "Yes, change them and sign" }).click();
+    await panel().getByText("Sent: waiting for Solana to confirm").waitFor();
+    expect(await panel().getByRole("button", { name: "Change limits" }).count()).toBe(0);
+    await page.waitForTimeout(1_500);
+    await page.locator(".dz-settings").getByRole("button", { name: "Save limits" }).click(); // the next reload
+    await panel().getByRole("button", { name: "Change limits" }).waitFor({ timeout: 15_000 });
+    expect(await panel().locator(".dz-text").textContent()).toBe("$15.00 a swap and $50.00 of buys a day, enforced on the blockchain. Sales back into USDC are never capped.");
+  });
+
+  for (const left of ["1", "2"])
+  it(`a permission still in place after a revoke (revokeleft=${left}): Remove the key stays offered, nothing to change or add`, async () => {
+    await d().open("running", `&revokeleft=${left}`);
+    await d().manage("breakout");
+    await d().emergency();
+    await page.getByRole("button", { name: /Remove Chief's key/ }).first().click();
+    await page.getByRole("button", { name: "Yes, remove it and sign" }).click();
+    await expect.poll(() => d().chapter("breakout").textContent(), { timeout: 15_000 }).toContain("A permission is still in place on this account after your revoke");
+    // The server didn't confirm a revoke: the account isn't shown as revoked, and Remove the key is still there.
+    expect(await d().chapter("breakout").getByRole("heading", { name: "Key removed" }).count()).toBe(0);
+    await d().emergency();
+    expect(await page.getByRole("button", { name: /Remove Chief's key/ }).count()).toBeGreaterThan(0);
+    expect(await panel().getByRole("button", { name: /Change limits|Sign 2 of 2/ }).count()).toBe(0);
+  });
+
   it("no Change limits after a revoke, or before a new wording is accepted (the limits still show)", async () => {
     for (const s of ["revoked", "reaccept"] as const) {
       await d().open(s);

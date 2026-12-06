@@ -2,7 +2,7 @@
 // the most all buys may spend a day) and "Change limits", which replaces the buy permission with one carrying the new
 // numbers. Choose -> Review ("Are you sure?") -> sign one transaction, or two (the old permission removed first) ->
 // Result, as the plan's token change runs. A change half done (the sheet closed, the page reloaded) shows from state.
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { limitBounds, limitsRefusal, type ChainLimits, type FollowState, type PlanState } from "../../../core/follow/contract";
 import type { FollowActions, FollowSent, PlanActions, TokenChangeStep } from "../../live/types";
 import { AreYouSure, Failure, money, Sent, wasRevoked } from "./parts";
@@ -52,13 +52,21 @@ export function LimitsPanel({
     const shown = result !== null && result.of === 2 && result.parts.length >= 1 && done(result.parts[0]!);
     if (state.limitsChange && !shown) setResult(halfDone(state.limitsChange));
   }, [state.limitsChange]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A part sent here whose end wasn't known: once the server's state says that change is settled (its pending flag goes
+  // away), the panel stops holding back on it (it shows half done from the server's state, or nothing).
+  const lastPending = useRef(state.pendingChange ?? null);
+  useEffect(() => {
+    if (lastPending.current === "limits" && !state.pendingChange && result?.parts.some((x) => x.pending || x.unknown)) setResult(state.limitsChange ? halfDone(state.limitsChange) : null);
+    lastPending.current = state.pendingChange ?? null;
+  }, [state.pendingChange]); // eslint-disable-line react-hooks/exhaustive-deps
   const [error, setError] = useState<unknown>(null);
   if (!account) return null;
 
   const want: ChainLimits = { usdcDailyCapUsd: dollars(perDay), perSwapMaxUsd: dollars(perSwap) };
   const typedProblem = typed(perSwap) ?? typed(perDay);
   const problem = changing ? (typedProblem ?? limitsRefusal(account.feature, account, want)) : null;
-  const revoked = wasRevoked(state);
+  // Revoked (checked), or a revoke sent and not confirmed / a permission still live after one: nothing to change here.
+  const revoked = wasRevoked(state) || state.revoking === true;
   // Something else is changing the buy permission: a change sent and not confirmed yet, or a plan's token change.
   const elsewhere = state.pendingChange ? "A change of this account's buy permission was sent and isn't confirmed yet. Change limits comes back once Solana says." : "tokenChange" in state && state.tokenChange ? "The plan's tokens are being changed: finish that first." : null;
   const b = limitBounds(account.feature);
