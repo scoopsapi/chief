@@ -919,8 +919,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   /**
    * A visit to one of the public demo or sample wallets: keeps its hourly loop going while people look (it sleeps after
-   * a week without visits, like any agent) and starts a look only when the last one is over half an hour old
-   * (publicLookDue): visits never start looks faster than that, however many there are.
+   * a week without visits, like any agent) and starts a look only when the last one began CHECK_INTERVAL ago or more
+   * (publicLookDue): visits never start looks faster than that, however many there are; one that slept is due at once.
    */
   async visitPublic(wallet: string) {
     if (this.state.wallet && this.state.wallet !== wallet) return { started: false, reason: "wrong wallet" };
@@ -935,7 +935,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.clearStuckRun();
     // Checked and started with no await between them (run() marks itself running before its first await), so two visits
     // at once can't both start a look.
-    if (!publicLookDue(this.state.lastRun?.startedAt, this.state.status === "running", now)) return { started: false, reason: "Chief looked at this example in the last half hour; this is that look", runId: this.state.lastRun?.id ?? null };
+    if (!publicLookDue(this.state.lastRun?.startedAt, this.state.status === "running", now)) return { started: false, reason: `Chief looked at this example in the last ${CHECK_INTERVAL_S / 3600} hours; this is that look`, runId: this.state.lastRun?.id ?? null };
     await this.run("peek");
     return { started: true, runId: this.state.lastRun?.id ?? null };
   }

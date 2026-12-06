@@ -180,9 +180,11 @@ Signing in or opening the page starts a fresh look only when the last one is old
 
 - **Example wallets are free to open.** The demo and sample wallets on the home page take none of your looks and none
   of your network's, and work when you have none left. Everyone sees the same saved look: a visit starts a fresh one
-  only when the last began over half an hour ago (`PUBLIC_LOOK_GAP_MS`), however many people open it, so visits start
-  at most one look per example per half hour (4 examples: at most 8 an hour), on top of each example's own check every
-  4 hours and the price watcher's wake-ups. What they spend counts against the looks-at-others share below.
+  only when the example's last look began 4 hours ago or more (`PUBLIC_LOOK_GAP_MS`, the same check interval as every
+  wallet's own), however many people open it. While an example is awake its own check every 4 hours keeps it fresh, so
+  visits only fill a gap or wake one that slept a week without visits (that first visit looks at once); at most 6 visit
+  looks a day per example, besides its own checks and the price watcher's wake-ups. What they spend counts against the
+  looks-at-others share below.
 
 - **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new agents a day
   in all; past that a new wallet still signs in, and its scheduled checks start at the next 00:00 UTC (the page says

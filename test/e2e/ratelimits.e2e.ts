@@ -464,7 +464,7 @@ describe("example wallets (the demo and the samples) are free to open", SLOW, ()
     chief.call<{ started: boolean; saved?: boolean; savedAt?: string | null; reason?: string } & Refusal>("/api/agent/run-now", { method: "POST", body: { wallet: address }, cookie: o.cookie, headers: o.ip ? hdr(o.ip) : undefined });
   const counts = async (o: { ip?: string; cookie?: string }) => ({ looks: await used("looks", o), network: await used("network_looks", o) });
 
-  it("a visitor with no looks left opens one; no looks counter moves; however many open it, visits start one look per half hour", async ({ expect }) => {
+  it("a visitor with no looks left opens one; no looks counter moves; however many open it, visits start one look per check interval (4 hours)", async ({ expect }) => {
     await clearOfTheHour();
     const ex = SAMPLE_WALLETS[0].address;
     await standardWallet(world, ex);
@@ -494,7 +494,9 @@ describe("example wallets (the demo and the samples) are free to open", SLOW, ()
     }
     expect((await chief.state(ex)).lastRun!.id).toBe(look.id);
     expect(await counts({ ip: me })).toEqual({ looks: 3, network: 0 });
-    // Just under half an hour later: still the saved look. At half an hour: one fresh look, and only one.
+    // Half an hour, then a minute short of 4 hours later: still the saved look. At 4 hours: one fresh look, and only one.
+    await chief.ageLastRun(ex, 30 * 60);
+    expect((await peek(ex, { ip: ip() })).body.started).toBe(false);
     await chief.ageLastRun(ex, PUBLIC_LOOK_GAP_MS / 1000 - 60);
     expect((await runNow(ex, { ip: ip() })).body.started).toBe(false);
     expect((await peek(ex, { ip: ip() })).body.started).toBe(false);
@@ -503,6 +505,29 @@ describe("example wallets (the demo and the samples) are free to open", SLOW, ()
     expect(again.filter((r) => r.body.started).length).toBe(1);
     expect((await chief.state(ex)).lastRun!.id).not.toBe(look.id);
     expect(await counts({ ip: me })).toEqual({ looks: 3, network: 0 });
+  });
+
+  it("an example that slept a week without visits looks at once on the first visit, and is awake again", async ({ expect }) => {
+    await clearOfTheHour();
+    const ex = DEMO_WALLET;
+    await standardWallet(world, ex);
+    expect((await peek(ex, { ip: ip() })).body.started).toBe(true);
+    // A week and a day without a visit: its own check puts it to sleep, as any agent's does.
+    const weekAgo = new Date(Date.now() - 8 * 86_400_000).toISOString();
+    await chief.agentKv(ex, "lastVisit", weekAgo);
+    await chief.ageLastRun(ex, 8 * 86_400);
+    const asleep = await chief.tick(ex);
+    expect(asleep).toMatchObject({ status: "sleeping", nextRunAt: null });
+    const before = asleep.lastRun!.id;
+    // The first visit: a fresh look at once, and its own checks every 4 hours again.
+    const r = await peek(ex, { ip: ip() });
+    expect(r.body.started).toBe(true);
+    const awake = await chief.state(ex);
+    expect(awake.lastRun!.id).not.toBe(before);
+    expect(awake.status).not.toBe("sleeping");
+    expect(Date.parse(awake.nextRunAt!)).toBeGreaterThan(Date.now() + CHECK_INTERVAL_S * 1000 - 120_000);
+    // The next visit right after: the saved look.
+    expect((await peek(ex, { ip: ip() })).body).toMatchObject({ started: false, saved: true });
   });
 
   it("signed in with no looks left: an example still opens and nothing is counted; a pasted wallet counts exactly as before", async ({ expect }) => {

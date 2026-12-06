@@ -488,8 +488,8 @@ async function recordLookSpend(env: AppEnv, agent: Awaited<ReturnType<typeof age
 /**
  * A look at an example wallet (the demo or a sample), by anyone but its owner: free. It takes none of the person's looks
  * and none of their network's, so nobody is refused for being out of them. The example's agent starts a fresh look only
- * when its last one is over half an hour old (publicLookDue in schedule.ts): however many people or scripts open it,
- * visits start at most one look per example per half hour; otherwise everyone gets the saved look. What a look spends
+ * when its last one began CHECK_INTERVAL (4 hours) ago or more (publicLookDue in schedule.ts): however many people or
+ * scripts open it, visits start at most one look per example per 4 hours; otherwise everyone gets the saved look. What a look spends
  * is recorded against the looks-at-others share of the day's budget, like any look at a wallet that isn't yours, and
  * when that share is used up no new look starts: the saved one is shown.
  */

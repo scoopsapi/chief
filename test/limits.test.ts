@@ -171,20 +171,24 @@ describe("a saved Why? answer", () => {
   });
 });
 
-describe("example wallets are free to open, and visits can't run them faster than every half hour", () => {
+describe("example wallets are free to open, and visits can't run them faster than the check interval (4 hours)", () => {
   const now = Date.parse("2026-12-06T12:00:00Z");
   const ago = (min: number) => new Date(now - min * 60_000).toISOString();
-  it("starts a fresh look on a visit only when the last began half an hour ago or more, and none is under way", () => {
-    expect(PUBLIC_LOOK_GAP_MS).toBe(30 * 60_000);
+  it("starts a fresh look on a visit only when the last began 4 hours ago or more (the check interval), and none is under way", () => {
+    expect(PUBLIC_LOOK_GAP_MS).toBe(CHECK_INTERVAL_MS);
+    expect(CHECK_INTERVAL_MS).toBe(4 * 3600_000);
     expect(publicLookDue(undefined, false, now)).toBe(true); // never looked at
     expect(publicLookDue(null, false, now)).toBe(true);
-    expect(publicLookDue(ago(29), false, now)).toBe(false);
-    expect(publicLookDue(ago(29.99), false, now)).toBe(false);
-    expect(publicLookDue(ago(30), false, now)).toBe(true);
-    expect(publicLookDue(ago(31), true, now)).toBe(false); // a look under way: none started beside it
+    expect(publicLookDue(ago(30), false, now)).toBe(false);
+    expect(publicLookDue(ago(239), false, now)).toBe(false);
+    expect(publicLookDue(ago(239.99), false, now)).toBe(false);
+    expect(publicLookDue(ago(240), false, now)).toBe(true);
+    expect(publicLookDue(ago(241), true, now)).toBe(false); // a look under way: none started beside it
     expect(publicLookDue(undefined, true, now)).toBe(false);
+    // Woken after a week asleep (no visit for 7 days): its last look is that old, so the first visit looks at once.
+    expect(publicLookDue(ago(8 * 24 * 60), false, now)).toBe(true);
   });
-  it("so a day of visits, however many, starts at most 48 looks per example (4 examples: 192), besides each one's own 6 checks", () => {
+  it("so a day of visits, however many, starts at most 6 looks per example (4 examples: 24), besides each one's own 6 checks", () => {
     // Visits every second for a day: count the looks the gate lets start, each starting the gap again.
     let last: string | undefined;
     let started = 0;
@@ -194,8 +198,8 @@ describe("example wallets are free to open, and visits can't run them faster tha
         last = new Date(t).toISOString();
       }
     }
-    expect(started).toBe(48);
-    expect(started * (1 + SAMPLE_WALLETS.length)).toBe(192);
+    expect(started).toBe(6);
+    expect(started * (1 + SAMPLE_WALLETS.length)).toBe(24);
     expect(86_400_000 / CHECK_INTERVAL_MS).toBe(6); // each example's own checks a day, on top
   });
   it("knows the examples: the demo and every sample, nothing else", () => {
