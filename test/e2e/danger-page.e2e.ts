@@ -83,7 +83,10 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await page.getByText("Sign in with your wallet to use the Danger Zone.").waitFor();
     expect(await d.link().count()).toBe(0);
     await d.publicOnly();
-    await d.chapter("plan").getByText("Sign in with your wallet to set a plan.").waitFor();
+    // Plans aren't configured in this Worker (no PLAN_KEY_WRAP): said before any sign-in, with the beta's facts.
+    await d.chapter("plan").getByText("New plans aren't open yet.").waitFor();
+    expect(await d.chapter("plan").getByText("Sign in with your wallet to set a plan.").count()).toBe(0);
+    await d.chapter("plan").locator(".dz-beta").getByText("A beta, built for a hackathon").waitFor();
     await page.goto(`${chief.url.origin}/danger/breakout`);
     await d.publicOnly();
 

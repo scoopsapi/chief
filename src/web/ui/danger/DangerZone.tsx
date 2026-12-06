@@ -8,20 +8,20 @@
 // Every control lives in a sheet (Set up, Manage, Add a rule). The two features never share an account, a sheet or a
 // journal. Each talks only to its own routes (api.ts) or, under ?mock=1, to its own mock.
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { type FollowState, type PlanState } from "../../../core/follow/contract";
-import { fetchBreakoutPublic, liveFollowActions, livePlanActions } from "../../api";
+import { PLANS_FULL, type FollowState, type PlansPublic, type PlanState } from "../../../core/follow/contract";
+import { fetchBreakoutPublic, fetchPlansPublic, liveFollowActions, livePlanActions } from "../../api";
 import type { DangerActions, FollowActions, PlanActions, PublicRecordLoader } from "../../live/types";
 import { mockFollowActions, samplePublicRecord } from "../../mock/follow";
 import { MOCK_RULE_WORDS } from "../../mock/followRules";
 import { FOLLOW_SCENARIOS, PLAN_SCENARIOS, PLAN_SCENARIO_LABEL, SCENARIO_LABEL, setFollowScenario, setPlanScenario, useFollowScenario, usePlanScenario } from "../../mock/followScenario";
-import { mockPlanActions } from "../../mock/plan";
+import { mockPlanActions, samplePlansPublic } from "../../mock/plan";
 import type { Signer } from "../../wallet";
 import { errorText } from "../../wallet";
 import { Icon } from "../icons";
 import { BreakoutChapter, breakoutState, PublicBreakout } from "./Breakout";
 import { money, signedMoney, signedPct } from "./parts";
 import { planValue } from "./Plan";
-import { PlanChapter, planState } from "./PlanChapter";
+import { PlanBetaFacts, PlanChapter, planState } from "./PlanChapter";
 import { ManageSheet, RuleSheet, SetupSheet, type Feature, type ManageStart } from "./Sheets";
 
 export type DangerSub = "home" | "breakout" | "plan";
@@ -99,6 +99,18 @@ function useFeature<S>(actions: DangerActions<S> | null, o: { mock: boolean; me:
 }
 
 /** A chapter still loading (the shape of it), or that couldn't be loaded (and a way to try again). */
+/**
+ * Signed out, in "Set your plan": whether a sign-in can start a plan, known before it from the public facts. Closed or
+ * full is said plainly instead of inviting a sign-in that ends at a closed door; open (or unknown: the facts couldn't
+ * be read) says how to start. Nothing until the facts have answered.
+ */
+function PlanDoor({ facts }: { facts: PlansPublic | null | undefined }) {
+  if (facts === undefined) return null;
+  if (facts && !facts.open) return <p className="dz-na">New plans aren't open yet.</p>;
+  if (facts && facts.taken !== null && facts.taken >= facts.cap) return <p className="dz-na">{PLANS_FULL}</p>;
+  return <p className="dz-na">Sign in with your wallet to set a plan.</p>;
+}
+
 function Loading({ id, title, error, retry }: { id: string; title: string; error: string | null; retry: () => void }) {
   return (
     <section id={id} className="dz-chapter" aria-label={title} aria-busy={!error}>
@@ -272,6 +284,22 @@ export function DangerZone({
     const b = new URLSearchParams(location.search).get("builder");
     return async () => samplePublicRecord(Date.now(), b === "none" || b === "paused" ? b : "live");
   }, [mock]);
+  // Whether new plans are open, the cap and the seats held: known before a sign-in (GET /api/public/plans).
+  const [plansFacts, setPlansFacts] = useState<PlansPublic | null | undefined>(undefined);
+  useEffect(() => {
+    if (mock) {
+      setPlansFacts(samplePlansPublic(planScenario));
+      return;
+    }
+    let live = true;
+    fetchPlansPublic().then(
+      (f) => live && setPlansFacts(f),
+      () => live && setPlansFacts(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [mock, planScenario]);
   const follow = useFeature(followActions, {
     mock,
     me,
@@ -354,7 +382,8 @@ export function DangerZone({
           Set your plan
         </h2>
         <p className="dz-ch-line">Your own rules (stop-losses, take-profits, dip buys, weekly buys), carried out from an account your wallet owns.</p>
-        <p className="dz-na">Sign in with your wallet to set a plan.</p>
+        <PlanDoor facts={plansFacts} />
+        <PlanBetaFacts facts={plansFacts} />
       </section>
     );
   else if (pState === undefined || !planActions) planNode = <Loading id="dz-plan" title="Your plan" error={plan.loadError} retry={() => void plan.reload()} />;
@@ -370,6 +399,7 @@ export function DangerZone({
         onAddRule={() => (setAdded(null), setSheet({ kind: "rule" }))}
         added={added}
         solUsd={solUsd}
+        facts={plansFacts}
       />
     );
 

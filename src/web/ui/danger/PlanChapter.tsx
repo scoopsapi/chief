@@ -1,7 +1,8 @@
 // The plan chapter ("Set your plan"): its state, the value first, what it holds, your rules as sentences with how near
 // each is to firing, the latest activity, and the account's details (folded). A banner for fees only when they run
-// low. Before a plan exists: what a plan does and "Set up a plan", or, plainly, that plans are closed or full.
-import { PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, type FollowRule, type PlanState } from "../../../core/follow/contract";
+// low. Before a plan exists: what a plan does and "Set up a plan", or, plainly, that plans are closed or full, and the
+// beta's facts (PlanBetaFacts), the same as a visitor sees before signing in.
+import { PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, type FollowRule, type PlanState, type PlansPublic } from "../../../core/follow/contract";
 import type { PlanActions } from "../../live/types";
 import { Notice } from "../kit";
 import { Icon } from "../icons";
@@ -54,6 +55,31 @@ export function planState(s: PlanState): ChapterState | null {
   }
 }
 
+/**
+ * What anyone should know before setting up a plan, each taken from the code so it can't drift: the cap and the seats
+ * held from the Worker's own settings (GET /api/public/plans; left out until it has answered), the most a plan holds
+ * (PLAN_MAX_DEPOSIT_USD) and the trading key's fee SOL (PLAN_GAS_LAMPORTS) from the contract. No promise of safety.
+ */
+export function PlanBetaFacts({ facts }: { facts: PlansPublic | null | undefined }) {
+  const taken = facts?.taken;
+  const seats = !facts ? "" : taken == null ? "" : taken === 0 ? ", none taken yet" : taken >= facts.cap ? ", all taken" : `, ${taken} taken so far`;
+  return (
+    <div className="dz-beta" data-beta>
+      <p className="dz-beta-h">A beta, built for a hackathon</p>
+      <ul className="dz-beta-list">
+        {facts && (
+          <li>
+            Open to at most {facts.cap} plan accounts{seats}.
+          </li>
+        )}
+        <li>A plan holds at most ${PLAN_MAX_DEPOSIT_USD}: everything you put in counts.</li>
+        <li>Chief charges no fee. You pay Solana's network fees and each swap's own costs, and you send the plan's trading key about {Number(PLAN_GAS_LAMPORTS) / 1e9} SOL for its fees.</li>
+        <li>Parts of it aren't audited. You can lose what you put in.</li>
+      </ul>
+    </div>
+  );
+}
+
 const EXAMPLES = ["Sell all of JUP if it trades at or under $0.18.", "Take profit: sell half of a token when it's up 40% from what the plan paid.", "Buy $5 of JTO every Monday at 9:00 AM."];
 
 export function PlanChapter({
@@ -65,6 +91,7 @@ export function PlanChapter({
   onAddRule,
   added,
   solUsd,
+  facts,
 }: {
   state: PlanState;
   actions: PlanActions;
@@ -74,6 +101,8 @@ export function PlanChapter({
   onAddRule: () => void;
   added?: string | null;
   solUsd?: number | null;
+  /** The plans' public facts (undefined while loading, null when they couldn't be read), for the beta's facts. */
+  facts?: PlansPublic | null;
 }) {
   const st = planState(state);
   const has = state.status !== "not_set_up" && !!state.account;
@@ -127,6 +156,7 @@ export function PlanChapter({
           )}
         </div>
       )}
+      {!has && <PlanBetaFacts facts={facts} />}
       {has && (
         <>
           {!state.open && <p className="dz-again">New plans are closed during the beta; yours keeps working.</p>}

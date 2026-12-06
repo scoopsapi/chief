@@ -5,7 +5,7 @@
 // fail to build (once) after the first landed, and `tokfail=pending` leaves the first unconfirmed. `planfail=onchain` or
 // `planfail=pending` makes an owner action land and fail, or stay unconfirmed; `planfail=inuse` makes setup step 1 fail
 // because an address it creates is already in use.
-import { FOLLOW_DEFAULTS, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type MarketPanel, type PlanState } from "../../core/follow/contract";
+import { FOLLOW_DEFAULTS, PLAN_ACCOUNT_CAP_DEFAULT, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_GAS_LAMPORTS, PLAN_MAX_BUY_MINTS, PLAN_MAX_DEPOSIT_USD, PLANS_FULL, SETUP_STEPS, type FollowAccount, type FollowPosition, type FollowSetupProgress, type JournalEntry, type MarketPanel, type PlanState, type PlansPublic } from "../../core/follow/contract";
 import { USDC_MINT } from "../../core/jupiter";
 import type { FollowFail, FollowSent, FollowStep, PlanActions, TokenCheck } from "../live/types";
 import { afterRevoke, fakeB58, MOCK_HELIUS_OUT_WORDS, MOCK_OWNER, MOCK_REVOKED_WORDS } from "./follow";
@@ -104,6 +104,13 @@ function vaultValue(now: number): PlanState["vaultValue"] {
 }
 
 /** The sample plan for one scenario. */
+/** The plans' public facts as the sample shows them (GET /api/public/plans): closed in the "closed" samples, full in
+ * "full", otherwise open with a few seats taken. Sample numbers, like everything under ?mock=1. */
+export function samplePlansPublic(s: PlanScenario | null, now = Date.now()): PlansPublic {
+  const cap = PLAN_ACCOUNT_CAP_DEFAULT;
+  return { open: !(s ?? "").startsWith("closed"), cap, taken: s === "full" ? cap : 9, readAt: new Date(now).toISOString() };
+}
+
 export function samplePlanState(s: PlanScenario, now = Date.now()): PlanState {
   const base: PlanState = {
     open: !s.startsWith("closed"),

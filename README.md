@@ -228,6 +228,10 @@ Signing in or opening the page starts a fresh look only when the last one is old
 - **Plan token checks** (naming tokens, setting up a plan, changing its tokens): 300 a day for everyone together, at
   most 60 of them from one network and 30 from one wallet; they need plans open to the wallet (`PLAN_OPEN`) and the
   plan's warning accepted. A wallet may ask for 20 token checks an hour.
+- **Plans' public facts** (`GET /api/public/plans`, no sign-in): whether new plans are open to everyone (`PLAN_OPEN`
+  exactly `1` and plans configured), the plan account cap (`PLAN_ACCOUNT_CAP`, 25 unless set) and how many are taken,
+  nothing else; read once a minute for everyone, 120 asks an hour from one network. The Danger Zone shows them before
+  anyone signs in, with the beta's other facts: at most $100 a plan, no fee from Chief, not audited.
 - **Pushes from Bumpwise:** at most 120 a minute from one address, cut before any signature is checked; only verified
   pushes count toward the 60 a minute Bumpwise may send, and refused ones have their own limit of 30 a minute.
 - **Price alerts:** the watcher's 100 shared slots go first to the owners who last visited signed in; the demo and

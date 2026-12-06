@@ -93,13 +93,15 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await plan().getByText("New plans are closed during the beta; yours keeps working.").waitFor();
   });
 
-  it("closed during the beta with no plan, or plans full: one line in the plan's chapter and nothing else", async () => {
+  it("closed during the beta with no plan, or plans full: one line in the plan's chapter, the beta's facts, and nothing to act on", async () => {
     for (const [s, line] of [
       ["closed", "Plans are closed during the beta."],
       ["full", "Plans are full for now, check back soon."],
     ] as const) {
       await d().openPlan(s);
       await plan().getByText(line).waitFor();
+      // The sample's facts (?mock=1): the default cap, its seats.
+      expect(await plan().locator(".dz-beta li").first().innerText()).toBe(s === "full" ? "Open to at most 25 plan accounts, all taken." : "Open to at most 25 plan accounts, 9 taken so far.");
       expect(await plan().getByRole("button").count()).toBe(0);
       expect(await plan().locator("input, textarea, select, .dz-gate, .dz-setup, .dz-rules, .dz-controls, table, svg").count()).toBe(0);
     }

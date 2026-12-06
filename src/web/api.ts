@@ -2,7 +2,7 @@
 // the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
 // The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
 import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenChangeStep, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
-import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState } from "../core/follow/contract";
+import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState, PlansPublic } from "../core/follow/contract";
 import type { ReceiptCard, OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
 import { solscanTx } from "./config";
@@ -447,6 +447,14 @@ async function fetchMarketPanel(mint: string): Promise<MarketPanel> {
   }
   if (r.ok && body && !body.error) return body;
   throw new Error(body?.error ?? "The market couldn't be loaded just now. Try again in a minute.");
+}
+
+/** The plans' public facts (anyone; no session): open or not, the cap, the seats held. */
+export async function fetchPlansPublic(): Promise<PlansPublic> {
+  const r = await fetch("/api/public/plans");
+  const body = (await r.json().catch(() => null)) as (PlansPublic & { error?: string }) | null;
+  if (r.ok && body && typeof body.open === "boolean" && typeof body.cap === "number") return body;
+  throw new Error(body?.error ?? "The plans' facts couldn't be read just now.");
 }
 
 /** Breakout's public record (anyone; no session). */

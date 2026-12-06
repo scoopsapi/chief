@@ -277,6 +277,27 @@
 .dz-empty {
   margin: 0;
 }
+/* The beta's facts in "Set your plan", before a plan exists (PlanBetaFacts). */
+.dz-beta {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-xs);
+  background: var(--card-2);
+}
+.dz-beta-h {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.dz-beta-list {
+  margin: 0;
+  padding: 0 0 0 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
 
 .dz-ch-body,
 .dz-ch-main,
