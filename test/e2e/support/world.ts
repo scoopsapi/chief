@@ -221,7 +221,10 @@ export class World {
       case "claude_brief": {
         // "Since you last looked": a fixed answer citing the first fact, so the brief is written by "Claude".
         this.briefRequests.push(body as ClaudeRequest);
-        return json({ ...clone(CLAUDE_MESSAGE), id: `msg_e2e_brief_${this.briefRequests.length}`, content: [{ type: "text", text: JSON.stringify({ lines: this.briefLines }) }], stop_reason: "end_turn" });
+        // Someone else's wallet (a read-only look, an example): the answer says "This wallet", as the prompt asks.
+        const other = String((body as ClaudeRequest).system).startsWith("You write a short brief about one Solana wallet for someone");
+        const lines = other ? this.briefLines.map((l) => l.replace(/^Your wallet/, "This wallet")) : this.briefLines;
+        return json({ ...clone(CLAUDE_MESSAGE), id: `msg_e2e_brief_${this.briefRequests.length}`, content: [{ type: "text", text: JSON.stringify({ lines }) }], stop_reason: "end_turn" });
       }
       case "claude_trading": {
         const auth = request.headers.get("x-api-key") ?? request.headers.get("authorization")?.replace(/^Bearer /, "");

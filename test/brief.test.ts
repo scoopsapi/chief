@@ -2,7 +2,7 @@
 // what makes a card "the same" (so SOL's price drifting never asks Claude again, and "Got it" sticks).
 import { describe, expect, it } from "vitest";
 import { CallLog } from "../src/core/calls";
-import { BRIEF_PROMPT, briefFacts, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
+import { BRIEF_PROMPT, BRIEF_PROMPT_OTHER, briefFacts, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
 import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
 import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
@@ -187,6 +187,54 @@ describe("Claude writes the brief, code fills the numbers", () => {
     const r = await writeBrief(input({ since: "2026-12-03T13:30:00.000Z" }), { anthropic: claude, budget, log: new CallLog(1) });
     expect(claude.calls).toBe(0);
     expect(r.brief.quiet).toBe(true);
+  });
+});
+
+describe("someone else's wallet (a read-only look, an example): \"this wallet\", never \"your\"", () => {
+  const noYou = /\b(you|your|yours)\b/i;
+  it("says \"This wallet\" in the template lines and every fact label, and the owner's own words don't change", () => {
+    const i = input({ viewer: "other" });
+    const b = briefFacts(i);
+    expect(templateLines(i, b)[0]).toBe("This wallet is $900.00, +2.0% over 24 hours.");
+    for (const l of templateLines(i, b)) expect(l).not.toMatch(noYou);
+    for (const f of b.facts) expect(f.label, f.label).not.toMatch(noYou);
+    expect(b.facts[0].label).toBe("what this wallet is worth now (everything CoinGecko can price, SOL included)");
+    // With a snapshot to compare, new and gone holdings, and cards waiting: still never "you".
+    const then = thenSnap(i.now, { [WIF.mint]: 0.5 }, 800);
+    then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
+    const j = input({ viewer: "other", since: YESTERDAY, then, needsYou: 2 });
+    const bj = briefFacts(j);
+    for (const f of bj.facts) expect(f.label, f.label).not.toMatch(noYou);
+    const lines = templateLines(j, bj);
+    expect(lines[0]).toBe("This wallet is $900.00, +$100.00 (+13%) since it was last looked at.");
+    expect(lines).toContain("No longer in this wallet: GONE.");
+    expect(lines).toContain("2 cards need a decision from its owner.");
+    for (const l of lines) expect(l).not.toMatch(noYou);
+    expect(templateLines({ ...i, now: { ...i.now, valueUsd: null } })).toEqual(["I couldn't price this wallet's holdings this time; I'll try again at the next check."]);
+    // The owner's own brief, as before (no viewer, or "owner").
+    expect(templateLines(input())[0]).toBe("Your wallet is $900.00, +2.0% over 24 hours.");
+    expect(templateLines(input({ viewer: "owner" }))[0]).toBe("Your wallet is $900.00, +2.0% over 24 hours.");
+    expect(briefFacts(input()).facts[0].label).toBe("what your wallet is worth now (everything CoinGecko can price, SOL included)");
+  });
+  it("asks Claude with the other prompt, which differs only in its first sentence (so a look costs the same)", async () => {
+    expect(BRIEF_PROMPT_OTHER).not.toBe(BRIEF_PROMPT);
+    expect(BRIEF_PROMPT_OTHER.startsWith("You write a short brief about one Solana wallet for someone looking at it who doesn't own it")).toBe(true);
+    expect(BRIEF_PROMPT_OTHER).toContain(`Call it "this wallet" and say what it holds; never "your wallet" or "you hold".`);
+    expect(BRIEF_PROMPT_OTHER.slice(BRIEF_PROMPT_OTHER.indexOf(" The data lists facts"))).toBe(BRIEF_PROMPT.slice(BRIEF_PROMPT.indexOf(" The data lists facts")));
+    expect(BRIEF_PROMPT_OTHER.length - BRIEF_PROMPT.length).toBeLessThan(120); // about 25 tokens more, once per brief
+    const systems: string[] = [];
+    const capture = (lines: string[]) => ({
+      messages: {
+        create: async (body: { system: string }) => {
+          systems.push(body.system);
+          return { content: [{ type: "text", text: JSON.stringify({ lines }) }], usage: { input_tokens: 500, output_tokens: 80, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } as never;
+        },
+      },
+    });
+    const other = await writeBrief(input({ viewer: "other" }), { anthropic: capture(["This wallet is {b1}, {b2} over the last day."]) as unknown as AnthropicLike, budget, log: new CallLog(1) });
+    expect(other.brief.lines[0]).toBe("This wallet is $900.00, +2.0% over the last day.");
+    await writeBrief(input(), { anthropic: capture(["Your wallet is {b1}."]) as unknown as AnthropicLike, budget, log: new CallLog(1) });
+    expect(systems).toEqual([BRIEF_PROMPT_OTHER, BRIEF_PROMPT]);
   });
 });
 

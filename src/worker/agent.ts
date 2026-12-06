@@ -205,7 +205,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   // ------------------------------------------------------------------------------------------------ your trading
 
-  /** Only a wallet's own agent reads its trading: never a read-only look ("peek-…") or a public demo or sample wallet. */
+  /** Only a wallet's own agent reads its trading: never a read-only look ("peek-…") or a public demo or sample wallet.
+   * The same test says who reads its brief: the owner, or someone else ("this wallet"). */
   private tradingAllowed(): boolean {
     const w = this.state.wallet;
     return !!w && !this.name.startsWith("peek-") && this.kvGet("public") !== "1" && w !== DEMO_WALLET && !SAMPLE_WALLETS.some((s) => s.address === w);
@@ -1029,7 +1030,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       }
     }
     const ordersTripped = (this.state.orders ?? []).filter((o) => o.lastTrippedAt && (!since || o.lastTrippedAt > since)).map((o) => o.text);
-    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {}, market: this.state.market && Date.now() - Date.parse(this.state.market.at) < 3 * 3600_000 ? this.state.market : null, deskNotes: JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote> };
+    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {}, viewer: this.tradingAllowed() ? "owner" : "other", market: this.state.market && Date.now() - Date.parse(this.state.market.at) < 3 * 3600_000 ? this.state.market : null, deskNotes: JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote> };
     const log = new CallLog(1);
     const r = await writeBrief(input, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log });
     this.setState({ ...this.state, brief: r.brief, lastSeenAt: since });
