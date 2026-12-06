@@ -521,3 +521,40 @@ describe("owner action \"revoke\" removes every live permission of the account",
     await expect(chain.ownerAction({ account, kind: "revoke" })).rejects.toThrow("no permission is in place on this account: nothing to remove");
   });
 });
+
+describe("round 4: read() and Revoke on what they can't be sure of", () => {
+  it("the two requests of one read disagree about a permission on record: complete false, said, proves nothing", async () => {
+    const { world, chain: _c, account } = await rig();
+    world.accounts.set(SETTINGS, { data: settingsBytes(3n), owner: SQUADS_PROGRAM }); // a change happened once: the scan runs
+    const base = world.rpc();
+    let calls = 0;
+    const rpc = {
+      ...base,
+      getMultipleAccounts: (list: string[], cfg: { encoding: string }) => {
+        calls++;
+        // A lagging node: the second request no longer sees the buy permission the first one saw.
+        if (calls === 2) world.accounts.delete(account.buyPolicy);
+        return base.getMultipleAccounts(list, cfg);
+      },
+    };
+    const chain = new SquadsFollowChain({ rpc: rpc as never, guardProgram: GUARD_PROGRAM });
+    const r = await chain.read(account);
+    expect(r.permissions.complete).toBe(false);
+    expect(r.problems).toContain("the account's permissions read differently within one read: read again on the next pass");
+  });
+
+  it("a policy of these settings Squads holds that can't be read: counted, reported, never in a removal", async () => {
+    const { world, chain, account } = await rig();
+    const odd = await policyPda(SETTINGS, 3n);
+    world.accounts.set(odd, { data: Uint8Array.of(9, 9, 9, 9), owner: SQUADS_PROGRAM });
+    world.accounts.set(SETTINGS, { data: settingsBytes(3n), owner: SQUADS_PROGRAM });
+    expect(removed((await chain.ownerAction({ account, kind: "revoke" })).transaction)).toEqual([account.buyPolicy, account.sellPolicy]);
+    const r = await chain.read(account);
+    expect(r.problems).toEqual([`a permission on this account can't be read (number 3, ${odd}): Chief can't tell whether it names the trading key, so it can't confirm the account is revoked; look at it in Squads`]);
+    expect(r.permissions.live).toContain(odd);
+    world.accounts.delete(account.buyPolicy);
+    world.accounts.delete(account.sellPolicy);
+    expect((await chain.read(account)).permissions).toEqual({ live: [odd], complete: true });
+    await expect(chain.ownerAction({ account, kind: "revoke" })).rejects.toThrow("can't be read");
+  });
+});

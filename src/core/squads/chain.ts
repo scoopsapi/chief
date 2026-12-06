@@ -78,6 +78,8 @@ export const usdToRaw = (usd: number) => BigInt(Math.round(usd * 100)) * 10n ** 
 export const permissionGone = (name: "buy permission" | "sell permission") => `${name}: not in place`;
 /** read()'s words for a live permission the account's record doesn't name (number `seed`, at `addr`). */
 export const OTHER_PERMISSION = "another permission is in place";
+/** read()'s words for a policy of these settings Squads holds that can't be read. */
+export const UNREADABLE_PERMISSION = "a permission on this account can't be read";
 export const otherPermission = (addr: string, seed: number) => `${OTHER_PERMISSION} on this account (number ${seed}, ${addr}): Remove the key removes every permission`;
 export const FLAG_MISSING =
   "the stop flag's account was closed (a wallet's \"close empty accounts\" tool can do this): every trade, sells included, fails until you put it back (Put the stop flag back)";
@@ -659,6 +661,13 @@ export class SquadsFollowChain implements FollowChain {
         if (!acc || acc.owner !== SQUADS_PROGRAM) return;
         const isRecorded = recorded.includes(c.address);
         const h = policyHeader(getBase64Encoder().encode(acc.data[0]) as Uint8Array);
+        if (!isRecorded && !h) {
+          // Squads holds it but it can't be read: it may name the trading key. Counted (never confirmed revoked on it),
+          // reported, and never put in a removal (what removing it does can't be known).
+          live.push({ address: c.address, seed: c.seed, recorded: false, removable: false });
+          problems.push(`${UNREADABLE_PERMISSION} (number ${c.seed ?? "?"}, ${c.address}): Chief can't tell whether it names the trading key, so it can't confirm the account is revoked; look at it in Squads`);
+          return;
+        }
         if (!isRecorded && !h?.signers.includes(a.chiefKey)) return; // the owner's own policy
         // The owner can remove only what the owner pays the rent of (Squads returns a removed policy's rent to its rent
         // collector, who must be the one paying here): the two on record always (setup made them so).
@@ -741,7 +750,11 @@ export class SquadsFollowChain implements FollowChain {
         const k = await this.keyPermissions(a, settingsData);
         for (const c of k.live) if (!c.recorded && c.removable) problems.push(otherPermission(c.address, Number(c.seed ?? 0n)));
         problems.push(...k.problems);
-        permissions = { live: k.live.map((c) => c.address), complete: k.complete };
+        // The two requests of this read must agree about the two on record (a lagging node can answer one of them
+        // differently): if not, this read proves nothing and the next pass reads again.
+        const agree = [a.buyPolicy, a.sellPolicy].every((x) => recordedLive.includes(x) === k.live.some((c) => c.address === x));
+        if (!agree) problems.push("the account's permissions read differently within one read: read again on the next pass");
+        permissions = { live: k.live.map((c) => c.address), complete: k.complete && agree };
       }
     }
 

@@ -81,7 +81,7 @@ import {
   type TokenClass,
 } from "./rules";
 import { checkChainTx, checkFollowSwap, microLamportsFor, vaultAccount } from "./swap";
-import { FLAG_MISSING, JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS, OTHER_PERMISSION, permissionGone } from "../squads/chain";
+import { FLAG_MISSING, JUPITER_BUILD_HINTS, JUPITER_RETRY_MAX_ACCOUNTS, OTHER_PERMISSION, permissionGone, UNREADABLE_PERMISSION } from "../squads/chain";
 import { emptyTicketMemory, memoFor, ruleIdOf, ticketsFor, type TicketMemory } from "./tickets";
 import type { ChiefSigner } from "./chief";
 import { evaluateRule, freshMemory, isPriceBased, MAX_RULES, readRuleWords, RULE_HOLD_CHECKS, RULE_PREVIEW_TTL_MS, understoodRule, validateRule, type RuleHolding, type RuleMemory, type RuleShape, type RuleToken } from "./ownerRules";
@@ -114,8 +114,14 @@ export const PLAN_CHECKS_NETWORK_FULL = "Token checks from your network are at t
 export const REVOKED_WORDS = "You revoked both permissions: nothing can trade from this account again. Withdraw what is left whenever you like.";
 /** What the owner is told when a permission is still live after a revoke (or after part of one). */
 export const REVOKE_LEFT_WORDS = "A permission is still in place on this account after your revoke: press Remove the key again to remove it. Nothing is bought meanwhile.";
+/** How long a revoke the owner sent may go unconfirmed with a pass every minute; then the desk looks hourly. */
+export const REVOKE_CONFIRM_MS = 30 * 60_000;
+/** What the owner is told when a revoke can't be confirmed (after REVOKE_CONFIRM_MS), before the reasons. */
+export const REVOKE_STUCK_WORDS = "Chief can't confirm that every permission of this account is gone, so it now looks once an hour. Nothing is bought. Press Remove the key again to remove what it can; a permission it can't remove has to be removed in Squads with the account named below. What the last read found:";
 /** What the owner is told after a revoke was sent, until a read of the chain shows every permission gone. */
 export const REVOKE_CHECKING_WORDS = "Your revoke was sent. Chief is checking on the blockchain that every permission is gone; until then nothing is bought, and you can press Remove the key again.";
+/** With no revoke from this app, how long after a first empty read a second one may confirm the account revoked. */
+export const REVOKE_SECOND_READ_MS = 50_000;
 /** A desk with nothing to watch (no open position, no rule, nothing in the vault to act on) looks in this often. */
 export const IDLE_PASS_MS = 30 * 60_000;
 /** While a desk watches something (an open position, an active rule) it reads the chain this often; sales and buys
@@ -295,9 +301,17 @@ type Data = {
    * record included): the account is revoked, as a CHECKED fact. Only readChain sets it; a later read that finds one
    * live clears it. No more trading passes, only a slow balance refresh. */
   revokedAt?: string | null;
-  /** When the owner's revoke (here) landed, or a revoked account was found live again: nothing is bought or changed,
-   * and passes come every minute, until a read confirms the account revoked (revokedAt). */
+  /** When the owner's latest revoke sent FROM THIS APP landed (only then; also on desks stored by earlier code that
+   * marked themselves revoked and are found live, which only their own revoke could have done... or a read: the safe
+   * side). Nothing is bought, sent or changed after it, never cleared: passes every minute until a read confirms the
+   * account revoked (revokedAt), hourly after REVOKE_CONFIRM_MS without confirmation. */
   revokeAsked?: string | null;
+  /** revokedAt was set by reads alone, with no revoke from this app: a later read finding a permission live makes the
+   * account healthy again (not "still in place"). */
+  revokedByRead?: boolean | null;
+  /** With no revoke from this app, the first complete read that found nothing live: a second one on a later pass (at
+   * least REVOKE_SECOND_READ_MS later) is needed before the account is called revoked. */
+  emptySeenAt?: string | null;
   /** The day the desks' Solana allowance was found used up (no new buys or scheduled reads; sales go on). */
   heliusOutDay?: string | null;
   /** A revoke sent whose end wasn't known: each pass asks Solana until it is. */
@@ -460,6 +474,8 @@ export class Desk {
     // "revoked", so the page keeps offering Remove the key; "still in place" once a read after it found one live.
     const revoking = !d.revokedAt && !!(d.revokeAsked || d.revokePending);
     const sawLive = revoking && !!d.revokeAsked && !!d.chain.checkedAt && d.chain.checkedAt >= d.revokeAsked && (d.chain.live ?? 0) > 0;
+    const stuck = this.revokeStuck(d);
+    const permissionWords = d.chain.problems.filter((x) => x.startsWith(OTHER_PERMISSION) || x.includes("Remove the key can't remove") || x.startsWith(UNREADABLE_PERMISSION));
     const status: FollowState["status"] = !d.account ? "not_set_up" : d.revokedAt || revoking || flagMissing ? "problem" : d.chain.stopped ? "stopped" : !d.chain.ok ? "problem" : d.settings.paused ? "paused" : "watching";
     const pushing = d.feed.lastPushAt !== null && this.io.now() - Date.parse(d.feed.lastPushAt) < PUSH_FRESH_MS;
     const strip = (e: Entry): JournalEntry => ({ ticketId: e.ticketId, tradeSeq: e.tradeSeq, action: e.action, side: e.side, state: e.state, at: e.at, mint: e.mint, symbol: e.symbol, usd: e.usd, signature: e.signature, why: e.why, ...(e.source ? { source: e.source, ruleId: e.ruleId ?? null } : {}), ...(e.transfer ? { transfer: e.transfer } : {}) });
@@ -468,7 +484,7 @@ export class Desk {
       allowed: true,
       accepted: d.accepted,
       status,
-      problem: d.revokedAt ? REVOKED_WORDS : revoking ? (sawLive ? [REVOKE_LEFT_WORDS, ...d.chain.problems.filter((x) => x.startsWith(OTHER_PERMISSION) || x.includes("can't remove"))].join(" ") : REVOKE_CHECKING_WORDS) : flagMissing ? FLAG_HALTED : !d.chain.ok ? d.chain.problems.join(" ") || "the follow account could not be read" : heliusOut ? HELIUS_OUT_WORDS : null,
+      problem: d.revokedAt ? REVOKED_WORDS : revoking ? (stuck ? [REVOKE_STUCK_WORDS, ...(d.chain.problems.length ? d.chain.problems : ["no answer from the blockchain yet"])].join(" ") : sawLive ? [REVOKE_LEFT_WORDS, ...permissionWords].join(" ") : REVOKE_CHECKING_WORDS) : flagMissing ? FLAG_HALTED : !d.chain.ok ? d.chain.problems.join(" ") || "the follow account could not be read" : heliusOut ? HELIUS_OUT_WORDS : null,
       revokedAt: d.revokedAt ?? null,
       revoked: !!d.revokedAt,
       revoking,
@@ -639,7 +655,7 @@ export class Desk {
   /** Whether this pass reads the chain: something to act on now, or the last read older than its cadence. */
   private chainDue(d: Data): boolean {
     // A raised (or missing) stop flag is looked at on every stopped pass (every STOPPED_PASS_MS), to see it come down.
-    if (!d.chain.checkedAt || d.chain.stopped || d.inbox.length || d.buys.length || d.sells.length || d.tokensPending || d.limitsPending || d.revokePending || (d.revokeAsked && !d.revokedAt) || d.money?.pending.length || d.setupRun?.unknownAt) return true;
+    if (!d.chain.checkedAt || d.chain.stopped || d.inbox.length || d.buys.length || d.sells.length || d.tokensPending || d.limitsPending || d.revokePending || (d.revokeAsked && !d.revokedAt) || d.emptySeenAt || d.money?.pending.length || d.setupRun?.unknownAt) return true;
     const every = this.somethingToWatch(d) ? CHAIN_WATCH_MS : IDLE_PASS_MS;
     return this.io.now() - Date.parse(d.chain.checkedAt) >= every - 5_000;
   }
@@ -1342,27 +1358,55 @@ export class Desk {
    */
   private revokeLanded(d: Data) {
     d.revokePending = null;
-    d.revokeAsked ??= iso(this.io.now());
+    // The latest one: a new press after a stuck one looks every minute again for REVOKE_CONFIRM_MS.
+    d.revokeAsked = iso(this.io.now());
     d.tokenChange = null;
     d.limitsChange = null;
   }
 
   /**
-   * The one place an account becomes revoked, or stops being: a read of the chain. Revoked when the read looked at every
-   * permission (`complete`) and none that counts is live (whether or not this app sent a revoke: one made outside counts
-   * the same). If a revoked account is found with one live again, it is no longer revoked: nothing is bought, and the
-   * owner is asked to remove the key again. A read that looked at only part (`complete` false) changes nothing.
+   * The one place an account becomes revoked, or stops being: a read of the chain. A read that looked at only part
+   * (`complete` false) changes nothing.
+   *  - Nothing live, every permission looked at: with a revoke sent from this app and landed (revokeAsked), revoked at
+   *    once. Without one (a revoke made elsewhere, or a misleading read), only on a second such read on a later pass,
+   *    at least REVOKE_SECOND_READ_MS after the first; passes, sells and backstops go on in between.
+   *  - Something live: the pair of empty reads starts over. A revoked account becomes healthy again if reads alone had
+   *    called it revoked (no revoke from this app): said in the journal. Otherwise (this app's revoke, or a desk stored
+   *    by earlier code, which marked itself revoked only after its own revoke or a read: the safe side) it is "still in
+   *    place": nothing bought, Remove the key offered.
    */
   private confirmRevoked(d: Data, p: { live: string[]; complete: boolean }) {
+    const now = this.io.now();
     if (p.live.length === 0 && p.complete) {
-      d.revokedAt ??= iso(this.io.now());
+      if (d.revokedAt) return;
+      if (!d.revokeAsked) {
+        if (!d.emptySeenAt) {
+          d.emptySeenAt = iso(now);
+          return;
+        }
+        if (now - Date.parse(d.emptySeenAt) < REVOKE_SECOND_READ_MS) return;
+      }
+      d.revokedAt = iso(now);
+      d.revokedByRead = !d.revokeAsked;
+      d.emptySeenAt = null;
       d.revokePending = null;
       d.tokenChange = null;
       d.limitsChange = null;
-    } else if (p.live.length > 0 && d.revokedAt) {
-      d.revokeAsked ??= d.revokedAt;
+    } else if (p.live.length > 0) {
+      d.emptySeenAt = null;
+      if (!d.revokedAt) return;
+      if (d.revokedByRead && !d.revokeAsked) {
+        this.write({ ticketId: `note:unrevoked:${iso(now)}`, tradeSeq: 0, action: "STORE", side: null, state: "note", at: iso(now), mint: USDC_MINT, symbol: null, usd: null, signature: null, why: "Chief had read this account as revoked, but a later read found its permissions in place, so it is running again as before. No revoke was sent from here." });
+      } else d.revokeAsked = iso(now); // found live again: a new window of minute passes, "still in place" first
       d.revokedAt = null;
+      d.revokedByRead = null;
     }
+  }
+
+  /** A revoke sent from here that a read hasn't confirmed for REVOKE_CONFIRM_MS, with nothing of its own still unknown
+   * (its own end, a change sent before it): the desk looks hourly instead of every minute, and says why. */
+  private revokeStuck(d: Data): boolean {
+    return !!d.revokeAsked && !d.revokedAt && !d.revokePending && !d.tokensPending && !d.limitsPending && this.io.now() - Date.parse(d.revokeAsked) >= REVOKE_CONFIRM_MS;
   }
 
   /**
@@ -1577,7 +1621,9 @@ export class Desk {
       // A Breakout desk passes every minute (its site read is free; its chain reads follow chainDue); a plan with
       // nothing to watch rarely.
       // A revoke sent and not yet confirmed by a read: every minute until it is (a failed read never confirms it).
-      if (d.revokeAsked || d.revokePending) return { next: this.io.now() + DESK_PASS_MS };
+      if (d.revokeAsked || d.revokePending) return { next: this.io.now() + (this.revokeStuck(d) ? REVOKED_PASS_MS : DESK_PASS_MS) };
+      // A first empty read with no revoke from here: the second one comes on the next pass, a minute later.
+      if (d.emptySeenAt) return { next: this.io.now() + DESK_PASS_MS };
       return { next: this.io.now() + (d.chain.stopped ? STOPPED_PASS_MS : !this.isPlan || this.somethingToWatch(d) ? DESK_PASS_MS : IDLE_PASS_MS) };
     });
   }

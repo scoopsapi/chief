@@ -209,7 +209,7 @@ export class FakeDeskWorld implements DeskIo {
   }
   /** Permissions on chain besides the two on record, by vault (FakeChainDeps.permissions): every limits or tokens change
    * that landed adds its new one; a test may add others (one naming the key, or the owner's own). */
-  permissions = new Map<string, { address: string; namesKey: boolean; ownerRent: boolean }[]>();
+  permissions = new Map<string, { address: string; namesKey: boolean; ownerRent: boolean; readable?: boolean }[]>();
   /** The most removals one revoke holds (FakeChainDeps.revokeMax). */
   revokeMax = Number.POSITIVE_INFINITY;
   /** A limits change takes two transactions whatever the account (FakeChainDeps.twoSteps). */

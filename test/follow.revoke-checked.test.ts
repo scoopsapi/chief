@@ -139,12 +139,14 @@ describe("each state a revoke can leave, as read from the chain", () => {
     await readPass(r);
     expect(r.desk.state()).toMatchObject({ revoked: false, revoking: false, status: "problem", problem: "sell permission: not in place" });
   });
-  it("both removed outside the app: revoked, confirmed by the read (no revoke sent here)", async () => {
+  it("both removed outside the app: revoked, confirmed by a second read a pass later (no revoke sent here)", async () => {
     const r = await breakout();
     const a = r.desk.state().account!;
     r.w.flags.add(await fakeAddress(`${a.buyPolicy}:removed`));
     r.w.flags.add(await fakeAddress(`${a.sellPolicy}:removed`));
     await readPass(r);
+    expect(r.desk.state().revoked).toBe(false); // one empty read is not enough without a revoke from here
+    await pass(r);
     expect(r.desk.state()).toMatchObject({ revoked: true, problem: REVOKED_WORDS });
   });
   it("another permission naming the trading key: Revoke removes it too, then revoked", async () => {
