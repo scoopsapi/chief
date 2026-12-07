@@ -614,6 +614,13 @@ describe("an example wallet's reading: worded for this wallet, read-only", () =>
       for (const f of n.finding.facts) expect(f.label).not.toMatch(YOU);
     });
     expect(other[0].finding.line).toBe("All time, this wallet came out ahead on 2 of 5 tokens it sold (40%); its average win was $45.00 and its average loss $103.33. Its losses run larger than its wins.");
+    // Claude sees only the labels, not this line: the win count says it is out of the next fact's tokens, so the wording
+    // keeps "2 of 5" rather than two separate counts (seen live: "sold 56 tokens at a profit and 99 tokens with ...").
+    expect(other[0].finding.facts.slice(0, 2).map((f) => `${f.display}: ${f.label}`)).toEqual([
+      "2: tokens this wallet came out ahead on, out of the ones this wallet sold with a result of at least $1.00, all time (CoinGecko's profit and loss)",
+      "5 tokens: all the tokens this wallet sold with a result of at least $1.00, all time",
+    ]);
+    expect(owner[0].finding.facts[0].label).toBe("tokens you came out ahead on, out of the ones you sold with a result of at least $1.00, all time (CoinGecko's profit and loss)");
   });
 
   it("the example's prompt changes only who reads it: every other rule is the owner's, word for word", () => {

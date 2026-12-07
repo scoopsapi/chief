@@ -303,8 +303,8 @@ export function winRate(input: PatternInput): Draft | null {
   const d: Draft = {
     id: "win_rate",
     facts: [
-      { key: "a", label: "tokens you sold at a profit, all time (CoinGecko's profit and loss)", value: wins.length, unit: "count", display: String(wins.length), callIds: c },
-      { key: "b", label: `tokens you sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time`, value: closed.length, unit: "count", display: countText(closed.length, "token"), callIds: c },
+      { key: "a", label: `tokens you came out ahead on, out of the ones you sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time (CoinGecko's profit and loss)`, value: wins.length, unit: "count", display: String(wins.length), callIds: c },
+      { key: "b", label: `all the tokens you sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time`, value: closed.length, unit: "count", display: countText(closed.length, "token"), callIds: c },
       { key: "c", label: "your win rate across those tokens (our math)", value: rate, unit: "pct", display: pctText(rate), callIds: c, ours: true },
       { key: "d", label: "your average realized win per winning token", value: avgWin, unit: "usd", display: formatUsd(avgWin), callIds: c, ours: true },
       { key: "e", label: "your average realized loss per losing token", value: avgLoss, unit: "usd", display: formatUsd(avgLoss), callIds: c, ours: true },
