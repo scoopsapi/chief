@@ -3,7 +3,7 @@
 // shared cache (one read of the site for everyone) and at Cloudflare's edge, so visitors never multiply outside reads.
 // When the site can't be read, the last good record (up to a day old) is answered with its own readAt; with none, the
 // failure itself is remembered for DOWN_TTL_S, so a site that is down is asked at most that often. Each network (an IP
-// address, or an IPv6 /48) may ask PUBLIC_RECORD_PER_NETWORK_HOUR times an hour, cached answers included.
+// address, or an IPv6 /64: limits.ts networkKeys, the visitor key) may ask PUBLIC_RECORD_PER_NETWORK_HOUR times an hour, cached answers included.
 // With BUILDER_FOLLOW_OWNER set, the answer carries `builder`: that owner's follow account, its public fields only
 // (FollowDesk.publicBuilder), read at most once per BREAKOUT_PUBLIC_TTL_S for everyone and kept apart from the site's copy.
 import { BREAKOUT_PUBLIC_TTL_S, type BreakoutBuilder, type BreakoutPublic } from "../core/follow/contract";

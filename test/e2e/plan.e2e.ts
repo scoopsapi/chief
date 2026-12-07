@@ -463,6 +463,23 @@ describe("plans, through the Worker", () => {
     expect((await preview(planners[2], "192.0.2.51")).status).toBe(200);
   });
 
+  it("plan token checks count the whole IPv6 /48: wallets on different /64s of one /48 share its daily share", async () => {
+    let batch = 0;
+    const preview = async (key: TestKey, ip: string) => {
+      batch++;
+      const { cookie } = await chief.signIn(key);
+      expect((await post("/api/plan/accept", { version: PLAN_ACCEPT_VERSION, typed: PLAN_ACCEPT_PHRASE }, cookie)).status).toBe(200);
+      const mints = Array.from({ length: 7 }, (_, i) => addr(`v6-share-${batch}-${i}`));
+      return chief.call<{ error?: string }>("/api/plan/tokens/preview", { method: "POST", body: { mints }, cookie, headers: { "cf-connecting-ip": ip } });
+    };
+    const [x, y, z] = [await newKey(), await newKey(), await newKey()];
+    for (const [key, ip] of [[x, "2001:db8:dd:1::1"], [y, "2001:db8:dd:2::1"]] as const) for (let i = 0; i < 4; i++) expect((await preview(key, ip)).status).toBe(200); // 56 of 60
+    const over = await preview(z, "2001:db8:dd:3::1"); // a third /64 of the same /48
+    expect(over.status).toBe(429);
+    expect(over.body.error).toBe(PLAN_CHECKS_NETWORK_FULL);
+    expect((await preview(z, "2001:db8:de::1")).status).toBe(200); // the next /48
+  });
+
   it("the price watcher keeps a CoinGecko allowance of its own: when everything else is used up, token checks stop, prices go on", async () => {
     // Last in this file: it uses up the day's CoinGecko credits for everyone but the watcher.
     const budget = await chief.budget();

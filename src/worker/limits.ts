@@ -1,5 +1,5 @@
 // How much one person may use Chief, and the one table of those numbers. A person is the signed-in wallet when there is
-// one; otherwise the network they come from (the IP Cloudflare reports, IPv6 grouped by /48). Uses are counted in fixed
+// one; otherwise the network they come from (the IP Cloudflare reports, IPv6 by its /64; networkKeys). Uses are counted in fixed
 // windows: an hour ends on the hour (UTC) and a day at 00:00 UTC, and the page shows each reset in the person's own time.
 // A use that was refused, or that found a fresh answer already there, is given back: only work that spends counts.
 // The per-person counters live in SharedCache objects sharded by the person's key (16 of them), so they expire and are
@@ -92,7 +92,8 @@ export const LABELS: Record<LimitKey, string> = {
   new_wallets: "New wallets signed in from your network",
 };
 
-export type Person = { who: Who; id: string; network: string; wallet: string | null };
+/** network: the visitor key (an IPv6 /64); creation: the creation key (an IPv6 /48). See networkKeys. */
+export type Person = { who: Who; id: string; network: string; creation: string; wallet: string | null };
 export type LimitStatus = { key: LimitKey; label: string; used: number; limit: number; window: LimitWindow; resetsAt: string };
 
 const HOUR_MS = 3600_000;
@@ -128,31 +129,39 @@ function ipv6Groups(ip: string): string[] | null {
 }
 
 /**
- * The network a request comes from, as the key its counters use: an IPv4 address as is, an IPv6 address cut to its /48.
- * One home or phone gets a whole /64, and a free tunnel or a small hosting plan a whole /48 (65,536 /64s), so counting
- * anything narrower would let one person take a network's allowance over and over. A /48 can hold many homes behind one
- * provider block, who then share its allowance: the price of not being multiplied by 65,536. Without
- * Cloudflare's header (local tests and `vite dev` that do not set it) every request is the one network "no-ip".
+ * The network a request comes from, as the keys its counters use, two of them from the same address. An IPv4 address is
+ * the same in both. For IPv6:
+ * - visitor: its /64 (one home or phone gets a whole /64). What an ordinary visitor uses is counted here: looks, the
+ *   network's looks ceiling, Why?, receipt checks, the plan market panel's network share and the public routes' hourly
+ *   asks. Mobile carriers give each phone a /64 out of shared /48s, so unrelated visitors on one carrier never share
+ *   these.
+ * - creation: its /48 (a free tunnel or a small hosting plan gives a whole /48: 65,536 /64s). What would let one person
+ *   make things in bulk is counted here: sign-ins and new wallets per network, and plans' token checks per network.
+ * Without Cloudflare's header (local tests and `vite dev` that do not set it) every request is the one network "no-ip".
  */
-export function networkOf(raw: string | null): string {
+export function networkKeys(raw: string | null): { visitor: string; creation: string } {
   const ip = (raw ?? "").trim();
-  if (!ip) return "no-ip";
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && ip.split(".").every((x) => Number(x) <= 255)) return `v4:${ip}`;
+  const same = (k: string) => ({ visitor: k, creation: k });
+  if (!ip) return same("no-ip");
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && ip.split(".").every((x) => Number(x) <= 255)) return same(`v4:${ip}`);
   const g = ipv6Groups(ip);
-  if (!g) return "no-ip";
+  if (!g) return same("no-ip");
   // An IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4 address.
   if (g.slice(0, 5).every((x) => x === "0") && g[5] === "ffff") {
     const a = parseInt(g[6], 16);
     const b = parseInt(g[7], 16);
-    return `v4:${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`;
+    return same(`v4:${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`);
   }
-  return `v6:${g.slice(0, 3).join(":")}::/48`;
+  return { visitor: `v6:${g.slice(0, 4).join(":")}::/64`, creation: `v6:${g.slice(0, 3).join(":")}::/48` };
 }
+
+/** The visitor key (networkKeys): what an ordinary visitor's own uses are counted by. */
+export const networkOf = (raw: string | null): string => networkKeys(raw).visitor;
 
 export async function personFor(env: AppEnv, request: Request): Promise<Person> {
   const wallet = await signedInAs(env, request);
-  const network = networkOf(request.headers.get("cf-connecting-ip"));
-  return wallet ? { who: "wallet", id: `w:${wallet}`, network, wallet } : { who: "visitor", id: network, network, wallet: null };
+  const { visitor: network, creation } = networkKeys(request.headers.get("cf-connecting-ip"));
+  return wallet ? { who: "wallet", id: `w:${wallet}`, network, creation, wallet } : { who: "visitor", id: network, network, creation, wallet: null };
 }
 
 /** The SharedCache shard that holds a person key's counters: FNV-1a of the key, modulo COUNTER_SHARDS. */
@@ -268,8 +277,8 @@ export async function statusFor(env: AppEnv, person: Person, now = Date.now()): 
   const all: [LimitKey, Rule, string][] = [
     ...rules.map(([k, r]) => [k, r, person.id] as [LimitKey, Rule, string]),
     ["network_looks", NETWORK_LOOKS, person.network],
-    ["new_wallets", NEW_WALLETS_PER_NETWORK, person.network],
-    ["sign_ins", SIGN_INS_PER_NETWORK, person.network],
+    ["new_wallets", NEW_WALLETS_PER_NETWORK, person.creation],
+    ["sign_ins", SIGN_INS_PER_NETWORK, person.creation],
     ...(person.who === "wallet" ? [["wallet_sign_ins", SIGN_INS_PER_WALLET, person.id] as [LimitKey, Rule, string]] : []),
   ];
   const byShard = new Map<string, number[]>();

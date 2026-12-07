@@ -1,7 +1,7 @@
-// The limits' pure parts: who counts as one person (a network: IPv4 as is, IPv6 by /48), the fixed windows and when
+// The limits' pure parts: who counts as one person (a network: IPv4 as is, IPv6 by /64; mass creation by /48), the fixed windows and when
 // they reset, the numbers table, the watcher keeping returning owners' tokens, and the page's wording of a count.
 import { describe, expect, it } from "vitest";
-import { COUNTER_SHARDS, LIMITS, NETWORK_LOOKS, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, OTHERS_SHARE, networkOf, shardName, windowOf } from "../src/worker/limits";
+import { COUNTER_SHARDS, LIMITS, NETWORK_LOOKS, NEW_AGENTS_PER_DAY, NEW_WALLETS_PER_NETWORK, OTHERS_SHARE, networkKeys, networkOf, shardName, windowOf } from "../src/worker/limits";
 import { keepWatched } from "../src/worker/watcher.logic";
 import { limitLine, localTime, madeAt, type LimitStatus } from "../src/web/limits";
 import { whyIsSaved, WHY_VERSION } from "../src/core/whyFresh";
@@ -14,19 +14,24 @@ describe("one person without a sign-in is one network", () => {
     expect(networkOf(" 203.0.113.9 ")).toBe("v4:203.0.113.9");
   });
 
-  it("groups IPv6 by /48, however the address is written", () => {
-    const a = networkOf("2001:db8:85a3:42:1:2:3:4");
-    expect(a).toBe("v6:2001:db8:85a3::/48");
-    // Another address in the same /64 (a phone's privacy address changes often) is the same person.
-    expect(networkOf("2001:0db8:85a3:0042:ffff:eeee:dddd:cccc")).toBe(a);
-    expect(networkOf("2001:DB8:85A3:42::9")).toBe(a);
-    // Every /64 of the /48 (65,536 of them, free from a tunnel) is the same network.
-    expect(networkOf("2001:db8:85a3:43::1")).toBe(a);
-    expect(networkOf("2001:db8:85a3:ffff:1::")).toBe(a);
-    // The next /48 is someone else.
-    expect(networkOf("2001:db8:85a4::1")).not.toBe(a);
-    expect(networkOf("2001:db8::1")).toBe("v6:2001:db8:0::/48");
-    expect(networkOf("::1")).toBe("v6:0:0:0::/48");
+  it("an IPv6 visitor is its /64, however the address is written; mass creation counts its /48", () => {
+    const k = networkKeys("2001:db8:85a3:42:1:2:3:4");
+    expect(k).toEqual({ visitor: "v6:2001:db8:85a3:42::/64", creation: "v6:2001:db8:85a3::/48" });
+    expect(networkOf("2001:db8:85a3:42:1:2:3:4")).toBe(k.visitor);
+    // Another address in the same /64 (a phone's privacy address changes often) is the same visitor.
+    expect(networkKeys("2001:0db8:85a3:0042:ffff:eeee:dddd:cccc")).toEqual(k);
+    expect(networkKeys("2001:DB8:85A3:42::9")).toEqual(k);
+    // Another /64 of the same /48 (another phone on the same carrier block): its own visitor, the same creation key.
+    const other = networkKeys("2001:db8:85a3:43::1");
+    expect(other.visitor).not.toBe(k.visitor);
+    expect(other.creation).toBe(k.creation);
+    // The next /48 is someone else on both.
+    expect(networkKeys("2001:db8:85a4::1").creation).not.toBe(k.creation);
+    expect(networkKeys("2001:db8::1")).toEqual({ visitor: "v6:2001:db8:0:0::/64", creation: "v6:2001:db8:0::/48" });
+    // IPv4, and no address: one key for both.
+    expect(networkKeys("203.0.113.9")).toEqual({ visitor: "v4:203.0.113.9", creation: "v4:203.0.113.9" });
+    expect(networkKeys("::ffff:203.0.113.9")).toEqual({ visitor: "v4:203.0.113.9", creation: "v4:203.0.113.9" });
+    expect(networkKeys(null)).toEqual({ visitor: "no-ip", creation: "no-ip" });
   });
 
   it("reads an IPv4 address written as IPv6 as that IPv4 address", () => {

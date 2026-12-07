@@ -5,7 +5,7 @@
 // and sells never wait on it.
 import { PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION } from "../core/follow/contract";
 import { signedInAs } from "./signedIn";
-import { networkOf } from "./limits";
+import { networkKeys } from "./limits";
 import { marketPanel } from "./market";
 import type { AppEnv } from "./env";
 import type { FollowDesk } from "./followDesk";
@@ -34,15 +34,16 @@ export async function handlePlan(request: Request, env: AppEnv, url: URL, json: 
   const owner = await signedInAs(env, request);
   if (!owner) return json({ error: "sign in first" }, 401);
   const desk = planDeskFor(env, owner);
-  // The caller's network (limits.ts networkOf): token checks take from its daily share, every wallet on it together.
-  const network = networkOf(request.headers.get("cf-connecting-ip"));
+  // The caller's network, two keys (limits.ts networkKeys): token checks take from the creation key's daily share (an
+  // IPv6 /48, every wallet on it together); the market panels' hourly share is the visitor key's (an IPv6 /64).
+  const { visitor, creation: network } = networkKeys(request.headers.get("cf-connecting-ip"));
   if (path === "/api/plan/state" && request.method === "GET") return json(await desk.planState(owner));
   if (path === "/api/plan/market" && request.method === "GET") {
     // The rule form's market panel (market.ts): for wallets plans are open to (or with a plan); saved answers are free;
     // new ones need the plan's acceptance and are counted per wallet, per network and in the panels' own allowance.
     const s = await desk.planState(owner);
     const gate = { planWallet: s.open || s.account !== null, accepted: s.accepted?.version === PLAN_ACCEPT_VERSION };
-    const r = await marketPanel(env, owner, url.searchParams.get("mint"), gate, network);
+    const r = await marketPanel(env, owner, url.searchParams.get("mint"), gate, visitor);
     const res = json(r.body, r.status);
     for (const [k, v] of Object.entries(r.headers ?? {})) res.headers.set(k, v);
     return res;

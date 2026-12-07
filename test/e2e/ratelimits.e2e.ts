@@ -121,14 +121,28 @@ describe("looks at wallets, without signing in", SLOW, () => {
     expect(await used("looks", { ip: me })).toBe(1);
   });
 
-  it("IPv6 addresses in one /48 are one person, every /64 of it; the next /48 is not", async ({ expect }) => {
+  it("an IPv6 visitor is its /64: two addresses in it share looks; another /64 of the same /48 (another phone on the carrier) does not", async ({ expect }) => {
     await clearOfTheHour();
-    await useAllBut("looks", own("visitor", "looks"), "v6:2001:db8:aa::/48", 0);
+    await useAllBut("looks", own("visitor", "looks"), "v6:2001:db8:aa:1::/64", 0);
     const w = (await newKey()).address;
+    await standardWallet(world, w);
     expectLimitRefusal(expect, await peek(w, { ip: "2001:db8:aa:1:1111:2222:3333:4444" }), "looks", 3);
     expectLimitRefusal(expect, await peek(w, { ip: "2001:db8:aa:1::9" }), "looks", 3);
-    expectLimitRefusal(expect, await peek(w, { ip: "2001:db8:aa:ffff::1" }), "looks", 3); // another /64 of the same /48
-    expect(await used("looks", { ip: "2001:db8:ab::1" })).toBe(0); // the next /48: its own
+    expect(await used("looks", { ip: "2001:db8:aa:ffff::1" })).toBe(0);
+    expect((await peek(w, { ip: "2001:db8:aa:ffff::1" })).body.started).toBe(true);
+  });
+
+  it("sign-ins and new wallets per network count the whole IPv6 /48: every /64 of it shares them; the next /48 does not", async ({ expect }) => {
+    await clearOfTheHour();
+    await useAllBut("sign_ins", SIGN_INS_PER_NETWORK, "v6:2001:db8:bb::/48", 0);
+    for (const ip of ["2001:db8:bb:1::5", "2001:db8:bb:ffff::5"]) expectLimitRefusal(expect, (await chief.trySignIn(await newKey(), "siws", ip)) as Res<Refusal>, "sign_ins", SIGN_INS_PER_NETWORK.limit);
+    expect((await chief.trySignIn(await newKey(), "siws", "2001:db8:bc::5")).status).toBe(200);
+    await useAllBut("new_wallets", NEW_WALLETS_PER_NETWORK, "v6:2001:db8:cc::/48", 0);
+    expectLimitRefusal(expect, (await chief.trySignIn(await newKey(), "siws", "2001:db8:cc:7::1")) as Res<Refusal>, "new_wallets", NEW_WALLETS_PER_NETWORK.limit);
+    // /api/limits shows a visitor its own /64's looks, and the /48's sign-ins.
+    const lines = (await limitsFor({ ip: "2001:db8:bb:1::77" })).body.limits;
+    expect(lines.find((l) => l.key === "sign_ins")?.used).toBe(SIGN_INS_PER_NETWORK.limit);
+    expect(lines.find((l) => l.key === "looks")?.used).toBe(0);
   });
 
   it("a new UTC day: yesterday's look and its mark count for nothing, so the same wallet is looked at again", async ({ expect }) => {

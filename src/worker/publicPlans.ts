@@ -2,7 +2,7 @@
 // are open to every signed-in wallet, the plan account cap the Worker uses, and how many seats are held. Read from the
 // Worker's own settings (PLAN_OPEN, PLAN_ACCOUNT_CAP, PLAN_KEY_WRAP being set) and the plan seats object; nothing about
 // any owner. Reused for PLANS_PUBLIC_TTL_S for everyone in the shared cache. Each network (an IP address, or an IPv6
-// /48) may ask PUBLIC_RECORD_PER_NETWORK_HOUR times an hour, cached answers included, as for Breakout's record.
+// /64: limits.ts networkKeys, the visitor key) may ask PUBLIC_RECORD_PER_NETWORK_HOUR times an hour, cached answers included, as for Breakout's record.
 import { PLAN_ACCOUNT_CAP_DEFAULT, PLANS_PUBLIC_TTL_S, type PlansPublic } from "../core/follow/contract";
 import { planAccountCap, planOpenToAll } from "../core/follow/planOpen";
 import { wrapKeyFrom } from "../core/follow/planKey";

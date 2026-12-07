@@ -1,7 +1,7 @@
 import { getAgentByName, routeAgentRequest } from "agents";
 import { budgetStub, watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
 import { CallLog } from "../core/calls";
-import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersRefusal, networkOf, personFor, recordLookOthers, statusFor, take, takeLook, takeNewAgent, takeNewWallet, takeSignIn, TX_BUILD_RPC_CREDITS, windowOf, type Person, type Taken } from "./limits";
+import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersRefusal, networkKeys, networkOf, personFor, recordLookOthers, statusFor, take, takeLook, takeNewAgent, takeNewWallet, takeSignIn, TX_BUILD_RPC_CREDITS, windowOf, type Person, type Taken } from "./limits";
 import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
@@ -160,7 +160,9 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       // A wallet signing in for the first time starts a new agent: a set number a day per network (above it, refused).
       // Past the day's new agents for everyone it still signs in, but its hourly runs start only at the next 00:00 UTC.
       // Sign-ins are counted too (per network an hour, per wallet a day), so signing in over and over can't be scripted.
-      const network = networkOf(request.headers.get("cf-connecting-ip"));
+      // Counted by the creation key (an IPv6 /48, limits.ts networkKeys): sign-ins and new wallets are what bulk sign-up
+      // scripts make.
+      const network = networkKeys(request.headers.get("cf-connecting-ip")).creation;
       const signIn = await takeSignIn(env, network, `w:${result.address}`);
       if (!signIn.ok) return limitRefusal(signIn.status);
       let deferHourlyUntil: number | undefined;
