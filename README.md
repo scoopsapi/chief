@@ -65,13 +65,13 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   checks every swap, and the per-swap and daily limits and a stop flag live on chain. Only your wallet can take money
   out. Chief charges no fee. Not audited: you can lose what you put in.
 
-Screenshots from the live site, signed out (Dec 6, 2026; wallet addresses hidden):
+Screenshots from the live site, signed out (Dec 6 and 7, 2026; wallet addresses hidden):
 
-![The live example wallet, read-only: its value and today's change, the "Over the last 24 hours" brief with Bumpwise Traders' market read, and its holdings with a one-line "why it moved" under ZEC and SOL](docs/screenshots/2-example-wallet.png)
+![The live example wallet, read-only: its value and today's change, the tokens Chief watches live, the "Over the last 24 hours" brief with Bumpwise Traders' market read, the "Chief works for you" folds, and its top holdings, each with "Why it moved"](docs/screenshots/2-example-wallet.png)
 
 ![The Danger Zone signed out: Breakout's public record on paper, the builder's own real-money follow account, recent trades, Follow Breakout (invite-only), and the plans beta's facts](docs/screenshots/3-danger-zone.png)
 
-<img src="docs/screenshots/4-phone-why-it-moved.png" alt="The example wallet on a phone: ZEC and SOL each with a one-line reason for its move" width="300" />
+<img src="docs/screenshots/4-phone-why-it-moved.png" alt="The Tokenized stocks example on a phone: NVDAx and TSLAx each with a one-line reason for the day's move and when Chief wrote it" width="300" />
 
 ## Try it in a minute
 
