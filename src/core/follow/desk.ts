@@ -156,6 +156,8 @@ export const PLAN_MAX_GAS_TOPUP_LAMPORTS = 1_000_000_000n;
 /** Every wallet's plan token checks for the day are used up (Budget kind plan_checks). */
 export const PLAN_CHECKS_FULL = "Token checks are at today's limit for everyone; try again tomorrow.";
 export const PLANS_NOT_CONFIGURED = "Plans aren't configured on this server yet.";
+/** A plan's buy refused while the Worker has stopped new buys for every plan (PLAN_BUYS_STOPPED). */
+export const PLAN_BUYS_STOPPED_WHY = "Chief has stopped new buys for every plan: no rule buys; rules that sell keep running";
 
 /** What the desk says when the Worker has no on-chain part (FOLLOW_GUARD_PROGRAM unset). */
 export const NO_CHAIN = "the on-chain part isn't configured on this server (FOLLOW_GUARD_PROGRAM is not set), so nothing can be set up or traded";
@@ -230,6 +232,8 @@ export type DeskOptions = {
   kind?: DeskKind;
   keys?: KeyRing;
   planOpen?: () => boolean;
+  /** Plans: the Worker has stopped new buys for every plan (PLAN_BUYS_STOPPED); sells and money controls go on. */
+  buysStopped?: () => boolean;
   following?: () => boolean;
   /** Plans: the plan account cap's seats. room: whether this owner could take one (reads only); claim: take one (true:
    * taken, or held already); confirm: the account is real, the seat is its for good; release: give back an unconfirmed one. */
@@ -362,6 +366,8 @@ export class Desk {
   readonly kind: DeskKind;
   private readonly keys: KeyRing;
   private readonly planOpen: () => boolean;
+  /** Plans: new buys stopped for every plan by the Worker (PLAN_BUYS_STOPPED). Never read for Breakout. */
+  private readonly buysStopped: () => boolean;
   /** Breakout: the owner is still on the allowlist (taken off: no new copies; sells and backstops go on). */
   private readonly following: () => boolean;
   private readonly planSeat: DeskOptions["planSeat"] | null;
@@ -381,6 +387,7 @@ export class Desk {
     const chief: ChiefSigner = { address: io.chiefKey, sign: (w) => io.sign(w) };
     this.keys = opts.keys ?? { current: async () => chief, ensure: async () => chief };
     this.planOpen = opts.planOpen ?? (() => false);
+    this.buysStopped = opts.buysStopped ?? (() => false);
     this.following = opts.following ?? (() => true);
     this.planSeat = opts.planSeat ?? null;
   }
@@ -1568,6 +1575,7 @@ export class Desk {
     const s = this.state();
     return {
       open,
+      buysStopped: this.buysStopped(),
       accepted: s.accepted,
       status: s.status === "watching" ? "running" : s.status,
       problem: problem ?? s.problem,
@@ -1990,6 +1998,7 @@ export class Desk {
     if (d.tickets.trades[String(e.tradeSeq)]?.exitTicket) throw new Refused("missed", "Breakout's exit had already started");
     if (d.accepted?.version !== this.acceptVersion) throw new Refused("skipped", this.isPlan ? "the plan's warning has new wording to accept: no new buys until you accept it; sells go on" : "the Danger Zone's warning has new wording to accept: no new buys until you accept it; sells and backstops go on");
     if (d.settings.paused) throw new Refused("skipped", this.isPlan ? "you paused the plan: no rule buys; rules that sell keep running" : "you paused following: no new buys; sells and backstops go on");
+    if (this.isPlan && this.buysStopped()) throw new Refused("skipped", PLAN_BUYS_STOPPED_WHY);
     if (d.traderPaused && !o.rule) throw new Refused("skipped", "Breakout's desk is paused: no new buys");
     if (this.heliusOutNow) throw new Refused("skipped", "the desks' daily Solana allowance is used up: no new buys until 00:00 UTC; sales and stop-losses go on");
     if (!this.isPlan && !o.rule && !this.following()) throw new Refused("skipped", "this wallet is no longer on the Danger Zone list: no new copies; sells and backstops go on");

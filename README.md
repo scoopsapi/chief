@@ -185,8 +185,8 @@ checked. A plan's trading key also holds a little fee SOL (0.02 SOL at setup, pl
 send back to your wallet.
 
 So a shutdown would go in this order:
-1. Close new follows and new plans, and stop new buys. Breakout copies stop with a setting; plans have no such switch
-   yet, so their owners would be asked to pause them.
+1. Close new follows and new plans, and stop new buys: an empty `FOLLOW_WALLETS` stops new Breakout copies, an unset
+   `PLAN_OPEN` closes new plans, and `PLAN_BUYS_STOPPED=1` stops every plan's buys. Sales and withdrawals go on.
 2. Keep the site up for a stated period so owners can take their money out, and tell them.
 3. Owners withdraw what their accounts hold (USDC or tokens) and remove the key; each plan sends its fee SOL back.
 4. Only then turn off the servers and destroy the keys.
@@ -269,7 +269,8 @@ To deploy your own copy (a Cloudflare account with Workers and Durable Objects):
 4. For the Danger Zone, deploy the swap guard too (`programs/swap-guard/README.md`: `scripts/guard-build.sh`, then
    `scripts/guard-deploy.mjs`), or point `FOLLOW_GUARD_PROGRAM` at the deployed one, and set its variables
    (`src/worker/env.ts`). Without the guard's address the desks say the on-chain part is not configured; without
-   `FOLLOW_WALLETS` nobody is allowed into Follow Breakout; without `PLAN_KEY_WRAP` there are no plans.
+   `FOLLOW_WALLETS` nobody is allowed into Follow Breakout; without `PLAN_KEY_WRAP` there are no plans. With
+   `PLAN_BUYS_STOPPED` set to `1`, no plan buys anything (rules that sell, and every money control, go on).
 
 ## Limits
 

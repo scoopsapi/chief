@@ -25,6 +25,9 @@ export interface AppEnv extends Env {
   BUILDER_FOLLOW_OWNER?: string;
   /** "Set your plan": "1" opens new plan setups (existing plans always keep working). */
   PLAN_OPEN?: string;
+  /** "1" stops new buys for every plan (rules that sell, and every money control, go on; Breakout never reads it). Unset
+   * or anything else: plans buy as their rules say. No deploy needed (planOpen.ts planBuysStopped). */
+  PLAN_BUYS_STOPPED?: string;
   /** How many plan accounts may exist (a whole number; unset: 25, contract PLAN_ACCOUNT_CAP_DEFAULT). No deploy needed. */
   PLAN_ACCOUNT_CAP?: string;
   /** Secret: base64 of 32 bytes, the AES-GCM key each plan's trading key is stored encrypted under. Unset: no plans. */

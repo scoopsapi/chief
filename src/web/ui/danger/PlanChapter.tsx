@@ -13,6 +13,9 @@ import { RulesPanel } from "./Rules";
 import type { ManageStart } from "./Sheets";
 import { symbolOr, tokenNames } from "./tokenNames";
 
+/** The state line while the Worker has stopped new buys for every plan (PLAN_BUYS_STOPPED). */
+export const PLAN_BUYS_STOPPED_LINE = "Chief has stopped new buys for every plan: no rule buys anything. Rules that sell still run, and you can withdraw under Manage.";
+
 /** How a plan reads now (the pill and the state line). */
 export function planState(s: PlanState): ChapterState | null {
   if (s.status === "not_set_up" || !s.account) return null;
@@ -30,6 +33,8 @@ export function planState(s: PlanState): ChapterState | null {
     };
   switch (s.status) {
     case "running":
+      // The Worker has stopped new buys for every plan (PLAN_BUYS_STOPPED): said in place of "Running", nothing more.
+      if (s.buysStopped) return { head: "Sells only", tone: "paused", text: PLAN_BUYS_STOPPED_LINE };
       return {
         head: "Running",
         tone: "live",

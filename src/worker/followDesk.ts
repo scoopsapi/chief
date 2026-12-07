@@ -30,7 +30,7 @@ import { feedDesk, followAllowlist } from "./follow";
 import { countedJupiterLog, deskRpc } from "./counted";
 import { Desk, PLAN_CHECKS_PER_NETWORK_DAY, PLANS_NOT_CONFIGURED, type DeskKind } from "../core/follow/desk";
 import { planKeyRing, wrapKeyFrom } from "../core/follow/planKey";
-import { claimSeat, liveSeats, planAccountCap, planOpenFor, type PlanSeats } from "../core/follow/planOpen";
+import { claimSeat, liveSeats, planAccountCap, planBuysStopped, planOpenFor, type PlanSeats } from "../core/follow/planOpen";
 import { PLAN_ACCOUNT_CAP_DEFAULT, PLAN_SEAT_HOLD_MS } from "../core/follow/contract";
 import { heliusRpcUrl, type AppEnv } from "./env";
 
@@ -247,7 +247,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
         confirm: () => seats.confirmSeat(owner),
         release: () => seats.releaseSeat(owner),
       };
-      this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => planOpenFor(this.env.PLAN_OPEN, owner), planSeat });
+      this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => planOpenFor(this.env.PLAN_OPEN, owner), buysStopped: () => planBuysStopped(this.env.PLAN_BUYS_STOPPED), planSeat });
       return this.desk;
     }
     const chief = await chiefSigner(this.env.FOLLOW_CHIEF_KEY);

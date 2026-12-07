@@ -24,6 +24,13 @@ export function planOpenToAll(setting: string | undefined): boolean {
   return setting !== undefined && setting.trim() === "1";
 }
 
+/** Whether the Worker variable PLAN_BUYS_STOPPED stops new buys for every plan: exactly "1" (spaces around it allowed).
+ * Unset or anything else: plans buy as their rules say. It stops buys only: sells, stop-losses, withdrawals, removing the
+ * key, the fee SOL's return and every other money control go on, and Follow Breakout never reads it. No deploy needed. */
+export function planBuysStopped(setting: string | undefined): boolean {
+  return setting !== undefined && setting.trim() === "1";
+}
+
 /** The plan account cap from the Worker variable PLAN_ACCOUNT_CAP (a whole number, 0 or more); unset or not a whole
  * number: PLAN_ACCOUNT_CAP_DEFAULT. Changing the variable needs no deploy. */
 export function planAccountCap(setting: string | undefined, fallback: number): number {

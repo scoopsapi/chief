@@ -510,6 +510,9 @@ export type PlanState = {
    * addresses are ignored, never read as "open to all"); unset or anything else: closed to everyone. Closed: existing
    * plans keep working, sells are never blocked, but no new plan can be set up ("Plans are closed during the beta"). */
   open: boolean;
+  /** New buys are stopped for every plan (Worker variable PLAN_BUYS_STOPPED exactly "1"): no rule buys; rules that sell,
+   * withdrawals and every money control go on. False (or absent) otherwise. */
+  buysStopped?: boolean;
   accepted: { at: string; version: number } | null;
   status: "not_set_up" | "running" | "paused" | "stopped" | "problem";
   problem: string | null;
