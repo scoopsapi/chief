@@ -120,7 +120,9 @@ A typical check costs about 6 to 20 credits, and a "why" look about 8.
 ## Other services
 
 - **Anthropic (Claude Sonnet 5.5 and Haiku 5.5):** writes the brief and the card wording, decides which cards are
-  worth showing, and reads standing orders written in plain words. Numbers are placeholders that code fills in.
+  worth showing, and reads standing orders written in plain words. Numbers are placeholders that code fills in, and
+  Claude's wording may hold no web address or domain name. A high-severity revoke or exit card is always shown, in
+  plain wording if Claude left it out.
 - **Helius:** Solana RPC (reads, simulation, priority fees, sending).
 - **Jupiter:** swap routes for exit cards (no key needed).
 - **Bumpwise Traders' public desk** (`bumpwise.dev/data/site.json`): the market read and trade notes. Public data,
@@ -151,6 +153,13 @@ HTTPS doesn't depend on a Cloudflare rule: the page and its files (`public/_head
 real host moves itself to https before anything else runs (the first script in `index.html`; never on localhost,
 `*.localhost`, `*.test` or a bare IP address). From an http page the agent's socket and every POST are refused as
 cross-site.
+
+The same places send the other browser protections: `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, and a `Content-Security-Policy` that only
+stops framing, `<base>`, plugins and forms posting elsewhere. The full policy (scripts, styles, images, connections)
+is sent as `Content-Security-Policy-Report-Only` for now: it blocks nothing, and a browser's console lists anything it
+would block. It allows the two inline scripts in `index.html` by hash, so after changing either one, put its new hash
+in `src/worker/hsts.ts` and `public/_headers` (`npm test` fails until you do and says which).
 
 To deploy your own copy:
 1. Change the Worker `name` in `wrangler.jsonc` and in `scripts/check-target.mjs` (the deploy guard only allows one
