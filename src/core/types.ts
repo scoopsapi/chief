@@ -48,6 +48,8 @@ export type Candidate = {
   remainder?: number; // e.g. accounts left for the next run when one transaction cannot hold them all
   caseFile?: CaseFile; // insight cards: the investigation behind it
   orderId?: string; // order cards: the standing order that tripped
+  /** Dollars at stake, from code: an exit's holding value, a revoke's value a delegate can move (decide's always-shown rule). */
+  exposureUsd?: number;
 };
 
 /**

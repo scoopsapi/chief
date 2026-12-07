@@ -121,8 +121,9 @@ A typical check costs about 6 to 20 credits, and a "why" look about 8.
 
 - **Anthropic (Claude Sonnet 5.5 and Haiku 5.5):** writes the brief and the card wording, decides which cards are
   worth showing, and reads standing orders written in plain words. Numbers are placeholders that code fills in, and
-  Claude's wording may hold no web address or domain name. A high-severity revoke or exit card is always shown, in
-  plain wording if Claude left it out.
+  Claude's wording may hold no web address or domain name (only bumpwise.dev, which Chief credits itself). A
+  high-severity revoke or exit card with $100 or more at stake is always shown, in plain wording if Claude left it
+  out; it never pushes out a standing-order card.
 - **Helius:** Solana RPC (reads, simulation, priority fees, sending).
 - **Jupiter:** swap routes for exit cards (no key needed).
 - **Bumpwise Traders' public desk** (`bumpwise.dev/data/site.json`): the market read and trade notes. Public data,
