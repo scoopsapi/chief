@@ -47,7 +47,9 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 - **Your trading.** Once a day, from your own last 30 days of trades and your all-time profit and loss, it points out a
   few habits (holding losers longer than winners, selling before a token kept rising, buying back right after a losing
   sale, adding to positions that kept falling, one token taking most of your buys), each with its numbers and with SOL's
-  own move alongside, and offers a matching standing order you can turn on. Never advice to buy or sell; only you see it.
+  own move alongside, and offers a matching standing order you can turn on. Never advice to buy or sell. On your
+  wallet only you see it; the example wallets (the demo and the samples) show theirs too, read-only, worded for "this
+  wallet", with nothing to turn on, so you can see it without connecting.
 - **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
 - **Get SOL back, out of the way.** Rent sitting in empty token accounts waits behind the "Clean up" button (with its
   dollar amount) until you want it; you pick exactly which accounts go.
@@ -102,7 +104,7 @@ and the run console lists each call under "Data by CoinGecko API".
 | `/onchain/simple/networks/solana/token_price/{addresses}` | Price and 24-hour change for the holdings view, and the watcher's minute-by-minute checks (up to 100 tokens a call) |
 | WebSocket `stream.coingecko.com/v1` (`OnchainSimpleTokenPrice`) | Live prices while the page is open |
 | `/onchain/wallets/{address}/pnl` | Your average buy price per token ("vs buy"), standing orders like "tell me if it's down 50% from what I paid", and your all-time win rate in "Your trading" |
-| `/onchain/networks/solana/wallets/{address}/trades` | "Your trading": your own swaps over the last 30 days (at most 5 pages of 300, once a day), for hold times, sales, buy-backs and where your buys went |
+| `/onchain/networks/solana/wallets/{address}/trades` | "Your trading": your own swaps over the last 30 days (at most 5 pages of 300, once a day), for hold times, sales, buy-backs and where your buys went; the same, read-only, for each example wallet |
 | `/simple/price` | SOL's price, and the 24-hour change of a tokenized stock's other versions |
 | `/onchain/networks/solana/tokens/{address}/info` | Safety details (mint and freeze authority, top-10 holders, GeckoTerminal score) and categories |
 | `/onchain/networks/solana/pools/multi/{addresses}`, `/pools/{pool}`, `/tokens/{address}/pools` | Pool liquidity and price moves, for the exit warning and the why |
@@ -281,7 +283,8 @@ Signing in or opening the page starts a fresh look only when the last one is old
   wallet's own), however many people open it. While an example is awake its own check every 4 hours keeps it fresh, so
   visits only fill a gap or wake one that slept a week without visits (that first visit looks at once); at most 6 visit
   looks a day per example, besides its own checks and the price watcher's wake-ups. What they spend counts against the
-  looks-at-others share below.
+  looks-at-others share below. A visit also reads the example's trading ("This wallet's trading habits") once a day,
+  a few seconds after the visit and never slowing it, from the same share; when that share is used up, the panel says so.
 
 - **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new agents a day
   in all; past that a new wallet still signs in, and its scheduled checks start at the next 00:00 UTC (the page says

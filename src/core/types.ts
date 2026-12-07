@@ -265,7 +265,7 @@ export type ChiefState = {
   whys?: Record<string, HoldingWhy>; // by mint: the latest look into why each holding moved
   market?: MarketMood | null; // Bumpwise Traders' market read, when fresh
   trades?: TradeRecord[]; // your trades from the Trade tab, newest first
-  trading?: TradingAnalysis | null; // "Your trading": only ever in the signed-in owner's own agent
+  trading?: TradingAnalysis | null; // "Your trading": the signed-in owner's own agent, and (read-only) the example wallets
 };
 
 /** A standing order "Your trading" suggests. The rule lives here, on the server; the page only ever sends the id. */
@@ -280,8 +280,8 @@ export type TradingFinding = {
 };
 
 /**
- * "Your trading": what code found in the owner's own trades (CoinGecko's wallet trades and profit and loss), read at
- * most once a day. ok: findings (possibly none); too_few: not enough trades yet; bot: the wallet trades like a bot, so
+ * "Your trading": what code found in the wallet's own trades (CoinGecko's wallet trades and profit and loss), read at
+ * most once a day: for the owner, and read-only (worded "this wallet", no suggestions) on the example wallets. ok: findings (possibly none); too_few: not enough trades yet; bot: the wallet trades like a bot, so
  * no reading of habits; unavailable: CoinGecko did not answer or the daily limit is used up.
  */
 export type TradingAnalysis = {

@@ -11,6 +11,7 @@ import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
 import { newKey, type TestKey } from "./support/keys";
 import { addUsdcAndImpostor, standardWallet } from "./support/wallets";
+import { ordinaryTrader } from "./support/trading";
 import { World } from "./support/world";
 
 const chrome = await openChrome("redesign-page.e2e.ts");
@@ -400,6 +401,32 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await row(gone).locator(".h-why-made").waitFor();
     if (shots) await row(gone).screenshot({ path: `${shots}/why-dated-390.png` });
     await noOverflow("a holding's dated why at 390 px");
+  });
+
+  it("an example wallet shows its trading habits read-only, worded for this wallet with nothing to turn on; a looked-up wallet shows none", async () => {
+    await fresh(390, 844);
+    await standardWallet(world, DEMO_WALLET);
+    ordinaryTrader(world, DEMO_WALLET);
+    await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    const fold = page.locator("details.fold").filter({ has: page.locator("summary", { hasText: "This wallet's trading habits" }) });
+    await fold.locator("summary").click();
+    const panel = fold.locator("section.trading");
+    await expect.poll(() => panel.getAttribute("data-status"), { timeout: 40_000 }).toBe("ok");
+    expect(await panel.locator(".trading-finding").count()).toBe(2);
+    const text = await panel.innerText();
+    expect(text).toContain("From this wallet's trades over the last 30 days (10 transactions) and its all-time profit and loss, from CoinGecko.");
+    expect(text).toContain("What Chief notices about this wallet's habits, read-only. Never advice to buy or sell.");
+    expect(text).not.toMatch(/\b(you|your)\b/i);
+    expect(await panel.getByRole("button").count()).toBe(0); // no "Turn on"
+    expect(await page.locator("summary", { hasText: "Your trading habits" }).count()).toBe(0);
+    await noOverflow("an example's trading habits at 390 px");
+    // A wallet someone looks up (not an example) has no trading panel at all.
+    const pasted = await key();
+    ordinaryTrader(world, pasted.address);
+    await page.goto(`${chief.url.origin}/?w=${pasted.address}`);
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 40_000 });
+    expect(await page.locator("summary", { hasText: /trading habits/ }).count()).toBe(0);
   });
 
   it("raised no page errors", () => {

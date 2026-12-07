@@ -61,7 +61,8 @@ export type ClaudeRequest = { model: string; system?: unknown; tools?: { name: s
 type Override = (r: { service: Recorded["service"]; method: string; url: URL; body: unknown }) => Response | Promise<Response> | undefined;
 
 const isBriefRequest = (body: unknown) => typeof (body as { system?: unknown })?.system === "string" && ((body as { system: string }).system).startsWith("You write a short brief");
-const isTradingRequest = (body: unknown) => typeof (body as { system?: unknown })?.system === "string" && ((body as { system: string }).system).startsWith("You describe one person's own trading");
+// The owner's trading prompt, or the one for an example wallet ("You describe the trading habits of one Solana wallet").
+const isTradingRequest = (body: unknown) => typeof (body as { system?: unknown })?.system === "string" && /^You describe (one person's own trading|the trading habits of one Solana wallet)/.test((body as { system: string }).system);
 
 /** One leg of a swap as CoinGecko's wallet trades endpoint answers it (the `attributes` of one item). */
 export type TradeItem = {

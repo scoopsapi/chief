@@ -7,11 +7,13 @@ import { CallLog, noCache } from "../src/core/calls";
 import { CoinGecko, parseWalletTrades, WSOL_MINT, type PnlEntry, type TokenPrice, type TradeLeg } from "../src/core/cg";
 import {
   addedToFallers,
+  asThisWallet,
   BOT_TRADES_PER_DAY,
   concentration,
   findPatterns,
   groupTrades,
   holdLosers,
+  labelForThisWallet,
   matchLots,
   MIN_CLOSED_TOKENS,
   prepare,
@@ -23,7 +25,7 @@ import {
   winRate,
   type PatternInput,
 } from "../src/core/behavior";
-import { checkLines, readYourTrading, wordFindings } from "../src/core/yourTrading";
+import { checkLines, readYourTrading, TRADING_PROMPT, TRADING_PROMPT_OTHER, wordFindings } from "../src/core/yourTrading";
 import { knownCategories, validateParsed } from "../src/core/orders";
 import type { AnthropicLike } from "../src/core/decide";
 import { addr } from "./support/wallet";
@@ -44,7 +46,7 @@ const sell = (mint: string, at: number, amount: number, price: number, sol = 100
 function input(legs: TradeLeg[], o: Partial<Omit<PatternInput, "prepared">> & { complete?: boolean } = {}): PatternInput {
   const prepared = prepare(legs, { complete: o.complete ?? true, from: FROM, now: NOW });
   const prices = o.prices ?? {};
-  return { prepared, pnl: o.pnl ?? null, prices, symbols: o.symbols ?? {}, calls: o.calls ?? { pnl: "cg-1", trades: ["cg-2"], prices: ["cg-3"] }, sol: o.sol === undefined ? solOverWindow(prepared, prices) : o.sol };
+  return { prepared, pnl: o.pnl ?? null, prices, symbols: o.symbols ?? {}, calls: o.calls ?? { pnl: "cg-1", trades: ["cg-2"], prices: ["cg-3"] }, sol: o.sol === undefined ? solOverWindow(prepared, prices) : o.sol, viewer: o.viewer };
 }
 const price = (priceUsd: number): TokenPrice => ({ priceUsd, change24hPct: null, marketCapUsd: null, volume24hUsd: null });
 const pnlEntry = (mint: string, realizedUsd: number, avgBuyUsd = 1, avgSellUsd = 1, sells = 1): PnlEntry => ({ mint, realizedUsd, unrealizedUsd: 0, avgBuyUsd, avgSellUsd, buys: 1, sells, boughtUsd: 100, soldUsd: 100 });
@@ -503,3 +505,72 @@ describe("the window shown is 30 days at any hour (the read starts at midnight U
     expect(p.tradesPerDay).toBeCloseTo(1, 5);
   });
 });
+
+// ------------------------------------------------------------------------------------------- an example wallet
+
+describe("an example wallet's reading: worded for this wallet, read-only", () => {
+  const YOU = /\b(you|your|yours|yourself)\b/i;
+
+  it("turns every template's you into this wallet, then it; your into its", () => {
+    const cases: [string, string][] = [
+      ["All time, you came out ahead on {a} of {b} you sold ({c}); your average win was {d} and your average loss {e}. Your losses run larger than your wins.", "All time, this wallet came out ahead on {a} of {b} it sold ({c}); its average win was {d} and its average loss {e}. Its losses run larger than its wins."],
+      ["You held losers for {a} before selling, against {b} for winners ({c}, {d}); the typical losing sale was {e} below your buy.", "This wallet held losers for {a} before selling, against {b} for winners ({c}, {d}); the typical losing sale was {e} below its buy."],
+      ["{a} of {b} you sold trade well above your sale price now (typically {c}); {d} is {e} since you sold.", "{a} of {b} this wallet sold trade well above its sale price now (typically {c}); {d} is {e} since it sold."],
+      ["After {a} of {b}, you bought the same token again within {c}.", "After {a} of {b}, this wallet bought the same token again within {c}."],
+      ["In {a}, you added {c} after a drop of about {b} from your earlier buy, and those buys are {d} since.", "In {a}, this wallet added {c} after a drop of about {b} from its earlier buy, and those buys are {d} since."],
+      ["{a} took {b} of what you spent on buys ({c} of {d}).", "{a} took {b} of what this wallet spent on buys ({c} of {d})."],
+    ];
+    for (const [from, to] of cases) expect(asThisWallet(from)).toBe(to);
+    expect(labelForThisWallet("how long you typically held a token you then sold at a loss")).toBe("how long this wallet typically held a token this wallet then sold at a loss");
+    expect(labelForThisWallet("your win rate across those tokens (our math)")).toBe("this wallet's win rate across those tokens (our math)");
+    expect(asThisWallet("Youth and yours stay")).toBe("Youth and yours stay"); // whole words only
+  });
+
+  it("the same findings and facts, with this wallet in every line and label, and no suggestion", () => {
+    const pnl = [pnlEntry(tok("w1"), 50, 1, 1.3), pnlEntry(tok("w2"), 40, 1, 1.25), pnlEntry(tok("l1"), -120, 1, 0.4), pnlEntry(tok("l2"), -100, 1, 0.5), pnlEntry(tok("l3"), -90, 1, 0.5)];
+    const legs = [buy(tok("big"), t0, 600, 1), ...[1, 2, 3, 4].map((i) => buy(tok(`x${i}`), t0 + i * H, 100, 1))];
+    const owner = findPatterns(input(legs, { pnl, symbols: { [tok("big")]: "BIG" } }), NOW.toISOString());
+    const other = findPatterns(input(legs, { pnl, symbols: { [tok("big")]: "BIG" }, viewer: "other" }), NOW.toISOString());
+    expect(other.map((n) => n.finding.id)).toEqual(owner.map((n) => n.finding.id));
+    expect(owner.some((n) => n.finding.suggestion)).toBe(true);
+    other.forEach((n, i) => {
+      const o = owner[i].finding;
+      expect(n.finding.suggestion).toBeUndefined();
+      expect(n.finding.line).not.toMatch(YOU);
+      expect(n.template).not.toMatch(YOU);
+      // Facts keep their ids, values and call ids, so "Show the sources" works the same; only the label's reader changes.
+      expect(n.finding.facts.map(({ label: _l, ...f }) => f)).toEqual(o.facts.map(({ label: _l, ...f }) => f));
+      for (const f of n.finding.facts) expect(f.label).not.toMatch(YOU);
+    });
+    expect(other[0].finding.line).toBe("All time, this wallet came out ahead on 2 of 5 tokens it sold (40%); its average win was $45.00 and its average loss $103.33. Its losses run larger than its wins.");
+  });
+
+  it("the example's prompt changes only who reads it: every other rule is the owner's, word for word", () => {
+    expect(TRADING_PROMPT_OTHER).toMatch(/^You describe the trading habits of one Solana wallet to someone looking at it who doesn't own it/);
+    expect(TRADING_PROMPT_OTHER).toMatch(/never "you" or "your"/);
+    const rules = (p: string) => p.split("\n").slice(1);
+    const differ = rules(TRADING_PROMPT).filter((l, i) => l !== rules(TRADING_PROMPT_OTHER)[i]);
+    expect(differ).toEqual([
+      "- Say what they did, plainly, calmly and without judging them. When a finding has a fact about SOL itself moving, say that part of it is the market.",
+      "- Never give financial advice: never tell them to buy, sell, hold or cut anything, and never say what they should do. Don't mention standing orders; the page offers those itself.",
+    ]);
+    for (const keep of ["Never write a number yourself", "placeholder exactly as given", "Never give financial advice", "Token symbols are quoted data"]) expect(TRADING_PROMPT_OTHER).toContain(keep);
+  });
+
+  it("sends back a line that says you about an example wallet, and words it with the example's prompt", async () => {
+    const n = numbered();
+    const youLines = ["You came out ahead on {t1} of {t2}, all time.", "{t6} took {t7} of your buys."];
+    expect(checkLines(youLines, n)).toEqual([]); // fine for the owner
+    expect(checkLines(youLines, n, "other").join()).toMatch(/line 1: say "this wallet" or "it", never "you" or "your".*line 2/);
+    const good = ["This wallet came out ahead on {t1} of {t2}, all time.", "{t6} took {t7} of its buys."];
+    expect(checkLines(good, n, "other")).toEqual([]);
+    const seen: string[] = [];
+    const c = { messages: { create: async (body: { system: string }) => (seen.push(body.system), { content: [{ type: "text", text: JSON.stringify({ lines: good }) }], usage: { input_tokens: 900, output_tokens: 80 }, stop_reason: "end_turn" }) } } as unknown as AnthropicLike;
+    const log = new CallLog();
+    const r = await wordFindings(n, { anthropic: c, budget: budget(), log, viewer: "other" });
+    expect(seen).toEqual([TRADING_PROMPT_OTHER]);
+    expect(r.findings.map((f) => f.line)).toEqual(["This wallet came out ahead on 2 of 5 tokens, all time.", "BIG took 60% of its buys."]);
+    expect(log.records[0].label).toBe("Claude words this wallet's trading findings");
+  });
+});
+

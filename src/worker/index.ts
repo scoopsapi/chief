@@ -519,7 +519,10 @@ async function exampleLook(env: AppEnv, agent: Awaited<ReturnType<typeof agentFo
     const last = await agent.lastLook();
     return { started: false, saved: last !== null, savedAt: last?.at ?? null, runId: last?.runId ?? null, reason };
   };
-  if (await lookOthersRefusal(env)) return saved("looks at other wallets have used today's share of the budget; this is the last look");
+  if (await lookOthersRefusal(env)) {
+    await agent.visitPublicTrading(wallet); // free: it only records that the share is used up
+    return saved("looks at other wallets have used today's share of the budget; this is the last look");
+  }
   const claudeBefore = await agent.claudeSpentToday();
   const r = (await agent.visitPublic(wallet)) as LookResult;
   if (!r.started) return saved(r.reason ?? "this is the last look");

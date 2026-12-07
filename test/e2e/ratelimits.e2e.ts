@@ -597,6 +597,12 @@ describe("GET /api/limits", SLOW, () => {
 describe("the shared budget and sign-in", SLOW, () => {
   it("looks at other wallets, signed in or not, stop at their share of the day; own wallets and receipts keep working", async ({ expect }) => {
     await clearOfTheHour();
+    // An example wallet opened earlier in this file reads its trading once a day, a few seconds after the visit, and
+    // records that against the looks-at-others share: let those readings land before the share is measured below.
+    for (const ex of [DEMO_WALLET, ...SAMPLE_WALLETS.map((x) => x.address)]) {
+      if (!(await chief.agentKv(ex, "public").catch(() => null))) continue; // never opened here
+      await chief.waitForState(ex, (s) => !!s.trading, 30_000);
+    }
     const owner = await newKey();
     await standardWallet(world, owner.address);
     const { cookie } = await chief.signInAndFirstRun(owner);

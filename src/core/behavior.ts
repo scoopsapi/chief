@@ -1,7 +1,8 @@
-// "Your trading": what the owner's own trades say about their habits. Code reads CoinGecko's wallet trades (the last 30
-// days) and wallet profit and loss (all time) and finds a few patterns, each with a minimum sample below which it says
-// nothing. Every number here is code's; Claude only words the findings (see behaviorWords.ts). A pattern may carry one
-// suggested standing order from our fixed rule set, which the owner can switch on. Nothing here ever trades.
+// "Your trading": what a wallet's own trades say about its habits (for its owner, or read-only on an example wallet,
+// worded "this wallet": asThisWallet). Code reads CoinGecko's wallet trades (the last 30 days) and wallet profit and
+// loss (all time) and finds a few patterns, each with a minimum sample below which it says nothing. Every number here
+// is code's; Claude only words the findings (see yourTrading.ts). A pattern may carry one suggested standing order from
+// our fixed rule set, which the owner can switch on (never on an example). Nothing here ever trades.
 //
 // How trades are read: one swap routed through several pools comes back as several legs with the same transaction
 // hash, so legs are grouped by hash and netted per token (a token that only passes through the route nets to about
@@ -240,8 +241,12 @@ export function prepare(legs: readonly TradeLeg[], o: { complete: boolean; from:
 /** A finding before its fact ids are numbered: facts keyed a, b, c..., and a template line citing them as {a}. */
 export type Draft = { id: TradingFinding["id"]; facts: (Omit<Fact, "id" | "asOf"> & { key: string })[]; template: string; rule?: OrderRule; text?: string };
 
+/** Who reads the findings: the wallet's owner ("you"), or someone looking at an example wallet ("this wallet"). */
+export type Viewer = "owner" | "other";
+
 export type PatternInput = {
   prepared: Prepared;
+  viewer?: Viewer; // "owner" when left out
   pnl: PnlEntry[] | null;
   prices: Record<string, TokenPrice>;
   symbols: Record<string, string>; // by mint, from CoinGecko's profit and loss (cleaned here before use)
@@ -475,6 +480,24 @@ export function suggestionId(finding: TradingFinding["id"], rule: OrderRule): st
   return `${finding}.${rule.type}.${scope}.${n}`;
 }
 
+/**
+ * Code's own line for someone who doesn't own the wallet: the first "you" becomes "this wallet" and later ones "it",
+ * "your" becomes "its". Every template is written with "you" as the subject, so this reads naturally for all of them
+ * ("This wallet held losers for {a} ... below its buy"); test/behavior.test.ts checks each one.
+ */
+export function asThisWallet(line: string): string {
+  let first = true;
+  return line
+    .replace(/\b(Y|y)ou\b/g, (_m, y: string) => {
+      const out = first ? "this wallet" : "it";
+      first = false;
+      return y === "Y" ? out[0].toUpperCase() + out.slice(1) : out;
+    })
+    .replace(/\b(Y|y)our\b/g, (_m, y: string) => (y === "Y" ? "Its" : "its"));
+}
+/** A fact's label read on its own: "you" is always "this wallet" there (no earlier mention for "it" to point to). */
+export const labelForThisWallet = (label: string) => label.replace(/\byour\b/g, "this wallet's").replace(/\byou\b/g, "this wallet");
+
 /** A finding and its template line in numbered placeholders ({t3}), which the wording step checks Claude against. */
 export type Numbered = { finding: TradingFinding; template: string };
 
@@ -485,10 +508,13 @@ export type Numbered = { finding: TradingFinding; template: string };
 export function findPatterns(input: PatternInput, asOf: string): Numbered[] {
   const out: Numbered[] = [];
   const seen = new Set<string>();
+  const other = input.viewer === "other";
   let n = 0;
   for (const p of PATTERNS) {
-    const d = p(input);
-    if (!d) continue;
+    const found = p(input);
+    if (!found) continue;
+    // Someone else's wallet (an example): "this wallet" in code's line and labels, and no suggestion (read-only).
+    const d: Draft = other ? { ...found, template: asThisWallet(found.template), facts: found.facts.map((f) => ({ ...f, label: labelForThisWallet(f.label) })), rule: undefined, text: undefined } : found;
     const ids: Record<string, string> = {};
     const facts: Fact[] = d.facts.map(({ key, ...f }) => {
       ids[key] = `t${++n}`;
@@ -518,6 +544,7 @@ export function solOverWindow(prepared: Prepared, prices: Record<string, TokenPr
 /** Plain words for a wallet that trades like a bot, or has too few trades, shown instead of findings. */
 export const BOT_REASON = (perDay: number) => `This wallet trades like a bot (about ${Math.round(perDay)} transactions a day), so I don't read habits from it.`;
 export const TOO_FEW_REASON = "Not enough trades yet: I need a few more buys and sales before your habits say anything.";
+export const TOO_FEW_REASON_OTHER = "Not enough trades yet: I need a few more buys and sales before this wallet's habits say anything.";
 
 /** Whether there is enough to read at all: enough trades in the window, or enough tokens with results all time. */
 export function enoughToRead(prepared: Prepared, pnl: PnlEntry[] | null): boolean {

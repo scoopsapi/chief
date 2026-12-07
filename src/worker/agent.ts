@@ -34,7 +34,7 @@ import type { MoveEvent, Watcher } from "./watcher";
 import type { Connection, ConnectionContext } from "agents";
 import type { AppEnv } from "./env";
 import { CHECK_INTERVAL_MS, CHECK_INTERVAL_S, publicLookDue } from "./schedule";
-import { takeNewAgent, windowOf } from "./limits";
+import { budgetView, recordLookOthers, takeNewAgent, windowOf } from "./limits";
 
 export type { ChiefState } from "../core/types";
 
@@ -53,7 +53,8 @@ const SAME_VISIT_MS = 30 * 60_000; // page opens within this long of the last co
 const CLEANUP_MENTION_DAYS = 7; // the brief mentions housekeeping at most this often
 const SENDING_HOLD_MS = 3 * 60_000; // a sent card can't be sent again this long (a blockhash lives about 1 to 2 minutes)
 const MAX_ORDERS = 10;
-/** "Your trading" is read at most once a day per wallet (our rule), on the owner's open; never hourly. */
+/** "Your trading" is read at most once a day per wallet (our rule), on the owner's open (or a visit to an example
+ * wallet); never hourly. */
 const TRADING_EVERY_MS = 24 * 3600_000;
 /** After CoinGecko failed to answer, the owner's next open may try again this much later (our rule). */
 const TRADING_RETRY_MS = 3600_000;
@@ -221,11 +222,22 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   // ------------------------------------------------------------------------------------------------ your trading
 
-  /** Only a wallet's own agent reads its trading: never a read-only look ("peek-…") or a public demo or sample wallet.
-   * The same test says who reads its brief: the owner, or someone else ("this wallet"). */
-  private tradingAllowed(): boolean {
+  /** A wallet's own agent: not a read-only look ("peek-…") and not a public demo or sample wallet. Only it may act on
+   * "Your trading"'s suggestions, and the same test says who reads its brief: the owner, or someone else ("this wallet"). */
+  private isOwnAgent(): boolean {
     const w = this.state.wallet;
     return !!w && !this.name.startsWith("peek-") && this.kvGet("public") !== "1" && w !== DEMO_WALLET && !SAMPLE_WALLETS.some((s) => s.address === w);
+  }
+
+  /** One of the example wallets (the demo or a sample), in its own public agent: never a peek at any other address. */
+  private isExampleAgent(): boolean {
+    const w = this.state.wallet;
+    return !!w && this.name === w && (w === DEMO_WALLET || SAMPLE_WALLETS.some((s) => s.address === w));
+  }
+
+  /** Who may have their trading read: the owner's own agent, and (read-only, as "this wallet") the example wallets. */
+  private tradingReadAllowed(): boolean {
+    return this.isOwnAgent() || this.isExampleAgent();
   }
 
   /** Due when never read, a day after the last read, or an hour after a read CoinGecko didn't answer. */
@@ -237,11 +249,16 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   }
 
   /**
-   * Reads the owner's trading (see core/yourTrading.ts): their trades over the last 30 days and their profit and loss,
-   * the patterns in them, one worded line per finding. Scheduled by the owner's open; at most once a day.
+   * Reads the wallet's trading (see core/yourTrading.ts): its trades over the last 30 days and its profit and loss,
+   * the patterns in them, one worded line per finding. Scheduled by the owner's open, or by a visit to an example
+   * wallet; at most once a day. An example's reading is worded for "this wallet", has no suggestions, and is paid from
+   * the looks-at-others share of the day's budget like the example's own looks (limits.ts OTHERS_SHARE): when that share
+   * is used up, it says so and waits for the next day.
    */
   async analyzeTrading() {
-    if (!this.tradingAllowed() || !this.tradingDue()) return;
+    if (!this.tradingReadAllowed() || !this.tradingDue()) return;
+    const example = !this.isOwnAgent();
+    const whose = example ? "this wallet's" : "your";
     this.kvSet("tradingAt", new Date().toISOString()); // claimed before any await, so a second open can't start another
     const budget = budgetStub(this.env);
     const usage = await budget.usage().catch(() => null);
@@ -251,18 +268,25 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       if (!this.state.trading || this.state.trading.status === "unavailable") this.setState({ ...this.state, trading: failed });
     };
     if (!usage || usage.coingecko_credits.spent >= usage.coingecko_credits.cap) {
-      keep({ v: 1, at: new Date().toISOString(), status: "unavailable", reason: "The daily CoinGecko limit is used up; I'll read your trades after midnight UTC.", window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
+      keep({ v: 1, at: new Date().toISOString(), status: "unavailable", reason: `The daily CoinGecko limit is used up; I'll read ${whose} trades after midnight UTC.`, window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
+      return;
+    }
+    if (example && !(await budgetView(this.env).catch(() => null))?.lookOthers.open) {
+      keep({ v: 1, at: new Date().toISOString(), status: "unavailable", reason: "Looks at other wallets have used today's share of the budget; I'll read this wallet's trades after midnight UTC.", window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
       return;
     }
     const log = new CallLog(3);
     const cg = new CoinGecko(this.env.COINGECKO_API_KEY, log, workersCache(this.env));
     let r: Awaited<ReturnType<typeof readYourTrading>>;
     try {
-      r = await readYourTrading(this.state.wallet!, { cg, anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log });
+      r = await readYourTrading(this.state.wallet!, { cg, anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log, viewer: example ? "other" : "owner" });
     } catch {
-      r = { analysis: { v: 1, at: new Date().toISOString(), status: "unavailable", reason: "I couldn't read your trades this time; I'll try again later.", window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [...log.records] }, costUsd: 0 };
+      r = { analysis: { v: 1, at: new Date().toISOString(), status: "unavailable", reason: `I couldn't read ${whose} trades this time; I'll try again later.`, window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [...log.records] }, costUsd: 0 };
     }
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
+    // An example's reading also counts against the looks-at-others share (the main ledger is recorded above for
+    // CoinGecko, and by claudeBudget for Claude).
+    if (example) await recordLookOthers(this.env, { coingecko_credits: log.credits("coingecko"), claude_usd: r.costUsd });
     if (r.analysis.status === "unavailable") return keep(r.analysis);
     this.kvSet("tradingFailed", "0");
     this.setState({ ...this.state, trading: r.analysis });
@@ -273,7 +297,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
    * one stored with today's suggestion, saved through the same path and limit as any order. Turning it on twice keeps one.
    */
   turnOnSuggestion(id: string): { ok: true; order: StandingOrder } | { ok: false; reason: string } {
-    if (!this.tradingAllowed()) return { ok: false, reason: "Suggestions are only for your own wallet." };
+    if (!this.isOwnAgent()) return { ok: false, reason: "Suggestions are only for your own wallet." };
     const s = (this.state.trading?.findings ?? []).map((f) => f.suggestion).find((x) => x?.id === id);
     if (!s) return { ok: false, reason: "That suggestion isn't in today's reading of your trading." };
     const already = (this.state.orders ?? []).find((o) => o.suggestionId === s.id);
@@ -933,7 +957,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const since = this.kvGet("visitSince") || null;
     this.setState({ ...this.state, lastSeenAt: since });
     // "Your trading", when a day has passed since the last read: a few seconds later, without holding up the page.
-    if (this.tradingAllowed() && this.tradingDue(now)) await this.schedule(3, "analyzeTrading");
+    if (this.isOwnAgent() && this.tradingDue(now)) await this.schedule(3, "analyzeTrading");
     const briefIsCurrent = this.state.brief && !newVisit && now - Date.parse(this.state.brief.at) < SAME_VISIT_MS;
     if (briefIsCurrent) return { ok: true, since };
     const lastRunAt = this.state.lastRun?.finishedAt ?? this.state.lastRun?.startedAt;
@@ -965,9 +989,26 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.clearStuckRun();
     // Checked and started with no await between them (run() marks itself running before its first await), so two visits
     // at once can't both start a look.
-    if (!publicLookDue(this.state.lastRun?.startedAt, this.state.status === "running", now)) return { started: false, reason: `Chief looked at this example in the last ${CHECK_INTERVAL_S / 3600} hours; this is that look`, runId: this.state.lastRun?.id ?? null };
+    if (!publicLookDue(this.state.lastRun?.startedAt, this.state.status === "running", now)) {
+      await this.tradingAfterVisit(now);
+      return { started: false, reason: `Chief looked at this example in the last ${CHECK_INTERVAL_S / 3600} hours; this is that look`, runId: this.state.lastRun?.id ?? null };
+    }
     await this.run("peek");
+    // After the look, so the look's measured Claude spend (exampleLook) doesn't include the trading read's.
+    await this.tradingAfterVisit(Date.now());
     return { started: true, runId: this.state.lastRun?.id ?? null };
+  }
+
+  /** An example wallet's trading, read-only, when a day has passed since the last read: a few seconds after the visit. */
+  private async tradingAfterVisit(now: number) {
+    if (this.isExampleAgent() && this.tradingDue(now)) await this.schedule(3, "analyzeTrading");
+  }
+
+  /** A visit to an example that started no look because the looks-at-others share is used up: the trading reading
+   * still gets its turn, which then says plainly that the share is used up (reading nothing and spending nothing). */
+  async visitPublicTrading(wallet: string) {
+    if (this.state.wallet !== wallet) return;
+    await this.tradingAfterVisit(Date.now());
   }
 
   /** After a run: write the brief the owner's visit asked for, or a first one, or one for a read-only look. */
@@ -1059,7 +1100,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       }
     }
     const ordersTripped = (this.state.orders ?? []).filter((o) => o.lastTrippedAt && (!since || o.lastTrippedAt > since)).map((o) => o.text);
-    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {}, viewer: this.tradingAllowed() ? "owner" : "other", market: this.state.market && Date.now() - Date.parse(this.state.market.at) < 3 * 3600_000 ? this.state.market : null, deskNotes: JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote> };
+    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {}, viewer: this.isOwnAgent() ? "owner" : "other", market: this.state.market && Date.now() - Date.parse(this.state.market.at) < 3 * 3600_000 ? this.state.market : null, deskNotes: JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote> };
     const log = new CallLog(1);
     const r = await writeBrief(input, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log });
     this.setState({ ...this.state, brief: r.brief, lastSeenAt: since });

@@ -1,6 +1,8 @@
-// "Your trading", end to end: the owner's agent reads their trades once a day when they open their page, never for a
-// read-only look, a public wallet or anyone else; "Turn on" saves exactly the rule the server stored with its
-// suggestion, whatever the request carries; Claude failing leaves the template wording.
+// "Your trading", end to end: the owner's agent reads their trades once a day when they open their page; the example
+// wallets (the demo and the samples) are read the same way, once a day, when someone opens them, read-only and worded
+// for "this wallet", paid from the looks-at-others share; never for a read-only look at any other address or anyone
+// else; "Turn on" saves exactly the rule the server stored with its suggestion, whatever the request carries; Claude
+// failing leaves the template wording.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ChiefState, StandingOrder, TradingAnalysis } from "../../src/core/types";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
@@ -201,20 +203,115 @@ describe("never for anyone else", () => {
     expect((await chief.state(`peek-${key.address}`)).trading).toBeUndefined();
     expect(tradesCalls(key.address)).toHaveLength(0);
   });
+});
 
-  it("the public demo and sample wallets never read trades, even before anyone visited them publicly", async () => {
-    for (const w of [DEMO_WALLET, SAMPLE_WALLETS[0].address]) {
-      await standardWallet(world, w);
-      ordinaryTrader(world, w);
-      await chief.post("/api/peek", { address: w });
-      await chief.waitForState(w, (s) => s.lastRun?.stage === "done", 30_000);
-      await chief.callAgent(w, "analyzeTrading");
-      // TEST-ONLY: forget that it was visited publicly; its address alone still keeps it out.
-      await chief.agentKv(w, "public", "0");
-      await chief.callAgent(w, "analyzeTrading");
-      expect((await chief.state(w)).trading).toBeUndefined();
-      expect(await chief.callAgent(w, "turnOnSuggestion", "win_rate.drawdown_from_cost.any_token.30")).toMatchObject({ ok: false });
-      expect(tradesCalls(w)).toHaveLength(0);
+describe("the example wallets, read-only", () => {
+  /** Someone (not signed in) opens an example; waits for the reading that open asks for. */
+  async function visit(w: string, pred: (t: TradingAnalysis) => boolean = () => true, c = chief) {
+    const r = await c.post<{ started: boolean }>("/api/peek", { address: w });
+    expect(r.status).toBe(200);
+    return c.waitForState(w, (s) => !!s.trading && pred(s.trading), 40_000);
+  }
+  const YOU = /\b(you|your|yours)\b/i;
+
+  it("the demo is read once a day when someone opens it: the same findings and sources, worded for this wallet, no suggestions", async () => {
+    await standardWallet(world, DEMO_WALLET);
+    ordinaryTrader(world, DEMO_WALLET);
+    const others0 = await (await chief.budget()).usageFor("others");
+    const s = await visit(DEMO_WALLET);
+    const t = s.trading!;
+    expect(t.status).toBe("ok");
+    expect(t.findings.map((f) => f.id)).toEqual(["win_rate", "concentration"]); // as for an owner with these trades
+    expect(t.wording).toBe("claude");
+    // Claude got the example's prompt, and every line and label talks about "this wallet", never "you".
+    const req = world.tradingRequests.at(-1)!;
+    expect(String(req.system)).toMatch(/^You describe the trading habits of one Solana wallet to someone looking at it who doesn't own it/);
+    for (const f of t.findings) {
+      expect(f.line).not.toMatch(YOU);
+      for (const x of f.facts) expect(x.label).not.toMatch(YOU);
+      expect(f.suggestion).toBeUndefined(); // read-only: nothing to turn on
+      expect(f.facts.every((x) => x.callIds.length > 0 || x.ours)).toBe(true); // "Show the sources" works as for an owner
     }
+    expect(t.calls.map((c) => c.path)).toEqual(expect.arrayContaining(["/onchain/networks/solana/wallets/{address}/trades", "/onchain/wallets/{address}/pnl"]));
+    expect(JSON.stringify(t.calls)).not.toContain(DEMO_WALLET);
+    // The agent refuses suggestions on an example, whatever is asked.
+    expect(await chief.callAgent(DEMO_WALLET, "turnOnSuggestion", "win_rate.drawdown_from_cost.any_token.30")).toEqual({ ok: false, reason: "Suggestions are only for your own wallet." });
+    // Paid from the looks-at-others share, like the example's own looks: at least the reading's CoinGecko calls.
+    const others1 = await (await chief.budget()).usageFor("others");
+    expect(others1.coingecko_credits - others0.coingecko_credits).toBeGreaterThanOrEqual(t.calls.filter((c) => c.source === "coingecko" && !c.cached).length);
+    // Once a day: more visits read nothing; a day later the next visit reads again.
+    const claudeBefore = world.tradingRequests.length;
+    for (let i = 0; i < 3; i++) await chief.post("/api/peek", { address: DEMO_WALLET });
+    await sleep(5_000);
+    expect(tradesCalls(DEMO_WALLET)).toHaveLength(1);
+    expect(world.tradingRequests.length).toBe(claudeBefore);
+    await chief.agentKv(DEMO_WALLET, "tradingAt", new Date(Date.now() - 25 * 3600_000).toISOString());
+    const again = await visit(DEMO_WALLET, (x) => x.at !== t.at);
+    expect(again.trading!.status).toBe("ok");
+    expect(tradesCalls(DEMO_WALLET)).toHaveLength(2);
+  });
+
+  it("code's own lines say this wallet too when Claude can't word them; a thin sample says so plainly", async () => {
+    const [rich, thin] = [SAMPLE_WALLETS[0].address, SAMPLE_WALLETS[1].address];
+    await standardWallet(world, rich);
+    ordinaryTrader(world, rich);
+    world.tradingClaude = () => ({ status: 529, error: "overloaded" });
+    try {
+      const t = (await visit(rich)).trading!;
+      expect(t.wording).toBe("template");
+      expect(t.findings[0].line).toMatch(/^All time, this wallet came out ahead on 2 of 5 tokens it sold \(40%\); its average win was \$45\.00 and its average loss \$103\.33\. Its losses run larger than its wins\.$/);
+      expect(t.findings[1].line).toBe("BIG took 55% of what this wallet spent on buys ($600.00 of $1,100.00).");
+    } finally {
+      world.tradingClaude = (await import("./support/world")).compliantTradingClaude();
+    }
+    // A sample with no trades: a plain line, about this wallet.
+    await standardWallet(world, thin);
+    const u = (await visit(thin)).trading!;
+    expect(u.status).toBe("too_few");
+    expect(u.reason).toBe("Not enough trades yet: I need a few more buys and sales before this wallet's habits say anything.");
+  });
+
+  it("when the looks-at-others share is used up, an example's reading says so plainly and reads nothing", async () => {
+    const w2 = new World();
+    const c2 = await startChief(w2);
+    try {
+      await standardWallet(w2, DEMO_WALLET);
+      ordinaryTrader(w2, DEMO_WALLET);
+      // The first visit's reading fails at CoinGecko (so there is no good reading to keep), then the share is used up.
+      const down = ({ url }: { url: URL }) => (url.pathname === TRADES_PATH(DEMO_WALLET) ? new Response("down", { status: 500 }) : undefined);
+      w2.overrides.push(down);
+      const first = (await visit(DEMO_WALLET, () => true, c2)).trading!;
+      expect(first.status).toBe("unavailable");
+      expect(first.reason).toBe("CoinGecko didn't answer for this wallet's trades this time; I'll try again later.");
+      w2.overrides.splice(w2.overrides.indexOf(down), 1);
+      const b2 = await c2.budget();
+      await b2.recordFor("others", "coingecko_credits", (await b2.usage()).coingecko_credits.cap); // past any share of it
+      await c2.agentKv(DEMO_WALLET, "tradingAt", new Date(Date.now() - 2 * 3600_000).toISOString()); // the hourly retry is due
+      const calls = w2.requests.length;
+      const r = await c2.post<{ started: boolean; reason: string }>("/api/peek", { address: DEMO_WALLET });
+      expect(r.body.started).toBe(false);
+      const s = await c2.waitForState(DEMO_WALLET, (x) => x.trading?.at !== first.at, 30_000);
+      expect(s.trading).toMatchObject({ status: "unavailable", reason: "Looks at other wallets have used today's share of the budget; I'll read this wallet's trades after midnight UTC." });
+      expect(w2.requests.slice(calls).filter((q) => q.service === "coingecko" || q.service === "claude_trading")).toHaveLength(0);
+    } finally {
+      await c2.close();
+    }
+  });
+});
+
+describe("the owner keeps the owner's reading; a pasted wallet gets none", () => {
+  it("an owner's reading is never worded for this wallet; a pasted wallet's look never reads trades", async () => {
+    const { key, cookie } = await owner();
+    const t = (await openAndRead(key.address, cookie)).trading!;
+    expect(String(world.tradingRequests.at(-1)!.system)).toMatch(/^You describe one person's own trading habits to them/);
+    expect(t.findings.some((f) => f.suggestion)).toBe(true);
+    const pasted = await newKey();
+    await standardWallet(world, pasted.address);
+    ordinaryTrader(world, pasted.address);
+    await chief.post("/api/peek", { address: pasted.address });
+    await chief.waitForState(`peek-${pasted.address}`, (s) => s.lastRun?.stage === "done", 30_000);
+    await sleep(5_000);
+    expect((await chief.state(`peek-${pasted.address}`)).trading).toBeUndefined();
+    expect(tradesCalls(pasted.address)).toHaveLength(0);
   });
 });

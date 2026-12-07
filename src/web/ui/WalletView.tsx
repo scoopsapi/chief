@@ -310,9 +310,10 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               <AlertList canAct={canAct} />
               <Memory />
             </Details>
-            {own && state && (
-              <Details card summary={<SumLine icon="activity" t="Your trading habits" />} sum={state.trading?.status === "ok" ? `${state.trading.findings.length} found` : undefined}>
-                <TradingPanel canAct={canAct} />
+            {/* The owner's own trading, or (read-only) an example wallet's; under ?mock=1 only when the sample carries one. */}
+            {state && (own || ((kind === "demo" || kind === "sample") && (source !== "mock" || !!state.trading))) && (
+              <Details card summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />} sum={state.trading?.status === "ok" ? `${state.trading.findings.length} found` : undefined}>
+                <TradingPanel canAct={canAct && own} />
               </Details>
             )}
             <Details card summary={<SumLine icon="coins" t="Get SOL back" />} sum={openChores.length ? (solPrice ? solUsd(cleanupLamports, solPrice) : solUsd(cleanupLamports, null)) : "Nothing to tidy"} className="works-cleanup">
