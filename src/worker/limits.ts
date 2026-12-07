@@ -1,5 +1,5 @@
 // How much one person may use Chief, and the one table of those numbers. A person is the signed-in wallet when there is
-// one; otherwise the network they come from (the IP Cloudflare reports, IPv6 grouped by /64). Uses are counted in fixed
+// one; otherwise the network they come from (the IP Cloudflare reports, IPv6 grouped by /48). Uses are counted in fixed
 // windows: an hour ends on the hour (UTC) and a day at 00:00 UTC, and the page shows each reset in the person's own time.
 // A use that was refused, or that found a fresh answer already there, is given back: only work that spends counts.
 // The per-person counters live in SharedCache objects sharded by the person's key (16 of them), so they expire and are
@@ -128,8 +128,10 @@ function ipv6Groups(ip: string): string[] | null {
 }
 
 /**
- * The network a request comes from, as the key its counters use: an IPv4 address as is, an IPv6 address cut to its /64
- * (one home or phone gets a whole /64, so counting single addresses would let one person look endlessly). Without
+ * The network a request comes from, as the key its counters use: an IPv4 address as is, an IPv6 address cut to its /48.
+ * One home or phone gets a whole /64, and a free tunnel or a small hosting plan a whole /48 (65,536 /64s), so counting
+ * anything narrower would let one person take a network's allowance over and over. A /48 can hold many homes behind one
+ * provider block, who then share its allowance: the price of not being multiplied by 65,536. Without
  * Cloudflare's header (local tests and `vite dev` that do not set it) every request is the one network "no-ip".
  */
 export function networkOf(raw: string | null): string {
@@ -144,7 +146,7 @@ export function networkOf(raw: string | null): string {
     const b = parseInt(g[7], 16);
     return `v4:${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`;
   }
-  return `v6:${g.slice(0, 4).join(":")}::/64`;
+  return `v6:${g.slice(0, 3).join(":")}::/48`;
 }
 
 export async function personFor(env: AppEnv, request: Request): Promise<Person> {

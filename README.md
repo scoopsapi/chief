@@ -162,7 +162,7 @@ To deploy your own copy:
 
 Chief is free, so the expensive work happens about once a day per person, and its result is **saved**: opening it
 again that day shows the saved result, free and uncounted. Only new expensive work counts. A person is your signed-in
-wallet; if you aren't signed in, it's your network (your IP address, or your IPv6 /64). Days are UTC days (they end at
+wallet; if you aren't signed in, it's your network (your IP address, or your IPv6 /48). Days are UTC days (they end at
 00:00 UTC); the page shows each count next to its button ("1 left today", "Used today, resets at 7:00 PM", in your own
 time), all of them under **Your limits** at the bottom of every page, and when each saved result was made ("Chief's look
 from 2:14 PM"). A refused request, or one that started no new work, is given back.
