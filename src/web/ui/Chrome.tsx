@@ -136,7 +136,7 @@ export function Footer({ me, mock, onDanger, onHow, theme, onTheme }: { me: stri
         </span>
         <ThemePicker theme={theme} onTheme={onTheme} id="foot-theme-h" />
       </div>
-      <p className="foot-small">Chief by Bumpwise. Nothing moves without your signature.</p>
+      <p className="foot-small">Chief by Bumpwise. Nothing moves without your signature, unless you opt in to the Danger Zone.</p>
     </footer>
   );
 }

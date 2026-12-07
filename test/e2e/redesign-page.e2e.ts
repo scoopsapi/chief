@@ -259,7 +259,7 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await fresh(375, 812);
     await page.goto(chief.url.href);
     const trust = page.locator("p.trust");
-    expect(await trust.locator("span").allTextContents()).toEqual(["You stay the only signer", "Chief charges no fees", "Prices from CoinGecko"]);
+    expect(await trust.locator("span").allTextContents()).toEqual(["Only your wallet can take money out", "Chief charges no fees", "Prices from CoinGecko"]);
     const fit = await trust.evaluate((el) => ({
       over: el.scrollWidth - el.clientWidth,
       page: document.documentElement.scrollWidth,

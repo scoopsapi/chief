@@ -12,7 +12,7 @@ export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: str
       <header className="how-head">
         <p className="home-kick">Chief by Bumpwise</p>
         <h1 className="how-h">How Chief works</h1>
-        <p className="how-lead">Chief is a chief of staff for your Solana wallet. It watches what you hold, tells you plainly what changed and why, and gets things ready for you to sign. It never moves anything on its own.</p>
+        <p className="how-lead">Chief is a chief of staff for your Solana wallet. It watches what you hold, tells you plainly what changed and why, and gets things ready for you to sign. It never moves anything on its own, unless you opt in to the Danger Zone.</p>
       </header>
 
       <section className="how-grid" aria-label="What Chief does">
@@ -33,7 +33,7 @@ export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: str
       <section className="c-card how-sec" aria-labelledby="how-cant">
         <h2 id="how-cant">What Chief can't do</h2>
         <ul className="how-list">
-          <li>Move anything without your signature. Every transaction is built and tested first, and you approve it in your own wallet.</li>
+          <li>Move anything without your signature, unless you opt in to the Danger Zone (below). Every other transaction is built and tested first, and you approve it in your own wallet.</li>
           <li>Send your money anywhere but your own wallet. Sales land in your account; clean-ups return the rent to you.</li>
           <li>Charge a fee. Chief takes nothing; you pay only Solana's network fee, which your wallet shows before you sign.</li>
           <li>Act for someone else's wallet. Anyone can look at a wallet; only its owner can act on it.</li>

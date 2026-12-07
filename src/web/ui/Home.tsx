@@ -41,7 +41,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
           <h1 className="home-h">
             Know what's happening in your wallet, and <em>why.</em>
           </h1>
-          <p className="home-sub">Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing moves without your signature.</p>
+          <p className="home-sub">Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing moves without your signature, unless you opt in to the Danger Zone.</p>
 
           <div className="home-connect">
             {wallets.length > 0 ? (
@@ -150,12 +150,12 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
           <Benefit icon="spark" title="It tells you why">
             Who sold, whether the whole market moved, what the news says. In a sentence.
           </Benefit>
-          <Benefit icon="shield" title="You always sign">
-            When something needs you, the transaction is built and checked first. You approve it in your wallet.
+          <Benefit icon="shield" title="You sign">
+            When something needs you, the transaction is built and checked first. You approve it in your wallet. The opt-in Danger Zone is the one exception: there Chief trades inside limits you set.
           </Benefit>
         </div>
         <p className="trust">
-          <span>You stay the only signer</span>
+          <span>Only your wallet can take money out</span>
           <span>Chief charges no fees</span>
           <span>Prices from CoinGecko</span>
         </p>
