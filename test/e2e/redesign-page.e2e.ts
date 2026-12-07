@@ -4,6 +4,8 @@
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
+import { WHY_VERSION, whyFits } from "../../src/core/whyFresh";
+import type { HoldingWhy } from "../../src/core/types";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
@@ -340,6 +342,64 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     // Nor can it be picked to trade.
     await page.locator(".qa", { hasText: "Trade" }).click();
     expect(await page.locator('[data-sheet="trade"] .pick-holding-btn', { hasText: "USDC" }).count()).toBe(0);
+  });
+
+  it("a holding's one-line why shows only while it fits today's move, and says when it was written; one that no longer fits opens dated", async () => {
+    await fresh(390, 844);
+    const k = await key();
+    await signIn(k);
+    // Two priced holdings with a day's move (the fake world has none, so the stored state is given one): JUP up 4.2%
+    // with a look that matches; SOL at −0.8% with the live site's case, a look written when it was +8.3%.
+    const held = (await chief.state(k.address)).portfolio!.holdings;
+    const fits = { ...held.find((h) => h.symbol === "JUP")!, change24hPct: 4.2 };
+    const gone = { ...held.find((h) => h.symbol === "SOL")!, change24hPct: -0.8 };
+    const at = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const look = (h: typeof fits, changePct: number, verdict: string): HoldingWhy => ({ v: WHY_VERSION, mint: h.mint, symbol: h.symbol ?? undefined, at, windowMinutes: 1440, changePct, verdict, also: [], checked: [], callIds: [] });
+    const good = look(fits, 4.2, "TESTFITS moved with the wider market (+4.2% over the day).");
+    const stale = look(gone, 8.3, "TESTSTALE rose with the wider market (+8.3% over the day).");
+    expect(whyFits(good, fits.change24hPct)).toBe(true);
+    expect(whyFits(stale, gone.change24hPct)).toBe(false);
+    // One write: the two moves and the two looks. The page leaves first, since its live socket keeps the agent from
+    // restarting, and comes back to the same address after.
+    const here = page.url();
+    await page.goto("about:blank");
+    await chief.waitForState(k.address, (s) => s.status === "idle");
+    // A restart can still time out while the agent finishes what the visit started (its brief): wait and try again.
+    for (let tries = 1; ; tries++) {
+      try {
+        await chief.patchState(k.address, (s) => ({
+          ...s,
+          portfolio: s.portfolio && { ...s.portfolio, holdings: s.portfolio.holdings.map((h) => (h.mint === fits.mint ? fits : h.mint === gone.mint ? gone : h)) },
+          whys: { ...(s.whys ?? {}), [fits.mint]: good, [gone.mint]: stale },
+        }));
+        break;
+      } catch (e) {
+        if (tries >= 3 || !/active references/.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+    await page.goto(here);
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    const row = (h: typeof fits) => page.locator(".holding").filter({ has: page.locator(".h-sym strong", { hasText: new RegExp(`^${h.symbol}$`) }) });
+    // The fitting look: its sentence, then when it was written.
+    const peek = row(fits).locator(".h-why-peek");
+    await peek.waitFor({ timeout: 20_000 });
+    expect(await peek.innerText()).toMatch(/^TESTFITS .*· 2 h ago$/s);
+    // WHY_SHOTS=<dir> saves the list at phone width, for a look by eye.
+    const shots = process.env.WHY_SHOTS;
+    if (shots) await page.locator(".holdings-list").screenshot({ path: `${shots}/why-peek-390.png` });
+    // The stale one is not beside today's move; its button still says there is a look to open.
+    expect(await row(gone).locator(".h-why-peek").count()).toBe(0);
+    expect(await page.locator("main").innerText()).not.toContain("TESTSTALE");
+    await row(gone).getByRole("button", { name: "Why it moved" }).click();
+    // Opened, it is the earlier look, said as such before its sentence, with the move it explained and the move now.
+    const note = row(gone).locator(".h-why-stale");
+    await note.waitFor();
+    expect(await note.innerText()).toMatch(/^From Chief's look 2 h ago, when it was [+−-][\d.]+% over the day; it is [+−-][\d.]+% now\. Prices have moved since\.$/);
+    await row(gone).locator(".h-why-main", { hasText: "TESTSTALE" }).waitFor();
+    await row(gone).locator(".h-why-made").waitFor();
+    if (shots) await row(gone).screenshot({ path: `${shots}/why-dated-390.png` });
+    await noOverflow("a holding's dated why at 390 px");
   });
 
   it("raised no page errors", () => {

@@ -16,3 +16,36 @@ export function whyIsSaved(w: HoldingWhy | undefined, now = Date.now()): w is Ho
   if (!w || w.v !== WHY_VERSION) return false;
   return now - Date.parse(w.at) < WHY_FRESH_MS || w.at.slice(0, 10) === new Date(now).toISOString().slice(0, 10);
 }
+
+/** A stored why is shown beside a holding for at most this long. */
+export const WHY_SHOWN_MS = 12 * 3600_000;
+/**
+ * Moves within this many percentage points of zero have no direction: +0.4% then −0.3% is the same flat day, not a
+ * reversal. One point is about the day-to-day wobble of a quiet large token, so a "flip" here is a real change of sign.
+ */
+export const WHY_FLAT_PCT = 1;
+/**
+ * The move has drifted from the words when it is more than this many points away from the move they explain AND more
+ * than half that move away. Both are needed: 3 points alone would hide "+40% on news" at +36%, which is still that
+ * story; half alone would hide "+2%" at +0.9%, a change nobody reads into. Together, "+8.3% with the market" stops
+ * showing at +4% or below, and a "+40%" sentence stays until the day's move is under +20% or over +60%.
+ */
+export const WHY_DRIFT_PCT = 3;
+export const WHY_DRIFT_SHARE = 0.5;
+
+/**
+ * Whether a stored "why it moved" still fits the holding's 24-hour change now, so it can sit beside it. It does not
+ * fit when it is older than WHY_SHOWN_MS, when the move changed direction (both outside the flat band), when the move
+ * drifted far from the one the words explain, or when either change is unknown and the words name a number. A display
+ * rule only: what is stored, and when a look is made again, are unchanged.
+ */
+export function whyFits(w: HoldingWhy | undefined, nowChangePct: number | null, now = Date.now()): boolean {
+  if (!w) return false;
+  const age = now - Date.parse(w.at);
+  if (!(age > -5 * 60_000 && age < WHY_SHOWN_MS)) return false; // a few minutes of clock difference is not "the future"
+  const then = w.changePct;
+  if (then === null || nowChangePct === null) return !/\d/.test(w.verdict);
+  if (Math.abs(then) > WHY_FLAT_PCT && Math.abs(nowChangePct) > WHY_FLAT_PCT && Math.sign(then) !== Math.sign(nowChangePct)) return false;
+  const drift = Math.abs(nowChangePct - then);
+  return !(drift > WHY_DRIFT_PCT && drift > WHY_DRIFT_SHARE * Math.abs(then));
+}

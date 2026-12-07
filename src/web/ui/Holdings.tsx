@@ -4,10 +4,10 @@
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
-import { whyIsSaved } from "../../core/whyFresh";
+import { whyFits, whyIsSaved } from "../../core/whyFresh";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
-import { money, pct, shortAddr, tokenAmount, toneOf } from "./format";
+import { ago, money, pct, shortAddr, tokenAmount, toneOf } from "./format";
 import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
@@ -26,8 +26,17 @@ function mintOf(c: Card): string | undefined {
 /** What Chief found about why one holding moved, and every question it asked behind a fold. */
 function WhyAnswer({ why, h, all }: { why: HoldingWhy; h: HoldingRow; all: HoldingRow[] }) {
   const tidy = (t: string) => tidyMints(t, all);
+  // A saved look whose words no longer fit the move today is shown as what it is: an earlier look, dated, with the
+  // move it explained beside the move now. (A second ask the same day returns this same saved look, at no cost.)
+  const stale = !whyFits(why, h.change24hPct);
   return (
     <div className="h-why">
+      {stale && (
+        <p className="h-why-stale">
+          From Chief's look {ago(why.at)}
+          {why.changePct !== null && h.change24hPct !== null ? `, when it was ${pct(why.changePct)} over the day; it is ${pct(h.change24hPct)} now` : ""}. Prices have moved since.
+        </p>
+      )}
       <p className="h-why-main">{tidy(why.verdict)}</p>
       {why.also.length > 0 && (
         <ul className="h-why-also">
@@ -143,7 +152,8 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
       <ul className="c-card flush holdings-list">
         {rows.map((h: HoldingRow) => {
           const w = state.whys?.[h.mint];
-          const recent = w && !open[h.mint] && Date.now() - Date.parse(w.at) < 12 * 3600_000;
+          // The one-line why shows only while it still fits the 24h change beside it, and always says when it was written.
+          const recent = !open[h.mint] && whyFits(w, h.change24hPct);
           const sym = h.symbol ?? shortAddr(h.mint);
           return (
             <li key={h.mint} className="holding">
@@ -167,7 +177,11 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                 </span>
               </span>
               <p className="h-line">
-                {recent && <span className="h-why-peek">{tidyMints(w!.verdict, [...listed, ...spam])}</span>}
+                {recent && (
+                  <span className="h-why-peek">
+                    {tidyMints(w!.verdict, [...listed, ...spam])} <span className="h-why-age">· {ago(w!.at)}</span>
+                  </span>
+                )}
                 <span className="h-links">
                   <button type="button" className="linklike h-why-btn" onClick={() => void why(h.mint)} aria-expanded={!!open[h.mint]}>
                     {open[h.mint] ? "Hide" : w ? "Why it moved" : "Why?"}

@@ -22,7 +22,9 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 - **The why behind every move.** For each big mover the agent checks recent trades (is one wallet behind it?), holders,
   news, the token's sector and its pool's liquidity. For a tokenized stock it also checks the other issuers' versions,
   to tell "the share moved" from "this token's thin market moved". Tap **Why?** on any holding to see what it found and
-  everything it checked. When nothing explains a move, it says so.
+  everything it checked. When nothing explains a move, it says so. The finding's one line sits under the holding, with
+  when it was written ("2 h ago"), only while it still fits the day's move shown beside it; once the move has turned or
+  drifted far, the line goes and the opened answer says it is an earlier look.
 - **The market backdrop.** Today's market read (fear and greed, SOL against its 50-day average, how many tokens rose)
   comes from Bumpwise Traders' public desk, along with their traders' notes on tokens they traded. It's credited
   wherever it appears.

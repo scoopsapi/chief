@@ -2257,6 +2257,17 @@
   font-size: 0.8rem;
   color: var(--muted);
 }
+/* An earlier look whose words no longer fit today's move: said before the old sentence, in the muted note tone. */
+.h-why-stale {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+/* "· 4 h ago" after a one-line why: never split from it on its own line's edge. */
+.h-why-age {
+  color: var(--muted);
+  white-space: nowrap;
+}
 .checked {
   margin: 0;
   padding-left: 18px;
