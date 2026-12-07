@@ -2,7 +2,7 @@
 // was claimed already is refused. The claim store is an in-memory stand-in for the SharedCache object.
 import { generateKeyPairSigner, getBase64Decoder, signBytes, type KeyPairSigner } from "@solana/kit";
 import { describe, expect, it } from "vitest";
-import { issueNonce, NONCE_ALREADY_USED, verifySignIn, type ClaimNonce } from "../src/worker/session";
+import { issueNonce, NONCE_ALREADY_USED, SESSION_TTL_MS, sessionAddress, sessionClaim, sessionCookie, verifySignIn, type ClaimNonce } from "../src/worker/session";
 
 const SECRET = "unit-session-secret";
 const HOST = "chief.example";
@@ -53,5 +53,21 @@ describe("verifySignIn with single-use nonces", () => {
     expect(calls).toEqual([]);
     // The wallet's own answer to the same nonce still signs in.
     expect(await verifySignIn(SECRET, HOST, await answer(key, n), claim)).toEqual({ ok: true, address: key.address });
+  });
+});
+
+describe("the session cookie's claim", () => {
+  const SECRET = "test-secret-0123456789abcdef0123456789";
+  const A = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+  const req = (setCookie: string) => new Request("http://chief.test/api/me", { headers: { cookie: setCookie.split(";")[0] } });
+  it("says which wallet and when it was issued (its expiry less the 7 days), so a sign-out can refuse older ones", async () => {
+    const at = Date.parse("2026-12-07T01:00:00Z");
+    const c = await sessionCookie(SECRET, A, false, at);
+    expect(await sessionClaim(SECRET, req(c), at + 1000)).toEqual({ address: A, issuedAt: at });
+    expect(await sessionAddress(SECRET, req(c), at + 1000)).toBe(A);
+    // Expired, or signed with another secret: nothing.
+    expect(await sessionClaim(SECRET, req(c), at + SESSION_TTL_MS + 1)).toBeNull();
+    expect(await sessionClaim("another-secret-0123456789abcdef0123456", req(c), at + 1000)).toBeNull();
+    expect(SESSION_TTL_MS).toBe(7 * 24 * 3600_000); // the owner's 7 days, unchanged
   });
 });

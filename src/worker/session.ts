@@ -4,7 +4,7 @@ import { address, getBase64Encoder, getPublicKeyFromAddress, signatureBytes, ver
 
 const enc = new TextEncoder();
 const NONCE_TTL_MS = 10 * 60 * 1000;
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SESSION_COOKIE = "chief_session";
 
 function b64url(bytes: Uint8Array): string {
@@ -88,13 +88,23 @@ export async function sessionCookie(secret: string, walletAddress: string, secur
   return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}${secure ? "; Secure" : ""}`;
 }
 
-export async function sessionAddress(secret: string, request: Request, now = Date.now()): Promise<string | null> {
+/**
+ * The wallet a session cookie was signed for, and when it was issued (its expiry less SESSION_TTL_MS); null when there
+ * is none, it expired or its signature is wrong. This checks the cookie only: whether the wallet signed out since is
+ * the Worker's own record (signedIn.ts signedInAs, which every route uses).
+ */
+export async function sessionClaim(secret: string, request: Request, now = Date.now()): Promise<{ address: string; issuedAt: number } | null> {
   const cookie = request.headers.get("cookie") ?? "";
   const m = cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
   if (!m) return null;
   const [addr, expires, mac] = m[1].split(".");
   if (!addr || !expires || !mac || Number(expires) < now) return null;
-  return safeEqual(mac, await hmac(secret, `session:${addr}.${expires}`)) ? addr : null;
+  return safeEqual(mac, await hmac(secret, `session:${addr}.${expires}`)) ? { address: addr, issuedAt: Number(expires) - SESSION_TTL_MS } : null;
+}
+
+/** The cookie's wallet only (see sessionClaim): for tests and checks that don't need the sign-out record. */
+export async function sessionAddress(secret: string, request: Request, now = Date.now()): Promise<string | null> {
+  return (await sessionClaim(secret, request, now))?.address ?? null;
 }
 
 export function clearSessionCookie(secure: boolean) {

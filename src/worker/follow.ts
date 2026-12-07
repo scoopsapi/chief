@@ -5,7 +5,7 @@
 // already refused before this is reached (index.ts, isCrossSite).
 import { ACCEPT_PHRASE, ACCEPT_VERSION, PUSH_MAX_BYTES, type FollowEvent } from "../core/follow/contract";
 import { IP_PUSHES_PER_MIN } from "../core/follow/push";
-import { sessionAddress } from "./session";
+import { signedInAs } from "./signedIn";
 import type { AppEnv } from "./env";
 import type { FollowDesk } from "./followDesk";
 
@@ -40,7 +40,7 @@ export async function handleFollow(request: Request, env: AppEnv, url: URL, json
 
   if (path === "/api/follow/events" && request.method === "POST") return push(request, env, json);
 
-  const owner = await sessionAddress(env.SESSION_SECRET, request);
+  const owner = await signedInAs(env, request);
   if (!owner) return json({ error: "sign in first" }, 401);
   const allowed = followAllowlist(env).has(owner);
   // A wallet taken off the list keeps its account's state and money controls (withdraw, revoke, stop); the desk makes

@@ -8,7 +8,8 @@ import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { heliusRpcUrl, type AppEnv } from "./env";
 import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
 import { MEMO_PROGRAM } from "../core/solana";
-import { clearSessionCookie, issueNonce, sessionAddress, sessionCookie, verifySignIn, type ClaimNonce } from "./session";
+import { clearSessionCookie, issueNonce, sessionCookie, verifySignIn, type ClaimNonce } from "./session";
+import { endSessions, signedInAs } from "./signedIn";
 import type { SharedCache } from "./sharedCache";
 import { handleFollow } from "./follow";
 import { handlePlan } from "./plan";
@@ -68,7 +69,7 @@ function agentNameFor(wallet: string, owner: string | null): string {
  */
 async function canRead(env: AppEnv, request: Request, name: string): Promise<boolean> {
   if (name.startsWith("peek-") || PUBLIC_WALLETS.has(name)) return true;
-  const owner = await sessionAddress(env.SESSION_SECRET, request);
+  const owner = await signedInAs(env, request);
   return owner !== null && owner === name;
 }
 
@@ -176,8 +177,14 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json({ address: result.address, nextRunAt: enrolled.nextRunAt, hourlyFrom: enrolled.hourlyFrom }, 200, { "set-cookie": cookie });
     }
 
-    // Sign out: used when the wallet switches accounts, so the page never shows one wallet's inbox under another.
+    // Sign out: used when the wallet switches accounts, so the page never shows one wallet's inbox under another. It ends
+    // every session of the wallet everywhere (a copied cookie too), and closes the sockets open to its own agent.
     if (path === "/api/auth/logout" && request.method === "POST") {
+      const who = await signedInAs(env, request);
+      if (who) {
+        await endSessions(env, who);
+        await (await agentFor(env, who)).closeConnections("signed out").catch(() => {});
+      }
       return json({ ok: true }, 200, { "set-cookie": clearSessionCookie(url.protocol === "https:") });
     }
 
@@ -231,19 +238,19 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     }
 
     if (path === "/api/me") {
-      return json({ address: await sessionAddress(env.SESSION_SECRET, request) });
+      return json({ address: await signedInAs(env, request) });
     }
 
     // The signed-in wallet's own agent: enroll starts the hourly loop (sign-in does it too).
     if (path === "/api/agent/enroll" && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       return json(await (await agentFor(env, owner)).enroll(owner));
     }
 
     // The signed-in owner opened their page: "since you last looked" is measured from their own visits only.
     if (path === "/api/agent/seen" && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       return json(await (await agentFor(env, agentNameFor(owner, owner))).markSeen());
     }
@@ -251,7 +258,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     // "Why?" on one holding: the owner's agent, or the read-only look's agent for any other wallet.
     if (path === "/api/why" && request.method === "POST") {
       const body = await readJson<{ wallet?: string; mint?: string }>(request);
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       const wallet = (body?.wallet ?? "").trim();
       const mint = (body?.mint ?? "").trim();
       if (!isAddress(wallet) || !isAddress(mint)) return json({ error: "a wallet and a token address are needed" }, 400);
@@ -281,7 +288,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     // Run now: the owner's own agent, a public demo or sample wallet's agent, or a read-only peek of any wallet.
     if (path === "/api/agent/run-now" && request.method === "POST") {
       const body = await readJson<{ wallet?: string }>(request);
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       const wallet = (body?.wallet ?? owner ?? "").trim();
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
@@ -295,7 +302,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     if (path === "/api/peek" && request.method === "POST") {
       const body = await readJson<{ wallet?: string; address?: string }>(request);
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       const wallet = (body?.address ?? body?.wallet ?? "").trim();
       if (!isAddress(wallet)) return json({ error: "that is not a Solana wallet address" }, 400);
       const name = agentNameFor(wallet, owner);
@@ -322,7 +329,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     // Cards: only the wallet's signed-in owner may build, submit or reject them.
     const cardMatch = path.match(/^\/api\/cards\/([^/]+)\/(build|submit|reject|dismiss)$/);
     if (cardMatch && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in with this wallet first" }, 401);
       const cardId = decodeURIComponent(cardMatch[1]);
       const agent = await agentFor(env, owner);
@@ -348,7 +355,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     // The Trade tab: quote (build and check, keep it server-side) and submit (check the signed bytes, send). Owner only.
     if ((path === "/api/trade/quote" || path === "/api/trade/submit") && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       const body = (await readJson<Record<string, unknown>>(request)) ?? {};
       const agent = await agentFor(env, owner);
@@ -369,7 +376,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     // Standing orders: preview (understand the words, save nothing), save, delete. Owner only.
     if (path === "/api/orders/preview" && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       const body = await readJson<{ text?: string }>(request);
       const text = (body?.text ?? "").trim();
@@ -387,7 +394,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json(r.ok ? { ok: true, understood: r.understood, rule: r.rule, previewId: r.previewId, at: r.at } : { ok: false, why: r.reason });
     }
     if (path === "/api/orders" && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       const body = await readJson<{ text?: string; previewId?: string }>(request);
       const text = (body?.text ?? "").trim();
@@ -403,7 +410,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     }
     const orderDel = path.match(/^\/api\/orders\/([A-Za-z0-9-]{1,40})\/delete$/);
     if (orderDel && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       return json(await (await agentFor(env, owner)).deleteOrder(orderDel[1]));
     }
@@ -412,14 +419,14 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     // the one the owner's agent stored with its suggestion, and anything else in the request is ignored.
     const suggestion = path.match(/^\/api\/trading\/suggestions\/([A-Za-z0-9._-]{1,80})\/on$/);
     if (suggestion && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       const r = await (await agentFor(env, agentNameFor(owner, owner))).turnOnSuggestion(suggestion[1]);
       return r.ok ? json({ order: r.order }) : json({ error: r.reason }, 422);
     }
 
     if (path === "/api/memory/forget" && request.method === "POST") {
-      const owner = await sessionAddress(env.SESSION_SECRET, request);
+      const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in first" }, 401);
       const body = await readJson<{ key?: string }>(request);
       if (!body?.key) return json({ error: "bad request" }, 400);

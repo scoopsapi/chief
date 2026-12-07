@@ -9,7 +9,7 @@
 import type { AppEnv } from "./env";
 import type { SharedCache } from "./sharedCache";
 import type { Budget, BudgetKind } from "./budget";
-import { sessionAddress } from "./session";
+import { signedInAs } from "./signedIn";
 
 export type LimitKey = "looks" | "looked" | "network_looks" | "sign_ins" | "wallet_sign_ins" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
 export type LimitWindow = "hour" | "day";
@@ -150,7 +150,7 @@ export function networkOf(raw: string | null): string {
 }
 
 export async function personFor(env: AppEnv, request: Request): Promise<Person> {
-  const wallet = await sessionAddress(env.SESSION_SECRET, request);
+  const wallet = await signedInAs(env, request);
   const network = networkOf(request.headers.get("cf-connecting-ip"));
   return wallet ? { who: "wallet", id: `w:${wallet}`, network, wallet } : { who: "visitor", id: network, network, wallet: null };
 }

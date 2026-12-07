@@ -4,7 +4,7 @@
 // rules. PLAN_OPEN ("1", or a list of wallets: planOpen.ts) gates only new setups (desk.ts startSetup); money controls
 // and sells never wait on it.
 import { PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION } from "../core/follow/contract";
-import { sessionAddress } from "./session";
+import { signedInAs } from "./signedIn";
 import { networkOf } from "./limits";
 import { marketPanel } from "./market";
 import type { AppEnv } from "./env";
@@ -31,7 +31,7 @@ async function readJson(request: Request): Promise<Record<string, unknown> | nul
 export async function handlePlan(request: Request, env: AppEnv, url: URL, json: Json): Promise<Response | null> {
   const path = url.pathname;
   if (!path.startsWith("/api/plan/")) return null;
-  const owner = await sessionAddress(env.SESSION_SECRET, request);
+  const owner = await signedInAs(env, request);
   if (!owner) return json({ error: "sign in first" }, 401);
   const desk = planDeskFor(env, owner);
   // The caller's network (limits.ts networkOf): token checks take from its daily share, every wallet on it together.

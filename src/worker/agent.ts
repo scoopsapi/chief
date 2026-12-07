@@ -116,6 +116,11 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return new Response("Not found", { status: 404 });
   }
 
+  /** The owner signed out everywhere: every socket open to this agent closes (a page opens one again only signed in). */
+  async closeConnections(reason: string) {
+    for (const c of this.getConnections()) c.close(4401, reason);
+  }
+
   initialState: ChiefState = {
     wallet: null,
     status: "idle",
