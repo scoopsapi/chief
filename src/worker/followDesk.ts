@@ -87,15 +87,17 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       await budget.settle(r.ticket, n);
       return true;
     },
-    // A plan token check, kept for everyone until the end of the UTC day (a token's verdict depends on the token alone).
+    // A plan token check, kept for everyone (a token's verdict depends on the token alone): a pass to the end of the UTC
+    // day, a refusal for minutes (the desk decides, and keeps nothing made from an incomplete read).
     async checkedToday(mint) {
       const hit = await workersCache(env).get(`plan-check:${new Date().toISOString().slice(0, 10)}:${mint}`);
       return (hit?.value as TokenVerdict | undefined) ?? null;
     },
-    async rememberCheck(mint, verdict) {
+    async rememberCheck(mint, verdict, keep) {
       const now = Date.now();
       const endOfDay = Math.ceil((Math.floor(now / 86_400_000) + 1) * 86_400 - now / 1000);
-      await workersCache(env).put(`plan-check:${new Date(now).toISOString().slice(0, 10)}:${mint}`, verdict, Math.max(1, endOfDay));
+      const ttl = keep === "day" ? endOfDay : Math.min(keep, endOfDay);
+      await workersCache(env).put(`plan-check:${new Date(now).toISOString().slice(0, 10)}:${mint}`, verdict, Math.max(1, ttl));
     },
     async heliusRoom() {
       // The desks' own Solana allowance (budget.ts): when used up, no new buys and no scheduled reads; sales never ask.

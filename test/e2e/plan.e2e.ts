@@ -451,11 +451,15 @@ describe("plans, through the Worker", () => {
     const over = await preview(planners[2], net); // 56 + 7 > PLAN_CHECKS_PER_NETWORK_DAY
     expect(over.status).toBe(429);
     expect(over.body.error).toBe(PLAN_CHECKS_NETWORK_FULL);
-    // Tokens already checked today cost nothing, so they go through on the full network, with no outside call.
+    // A token that passed a complete check today (BRK, checked by the plans set up above) costs nothing, so it goes
+    // through on the full network, with no outside call. (These made-up tokens have no market facts: an incomplete
+    // check, never kept, so they would be checked afresh.)
     const m = world.mark();
-    const again = await preview(planners[2], net, Array.from({ length: 7 }, (_, i) => addr(`net-share-0-${i}`)));
-    expect(again.status).toBe(200);
+    const again = await preview(planners[2], net, [BREAKOUT_MINT]);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
     expect(world.since(m, "coingecko")).toEqual([]);
+    // The first seven again: incomplete checks were not kept, so they are fresh, and the network's share is full.
+    expect((await preview(planners[2], net, Array.from({ length: 7 }, (_, i) => addr(`net-share-0-${i}`)))).status).toBe(429);
     expect((await preview(planners[2], "192.0.2.51")).status).toBe(200);
   });
 

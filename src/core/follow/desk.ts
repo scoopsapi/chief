@@ -149,6 +149,8 @@ export const PLAN_SETUP_STARTS_PER_HOUR = 5;
 export const WORD_NAME_LOOKUPS = 10;
 /** How many token checks (POST /api/plan/tokens/preview) a wallet may ask for in an hour; each costs CoinGecko credits. */
 export const PLAN_TOKEN_PREVIEWS_PER_HOUR = 20;
+/** How long a token's refusal (made from complete reads) is kept for everyone before it is checked afresh. */
+export const TOKEN_REFUSAL_KEEP_S = 600;
 /** The most SOL the owner can send the trading key in one "gas" action. */
 export const PLAN_MAX_GAS_TOPUP_LAMPORTS = 1_000_000_000n;
 /** Every wallet's plan token checks for the day are used up (Budget kind plan_checks). */
@@ -771,14 +773,21 @@ export class Desk {
     return out;
   }
 
-  /** One fresh token check (Solana and CoinGecko), kept for everyone for the day; null when CoinGecko's budget is out. */
+  /**
+   * One fresh token check (Solana and CoinGecko); null when CoinGecko's budget is out. Kept for everyone only when its
+   * reads were complete (the mint's account and the market facts both came back; a failed read comes back as missing
+   * and would refuse the token for nothing): a pass until the end of the UTC day, a refusal for TOKEN_REFUSAL_KEEP_S
+   * (a token too young now may qualify later today). Each buy judges the token again with fresh facts, so a kept pass
+   * only lets the token be listed.
+   */
   private async freshVerdict(mint: string, chainFacts?: Awaited<ReturnType<DeskIo["mintAccount"]>>): Promise<TokenVerdict | null> {
     const facts = chainFacts !== undefined ? chainFacts : await this.io.mintAccount(mint);
     const market = await this.io.marketFacts(mint);
     if (market.budgetOut) return null;
     const j = judgeToken(mint, facts, market.facts, this.io.now(), { plan: true });
     const v: TokenVerdict = { ok: j.ok, why: j.ok ? null : j.refusals.join("; "), symbol: market.symbol, name: market.name ?? null };
-    await this.io.rememberCheck?.(mint, v).catch(() => {});
+    const complete = facts !== null && market.facts !== null;
+    if (complete) await this.io.rememberCheck?.(mint, v, v.ok ? "day" : TOKEN_REFUSAL_KEEP_S).catch(() => {});
     return v;
   }
 

@@ -3,12 +3,12 @@
 // beta limit counting everything put in (deposits under way included); and the plan account cap (seats).
 import { describe, expect, it } from "vitest";
 import { ACCEPT_PHRASE, ACCEPT_VERSION, BREAKOUT_MAX_PUT_IN_USD, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD, PLAN_SEAT_HOLD_MS, PLANS_FULL, PLANS_FULL_NOT_SENT } from "../src/core/follow/contract";
-import { Desk, type DeskStore } from "../src/core/follow/desk";
+import { Desk, TOKEN_REFUSAL_KEEP_S, type DeskStore } from "../src/core/follow/desk";
 import { fakeEffect } from "../src/core/follow/fakeChain";
 import { planKeyRing } from "../src/core/follow/planKey";
 import { claimSeat, liveSeats, planAccountCap, type PlanSeats } from "../src/core/follow/planOpen";
 import { USDC_MINT } from "../src/core/jupiter";
-import { BREAKOUT_MINT, FakeDeskWorld, OTHER_MINT, pushEvent, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
+import { BREAKOUT_MINT, FakeDeskWorld, GOOD_MARKET, mintData, OTHER_MINT, pushEvent, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
 import { newKey, signWire, type TestKey } from "./e2e/support/keys";
 
 class MapStore implements DeskStore {
@@ -472,6 +472,49 @@ describe("the plan account cap", () => {
     expect((await second.desk.startSetup(AMOUNTS)).status).toBe(200); // a setup naming it isn't held back either
     // A token nobody checked today still needs a fresh check, and the day's are used up.
     expect((await second.desk.previewTokens([OTHER_MINT])).status).toBe(429);
+  });
+
+  it("only a complete check is kept: a failed read is never kept; a pass is kept for the day; a refusal for ten minutes", async () => {
+    const kept = new Map<string, { v: NonNullable<Awaited<ReturnType<NonNullable<FakeDeskWorld["checkedToday"]>>>>; until: number }>();
+    const share = (w: FakeDeskWorld) => {
+      w.checkedToday = async (m) => {
+        const k = kept.get(m);
+        return k && k.until > w.clock ? k.v : null;
+      };
+      w.rememberCheck = async (m, v, keep) => void kept.set(m, { v, until: keep === "day" ? Number.POSITIVE_INFINITY : w.clock + keep * 1000 });
+      return w;
+    };
+    const { w, desk } = await planDesk(recorder().seat, share(await FakeDeskWorld.create()));
+    // A read that failed (CoinGecko's facts didn't come back): refused for now, and not kept for anyone.
+    w.market = null;
+    const failed = await desk.previewTokens([BREAKOUT_MINT]);
+    expect((failed.body.tokens as { ok: boolean }[])[0].ok).toBe(false);
+    expect(kept.has(BREAKOUT_MINT)).toBe(false);
+    // Nor when Solana's read of the mint failed (it comes back as no account).
+    w.market = GOOD_MARKET;
+    w.mint = null;
+    expect(((await desk.previewTokens([BREAKOUT_MINT])).body.tokens as { ok: boolean }[])[0].ok).toBe(false);
+    expect(kept.has(BREAKOUT_MINT)).toBe(false);
+    w.mint = mintData();
+    // The reads work again: a fresh check, and the pass is kept for the day.
+    const cg = w.calls.cg;
+    const passed = await desk.previewTokens([BREAKOUT_MINT]);
+    expect((passed.body.tokens as { ok: boolean }[])[0].ok).toBe(true);
+    expect(w.calls.cg).toBeGreaterThan(cg);
+    expect(kept.get(BREAKOUT_MINT)?.until).toBe(Number.POSITIVE_INFINITY);
+    // A refusal made from complete facts (a thin market) is kept ten minutes, then checked again.
+    w.market = { ...GOOD_MARKET, liquidityUsd: 1_000 };
+    const thin = await desk.previewTokens([OTHER_MINT]);
+    expect((thin.body.tokens as { ok: boolean; why: string }[])[0]).toMatchObject({ ok: false, why: expect.stringMatching(/^thin:/) });
+    expect(kept.get(OTHER_MINT)?.until).toBe(w.clock + TOKEN_REFUSAL_KEEP_S * 1000);
+    expect(TOKEN_REFUSAL_KEEP_S).toBe(600);
+    w.market = GOOD_MARKET; // its pool filled up
+    const before = w.calls.cg;
+    expect(((await desk.previewTokens([OTHER_MINT])).body.tokens as { ok: boolean }[])[0].ok).toBe(false); // still the kept refusal
+    expect(w.calls.cg).toBe(before);
+    w.clock += TOKEN_REFUSAL_KEEP_S * 1000 + 1;
+    expect(((await desk.previewTokens([OTHER_MINT])).body.tokens as { ok: boolean }[])[0].ok).toBe(true); // checked afresh
+    expect(w.calls.cg).toBeGreaterThan(before);
   });
 
   it("existing plans keep every control when the cap is full: sells, withdrawals, stop, revoke and deposits within the limit", async () => {
