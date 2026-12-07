@@ -9,7 +9,9 @@ account and Chief trades inside limits the blockchain enforces.
 
 Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superteam "Long Tail" hackathon (Consumer Apps).
 
-![The landing page](docs/screenshots/1-landing.png)
+<!-- The judges' demo video link goes on its own line here, once the video exists. -->
+
+![Chief's home page on the live site: "Know what's happening in your wallet, and why", a field to paste any Solana wallet, "See an example wallet", and the page's own illustration, labelled as made-up numbers](docs/screenshots/1-home.png)
 
 ## What it does
 
@@ -59,11 +61,13 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   checks every swap, and the per-swap and daily limits and a stop flag live on chain. Only your wallet can take money
   out. Chief charges no fee. Not audited: you can lose what you put in.
 
-| | |
-|---|---|
-| ![Holdings and the brief](docs/screenshots/2-demo-holdings-and-brief.png) | ![Why it moved](docs/screenshots/3-why-it-moved.png) |
+Screenshots from the live site, signed out (Dec 6, 2026; wallet addresses hidden):
 
-<img src="docs/screenshots/4-phone.png" alt="On a phone" width="300" />
+![The live example wallet, read-only: its value and today's change, the "Over the last 24 hours" brief with Bumpwise Traders' market read, and its holdings with a one-line "why it moved" under ZEC and SOL](docs/screenshots/2-example-wallet.png)
+
+![The Danger Zone signed out: Breakout's public record on paper, the builder's own real-money follow account, recent trades, Follow Breakout (invite-only), and the plans beta's facts](docs/screenshots/3-danger-zone.png)
+
+<img src="docs/screenshots/4-phone-why-it-moved.png" alt="The example wallet on a phone: ZEC and SOL each with a one-line reason for its move" width="300" />
 
 ## Try it in a minute
 
@@ -364,9 +368,10 @@ and their rules, the owner's controls, the pages and their routes).
 Reused from the author's earlier private project of Nov 2026, "the follow build": a no-money test of following a trader
 from a Squads account, run only on a local copy of mainnet and never live.
 - **Copied unchanged:** the swap guard, `programs/swap-guard` (only its first comment line and its package description
-  differ, commit `65a1a7b`); `scripts/guard-build.sh` rebuilds the follow build's program byte for byte.
-- **Adapted, then changed** (added Dec 3 in commits `15318c2`, `25d5b20` and `56d2b49`, and changed since; each file's
-  header says what came from where):
+  differ, as the commit that added it on Dec 3 records); `scripts/guard-build.sh` rebuilds the follow build's program
+  byte for byte.
+- **Adapted, then changed** (added on Dec 3 and changed since; each file's header, and the commit that added it, says
+  what came from where):
   `src/core/follow/rules.ts` (sizing, token rules, the price rule, backstop values), `src/core/follow/desk.ts` (the
   executor's buy and sell checks and the journal), `src/core/follow/tickets.ts` (events into tickets), the Squads
   encoders in `src/core/squads/` (`bytes.ts`, `instructions.ts`, `policy.ts`), and the chain-test helpers in
