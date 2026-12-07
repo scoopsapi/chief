@@ -4,8 +4,9 @@
 import type { Card, Fact, GuardrailBlock, MemoryRule, RunStage, RunSummary } from "../../core/types";
 import type { CallRecord } from "../../core/calls";
 import type { LiveState } from "../live/types";
-import { DEMO_WALLET, SAMPLE_WALLETS } from "../config";
-import { decayingFeatureCalls, demoEvent, demoFeatureCalls, demoOrders, insightCard, kelpyInsightCard, orderCard, rwaCard } from "./features";
+import { isDemoWallet, sampleFor } from "../config";
+import { money } from "../ui/format";
+import { decayingFeatureCalls, demoEvent, demoFeatureCalls, demoOrders, insightCard, KELPY_MINT, kelpyInsightCard, MOSSY, orderCard, PIXL_MINT, rwaCard, TSLAX_MINT } from "./features";
 
 export type Scenario = "demo" | "dusty" | "approval" | "decaying" | "pasted";
 
@@ -112,7 +113,7 @@ function reclaimCard(wallet: string, at: number, empty: number, dust: number, du
   };
 }
 
-function revokeCard(wallet: string, at: number, symbol = "BONK", amount = "2.14M", usd = 41.73, wording: Card["wording"] = "template"): Card {
+function revokeCard(wallet: string, at: number, symbol = "BONK", amount = "2.14M", usd = 39.59, wording: Card["wording"] = "template"): Card {
   return {
     id: `card-revoke-${symbol.toLowerCase()}-${wallet.slice(0, 4)}`,
     candidateId: `revoke:${symbol.toLowerCase()}`,
@@ -139,20 +140,20 @@ function revokeCard(wallet: string, at: number, symbol = "BONK", amount = "2.14M
 function exitCard(wallet: string, at: number): Card {
   return {
     id: `card-exit-kelpy-${wallet.slice(0, 4)}`,
-    candidateId: "exit:KeLPy",
+    candidateId: `exit:${KELPY_MINT}`,
     kind: "exit",
-    title: "Exit KELPY while its pool drains: $6.12 to USDC",
-    body: "KELPY's main pool lost 46% of its liquidity in 24 hours, and its mint authority is still open. Your $6.12 position can exit to USDC now with at most 1% slippage; Jupiter quotes 0.4% price impact.",
+    title: "Exit KELPY while its pool drains: $109.20 to USDC",
+    body: "KELPY's main pool lost 46% of its liquidity in 24 hours, and its mint authority is still open. Your $109.20 position can exit to USDC now with at most 1% slippage; Jupiter quotes 0.4% price impact.",
     facts: [
       fact("f1", "pool liquidity lost in 24 hours", -46, "pct", "46%", ["cg-6", "cg-8"], at),
       fact("f2", "mint authority", "still open", "text", "still open", ["cg-7"], at),
-      fact("f3", "your position", 6.12, "usd", "$6.12", ["cg-4", "cg-2"], at),
+      fact("f3", "your position", 109.2, "usd", "$109.20", ["cg-4", "cg-2"], at),
       fact("f4", "our slippage cap", 1, "pct", "1%", [], at, true),
       fact("f5", "price impact Jupiter quotes", 0.4, "pct", "0.4%", ["jup-1"], at),
       fact("f6", "held by the top 10 wallets", 71, "pct", "71%", ["cg-7"], at),
     ],
-    action: { type: "swap_to_usdc", mint: "KeLPy", amountRaw: "4080000000", decimals: 6, maxSlippageBps: 100 },
-    sale: { mint: "KeLPy", symbol: "KELPY", amount: 4080, usd: 6.12 },
+    action: { type: "swap_to_usdc", mint: KELPY_MINT, amountRaw: "52000000000", decimals: 6, maxSlippageBps: 100 },
+    sale: { mint: KELPY_MINT, symbol: "KELPY", amount: 52_000, usd: 109.2 },
     severity: "high",
     status: "open",
     wording: "claude",
@@ -179,7 +180,7 @@ export function cardsFor(s: Scenario, wallet: string, at: number): Card[] {
     case "dusty":
       return [reclaimCard(wallet, at, 24, 7, 0.88)];
     case "approval":
-      return [revokeCard(wallet, at, "JUP", "1,250", 1312.5, "claude"), revokeCard(wallet, at)];
+      return [revokeCard(wallet, at, "JUP", "1,210", 629.2, "claude"), revokeCard(wallet, at)];
     case "decaying":
       return [kelpyInsightCard(wallet, at, at - 40_000)];
     case "pasted":
@@ -189,7 +190,7 @@ export function cardsFor(s: Scenario, wallet: string, at: number): Card[] {
 
 export function blocksFor(s: Scenario): GuardrailBlock[] {
   const all: GuardrailBlock[] = [
-    { kind: "reclaim", symbol: "POPCAT", rule: "burn_value_over_1usd", detail: "Blocked: burn of POPCAT $3.20 (above our $1 dust rule)" },
+    { kind: "reclaim", symbol: "POPCAT", rule: "burn_value_over_1usd", detail: "Blocked: burn of POPCAT $3.18 (above our $1 dust rule)" },
     { kind: "reclaim", rule: "unpriced_deep_pool", detail: "Blocked: burn of an unpriced token with a $48k pool (our $10k rule)" },
     { rule: "frozen_account", symbol: "WEN", detail: "Left alone: WEN's account is frozen and cannot be closed" },
     { rule: "withheld_fees", detail: "Left alone: a Token-2022 account with withheld fees (skipped in version 1)" },
@@ -211,7 +212,7 @@ const HEADLINES: Record<Scenario, string> = {
 /** What woke an event run in each scenario that has one. */
 export function eventFor(s: Scenario): RunSummary["event"] | undefined {
   if (s === "demo") return demoEvent();
-  if (s === "decaying") return { mint: "KeLPy", symbol: "KELPY", changePct: -31, windowMinutes: 60 };
+  if (s === "decaying") return { mint: KELPY_MINT, symbol: "KELPY", changePct: -31, windowMinutes: 60 };
   return undefined;
 }
 const EVENT_HEADLINES: Partial<Record<Scenario, string>> = {
@@ -274,19 +275,19 @@ function demoMemory(now: number): MemoryRule[] {
   ];
 }
 
-const NIGHT: [string, number][] = [
-  ["Watched 9 holdings · $2,431.18, unchanged since the last check · nothing needs you", 0],
-  ["Watched 9 holdings · $2,428.90, −0.1% since the last check · nothing needs you", 0],
-  ["Watched 9 holdings · $2,447.05, +0.7% since the last check · nothing needs you", 0],
-  ["Watched 9 holdings · $2,439.62, −0.3% since the last check · nothing needs you", 0],
-  ["Watched 9 holdings · $2,402.11, −1.5% since the last check · 1 thing needs you", 1],
-  ["Watched 9 holdings · $2,398.40, −0.2% since the last check · 1 thing needs you", 1],
-  ["Watched 9 holdings · $2,410.77, +0.5% since the last check · 2 things need you", 2],
-  ["Watched 9 holdings · $2,405.30, −0.2% since the last check · 2 things need you", 2],
-  ["Watched 9 holdings · $2,388.64, −0.7% since the last check · 3 things need you", 3],
-  ["Watched 9 holdings · $2,391.02, +0.1% since the last check · 3 things need you", 3],
-  ["Watched 9 holdings · $2,394.86, +0.2% since the last check · 3 things need you", 3],
+/** The checks every 4 hours before the MOSSY jump: the wallet's value at each, and the cards then waiting. The last is
+ * the sample holdings' total before MOSSY's +23.4% (mockPortfolio). */
+const NIGHT_VALUES: [number, number][] = [
+  [3092.4, 0], [3089.95, 0], [3104.12, 0], [3096.3, 0], [3060.85, 1], [3055.1, 1],
+  [3068.42, 2], [3061.77, 2], [3031.5, 3], [3034.08, 3], [3014.61, 3],
 ];
+const needs = (n: number) => (n === 0 ? "nothing needs you" : n === 1 ? "1 thing needs you" : `${n} things need you`);
+const pctText = (p: number) => (Math.abs(p) < 0.05 ? "unchanged" : `${p > 0 ? "+" : "−"}${Math.abs(p).toFixed(1)}%`);
+const NIGHT: [string, number][] = NIGHT_VALUES.map(([v, n], i) => {
+  const prev = i === 0 ? v : NIGHT_VALUES[i - 1]![0];
+  const p = ((v - prev) / prev) * 100;
+  return [`Watched 11 holdings · ${money(v)}, ${pctText(p)} since the last check · ${needs(n)}`, n];
+});
 
 /** Sample holdings and a sample brief, so mock mode shows the same first screen as a live wallet. */
 const W = "So11111111111111111111111111111111111111112";
@@ -295,24 +296,31 @@ function mockPortfolio(now: number): NonNullable<LiveState["portfolio"]> {
     [W, "SOL", "Solana", 9.84, 152.3, -2.1, null],
     ["JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "JUP", "Jupiter", 1210, 0.52, 1.4, -12.6],
     ["DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "BONK", "Bonk", 12_400_000, 0.0000185, 3.2, 41.0],
-    ["MoSSYmock1111111111111111111111111111111111", "MOSSY", "Mossy", 31_000, 0.0118, 23.4, 88.0],
+    [MOSSY.mint, "MOSSY", MOSSY.name, 31_000, 0.0118, 23.4, 88.0],
     ["EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", "WIF", "dogwifhat", 96, 1.31, -4.8, -35.2],
-    ["KeLPymock1111111111111111111111111111111111", "KELPY", "Kelpy", 52_000, 0.0021, -31.0, -72.4],
+    [KELPY_MINT, "KELPY", "Kelpy", 52_000, 0.0021, -31.0, -72.4],
     ["7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", "POPCAT", "Popcat", 9.1, 0.35, -1.2, null],
+    // The standing order's card: $48.20 paid, $17.35 now (−64%).
+    [PIXL_MINT, "PIXL", "Pixl", 1200, 0.0144583, -6.0, -64.0],
+    // The tokenized-stock card: 0.42 TSLAx at $251.10.
+    [TSLAX_MINT, "TSLAx", "Tesla xStock", 0.42, 251.1, 0.3, 4.1],
   ];
   const holdings = rows
     .map(([mint, symbol, name, amount, priceUsd, change24hPct, vsBuyPct]) => ({ mint, symbol, name, amount, priceUsd, valueUsd: Math.round(amount * priceUsd * 100) / 100, change24hPct, avgBuyUsd: vsBuyPct === null ? null : priceUsd / (1 + vsBuyPct / 100), vsBuyPct, ...(mint === W ? { native: true } : {}) }))
     .sort((a, b) => b.valueUsd - a.valueUsd);
   const valueUsd = Math.round(holdings.reduce((n, h) => n + h.valueUsd, 0) * 100) / 100;
-  return { asOf: iso(now - 6 * 60_000), valueUsd, change24hPct: -0.4, holdings, more: { count: 2, valueUsd: 0.41 }, unpriced: 3, callIds: ["hel-1", "cg-2"] };
+  // The whole wallet's 24-hour change, from each holding's own (so the header agrees with the rows).
+  const before = holdings.reduce((n, h) => n + (h.change24hPct === null ? h.valueUsd : h.valueUsd / (1 + h.change24hPct / 100)), 0);
+  const change24hPct = Math.round(((valueUsd - before) / before) * 1000) / 10;
+  return { asOf: iso(now - 6 * 60_000), valueUsd, change24hPct, holdings, more: { count: 2, valueUsd: 0.41 }, unpriced: 3, callIds: ["hel-1", "cg-2"] };
 }
 
-function mockBrief(now: number): NonNullable<LiveState["brief"]> {
+function mockBrief(now: number, total: number): NonNullable<LiveState["brief"]> {
   return {
     at: iso(now - 5 * 60_000),
     since: iso(now - 15 * 3600_000),
     lines: [
-      "Your wallet is $2,394.86, down $36.32 (−1.5%) since you last looked, mostly from KELPY.",
+      `Your wallet is ${money(total)}, about where it was when you last looked: KELPY's fall and SOL's dip were offset by MOSSY's jump.`,
       "KELPY fell 31% overnight and its pool is draining; there's a card about selling it waiting for you.",
       "MOSSY jumped 23% in fifteen minutes; I looked into why, and the case file is below.",
       "Your order “never let memes go over 30% of my wallet” is still within its line.",
@@ -338,8 +346,9 @@ function timeline(now: number, recent: RunSummary[], scheduled: boolean): LiveSt
 // --- whole states -----------------------------------------------------------------------------------------------------
 
 export function scenarioFor(wallet: string): Scenario {
-  if (wallet === DEMO_WALLET) return "demo";
-  return SAMPLE_WALLETS.find((w) => w.address === wallet)?.scenario ?? "pasted";
+  // Sample data: the real example addresses and the made-up ones both name their scenario.
+  if (isDemoWallet(wallet, true)) return "demo";
+  return sampleFor(wallet, true)?.scenario ?? "pasted";
 }
 
 export function initialState(wallet: string, now = Date.now()): LiveState {
@@ -353,6 +362,8 @@ export function initialState(wallet: string, now = Date.now()): LiveState {
   const event = eventFor(s) ? runFor(s, wallet, evStart, "event", `run-${s}-ev-${Math.floor(evStart / 1000) % 100000}`) : null;
   const lastRun = event ?? first;
   const movedAt = evStart - 25_000;
+  const portfolio = mockPortfolio(now);
+  const total = portfolio.valueUsd ?? 0;
   return {
     wallet,
     status: "idle",
@@ -364,16 +375,19 @@ export function initialState(wallet: string, now = Date.now()): LiveState {
     memory: s === "demo" ? demoMemory(now) : [],
     timeline: timeline(now, event ? [first, event] : [first], s === "demo"),
     reclaimedLamports: 0,
-    portfolio: mockPortfolio(now),
-    brief: s === "demo" ? mockBrief(now) : { ...mockBrief(now), since: null, lines: ["This wallet is $2,394.86, down 0.4% over 24 hours.", "Biggest moves today: MOSSY +23%, KELPY −31%."] },
+    portfolio,
+    brief:
+      s === "demo"
+        ? mockBrief(now, total)
+        : { ...mockBrief(now, total), since: null, lines: [`This wallet is ${money(total)}, ${pctText(portfolio.change24hPct ?? 0)} over 24 hours.`, "Biggest moves today: MOSSY +23%, KELPY −31%."] },
     lastSeenAt: s === "demo" ? iso(now - 15 * 3600_000) : null,
-    nextRunAt: s === "demo" ? iso(Date.parse(first.startedAt) + 3600_000) : null,
+    nextRunAt: s === "demo" ? iso(Date.parse(first.startedAt) + 4 * 3600_000) : null,
     orders: s === "demo" ? demoOrders(now, Date.parse(first.finishedAt!)) : [],
     watch:
       s === "demo"
-        ? { tokens: 34, mode: "stream", lastEventAt: iso(movedAt), lastEvent: "MOSSY +23% in 15 min" }
+        ? { tokens: 11, mode: "stream", lastEventAt: iso(movedAt), lastEvent: "MOSSY +23% in 15 min" }
         : s === "decaying"
-          ? { tokens: 9, mode: "poll", lastEventAt: iso(movedAt), lastEvent: "KELPY −31% in 1 h" }
+          ? { tokens: 11, mode: "poll", lastEventAt: iso(movedAt), lastEvent: "KELPY −31% in 1 h" }
           : { tokens: 0, mode: "off" },
   };
 }

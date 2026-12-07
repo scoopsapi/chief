@@ -1,6 +1,7 @@
 // Sample content for the newer card kinds in mock mode (?mock=1): an insight card with its case file, a standing order
 // that tripped with a swap, a tokenized stock, the person's standing orders, the live watch and an event run. The
-// tokens MOSSY and PIXL are invented; news headlines here are invented too and link to CoinGecko's news page.
+// tokens MOSSY, PIXL and KELPY and every mint here are invented; news headlines here are invented too and link to
+// CoinGecko's news page. The figures agree with the sample holdings in data.ts (mockPortfolio).
 import type { Card, CaseFile, Fact, OrderRule, RunSummary, StandingOrder } from "../../core/types";
 import type { OrderPreview } from "../live/types";
 import type { CallStep } from "./data";
@@ -12,9 +13,11 @@ function fact(id: string, label: string, value: Fact["value"], unit: Fact["unit"
 }
 
 export const MOSSY = { mint: "MoSSy7c2qJ8VtYbW4hNpZ3rLkD9xF6sG5aEuC1mTq2R", symbol: "MOSSY", name: "Mossy Coin" };
-const PIXL_MINT = "PiXLq4mN7bV2cZ8xW3yH6jR9sT5fD1gK4aLuEoPw8Nd";
-const TSLAX_MINT = "XsTsLa9bN2vC7xK4mQ8wZ3yH6jR5tF1dG4sLuAeP2oW";
-export const MOVE = { changePct: 23.4, windowMinutes: 15, fromUsd: 0.00412, toUsd: 0.00508 };
+export const PIXL_MINT = "PiXLq4mN7bV2cZ8xW3yH6jR9sT5fD1gK4aLuEoPw8Nd";
+export const TSLAX_MINT = "XsTsLa9bN2vC7xK4mQ8wZ3yH6jR5tF1dG4sLuAeP2oW";
+export const KELPY_MINT = "KeLPymock1111111111111111111111111111111111";
+/** MOSSY's jump: to its price in the sample holdings ($0.0118), +23.4% in 15 minutes. */
+export const MOVE = { changePct: 23.4, windowMinutes: 15, fromUsd: 0.00956, toUsd: 0.0118 };
 
 // --- calls the case file and the new cards cite ------------------------------------------------------------------------
 
@@ -109,8 +112,8 @@ export function insightCard(wallet: string, at: number, movedAt: number): Card {
     candidateId: "insight:MOSSY",
     kind: "insight",
     title: "Why MOSSY jumped +23% in 15 minutes",
-    body: "Your 182,000 MOSSY are worth $924.56 now. I looked into the move before telling you; here is what I found. Nothing to do unless you want to take some off.",
-    facts: [fact("f1", "your MOSSY, worth now", 924.56, "usd", "$924.56", ["cg-2", "hel-1"], at), fact("f2", "MOSSY you hold", 182_000, "tokens", "182,000 MOSSY", ["hel-1"], at)],
+    body: "Your 31,000 MOSSY are worth $365.80 now. I looked into the move before telling you; here is what I found. Nothing to do unless you want to take some off.",
+    facts: [fact("f1", "your MOSSY, worth now", 365.8, "usd", "$365.80", ["cg-2", "hel-1"], at), fact("f2", "MOSSY you hold", 31_000, "tokens", "31,000 MOSSY", ["hel-1"], at)],
     action: { type: "none" },
     severity: "medium",
     status: "open",
@@ -124,8 +127,8 @@ export function insightCard(wallet: string, at: number, movedAt: number): Card {
 /** The fading wallet's KELPY, as a case file that carries an exit. Holders timed out; there is no news to look at. */
 export function kelpyInsightCard(wallet: string, at: number, movedAt: number): Card {
   const caseFile: CaseFile = {
-    subject: { mint: "KeLPy", symbol: "KELPY", name: "Kelpy", coinId: null },
-    trigger: { kind: "move", changePct: -31, windowMinutes: 60, fromUsd: 0.0218, toUsd: 0.015, at: iso(movedAt) },
+    subject: { mint: KELPY_MINT, symbol: "KELPY", name: "Kelpy", coinId: null },
+    trigger: { kind: "move", changePct: -31, windowMinutes: 60, fromUsd: 0.00304, toUsd: 0.0021, at: iso(movedAt) },
     sections: [
       {
         id: "price",
@@ -158,14 +161,14 @@ export function kelpyInsightCard(wallet: string, at: number, movedAt: number): C
     candidateId: "insight:KELPY",
     kind: "insight",
     title: "Why KELPY fell −31% in an hour",
-    body: "Your $6.12 of KELPY can exit to USDC now with at most 1% slippage; Jupiter quotes 0.4% price impact.",
+    body: "Your $109.20 of KELPY can exit to USDC now with at most 1% slippage; Jupiter quotes 0.4% price impact.",
     facts: [
-      fact("f1", "your position", 6.12, "usd", "$6.12", ["cg-4", "cg-2"], at),
+      fact("f1", "your position", 109.2, "usd", "$109.20", ["cg-4", "cg-2"], at),
       fact("f2", "our slippage cap", 1, "pct", "1%", [], at, true),
       fact("f3", "price impact Jupiter quotes", 0.4, "pct", "0.4%", ["jup-1"], at),
     ],
-    action: { type: "swap_to_usdc", mint: "KeLPy", amountRaw: "4080000000", decimals: 6, maxSlippageBps: 100 },
-    sale: { mint: "KeLPy", symbol: "KELPY", amount: 4080, usd: 6.12 },
+    action: { type: "swap_to_usdc", mint: KELPY_MINT, amountRaw: "52000000000", decimals: 6, maxSlippageBps: 100 },
+    sale: { mint: KELPY_MINT, symbol: "KELPY", amount: 52_000, usd: 109.2 },
     severity: "high",
     status: "open",
     wording: "claude",

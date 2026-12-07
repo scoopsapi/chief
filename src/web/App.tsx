@@ -16,7 +16,7 @@ import { fetchMe, logout } from "./api";
 import { followScenarioChanged, useMockDangerOn } from "./mock/followScenario";
 import { useAccountWatch, type Mismatch } from "./live/accountWatch";
 import { connect, errorText, onWalletsChange, rememberedWallet, rememberWallet, sharedAddresses, signIn, solanaWallets, type Signer, type Wallet } from "./wallet";
-import { DEMO_WALLET, SAMPLE_WALLETS } from "./config";
+import { isDemoWallet, sampleFor } from "./config";
 import { isAddress, shortAddr } from "./ui/format";
 
 type Route = { wallet: string; kind: ViewKind } | null;
@@ -26,8 +26,8 @@ const FORCE_MOCK = params().get("mock") === "1";
 
 
 function kindOf(wallet: string, given: string | null, me: string | null): ViewKind {
-  if (wallet === DEMO_WALLET) return "demo";
-  if (SAMPLE_WALLETS.some((s) => s.address === wallet)) return "sample";
+  if (isDemoWallet(wallet)) return "demo";
+  if (sampleFor(wallet)) return "sample";
   if (given === "own" || wallet === me) return "own";
   return "pasted";
 }

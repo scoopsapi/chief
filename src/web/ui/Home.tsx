@@ -3,7 +3,7 @@
 import { useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
-import { DEMO_WALLET, SAMPLE_WALLETS, WALLET_LOGO, walletLogo } from "../config";
+import { exampleWallets, WALLET_LOGO, walletLogo } from "../config";
 import { isAddress } from "./format";
 import { LimitNote } from "./Limits";
 import { Icon } from "./icons";
@@ -119,14 +119,14 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
           <LimitNote k="looks" />
           <p className="home-example">
             Read-only, about 25 seconds.{" "}
-            <button type="button" className="linklike" onClick={() => onOpen(DEMO_WALLET, "demo")}>
+            <button type="button" className="linklike" onClick={() => onOpen(exampleWallets().demo, "demo")}>
               See an example wallet →
             </button>{" "}
             Examples are free and don't count toward your looks.
           </p>
           <Details summary="More examples" className="home-more">
             <ul className="samples">
-              {SAMPLE_WALLETS.map((s) => (
+              {exampleWallets().samples.map((s) => (
                 <li key={s.address}>
                   <button type="button" className="sample" onClick={() => onOpen(s.address, "sample")}>
                     <span className="sample-t">{s.title}</span>
