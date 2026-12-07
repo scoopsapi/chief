@@ -115,8 +115,8 @@ for after "too large". A probe whose two routes still do not fit cannot be built
 ## Plans ("Set your plan", `feature: "plan"`)
 
 A plan account is built the same way, with three differences, and Breakout accounts are unchanged byte for byte
-(`test/squads.breakout-golden.test.ts` compares a Breakout setup and both permissions with the bytes main c93b786
-built):
+(`test/squads.breakout-golden.test.ts` compares a Breakout setup and both permissions with the bytes the Breakout
+setup built before plans were added):
 
 - **The buy permission** is the Breakout one plus one rule: the route's destination mint (account 7) must be one of the
   plan's `buyMints` (1 to 7 distinct tokens, never USDC; `PLAN_MAX_BUY_MINTS`). The sell permission is the same as Breakout's.
