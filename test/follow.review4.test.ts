@@ -62,6 +62,10 @@ const at = (r: Rig) => ({ at: new Date(r.w.clock).toISOString() });
 describe("1: the desks' Solana allowance", () => {
   it("used up: no new buys and no scheduled reads, said plainly; a sale, its reads and the owner's controls go on", async () => {
     const r = await breakout();
+    // The "used up" note is written once per UTC day and this test moves the clock 90 minutes, so start clear of
+    // midnight UTC: without this the test fails when it is run in the hour and a half before it.
+    const DAY_MS = 86_400_000;
+    if (DAY_MS - (r.w.clock % DAY_MS) < 4 * IDLE_PASS_MS) r.w.clock += 4 * IDLE_PASS_MS;
     await r.desk.onEvents([pushEvent("opened", 950, at(r))]);
     await r.desk.tick();
     expect(swaps(r.w)).toHaveLength(1);
