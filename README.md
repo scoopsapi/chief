@@ -58,7 +58,7 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   - **Follow Breakout:** copy each new trade of Breakout, one of Bumpwise Traders' AI traders (allowlisted wallets
     only).
   - **Set your plan:** your own rules (stop-losses, take-profits, dip buys, weekly buys), written in a form or in your
-    own words; at most $100 a plan and 25 plan accounts during the beta.
+    own words; during the beta a plan holds at most $100 of your money, and at most 25 plan accounts exist.
 
   Your wallet signs the setup and every withdrawal, stop, limit change and key removal. The trades inside run without a
   signature each: the account's trading key holds two narrow permissions (buy and sell through Jupiter), the swap guard program
@@ -333,7 +333,7 @@ Signing in or opening the page starts a fresh look only when the last one is old
 - **Plans' public facts** (`GET /api/public/plans`, no sign-in): whether new plans are open to everyone (`PLAN_OPEN`
   exactly `1` and plans configured), the plan account cap (`PLAN_ACCOUNT_CAP`, 25 unless set) and how many are taken,
   nothing else; read once a minute for everyone, 120 asks an hour from one network. The Danger Zone shows them before
-  anyone signs in, with the beta's other facts: at most $100 a plan, no fee from Chief, not audited.
+  anyone signs in, with the beta's other facts: a plan holds at most $100, no fee from Chief, not audited.
 - **Pushes from Bumpwise:** at most 120 a minute from one address, cut before any signature is checked; only verified
   pushes count toward the 60 a minute Bumpwise may send, and refused ones have their own limit of 30 a minute.
 - **Price alerts:** the watcher's 100 shared slots go first to the owners who last visited signed in; the demo and
