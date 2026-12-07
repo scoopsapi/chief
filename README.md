@@ -185,7 +185,8 @@ checked. A plan's trading key also holds a little fee SOL (0.02 SOL at setup, pl
 send back to your wallet.
 
 So a shutdown would go in this order:
-1. Close new follows and new plans, and stop new buys.
+1. Close new follows and new plans, and stop new buys. Breakout copies stop with a setting; plans have no such switch
+   yet, so their owners would be asked to pause them.
 2. Keep the site up for a stated period so owners can take their money out, and tell them.
 3. Owners withdraw what their accounts hold (USDC or tokens) and remove the key; each plan sends its fee SOL back.
 4. Only then turn off the servers and destroy the keys.
