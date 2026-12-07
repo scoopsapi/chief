@@ -135,6 +135,9 @@ export class World {
   trades = new Map<string, TradeItem[]>();
   /** CoinGecko's wallet profit and loss per token, per wallet (the recorded answer for PNL_WALLET, none for others). */
   pnlStats = new Map<string, PnlStat[]>();
+  /** CoinGecko's `total_tokens` for a wallet's profit and loss: by default exactly the tokens it lists (complete);
+   * set more to make the list a best-first page of a longer one. */
+  pnlTotal = new Map<string, number>();
   /** "Your trading" wording requests, kept apart from the inbox and the brief. */
   tradingRequests: ClaudeRequest[] = [];
   tradingClaude: (req: ClaudeRequest) => ClaudeReply = compliantTradingClaude();
@@ -347,6 +350,7 @@ export class World {
         body.data.id = m[1];
         body.data.attributes.wallet_address = m[1];
         body.data.attributes.token_stats = (this.pnlStats.get(m[1]) ?? []).map((t) => ({ network: "solana", unrealized_pnl_usd: null, total_buy_usd: null, total_sell_usd: null, ...t }));
+        body.data.attributes.total_tokens = this.pnlTotal.get(m[1]) ?? body.data.attributes.token_stats.length;
       }
       return json(body);
     }

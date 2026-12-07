@@ -376,7 +376,7 @@ describe("Claude words each finding; code fills every number", () => {
 
 describe("one reading: calls and outcomes", () => {
   const W = addr("made-up wallet");
-  function fakeCg(o: { legs?: TradeLeg[]; complete?: boolean; pnl?: PnlEntry[]; tradesFail?: boolean; prices?: Record<string, TokenPrice> }) {
+  function fakeCg(o: { legs?: TradeLeg[]; complete?: boolean; pnl?: PnlEntry[]; pnlPartial?: boolean; tradesFail?: boolean; prices?: Record<string, TokenPrice> }) {
     const log = new CallLog();
     const calls: string[] = [];
     const rec = (label: string) => {
@@ -386,7 +386,7 @@ describe("one reading: calls and outcomes", () => {
       return r;
     };
     const cg = {
-      walletPnl: async () => ({ realizedUsd: 0, unrealizedUsd: 0, tokens: o.pnl ?? [], call: rec("pnl") }),
+      walletPnl: async () => ({ realizedUsd: 0, unrealizedUsd: 0, tokens: o.pnl ?? [], ...(o.pnlPartial === undefined ? {} : { totalTokens: (o.pnl ?? []).length + (o.pnlPartial ? 500 : 0), partial: o.pnlPartial }), call: rec("pnl") }),
       walletTrades: async (_w: string, from: string, to: string, maxPages: number) => {
         expect(maxPages).toBe(TRADES_MAX_PAGES);
         expect([from, to]).toEqual(["2026-11-03", "2026-12-03"]);
@@ -423,6 +423,34 @@ describe("one reading: calls and outcomes", () => {
   it("CoinGecko failing on the trades is 'unavailable', not an error", async () => {
     const { analysis } = await readYourTrading(W, deps(fakeCg({ tradesFail: true })));
     expect(analysis.status).toBe("unavailable");
+  });
+
+  // A best-first page of profit and loss: five winners, every loss outside the page (the memecoin sample's case).
+  const winners = [pnlEntry(tok("w1"), 50, 1, 1.3), pnlEntry(tok("w2"), 40, 1, 1.25), pnlEntry(tok("w3"), 30, 1, 1.2), pnlEntry(tok("w4"), 20, 1, 1.1), pnlEntry(tok("w5"), 10, 1, 1.1)];
+  const tenBuys = () => [buy(tok("big"), t0, 600, 1), ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => buy(tok(`x${i}`), t0 + i * H, 10, 1))];
+
+  it("a partial profit and loss (more tokens than came back) makes no all-time line; the 30 days' findings stay", async () => {
+    const complete = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, pnlPartial: false, prices: { [WSOL_MINT]: price(80) } })));
+    expect(complete.analysis.findings.map((x) => x.id)).toEqual(["win_rate", "concentration"]); // all of them: said
+    expect(complete.analysis.findings[0]!.line).toMatch(/^All time, you came out ahead on 5 of 5 tokens you sold \(100%\)/);
+    // A list CoinGecko says is complete reads exactly as before this check existed (no count given at all).
+    const before = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, prices: { [WSOL_MINT]: price(80) } })));
+    const same = (a: typeof complete.analysis) => JSON.stringify({ ...a, calls: a.calls.map(({ at: _at, ...c }) => c) }); // a call's clock time aside
+    expect(same(complete.analysis)).toBe(same(before.analysis));
+    const partial = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, pnlPartial: true, prices: { [WSOL_MINT]: price(80) } })));
+    expect(partial.analysis.status).toBe("ok");
+    expect(partial.analysis.pnlPartial).toBe(true);
+    expect(partial.analysis.findings.map((x) => x.id)).toEqual(["concentration"]);
+    expect(JSON.stringify(partial.analysis.findings)).not.toMatch(/All time|win rate|average (win|loss)/i);
+  });
+
+  it("a partial profit and loss alone never makes a wallet enough to read", async () => {
+    const few = [buy(tok("a"), t0, 1, 1)];
+    // Five closed tokens with results would be enough when the list is complete...
+    expect((await readYourTrading(W, deps(fakeCg({ legs: few, pnl: winners, pnlPartial: false })))).analysis.status).toBe("ok");
+    // ...but not from a best-first page of a longer list.
+    const { analysis } = await readYourTrading(W, deps(fakeCg({ legs: few, pnl: winners, pnlPartial: true })));
+    expect(analysis).toMatchObject({ status: "too_few", pnlPartial: true });
   });
 
   it("an ordinary wallet: profit and loss, trades, one price call, findings in template wording when Claude fails", async () => {

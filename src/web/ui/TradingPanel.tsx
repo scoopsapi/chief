@@ -102,6 +102,7 @@ export const TRADING_WORDS = {
     waiting: "Chief reads your trades once a day; the first reading is on its way.",
     from: "From your trades over the last",
     pnl: "and your all-time profit and loss, from CoinGecko.",
+    pnlPartial: "from CoinGecko. Its all-time profit and loss covers only part of your tokens, so there is no all-time line.",
     none: "Nothing stands out in your trades right now.",
     by: "What Chief notices about your habits. Never advice to buy or sell.",
   },
@@ -110,6 +111,7 @@ export const TRADING_WORDS = {
     waiting: "Chief reads this wallet's trades once a day; the first reading is on its way.",
     from: "From this wallet's trades over the last",
     pnl: "and its all-time profit and loss, from CoinGecko.",
+    pnlPartial: "from CoinGecko. Its all-time profit and loss covers only part of this wallet's tokens, so there is no all-time line.",
     none: "Nothing stands out in this wallet's trades right now.",
     by: "What Chief notices about this wallet's habits, read-only. Never advice to buy or sell.",
   },
@@ -139,7 +141,7 @@ export function TradingPanel({ canAct }: { canAct: boolean }) {
         <>
           <p className="panel-sub">
             {w.from} {t.window ? days(t.window.days) : "30 days"}
-            {t.window && !t.window.complete ? " (as far back as Chief read)" : ""} ({t.trades} transaction{t.trades === 1 ? "" : "s"}) {w.pnl}
+            {t.window && !t.window.complete ? " (as far back as Chief read)" : ""} ({t.trades} transaction{t.trades === 1 ? "" : "s"}) {t.pnlPartial ? w.pnlPartial : w.pnl}
             {t.sol && (Math.abs(t.sol.changePct) >= 1 ? ` SOL itself went from ${formatUsd(t.sol.fromUsd)} to ${formatUsd(t.sol.toUsd)} (${pct(t.sol.changePct)}) over these days.` : " SOL itself was about flat over these days.")}
           </p>
           {t.findings.length === 0 ? (

@@ -145,11 +145,16 @@ export async function readYourTrading<T>(wallet: string, deps: TradingDeps<T>): 
   const [pnlR, tradesR] = await Promise.allSettled([deps.cg.walletPnl(wallet), deps.cg.walletTrades(wallet, fromDay, isoDay(now), TRADES_MAX_PAGES)]);
   const other = deps.viewer === "other";
   if (tradesR.status === "rejected") return done({ status: "unavailable", reason: `CoinGecko didn't answer for ${other ? "this wallet's" : "your"} trades this time; I'll try again later.` });
-  const pnl: PnlEntry[] | null = pnlR.status === "fulfilled" ? pnlR.value.tokens : null;
+  const pnlRead: PnlEntry[] | null = pnlR.status === "fulfilled" ? pnlR.value.tokens : null;
+  // A partial profit and loss (more tokens exist than the one page read, which comes best first) says nothing true about
+  // all of them: no all-time line from it, and it doesn't make the wallet "enough to read" on its own. Its symbols still
+  // name tokens. The 30 days of trades are read in full and unaffected.
+  const pnlPartial = pnlR.status === "fulfilled" && pnlR.value.partial === true;
+  const pnl = pnlPartial ? null : pnlRead;
   const pnlCall = pnlR.status === "fulfilled" ? pnlR.value.call.id : null;
   const t = tradesR.value;
   const prepared = prepare(t.legs, { complete: t.complete, from: new Date(`${fromDay}T00:00:00Z`), now });
-  const shape = { window: prepared.window, trades: prepared.trades.length, tradesPerDay: Math.round(prepared.tradesPerDay * 10) / 10 };
+  const shape = { window: prepared.window, trades: prepared.trades.length, tradesPerDay: Math.round(prepared.tradesPerDay * 10) / 10, ...(pnlPartial ? { pnlPartial: true } : {}) };
   if (prepared.bot) return done({ status: "bot", reason: BOT_REASON(prepared.tradesPerDay), ...shape });
   if (!enoughToRead(prepared, pnl)) return done({ status: "too_few", reason: other ? TOO_FEW_REASON_OTHER : TOO_FEW_REASON, ...shape });
 
@@ -163,7 +168,7 @@ export async function readYourTrading<T>(wallet: string, deps: TradingDeps<T>): 
     /* the patterns that need a price now say nothing */
   }
   const sol = solOverWindow(prepared, prices);
-  const symbols = Object.fromEntries((pnl ?? []).filter((e) => e.symbol).map((e) => [e.mint, e.symbol as string]));
+  const symbols = Object.fromEntries((pnlRead ?? []).filter((e) => e.symbol).map((e) => [e.mint, e.symbol as string]));
   const numbered = findPatterns({ prepared, pnl, prices, symbols, sol, viewer: deps.viewer, calls: { pnl: pnlCall, trades: t.calls.filter((c) => c.status === 200).map((c) => c.id), prices: priceCalls } }, now.toISOString());
   const w = await wordFindings(numbered, deps);
   return done({ status: "ok", ...shape, sol, findings: w.findings, wording: w.wording }, w.costUsd);

@@ -293,6 +293,7 @@ export type TradingAnalysis = {
   trades: number; // transactions read in the window (several pools in one swap count once)
   tradesPerDay: number | null;
   sol: { fromUsd: number; toUsd: number; changePct: number } | null; // SOL over the window, so a falling market is never the trader's fault
+  pnlPartial?: boolean; // CoinGecko's profit and loss covered only part of the tokens (best first): no all-time line was made
   findings: TradingFinding[];
   wording: "claude" | "template";
   calls: CallRecord[]; // the calls behind it, for "Show the sources"

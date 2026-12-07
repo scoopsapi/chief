@@ -88,6 +88,18 @@ describe("your trading, for the owner", () => {
     expect(tradesCalls(key.address)).toHaveLength(2);
   });
 
+  it("when CoinGecko's profit and loss lists only part of the tokens, there is no all-time line; the 30 days' findings stay", async () => {
+    const key = await newKey();
+    await standardWallet(world, key.address);
+    ordinaryTrader(world, key.address);
+    world.pnlTotal.set(key.address, 900); // 7 listed, best first, of 900
+    const { cookie } = await chief.signInAndFirstRun(key);
+    const t = (await openAndRead(key.address, cookie)).trading!;
+    expect(t.status).toBe("ok");
+    expect(t.pnlPartial).toBe(true);
+    expect(t.findings.map((f) => f.id)).toEqual(["concentration"]);
+  });
+
   it("Claude failing leaves the template wording, with the same numbers", async () => {
     const { key, cookie } = await owner();
     world.tradingClaude = () => ({ status: 529, error: "overloaded" });

@@ -31,6 +31,7 @@ describe.runIf(process.env.LIVE === "1")("live: the example wallets' trading", (
           tradesPerDay: t.tradesPerDay,
           windowDays: t.window?.days ?? null,
           complete: t.window?.complete ?? null,
+          pnlPartial: t.pnlPartial ?? false,
           findings: t.findings.map((f) => f.id),
           lines: t.findings.map((f) => f.line),
           coingeckoCalls: log.records.filter((r) => r.source === "coingecko").length,

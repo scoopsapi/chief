@@ -141,10 +141,22 @@ export function parseBalances(body: JsonApi): { totalValueUsd: Num; totalHolding
   };
 }
 
-export function parsePnl(body: JsonApi): { realizedUsd: Num; unrealizedUsd: Num; tokens: PnlEntry[] } {
+/** The wallet profit and loss asked for per call (one page). */
+export const PNL_PER_PAGE = 300;
+
+/**
+ * CoinGecko's wallet profit and loss. Its `token_stats` come sorted by realized profit, best first, one page at a time,
+ * and `total_tokens` says how many there are in all: `partial` is true when more tokens exist than came back (or, with
+ * no count given, when a full page came back), so what was read is the wallet's best tokens, not all of them. Each
+ * token's own figures are right either way; anything said about "all of them" (a win rate, an average loss) is not.
+ */
+export function parsePnl(body: JsonApi): { realizedUsd: Num; unrealizedUsd: Num; tokens: PnlEntry[]; totalTokens: number | null; partial: boolean } {
   const a = attrs(body.data);
   const list = (a.token_stats as Record<string, unknown>[] | undefined) ?? [];
+  const total = num(a.total_tokens);
   return {
+    totalTokens: total,
+    partial: total !== null ? total > list.length : list.length >= PNL_PER_PAGE,
     realizedUsd: num(a.total_realized_pnl_usd),
     unrealizedUsd: num(a.total_unrealized_pnl_usd),
     tokens: list
@@ -311,7 +323,7 @@ export class CoinGecko {
   }
 
   async walletPnl(wallet: string) {
-    const r = await this.get<JsonApi>("your profit and loss per token", `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", { networks: "solana", per_page: 300 }, { timeoutMs: 20_000 });
+    const r = await this.get<JsonApi>("your profit and loss per token", `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", { networks: "solana", per_page: PNL_PER_PAGE }, { timeoutMs: 20_000 });
     return { ...parsePnl(r.data), call: r.call };
   }
 

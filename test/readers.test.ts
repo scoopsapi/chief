@@ -25,6 +25,21 @@ describe("CoinGecko parsers on recorded answers (Dec 2 live checks)", () => {
     expect(p.realizedUsd).not.toBeNull();
     const t = p.tokens[0];
     expect(typeof t.buys).toBe("number");
+    // CoinGecko's own count of every token, against the page read: 375 tokens exist, 100 came back, best first.
+    expect(p.totalTokens).toBe(375);
+    expect(p.partial).toBe(true);
+    const realized = p.tokens.map((x) => x.realizedUsd ?? 0);
+    expect(realized.every((x, i) => i === 0 || realized[i - 1]! >= x)).toBe(true);
+  });
+
+  it("wallet PnL: complete when the count matches what came back; with no count, a full page is taken as partial", () => {
+    const body = fixture("wallet-pnl.json") as { data: { attributes: Record<string, unknown> } };
+    const at = (total: unknown, n: number) => ({ data: { ...body.data, attributes: { ...body.data.attributes, total_tokens: total, token_stats: (body.data.attributes.token_stats as unknown[]).slice(0, n) } } });
+    expect(parsePnl(at(40, 40) as never)).toMatchObject({ totalTokens: 40, partial: false });
+    expect(parsePnl(at(41, 40) as never)).toMatchObject({ totalTokens: 41, partial: true });
+    expect(parsePnl(at(undefined, 40) as never)).toMatchObject({ totalTokens: null, partial: false });
+    const full = { data: { ...body.data, attributes: { ...body.data.attributes, total_tokens: undefined, token_stats: Array.from({ length: 300 }, () => (body.data.attributes.token_stats as unknown[])[0]) } } };
+    expect(parsePnl(full as never).partial).toBe(true);
   });
 
   it("tokens/multi: price, liquidity and the top pool without the network prefix", () => {
