@@ -242,6 +242,19 @@ const MARKUP = /[<>`]|\*\*|^\s*#|\]\(/m;
  * one; Chief never repeats an address in its own words. "e.g." and "i.e." stay fine (one letter after the dot).
  */
 const WEB_ADDRESS = /https?:|www[.．。]|(?<![\p{L}\p{N}-])[\p{L}\p{N}-]+(?:[.．。][\p{L}\p{N}-]+)*[.．。]\p{L}{2,}(?![\p{L}\p{N}])/iu;
+/**
+ * The one web name Chief itself writes into what Claude reads: the brief's market fact is credited to Bumpwise Traders'
+ * public desk "(bumpwise.dev)". Only this exact name passes the check above, and never inside a longer address: not
+ * after "www." or another name ("evil.bumpwise.dev"), not with a path ("bumpwise.dev/claim") or more after it
+ * ("bumpwise.dev.evil.io"); "http" and "www" are refused on their own anyway. Token names and symbols are never
+ * allowed, even though code passes them on: a stranger names a token, so a token called "sol-claim.io" is exactly what
+ * the check is for.
+ */
+export const OWN_WEB_NAMES = ["bumpwise.dev"] as const;
+const OWN_WEB_NAME = new RegExp(
+  `(?<![\\p{L}\\p{N}_.．。/@:-])(?:${OWN_WEB_NAMES.map((n) => n.replace(/[.]/g, "\\.")).join("|")})(?![\\p{L}\\p{N}_/@:-]|[.．。][\\p{L}\\p{N}])`,
+  "giu",
+);
 const LIMITS = { title: 70, body: 300, headline: 160, why: 200 };
 
 type SubmitInput = { headline?: unknown; cards?: unknown; left_out?: unknown };
@@ -257,7 +270,7 @@ export function checkText(text: unknown, allowed: Set<string>, where: string, ma
   if (/\p{N}/u.test(bare)) out.push(`${where}: digits outside a placeholder ("${text.slice(0, 80)}")`);
   if (NUMBER_WORDS.test(bare)) out.push(`${where}: a number written in words`);
   if (MARKUP.test(bare)) out.push(`${where}: markup`);
-  if (WEB_ADDRESS.test(bare)) out.push(`${where}: a web address or domain name`);
+  if (WEB_ADDRESS.test(bare.replace(OWN_WEB_NAME, " "))) out.push(`${where}: a web address or domain name`);
   return out;
 }
 
@@ -344,17 +357,23 @@ export function validateInbox(raw: SubmitInput, ctx: Ctx): { ok: true; value: Va
 
 /** Kinds whose high-severity candidates are always shown, whatever Claude chose. */
 const ALWAYS_SHOWN = new Set<CardKind>(["revoke", "exit"]);
+/** Dollars at stake from which a high-severity revoke or exit is always shown (the line both detectors use for "high"). */
+export const ALWAYS_SHOWN_USD = 100;
 
 /**
- * Shown whatever Claude chose: a high-severity revoke (someone else can move $100 or more of the person's tokens, see
- * detectors/revoke.ts) or a high-severity exit (a holding with three warning signs, or two and worth $100 or more, see
- * detectors/exit.ts). Never one the person muted: muting is their own choice, not Claude's.
+ * Shown whatever Claude chose: a high-severity revoke or exit with $100 or more at stake (exposureUsd, from the
+ * detector): a delegate can move $100 or more of the person's tokens (detectors/revoke.ts), or a holding worth $100 or
+ * more shows two or more warning signs (detectors/exit.ts). A three-sign exit worth less is "high" too, but scam
+ * airdrops look like that (a thin pool's price, a live mint authority, a few holders), so Claude may still judge it too
+ * small. Never one the person muted: muting is their own choice, not Claude's.
  */
-export const alwaysShown = (e: Entry) => !e.mutedBy && e.c.severity === "high" && ALWAYS_SHOWN.has(e.c.kind);
+export const alwaysShown = (e: Entry) =>
+  !e.mutedBy && e.c.severity === "high" && ALWAYS_SHOWN.has(e.c.kind) && (e.c.exposureUsd ?? 0) >= ALWAYS_SHOWN_USD;
 
 /**
  * Claude's cards, with every always-shown candidate it left out added first in plain template wording. At most
- * maxCards in all: Claude's other cards give way first, from the end of its order.
+ * maxCards in all: Claude's own other cards give way first, from the end of its order, but never a standing-order card
+ * (the owner's own instruction); if that is not enough, the added cards give way, exits before revokes.
  */
 export function withAlwaysShown(chosen: Entry[], ctx: Ctx): { entries: Entry[]; added: Entry[] } {
   const have = new Set(chosen.map((e) => e.short));
@@ -362,10 +381,14 @@ export function withAlwaysShown(chosen: Entry[], ctx: Ctx): { entries: Entry[]; 
     .filter((e) => alwaysShown(e) && !have.has(e.short))
     .sort((a, b) => KIND_ORDER[a.c.kind] - KIND_ORDER[b.c.kind]);
   const all = [...added, ...chosen];
+  const lastWhere = (pred: (e: Entry) => boolean) => {
+    for (let i = all.length - 1; i >= 0; i--) if (pred(all[i]!)) return i;
+    return -1;
+  };
   while (all.length > ctx.maxCards) {
-    let i = all.length - 1;
-    while (i >= 0 && alwaysShown(all[i]!)) i--;
-    all.splice(i >= 0 ? i : all.length - 1, 1);
+    // Claude's own picks were at most maxCards, so dropping every added card always ends this.
+    const give = lastWhere((e) => !alwaysShown(e) && e.c.kind !== "order" && have.has(e.short));
+    all.splice(give >= 0 ? give : lastWhere((e) => !have.has(e.short)), 1);
   }
   return { entries: all, added: added.filter((e) => all.includes(e)) };
 }

@@ -56,6 +56,8 @@ describe("exit: which holdings get a card", () => {
     });
     const bySeverity = Object.fromEntries(exit(s, T).candidates.map((c) => [c.subject.mint, c.severity]));
     expect(bySeverity).toEqual({ [JUP.mint]: "high", [WIF.mint]: "high" }); // JUP: 3 signs; WIF: 2 signs on ≈ $135
+    // What is at stake (decide shows a high exit whatever Claude chose only from $100): the holding's value.
+    for (const c of exit(s, T).candidates) expect(c.exposureUsd, c.subject.symbol).toBe(c.facts.find((f) => /worth now/.test(f.label))!.value);
   });
 
   it("stays quiet for one sign, small positions, unpriced tokens and missing data", () => {

@@ -337,6 +337,7 @@ describe("revoke", () => {
     expect(jup.value).toBeCloseTo(2 * JUP.priceUsd!, 6);
     const total = fact(c, /delegates could move now/)!;
     expect(total.value).toBeCloseTo(50 * WIF.priceUsd! + 2 * JUP.priceUsd!, 6);
+    expect(c.exposureUsd).toBeCloseTo(total.value as number, 6); // what decide's always-shown rule reads
     expect(c.severity).toBe("medium");
     expect(c.reasonCodes).toEqual(["delegate_set"]);
   });

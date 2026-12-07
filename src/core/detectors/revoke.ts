@@ -97,6 +97,7 @@ export const revoke: Detector = (snapshot, t) => {
     kind: "revoke",
     subject: mints.length === 1 ? { mint: mints[0], symbol: symbolOf(snapshot, mints[0]) } : {},
     severity: totalUsd >= HIGH_EXPOSURE_USD ? "high" : totalUsd >= 1 || unpriced.length > 0 ? "medium" : "low",
+    exposureUsd: totalUsd,
     facts: f.facts,
     action: { type: "revoke", accounts: taken },
     reasonCodes: ["delegate_set", ...(unpriced.length ? ["delegate_unpriced"] : [])],

@@ -53,6 +53,7 @@ export const exit: Detector = (snapshot, thresholds) => {
       kind: "exit",
       subject: { mint, symbol: symbolOf(snapshot, mint), name: snapshot.markets[mint]?.name },
       severity: signals.length >= 3 || value >= HIGH_VALUE_USD ? "high" : "medium",
+      exposureUsd: value,
       facts: f.facts,
       action: { type: "swap_to_usdc", mint, amountRaw: toBigInt(a.amountRaw).toString(), decimals: a.decimals, maxSlippageBps: cap },
       reasonCodes: signals.map((s) => s.code),

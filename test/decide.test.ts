@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CallLog, noCache, type CallRecord } from "../src/core/calls";
 import { CoinGecko, parseNews } from "../src/core/cg";
 import { PRICES, RunSpend, estimateTokens, usageUsd, worstCaseUsd, type ClaudeBudget } from "../src/core/costs";
-import { MAX_LOOKUPS, SYSTEM_PROMPT, buildCtx, checkText, decide, mutingRule, tagReason, validateInbox, withAlwaysShown, type AnthropicLike, type CgLike, type DecideInput } from "../src/core/decide";
+import { MAX_LOOKUPS, OWN_WEB_NAMES, SYSTEM_PROMPT, buildCtx, checkText, decide, mutingRule, tagReason, validateInbox, withAlwaysShown, type AnthropicLike, type CgLike, type DecideInput } from "../src/core/decide";
 import { cleanText } from "../src/core/sanitize";
 import { templateCard, templateHeadline } from "../src/core/templates";
 import type { Candidate, Fact, MemoryRule } from "../src/core/types";
@@ -460,15 +460,21 @@ describe("filling placeholders: a repeated lead-in", () => {
 // ----------------------------------------------------------------------------------------------- what code still decides
 
 describe("cards code always shows, and addresses Claude may not write", () => {
-  /** The fixture's candidates with the exit made high severity (three warning signs, or two and $100 or more). */
-  const highExit = (s: ReturnType<typeof setup>) => {
-    s.input.candidates.find((c) => c.id === "exit:hostile")!.severity = "high";
+  /** Sets a fixture candidate's severity and the dollars the detector says are at stake. */
+  const stake = (s: ReturnType<typeof setup>, id: string, usd: number, severity: Candidate["severity"] = "high") => {
+    const c = s.input.candidates.find((x) => x.id === id)!;
+    c.severity = severity;
+    c.exposureUsd = usd;
     return s;
   };
+  /** A standing order that tripped: the owner's own instruction. */
+  const order = (n: number): Candidate => ({ id: `order:o${n}`, kind: "order", subject: {}, severity: "medium", facts: [fact("f1", "your standing order", `tell me when SOL drops, number ${n}`, "text", 0)], action: { type: "none" }, reasonCodes: ["order_price_below"], orderId: `o${n}` });
+  /** A spam airdrop as the exit detector sees it: three warning signs, so "high", but worth a few dollars. */
+  const airdrop = (n: number): Candidate => ({ id: `exit:spam${n}`, kind: "exit", subject: { mint: `Spam${n}Mint11111111111111111111111111111111`, symbol: `FREE${n}` }, severity: "high", exposureUsd: 6 + n, facts: [fact("f1", "what your token is worth now", `$${6 + n}.00`, "usd", 6 + n)], action: { type: "swap_to_usdc", mint: `Spam${n}Mint11111111111111111111111111111111`, amountRaw: "1", decimals: 6, maxSlippageBps: 300 }, reasonCodes: ["authority_live", "top10_concentrated", "low_gt_score"] });
 
-  it("a high-severity revoke Claude leaves out is shown first, in plain wording, and is no longer listed as left out", async () => {
+  it("a high-severity revoke with $100 or more at stake that Claude leaves out is shown first, in plain wording, and is no longer listed as left out", async () => {
     const pick = { headline: "One thing worth your time", cards: [GOOD.cards[1]], left_out: [{ candidate_id: "c2", why: "Too small to bother with." }, GOOD.left_out[0]] };
-    const s = setup([submit(pick)]);
+    const s = stake(setup([submit(pick)]), "revoke:bonk", 150);
     const r = await decide(s.input);
     expect(r.wording).toBe("claude");
     expect(r.cards.map((c) => [c.candidateId, c.wording])).toEqual([["revoke:bonk", "template"], ["reclaim:abc", "claude"]]);
@@ -479,35 +485,63 @@ describe("cards code always shows, and addresses Claude may not write", () => {
     expect(r.headline).toBe("2 things worth your time; 1 left out as you asked; 30 tokens skipped");
   });
 
-  it("a high-severity exit is shown too; a medium one Claude leaves out stays out", async () => {
-    const pick = { headline: "{cards} things worth your time", cards: [GOOD.cards[0]], left_out: [] };
-    const medium = await decide(setup([submit(pick)]).input);
-    expect(medium.cards.map((c) => c.candidateId)).toEqual(["revoke:bonk"]);
-    expect(medium.headline).toBe("1 things worth your time");
-    const high = await decide(highExit(setup([submit(pick)])).input);
-    expect(high.cards.map((c) => [c.candidateId, c.wording])).toEqual([["exit:hostile", "template"], ["revoke:bonk", "claude"]]);
+  it("an exit is shown only when high and worth $100 or more; a high one worth less, or a medium one, stays Claude's call", async () => {
+    const pick = { headline: "{cards} things worth your time", cards: [GOOD.cards[1]], left_out: [] };
+    const ids = (r: Awaited<ReturnType<typeof decide>>) => r.cards.map((c) => [c.candidateId, c.wording]);
+    // Three warning signs on $8.10: "high" from the detector, but Claude may judge it too small.
+    expect(ids(await decide(stake(setup([submit(pick)]), "exit:hostile", 8.1).input))).toEqual([["reclaim:abc", "claude"]]);
+    expect(ids(await decide(stake(setup([submit(pick)]), "exit:hostile", 99.99).input))).toEqual([["reclaim:abc", "claude"]]);
+    expect(ids(await decide(stake(setup([submit(pick)]), "exit:hostile", 250, "medium").input))).toEqual([["reclaim:abc", "claude"]]);
+    expect(ids(await decide(stake(setup([submit(pick)]), "exit:hostile", 100).input))).toEqual([["exit:hostile", "template"], ["reclaim:abc", "claude"]]);
+    // A "high" revoke with nothing priced at stake (as no detector makes it) is not forced either.
+    expect(ids(await decide(setup([submit(pick)]).input))).toEqual([["reclaim:abc", "claude"]]);
+  });
+
+  it("spam airdrops with three warning signs force nothing: the owner's standing orders and Claude's picks stay as chosen", async () => {
+    const pick = {
+      headline: "{cards} things worth your time",
+      cards: [
+        { candidate_id: "c1", title: "Your SOL alert tripped", body: "You asked to hear about this." },
+        { candidate_id: "c2", title: "Your other alert tripped", body: "You asked for this one too." },
+        { candidate_id: "c3", title: "Reclaim {f1}", body: "Rent you can take back." },
+      ],
+      left_out: [{ candidate_id: "c7", why: "Looks like an airdrop nobody bought." }],
+    };
+    const s = setup([submit(pick)]);
+    // c1, c2 orders; c3 reclaim; c4 revoke; c5 exit; c6 muted trim; c7 to c9 the airdrops.
+    s.input.candidates = [order(1), order(2), ...s.input.candidates, airdrop(1), airdrop(2), airdrop(3)];
+    s.input.maxCards = 3;
+    const r = await decide(s.input);
+    expect(r.cards.map((c) => [c.candidateId, c.wording])).toEqual([["order:o1", "claude"], ["order:o2", "claude"], ["reclaim:abc", "claude"]]);
+    expect(r.headline).toBe("3 things worth your time");
   });
 
   it("never one the person muted, and never anything when Claude already chose it", async () => {
-    const s = setup([submit(GOOD)]);
-    s.input.candidates.find((c) => c.id === "trim:wif")!.severity = "high"; // a trim: not an always-shown kind
+    const s = stake(stake(setup([submit(GOOD)]), "revoke:bonk", 150), "exit:hostile", 500);
+    stake(s, "trim:wif", 500); // a trim: not an always-shown kind
     s.input.memory = [...memory, { key: `mute:exit:${HOSTILE_MINT}`, kind: "exit", mint: HOSTILE_MINT, text: "No exit cards for it", why: "you said you are holding it", until: "2027-01-01T00:00:00.000Z", createdAt: AS_OF }];
-    s.input.candidates.find((c) => c.id === "exit:hostile")!.severity = "high";
     const r = await decide(s.input);
     expect(r.cards.map((c) => [c.candidateId, c.wording])).toEqual([["revoke:bonk", "claude"], ["reclaim:abc", "claude"]]);
     expect(r.headline).toBe("2 things worth your time; trims on WIF stay quiet because you said you are holding it long term");
   });
 
-  it("at most max cards: Claude's other cards give way, from the end of its order", () => {
-    const s = highExit(setup([]));
-    const ctx = buildCtx({ ...s.input, maxCards: 2 }, new Date(AS_OF));
-    const e = (id: string) => ctx.entries.get(id)!;
-    expect(withAlwaysShown([e("c1"), e("c2")], ctx).entries.map((x) => x.short)).toEqual(["c3", "c2"]);
-    // Both always-shown candidates left out and room for two: both, and none of Claude's.
-    expect(withAlwaysShown([e("c1")], ctx).entries.map((x) => x.short)).toEqual(["c2", "c3"]);
-    const one = buildCtx({ ...s.input, maxCards: 1 }, new Date(AS_OF));
-    // Two always-shown candidates and room for one: the revoke (first in kind order) stays.
-    expect(withAlwaysShown([], one)).toMatchObject({ entries: [{ short: "c2" }], added: [{ short: "c2" }] });
+  it("at most max cards: Claude's other picks give way from the end of its order, never a standing-order card", () => {
+    const s = stake(stake(setup([]), "revoke:bonk", 150), "exit:hostile", 150);
+    s.input.candidates = [...s.input.candidates, order(1)]; // c5 (the muted trim is c4)
+    const at = (max: number) => {
+      const ctx = buildCtx({ ...s.input, maxCards: max }, new Date(AS_OF));
+      const e = (id: string) => ctx.entries.get(id)!;
+      return (chosen: string[]) => withAlwaysShown(chosen.map(e), ctx).entries.map((x) => x.short);
+    };
+    // c2 revoke and c3 exit are always shown; c1 reclaim is Claude's own pick and gives way first.
+    expect(at(2)(["c1", "c2"])).toEqual(["c3", "c2"]);
+    expect(at(2)(["c1"])).toEqual(["c2", "c3"]);
+    expect(at(1)([])).toEqual(["c2"]); // room for one: the revoke (first in kind order)
+    // With a standing-order card chosen, the reclaim goes, then the added cards (exit first), never the order.
+    expect(at(3)(["c5", "c1"])).toEqual(["c2", "c3", "c5"]);
+    expect(at(2)(["c5", "c1"])).toEqual(["c2", "c5"]);
+    expect(at(1)(["c5"])).toEqual(["c5"]);
+    expect(at(2)(["c5", "c2"])).toEqual(["c5", "c2"]); // Claude's own revoke pick stays; the added exit gives way
   });
 
   it("checkText refuses web addresses and domain names, and nothing else that was fine", () => {
@@ -516,6 +550,17 @@ describe("cards code always shows, and addresses Claude may not write", () => {
       expect(ok(t), t).toEqual(["x: a web address or domain name"]);
     for (const t of ["Revoke the {token} approval", "Bumpwise Traders", "CoinGecko and GeckoTerminal agree", "Big sellers, e.g. one wallet, i.e. a whale.", "A U.S. listing helps.", "It fell {f1}. Sell it now.", "Done... for now.", "St. Patrick"])
       expect(ok(t), t).toEqual([]);
+  });
+
+  it("the one web name Chief writes into the data (bumpwise.dev, the brief's credit) passes, alone and only as itself", () => {
+    expect(OWN_WEB_NAMES).toEqual(["bumpwise.dev"]);
+    const ok = (t: string) => checkText(t, new Set(["b1"]), "x", 300);
+    for (const t of ["The market today, as Bumpwise Traders' desk reads it (bumpwise.dev): {b1}", "Per bumpwise.dev, {b1}.", "Bumpwise.dev's desk calls it {b1}", "credited to bumpwise.dev"])
+      expect(ok(t), t).toEqual([]);
+    for (const t of ["see https://bumpwise.dev", "go to www.bumpwise.dev", "claim at evil.bumpwise.dev", "bumpwise.dev/claim now", "visit bumpwise.dev.evil.io", "bumpwise.devil.io", "bumpwise-dev.io", "bumpwise.dev and sol-claim.io", "pump.fun and bumpwise.dev"])
+      expect(ok(t), t).toEqual(["x: a web address or domain name"]);
+    // Token names and symbols never pass, though code passes them on: a stranger names a token.
+    for (const t of ["You hold aleph.im", "air-drop.xyz landed in the wallet"]) expect(ok(t), t).toEqual(["x: a web address or domain name"]);
   });
 
   it("a card naming a domain is sent back with the reason; the fixed draft is shown", async () => {
