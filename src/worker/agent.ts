@@ -107,6 +107,15 @@ const today = () => new Date().toISOString().slice(0, 10);
 const sameUtcDay = (ms: number, now = Date.now()) => new Date(ms).toISOString().slice(0, 10) === new Date(now).toISOString().slice(0, 10);
 
 export class ChiefAgent extends Agent<AppEnv, ChiefState> {
+  /**
+   * No child agents, ever. The agents library forwards any request whose path holds "/sub/<class>/<name>" to a child
+   * object, and by default lets every one through; the Worker already refuses such paths (index.ts agentRouteRefusal),
+   * and this refuses them here too.
+   */
+  async onBeforeSubAgent(): Promise<Response> {
+    return new Response("Not found", { status: 404 });
+  }
+
   initialState: ChiefState = {
     wallet: null,
     status: "idle",

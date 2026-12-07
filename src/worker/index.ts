@@ -86,14 +86,17 @@ const AGENT_NAME = /^(peek-)?[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const routerPieces = (path: string) => path.split("/").filter(Boolean);
 
 /**
- * Refuses a request to an agent unless it names an agent the caller may read: 404 for anything but a plain
- * "chief-agent/<address>" or "chief-agent/peek-<address>" as written (never decoded, so no percent-encoding can name a
- * different object than the one checked), 403 for a wallet's own agent without that wallet's session. Null lets it on.
+ * Refuses a request to an agent unless it names an agent the caller may read: 404 for anything but exactly
+ * "agents/chief-agent/<address>" or "agents/chief-agent/peek-<address>" as written (never decoded, so no
+ * percent-encoding can name a different object than the one checked; nothing after the name, so the agents library's
+ * "/sub/<class>/<name>" child routing is never reached from outside), 403 for a wallet's own agent without that wallet's
+ * session. Null lets it on.
  */
 async function agentRouteRefusal(env: AppEnv, request: Request, path: string): Promise<Response | null> {
-  const [first, namespace, name = ""] = routerPieces(path);
+  const pieces = routerPieces(path);
+  const [first, namespace, name = ""] = pieces;
   if (first !== "agents") return null;
-  if (namespace !== "chief-agent" || !AGENT_NAME.test(name)) return new Response("Not found", { status: 404 });
+  if (pieces.length !== 3 || namespace !== "chief-agent" || !AGENT_NAME.test(name)) return new Response("Not found", { status: 404 });
   if (await canRead(env, request, name)) return null;
   return new Response("This wallet's agent is private: sign in as this wallet to see it.", { status: 403 });
 }
