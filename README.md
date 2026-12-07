@@ -11,7 +11,7 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 
 <!-- The judges' demo video link goes on its own line here, once the video exists. -->
 
-![Chief's home page on the live site: "Know what's happening in your wallet, and why", a field to paste any Solana wallet, "See an example wallet", and the page's own illustration, labelled as made-up numbers](docs/screenshots/1-home.png)
+![Chief's home page on the live site: "Know what's happening in your wallet, and why", "Nothing moves without your signature, unless you opt in to the Danger Zone.", a field to paste any Solana wallet, "See an example wallet", and the page's own illustration, labelled as made-up numbers](docs/screenshots/1-home.png)
 
 ## What it does
 
