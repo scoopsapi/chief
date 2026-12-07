@@ -5,8 +5,9 @@ import { useEffect, useState } from "react";
 import type { MarketPanel as Panel } from "../../../core/follow/contract";
 import { TokenLogo } from "../kit";
 import { Icon } from "../icons";
-import { pct } from "../format";
+import { pct, shortAddr } from "../format";
 import { money } from "./parts";
+import type { TokenNames } from "./tokenNames";
 
 const price = (n: number) => (n >= 1 ? `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : n >= 0.01 ? `$${n.toFixed(4)}` : `$${n.toPrecision(3)}`);
 
@@ -148,5 +149,57 @@ export function MarketPanel({
         })}
       </p>
     </section>
+  );
+}
+
+/**
+ * While a rule is being written and no single token is picked yet (in your own words, or "every token" in the form):
+ * each of the plan's tokens with today's price and 24-hour change, from the same reads as the market panel
+ * (GET /api/plan/market: saved for everyone for 10 minutes, so a repeat within that time costs nothing; a token not read
+ * in that time takes one of the hour's new tokens). A price that can't be read says so, in the server's words.
+ */
+export function PricesNow({ mints, names, load }: { mints: string[]; names: TokenNames; load: (mint: string) => Promise<Panel> }) {
+  const [rows, setRows] = useState<Record<string, Panel | string>>({});
+  const key = mints.join(",");
+  useEffect(() => {
+    let live = true;
+    setRows({});
+    for (const m of mints)
+      load(m).then(
+        (p) => live && setRows((r) => ({ ...r, [m]: p })),
+        (e) => live && setRows((r) => ({ ...r, [m]: e instanceof Error ? e.message : String(e) })),
+      );
+    return () => {
+      live = false;
+    };
+  }, [key, load]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!mints.length) return null;
+  return (
+    <div className="c-card dz-prices" aria-label="Prices now">
+      <p className="section-h">Prices now</p>
+      <ul className="dz-prices-list">
+        {mints.map((m) => {
+          const r = rows[m];
+          const sym = (typeof r === "object" ? r.symbol : null) ?? names(m)?.symbol ?? shortAddr(m);
+          return (
+            <li key={m} className="dz-price-row" data-mint={m}>
+              <strong>{sym}</strong>
+              {r === undefined ? (
+                <span className="muted">reading…</span>
+              ) : typeof r === "string" ? (
+                <span className="muted dz-price-off">No price right now: {r}</span>
+              ) : r.priceUsd === null ? (
+                <span className="muted dz-price-off">No price: CoinGecko has none for it right now.</span>
+              ) : (
+                <span className="dz-price-now">
+                  {price(r.priceUsd)}
+                  {r.change24hPct !== null && <span className={`chg ${r.change24hPct > 0 ? "up" : r.change24hPct < 0 ? "down" : ""}`}> {pct(r.change24hPct)} 24h</span>}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

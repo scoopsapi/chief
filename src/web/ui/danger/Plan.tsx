@@ -10,6 +10,7 @@ import { shortAddr } from "../format";
 import { TokenLogo } from "../kit";
 import { Addr, AreYouSure, Failure, money, Sent, uiAmount, wasRevoked } from "./parts";
 import { PlanTokens, type TokenPick } from "./PlanTokens";
+import { tokenNames } from "./tokenNames";
 
 const sol = (lamports: string | bigint) => Number(BigInt(lamports)) / 1e9;
 /** Under 0.005 SOL the page asks for a top-up (our rule). */
@@ -42,7 +43,7 @@ export function Holdings({ state }: { state: PlanState }) {
           {rows.map((b) => {
             const p = state.positions.find((x) => x.mint === b.mint && x.status !== "closed");
             const usdc = b.mint === USDC_MINT;
-            const sym = b.symbol ?? shortAddr(b.mint);
+            const sym = b.symbol ?? tokenNames(state)(b.mint)?.symbol ?? shortAddr(b.mint);
             const change = p && b.usd !== null && p.costUsd > 0 ? ((b.usd - p.costUsd) / p.costUsd) * 100 : null;
             return (
               <li key={b.mint} className="dz-hold" aria-label={`Holding ${sym}`}>
@@ -175,7 +176,7 @@ export function GasPanel({ state, actions, onChanged, solUsd, onBusy }: { state:
           </p>
           {!revoked && holding.length > 0 && (
             <p className="confirm-sum dz-gas-warn">
-              <strong>The plan still holds {holding.map((b) => b.symbol ?? shortAddr(b.mint)).join(", ")}.</strong> Every sale pays its fee from this gas: without it, your stop-losses and other sell
+              <strong>The plan still holds {holding.map((b) => b.symbol ?? tokenNames(state)(b.mint)?.symbol ?? shortAddr(b.mint)).join(", ")}.</strong> Every sale pays its fee from this gas: without it, your stop-losses and other sell
               rules can't sell. We strongly suggest returning gas only when the plan holds nothing but USDC.
             </p>
           )}
@@ -214,7 +215,10 @@ export function TokensPanel({ state, actions, onChanged, onBusy }: { state: Plan
   const [error, setError] = useState<unknown>(null);
   // Half way through a change the old list is already removed on chain, whatever the account still names.
   const mints = state.tokenChange ? [] : (state.account?.buyMints ?? []);
-  const name = (m: string, checks?: TokenCheck[] | null) => checks?.find((c) => c.mint === m)?.symbol ?? state.vaultBalances.find((b) => b.mint === m)?.symbol ?? null;
+  // A fresh token check's name first, then the names the plan state carries (the desk's from its token checks, then what
+  // the account holds or held): a token the plan may buy is named whether or not it holds it now.
+  const known = tokenNames(state);
+  const name = (m: string, checks?: TokenCheck[] | null) => checks?.find((c) => c.mint === m)?.symbol ?? known(m)?.symbol ?? null;
   const complete = result !== null && result.parts.length === result.of && result.parts.every(done);
   // The old list is gone and the new one isn't in place: the plan can't buy until it is, but it can still sell.
   const between = result !== null && result.of === 2 && result.parts.length >= 1 && done(result.parts[0]!) && !complete;
@@ -258,7 +262,7 @@ export function TokensPanel({ state, actions, onChanged, onBusy }: { state: Plan
         <ul className="dz-tokenlist">
           {mints.map((m) => (
             <li key={m}>
-              <strong>{name(m) ?? "No name found"}</strong> <Addr a={m} />
+              <strong>{name(m) ?? "No name found"}</strong> {known(m)?.name && <span>{known(m)!.name}</span>} <Addr a={m} />
             </li>
           ))}
         </ul>
@@ -303,7 +307,7 @@ export function TokensPanel({ state, actions, onChanged, onBusy }: { state: Plan
       )}
       {changing && !asking && !between && (
         <>
-          <PlanTokens check={actions.checkTokens} initial={mints} onChange={setPick} />
+          <PlanTokens check={actions.checkTokens} initial={mints} onChange={setPick} known={known} />
           <div className="card-actions">
             <button className="btn btn-primary" disabled={!pick.ready} onClick={() => setAsking(true)}>
               Review

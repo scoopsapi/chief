@@ -11,6 +11,7 @@ import { Addr, FlagMissing, flagMissing, money, wasRevoked } from "./parts";
 import { Holdings, LOW_GAS, solDollars } from "./Plan";
 import { RulesPanel } from "./Rules";
 import type { ManageStart } from "./Sheets";
+import { symbolOr, tokenNames } from "./tokenNames";
 
 /** How a plan reads now (the pill and the state line). */
 export function planState(s: PlanState): ChapterState | null {
@@ -213,7 +214,7 @@ export function PlanChapter({
             }
             side={
               <>
-                <Activity journal={state.journal} rules={state.rules as FollowRule[]} empty="Nothing yet. The first entry appears when one of your rules fires." />
+                <Activity journal={state.journal} rules={state.rules as FollowRule[]} names={tokenNames(state)} empty="Nothing yet. The first entry appears when one of your rules fires." />
                 <AccountDetails
                   account={state.account!}
                   keyName="Trading key"
@@ -223,7 +224,7 @@ export function PlanChapter({
                         <dt>Tokens it may buy</dt>
                         <dd>
                           {(state.account!.buyMints ?? []).length
-                            ? (state.account!.buyMints ?? []).map((m) => state.vaultBalances.find((b) => b.mint === m)?.symbol ?? `${m.slice(0, 4)}…`).join(", ")
+                            ? (state.account!.buyMints ?? []).map((m) => symbolOr(tokenNames(state), m)).join(", ")
                             : "none right now"}
                         </dd>
                       </div>

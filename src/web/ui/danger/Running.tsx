@@ -10,6 +10,7 @@ import { errorText } from "../../wallet";
 import { sourceOf } from "./ruleText";
 import { Addr, AreYouSure, Failure, money, rawToText, Sent, toRaw, Tx, uiAmount, wasRevoked, when } from "./parts";
 import { Icon, type IconName } from "../icons";
+import type { TokenNames } from "./tokenNames";
 
 const STATUS: Record<Exclude<FollowState["status"], "not_set_up">, { label: string; text: string }> = {
   watching: { label: "Watching Breakout", text: "Chief copies Breakout's new trades from this account, within your limits, without asking each time." },
@@ -652,7 +653,8 @@ const STATE: Record<JournalEntry["state"], string> = {
   note: "note",
 };
 
-export function Journal({ state, empty = "Nothing yet. The first entry appears when Breakout trades." }: { state: { journal: JournalEntry[]; rules?: FollowRule[] }; empty?: string }) {
+export function Journal({ state, empty = "Nothing yet. The first entry appears when Breakout trades.", names }: { state: { journal: JournalEntry[]; rules?: FollowRule[] }; empty?: string; names?: TokenNames }) {
+  const sym = (j: JournalEntry) => j.symbol ?? names?.(j.mint)?.symbol ?? shortAddr(j.mint);
   const rows = [...state.journal].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const [all, setAll] = useState(false);
   useEffect(() => setAll(false), [state.journal.length]);
@@ -679,7 +681,7 @@ export function Journal({ state, empty = "Nothing yet. The first entry appears w
               <li key={`${j.ticketId}-${j.at}-note`} className="dz-log-row dz-log-note">
                 <span className="dz-log-when">{when(j.at)}</span>
                 <span className="dz-log-what">
-                  <span className="dz-note-k">{j.source === "rule" ? "Note from your rule" : "Note"}</span> {j.why ?? `About ${j.symbol ?? shortAddr(j.mint)}.`}
+                  <span className="dz-note-k">{j.source === "rule" ? "Note from your rule" : "Note"}</span> {j.why ?? `About ${sym(j)}.`}
                   {ruleLine(j)}
                 </span>
                 <span className="dz-log-tx" />
@@ -689,7 +691,7 @@ export function Journal({ state, empty = "Nothing yet. The first entry appears w
               <span className="dz-log-when">{when(j.at)}</span>
               <span className="dz-log-what">
                 <strong>
-                  {ACTION[j.action]} {j.symbol ?? shortAddr(j.mint)}
+                  {ACTION[j.action]} {sym(j)}
                 </strong>
                 {j.usd !== null && <> · {money(j.usd)}{j.side === "sell" ? " back" : ""}</>} <span className={`pill dz-pill dz-pill-${j.state}`}>{STATE[j.state]}</span>
                 {ruleLine(j)}

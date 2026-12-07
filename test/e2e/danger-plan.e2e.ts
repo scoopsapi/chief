@@ -273,6 +273,46 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await ruleSheet().getByRole("button", { name: "Check this rule" }).waitFor();
   });
 
+  it("a plan holding none of its tokens still names them; writing a rule shows their prices now, and Chief's reading opens the token's panel", async () => {
+    await d().openPlan("empty"); // set up a moment ago: USDC only, none of its three tokens held
+    await d().manage("plan");
+    const list = page.locator(".dz-planTokens .dz-tokenlist li");
+    await expect.poll(() => list.count()).toBe(3);
+    const named = await list.allTextContents();
+    expect(named.map((t) => t.split(" ")[0])).toEqual(["ORBIT", "LUMEN", "FERN"]);
+    expect(named.join(" ")).not.toContain("No name found");
+    expect(named[0]).toContain("Orbit Protocol");
+    await d().closeSheet();
+    // In your own words: each of the plan's tokens with today's price and 24-hour change, while the rule is typed.
+    await d().addRule();
+    await ruleSheet().getByRole("tab", { name: "In your own words" }).click();
+    const prices = ruleSheet().locator(".dz-prices");
+    await expect.poll(() => prices.locator(".dz-price-now").count()).toBe(3);
+    expect(await prices.locator(".dz-price-row strong").allTextContents()).toEqual(["ORBIT", "LUMEN", "FERN"]);
+    expect(await prices.locator(".dz-price-row").nth(1).textContent()).toMatch(/^LUMEN\$0\.\d{4} [+−]\d+(\.\d)?% 24h$/);
+    // Chief names one token: its market panel takes the list's place, with the rule's trigger, as in the form.
+    await ruleSheet().getByLabel("The rule in your own words").fill("buy $3 of LUMEN under 0.42");
+    await ruleSheet().getByRole("button", { name: "Read it" }).click();
+    await ruleSheet().getByLabel("Chief's reading").locator(".dz-understood").getByText("LUMEN", { exact: false }).waitFor();
+    const panel = ruleSheet().locator(".dz-market");
+    await panel.getByText("Lumen Network").waitFor();
+    expect(await panel.locator(".dz-market-chart").getAttribute("aria-label")).toMatch(/with your trigger at \$0\.420/);
+    expect(await prices.count()).toBe(0);
+    // Typing again: back to the list.
+    await ruleSheet().getByLabel("The rule in your own words").fill("sell half of anything up 40%");
+    await prices.waitFor();
+    // The form with "every token": the same list.
+    await ruleSheet().getByRole("tab", { name: "Fill in a form" }).click();
+    await ruleSheet().getByLabel("Rule form").getByRole("radio", { name: "Stop-loss from cost" }).click();
+    await expect.poll(() => prices.locator(".dz-price-now").count()).toBe(3);
+    // A price that can't be read says so, in the server's words.
+    await d().openPlan("empty", "&marketfail=hour");
+    await d().addRule();
+    await ruleSheet().getByRole("tab", { name: "In your own words" }).click();
+    await expect.poll(() => prices.locator(".dz-price-off").count()).toBe(3);
+    expect(await prices.locator(".dz-price-off").first().textContent()).toMatch(/^No price right now: You've looked at 30 new tokens this hour/);
+  });
+
   it("the mock's rule samples: one waiting to be confirmed, one refused", async () => {
     await d().openPlan("rule-preview");
     await ruleSheet().getByLabel("Chief's reading").locator(".dz-understood").getByText("When LUMEN is up 30% or more from what the account paid, sell 33% of it.").waitFor();

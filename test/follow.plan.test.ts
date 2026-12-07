@@ -295,6 +295,22 @@ describe("gas on the plan's trading key", () => {
   });
 });
 
+describe("the plan's token names on the page", () => {
+  it("names every token the plan may buy from the token check's answer, whether or not the plan holds it, with no new read", async () => {
+    const r = await setUp(await planDesk());
+    // Nothing held yet: before the check, no name is known, and the state says so with nulls rather than guessing.
+    expect(r.desk.planState(true).vaultBalances.some((b) => b.mint === BREAKOUT_MINT && b.amountRaw !== "0")).toBe(false);
+    r.w.names[BREAKOUT_MINT] = { symbol: "BRK", name: "Breakout Token" };
+    expect((await r.desk.previewTokens([BREAKOUT_MINT])).status).toBe(200);
+    const reads = r.w.calls.cg;
+    const s = r.desk.planState(true);
+    expect(s.buyTokens).toEqual([{ mint: BREAKOUT_MINT, symbol: "BRK", name: "Breakout Token" }]);
+    // Reading the state again reads nothing from CoinGecko.
+    r.desk.planState(true);
+    expect(r.w.calls.cg).toBe(reads);
+  });
+});
+
 describe("the tokens action", () => {
   const sign = (r: Rig, t: unknown) => signWire(t as string, r.owner);
   it("a short list in one step: the chain's account (a new buy permission) is stored once it lands, and only then used", async () => {

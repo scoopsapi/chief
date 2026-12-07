@@ -521,6 +521,9 @@ export type PlanState = {
   journal: JournalEntry[];
   vaultValue: { at: string; usd: number }[];
   vaultBalances: { mint: string; symbol: string | null; decimals: number; amountRaw: string; usd: number | null }[];
+  /** The tokens the plan may buy (and, during a token change, the new list), with the names the desk kept from its
+   * token checks and earlier reads: no new read. A token CoinGecko has no name for has nulls. */
+  buyTokens?: { mint: string; symbol: string | null; name: string | null }[];
   /** The plan's trading key: its address and its SOL for fees (the owner tops it up from their wallet). */
   trader: { address: string; solLamports: string } | null;
   /** As FollowState.revokedAt, .revoked and .revoking. */

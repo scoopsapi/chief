@@ -1579,6 +1579,13 @@ export class Desk {
       journal: s.journal,
       vaultValue: s.vaultValue,
       vaultBalances: s.vaultBalances,
+      buyTokens: (() => {
+        // The plan's tokens with the names kept from token checks and reads (symbolOf): the page names a token the plan
+        // may buy whether or not it holds it, without any new CoinGecko read.
+        const d = this.load();
+        const mints = [...new Set([...(d.account?.buyMints ?? []), ...(d.tokenChange?.buyMints ?? [])])];
+        return mints.map((mint) => ({ mint, symbol: this.symbolOf(d, mint), name: d.tokenNames?.[mint]?.name ?? null }));
+      })(),
       trader: this.load().trader ? { address: this.load().trader!.address, solLamports: this.load().trader!.lamports } : null,
       revokedAt: s.revokedAt ?? null,
       revoked: s.revoked,

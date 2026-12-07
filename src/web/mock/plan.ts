@@ -194,7 +194,12 @@ let setup: FollowSetupProgress | null = null;
 function read(): PlanState {
   const s = planScenario() ?? "gate";
   if (!current || current.scenario !== s) current = { scenario: s, state: samplePlanState(s) };
-  return current.state;
+  // The names the desk keeps from its token checks, for the plan's tokens (the made-up ones it knows; the nameless
+  // sample token has none, as CoinGecko would have none).
+  const st = current.state;
+  const mints = [...new Set([...(st.account?.buyMints ?? []), ...(st.tokenChange?.buyMints ?? [])])];
+  st.buyTokens = mints.map((m) => ({ mint: m, symbol: KNOWN[m]?.symbol ?? null, name: KNOWN[m]?.name ?? null }));
+  return st;
 }
 const patch = (f: (s: PlanState) => PlanState) => {
   const s = read();

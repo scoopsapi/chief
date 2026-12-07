@@ -13,6 +13,7 @@ import { sourceOf } from "./ruleText";
 import { money, signedMoney, signedPct, Tx, when } from "./parts";
 import { Journal } from "./Running";
 import { VaultChart } from "./Results";
+import type { TokenNames } from "./tokenNames";
 
 /** How a chapter's state reads: a heading word or two, its tone, and the sentence under it. */
 export type ChapterState = {
@@ -157,13 +158,16 @@ export function Bars({ mine, paper, note }: { mine: number | null; paper: number
 export function plainEntry(
   j: JournalEntry,
   rules: FollowRule[] = [],
+  names?: TokenNames,
 ): {
   icon: "coins" | "check" | "warning" | "info" | "clock" | "x";
   tone: "cobalt" | "up" | "down" | "amber" | "";
   title: string;
   sub: string;
 } {
-  const sym = j.symbol ?? shortAddr(j.mint);
+  // The entry's own symbol, else the name the plan keeps for that token (a rule's buy can be journaled before the
+  // token's symbol is known), else its short address.
+  const sym = j.symbol ?? names?.(j.mint)?.symbol ?? shortAddr(j.mint);
   const src = sourceOf(j, rules);
   const by = src.kind === "rule" ? (src.rule ? `your rule: ${src.rule.understood}` : "a rule you've since deleted") : "copying Breakout";
   if (j.transfer) {
@@ -241,7 +245,7 @@ export function plainEntry(
 }
 
 /** The latest three things, in plain words, then everything (the full journal) one fold away. */
-export function Activity({ journal, rules, empty }: { journal: JournalEntry[]; rules?: FollowRule[]; empty: string }) {
+export function Activity({ journal, rules, empty, names }: { journal: JournalEntry[]; rules?: FollowRule[]; empty: string; names?: TokenNames }) {
   const now = useNow(60_000);
   const rows = [...journal].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return (
@@ -254,7 +258,7 @@ export function Activity({ journal, rules, empty }: { journal: JournalEntry[]; r
       ) : (
         <ul className="c-card flush dz-latest">
           {rows.slice(0, 3).map((j) => {
-            const p = plainEntry(j, rules);
+            const p = plainEntry(j, rules, names);
             return (
               <li key={`${j.ticketId}-${j.at}-${j.state}`} className="dz-latest-row">
                 <span className={`ico ${p.tone ? `ico-${p.tone}` : ""}`}>
@@ -274,7 +278,7 @@ export function Activity({ journal, rules, empty }: { journal: JournalEntry[]; r
       )}
       {rows.length > 0 && (
         <Details summary="All activity" sum={`${rows.length} ${rows.length === 1 ? "entry" : "entries"}`}>
-          <Journal state={{ journal, rules }} empty={empty} />
+          <Journal state={{ journal, rules }} empty={empty} names={names} />
         </Details>
       )}
     </section>

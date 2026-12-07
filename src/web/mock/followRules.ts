@@ -6,7 +6,7 @@ import type { RuleDraft, RulePreview } from "../live/types";
 import type { PlanScenario } from "./followScenario";
 
 /** What the mock server's checks read from the plan. */
-type Plan = Pick<PlanState, "rules" | "settings" | "vaultBalances" | "account">;
+type Plan = Pick<PlanState, "rules" | "settings" | "vaultBalances" | "account" | "buyTokens">;
 
 const H = 3600_000;
 const D = 24 * H;
@@ -131,7 +131,8 @@ export function refusal(d: RuleDraft, s: Plan): string | null {
 /** A few ways of saying a rule, read into one shape; null when the words don't make one rule. */
 export function readWords(text: string, s: Plan): RuleDraft | null {
   const t = text.toLowerCase();
-  const held = s.vaultBalances.filter((b) => b.symbol && b.symbol !== "USDC");
+  // As the server's reader: what the account holds and every token the plan lists, by symbol.
+  const held = [...s.vaultBalances, ...(s.buyTokens ?? [])].filter((b) => b.symbol && b.symbol !== "USDC");
   const named = held.find((b) => new RegExp(`\\b${b.symbol!.toLowerCase()}\\b`).test(t));
   const scope: RuleScope = named ? { kind: "token", mint: named.mint, symbol: named.symbol } : { kind: "any_token" };
   const share = /\bhalf\b/.test(t) ? 50 : /\ba third\b/.test(t) ? 33 : /\ba quarter\b/.test(t) ? 25 : Number(/(\d+)%\s+of\s+(it|them|my)/.exec(t)?.[1] ?? 100);

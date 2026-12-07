@@ -6,6 +6,7 @@ import { USDC_MINT } from "../../../core/jupiter";
 import type { TokenCheck } from "../../live/types";
 import { isAddress } from "../format";
 import { Addr } from "./parts";
+import type { TokenNames } from "./tokenNames";
 
 export type TokenPick = { mints: string[]; ready: boolean; checks: TokenCheck[] | null };
 
@@ -20,7 +21,7 @@ function parse(text: string): { mints: string[]; problem: string | null } {
   return { mints, problem: null };
 }
 
-export function PlanTokens({ check, initial = [], onChange }: { check: (mints: string[]) => Promise<TokenCheck[] | null>; initial?: string[]; onChange: (t: TokenPick) => void }) {
+export function PlanTokens({ check, initial = [], onChange, known }: { check: (mints: string[]) => Promise<TokenCheck[] | null>; initial?: string[]; onChange: (t: TokenPick) => void; known?: TokenNames }) {
   const [text, setText] = useState(initial.join("\n"));
   const [checks, setChecks] = useState<TokenCheck[] | null | undefined>(undefined); // undefined: not checked yet; null: no check offered
   const [busy, setBusy] = useState(false);
@@ -60,10 +61,14 @@ export function PlanTokens({ check, initial = [], onChange }: { check: (mints: s
         <ul className="dz-tokenlist">
           {mints.map((m) => {
             const c = checks.find((x) => x.mint === m);
+            // The check's name, else a name the plan already keeps for it (a token it lists today): "No name found" only
+            // when neither knows one.
+            const symbol = c?.symbol ?? known?.(m)?.symbol ?? null;
+            const name = c?.name ?? known?.(m)?.name ?? null;
             return (
-              <li key={m} className={c && !c.ok ? "dz-token-bad" : ""} aria-label={`Token ${c?.symbol ?? m}`}>
-                {c?.symbol ? <strong>{c.symbol}</strong> : <strong>No name found</strong>} {c?.name && <span>{c.name}</span>} <Addr a={m} />
-                {c && !c.ok ? <span className="dz-token-why">{c.why ?? "Fails the token checks."}</span> : !c?.symbol && <span className="dz-token-why muted">Check this address yourself before you go on.</span>}
+              <li key={m} className={c && !c.ok ? "dz-token-bad" : ""} aria-label={`Token ${symbol ?? m}`}>
+                {symbol ? <strong>{symbol}</strong> : <strong>No name found</strong>} {name && <span>{name}</span>} <Addr a={m} />
+                {c && !c.ok ? <span className="dz-token-why">{c.why ?? "Fails the token checks."}</span> : !symbol && <span className="dz-token-why muted">Check this address yourself before you go on.</span>}
               </li>
             );
           })}

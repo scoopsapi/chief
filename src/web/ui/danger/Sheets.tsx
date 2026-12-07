@@ -8,13 +8,15 @@
 //   Add a rule  the rule form (or your own words) with the token's market panel and how far the trigger is from today.
 // Each flow inside runs Choose -> Review ("Are you sure?") -> Approve in your wallet -> Result, and a sheet can't be
 // closed while a signature is under way.
-import { useCallback, useMemo, useState } from "react";
-import { ACCEPT_VERSION, PLAN_ACCEPT_VERSION, type FollowRule, type FollowState, type PlanState } from "../../../core/follow/contract";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { ACCEPT_VERSION, PLAN_ACCEPT_VERSION, type FollowRule, type FollowState, type MarketPanel as MarketPanelData, type PlanState } from "../../../core/follow/contract";
+import { USDC_MINT } from "../../../core/jupiter";
 import type { FollowActions, PlanActions } from "../../live/types";
 import { Sheet } from "../kit";
 import { Gate } from "./Gate";
 import { LimitsPanel } from "./Limits";
-import { MarketPanel } from "./MarketPanel";
+import { MarketPanel, PricesNow } from "./MarketPanel";
+import { tokenNames } from "./tokenNames";
 import { money } from "./parts";
 import { GasPanel, PlanLimits, planValue, TokensPanel } from "./Plan";
 import { AddRule, type RulePick } from "./Rules";
@@ -167,7 +169,10 @@ export function ManageSheet(
   );
 }
 
-/** Adding a rule: the form or your own words, with the chosen token's market panel above the form. */
+/**
+ * Adding a rule: the form or your own words, with the chosen token's market panel above the form (in your own words,
+ * once Chief has read which token). Until one token is picked, the plan's tokens with today's prices ("Prices now").
+ */
 export function RuleSheet({
   open,
   onClose,
@@ -184,14 +189,33 @@ export function RuleSheet({
   demoWords?: string;
 }) {
   const [pick, setPick] = useState<RulePick | null>(null);
-  const load = useCallback((m: string) => actions.market(m), [actions]);
+  // Each token is asked for once while the sheet is open (the price list and its market panel share the answer); a
+  // refusal isn't kept, so asking again later can work.
+  const asked = useRef(new Map<string, Promise<MarketPanelData>>());
+  const load = useCallback(
+    (m: string) => {
+      const had = asked.current.get(m);
+      if (had) return had;
+      const p = actions.market(m);
+      asked.current.set(m, p);
+      p.catch(() => asked.current.delete(m));
+      return p;
+    },
+    [actions],
+  );
+  const names = tokenNames(state);
+  const priced = [...new Set([...(state.account?.buyMints ?? []), ...state.vaultBalances.filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0").map((b) => b.mint)])];
   const held = pick?.mint ? (state.vaultBalances.find((b) => b.mint === pick.mint)?.usd ?? null) : null;
   const pos = pick?.mint ? state.positions.find((p) => p.mint === pick.mint && p.status !== "closed") : undefined;
   const bal = pick?.mint ? state.vaultBalances.find((b) => b.mint === pick.mint) : undefined;
   const paid = pos && bal && Number(bal.amountRaw) > 0 ? pos.costUsd / (Number(pos.heldRaw) / 10 ** pos.decimals) : null;
   return (
     <Sheet open={open} onClose={onClose} title="Add a rule" sub="Chief reads it back to you before it turns on." hash="rule" wide className="dz-sheet dz-rule-sheet">
-      {pick?.mint && <MarketPanel key={pick.mint} mint={pick.mint} symbol={pick.symbol} triggerUsd={pick.triggerUsd} side={pick.side} load={load} heldUsd={held} paidUsd={paid} />}
+      {pick?.mint ? (
+        <MarketPanel key={pick.mint} mint={pick.mint} symbol={pick.symbol ?? names(pick.mint)?.symbol ?? null} triggerUsd={pick.triggerUsd} side={pick.side} load={load} heldUsd={held} paidUsd={paid} />
+      ) : (
+        open && <PricesNow mints={priced} names={names} load={load} />
+      )}
       <AddRule
         state={state}
         actions={actions}

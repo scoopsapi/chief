@@ -9,12 +9,13 @@ import { USDC_MINT } from "../../../core/jupiter";
 import type { RuleActions, RuleDraft, RulePreview } from "../../live/types";
 
 /** What the rules section reads from the plan. */
-type RulesState = Pick<PlanState, "rules" | "vaultBalances" | "settings" | "account">;
+type RulesState = Pick<PlanState, "rules" | "vaultBalances" | "settings" | "account" | "buyTokens">;
 import { errorText } from "../../wallet";
 import { ago, shortAddr } from "../format";
 import { useNow } from "../shared";
 import { AreYouSure } from "./parts";
 import { describeRule, WEEKDAYS } from "./ruleText";
+import { tokenNames } from "./tokenNames";
 
 type Kind = "stop_loss" | "take_profit" | "price_below" | "price_above" | "trim" | "sell_by" | "dip_buy" | "weekly_buy";
 
@@ -91,13 +92,26 @@ const EMPTY: Form = { kind: "stop_loss", token: ANY, pct: "", share: "100", pric
 /** What the market panel needs from the form: the one token (null for "every token") and the trigger price, if any. */
 export type RulePick = { mint: string | null; symbol: string | null; triggerUsd: number | null; side: "buy" | "sell"; kind: string };
 
+/** The market panel's pick for a rule Chief read from words: its one token, its price trigger if any, buy or sell. */
+export function pickOf(rule: Pick<FollowRule, "scope" | "trigger" | "action">): RulePick {
+  const t = rule.trigger;
+  return {
+    mint: rule.scope.kind === "token" ? rule.scope.mint : null,
+    symbol: rule.scope.kind === "token" ? (rule.scope.symbol ?? null) : null,
+    triggerUsd: t.kind === "price_below" || t.kind === "price_above" ? t.usd : null,
+    side: rule.action.kind === "buy" ? "buy" : "sell",
+    kind: t.kind,
+  };
+}
+
 function RuleForm({ state, busy, onPreview, onPick }: { state: RulesState; busy: boolean; onPreview: (d: RuleDraft) => void; onPick?: (p: RulePick) => void }) {
   const [f, setF] = useState<Form>(EMPTY);
   const [shown, setShown] = useState<string | null>(null);
   const k = KINDS.find((x) => x.id === f.kind)!;
   // Sells watch what the plan holds; buys only the tokens listed for the plan (its buy permission allows nothing else).
   const held = (state.vaultBalances ?? []).filter((b) => b.mint !== USDC_MINT && b.amountRaw !== "0");
-  const listed = (state.account?.buyMints ?? []).map((m) => ({ mint: m, symbol: state.vaultBalances.find((b) => b.mint === m)?.symbol ?? null }));
+  const names = tokenNames(state);
+  const listed = (state.account?.buyMints ?? []).map((m) => ({ mint: m, symbol: names(m)?.symbol ?? null }));
   const tokensFor = (buy: boolean | undefined) => (buy ? listed : held);
   const tokens = tokensFor(k.buy);
   const set = (p: Partial<Form>) => (setF((x) => ({ ...x, ...p })), setShown(null));
@@ -140,7 +154,7 @@ function RuleForm({ state, busy, onPreview, onPick }: { state: RulesState; busy:
             {!k.oneToken && <option value={ANY}>Every token the plan holds</option>}
             {tokens.map((t) => (
               <option key={t.mint} value={t.mint}>
-                {t.symbol ?? shortAddr(t.mint)}
+                {t.symbol ?? names(t.mint)?.symbol ?? shortAddr(t.mint)}
               </option>
             ))}
           </select>
@@ -216,7 +230,10 @@ export function AddRule({ state, actions, onAdded, demoWords, onPick }: { state:
     setPreview(null);
     setConfirming(false);
     try {
-      setPreview(await actions.previewRule(input));
+      const p = await actions.previewRule(input);
+      setPreview(p);
+      // In your own words: once Chief has read which one token the rule is about, its market panel shows, as in the form.
+      if ("text" in input && p.ok && p.rule.scope.kind === "token") onPick?.(pickOf(p.rule));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -265,7 +282,7 @@ export function AddRule({ state, actions, onAdded, demoWords, onPick }: { state:
         <div className="dz-words">
           <label className="dz-field">
             <span>Say the rule the way you'd tell a person</span>
-            <textarea rows={2} value={words} onChange={(e) => (setWords(e.target.value), setPreview(null))} placeholder={'e.g. "sell anything that\'s down 20% from what I paid"'} aria-label="The rule in your own words" />
+            <textarea rows={2} value={words} onChange={(e) => (setWords(e.target.value), setPreview(null), onPick?.(null))} placeholder={'e.g. "sell anything that\'s down 20% from what I paid"'} aria-label="The rule in your own words" />
           </label>
           <div className="card-actions">
             <button className="btn btn-primary" disabled={busy || words.trim().length < 4} onClick={() => void ask({ text: words.trim() })}>
@@ -292,7 +309,7 @@ export function AddRule({ state, actions, onAdded, demoWords, onPick }: { state:
               <button className="btn btn-primary" onClick={() => setConfirming(true)}>
                 Turn this rule on
               </button>
-              <button className="btn btn-ghost" onClick={() => setPreview(null)}>
+              <button className="btn btn-ghost" onClick={() => (setPreview(null), how === "words" && onPick?.(null))}>
                 Change it
               </button>
             </div>
