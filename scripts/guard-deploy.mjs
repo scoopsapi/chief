@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Deploys the swap guard (programs/swap-guard) with a throwaway deployer key, verifies it, makes it immutable, and
-// sends the leftover SOL away. Prepared for mainnet; run there only on the owner's word. Each step is its own command,
+// sends the leftover SOL away. Run on mainnet for Chief's guard (programs/swap-guard/README.md). Each step is its own command,
 // so nothing happens that was not asked for:
 //
 //   node scripts/guard-deploy.mjs keygen                      make the throwaway deployer key; prints its address only

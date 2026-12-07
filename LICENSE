@@ -1,0 +1,15 @@
+Chief by Bumpwise
+Copyright (c) 2026 Bumpwise Traders. All rights reserved.
+
+This repository is public so anyone can read the code and run it to evaluate it, including the judges of the Long Tail
+hackathon. You may view the code and run it for that purpose. Any other use, including copying it into another project,
+changing and redistributing it, or using it commercially, needs written permission from Bumpwise Traders.
+
+Exception: the swap guard program in programs/swap-guard is licensed under the Apache License, Version 2.0 (see
+programs/swap-guard/LICENSE).
+
+Third-party software this project uses stays under its own licences. This includes src/web/qr.ts, which is based on
+Project Nayuki's QR Code generator library and keeps its MIT License notice. The names and logos of Phantom, Solflare,
+CoinGecko and others belong to their owners.
+
+The software is provided as is, without warranty of any kind.

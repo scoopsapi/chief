@@ -108,7 +108,7 @@ To check a deployed program is this build: `node scripts/guard-deploy.mjs verify
 compares the program's bytes on chain with this build and says whether anyone can still upgrade it. (With the Solana
 CLI: `solana program dump <address> out.so`, then the sha256 of its first 24,112 bytes.)
 
-## Deploy (prepared, run only on the owner's word)
+## Deploy
 
 `scripts/guard-deploy.mjs`, one step per command, so nothing happens that was not asked for:
 
@@ -121,9 +121,21 @@ CLI: `solana program dump <address> out.so`, then the sha256 of its first 24,112
 5. `sweep --rpc <url> --cluster mainnet --to <address>`: sends what is left to the address given.
 
 `--cluster mainnet` only accepts an RPC whose genesis hash is mainnet's; `--cluster local` only one on this machine. The
-whole sequence has been run against a local copy of mainnet (`test/chain/deploy.chain.ts`), never against mainnet.
+whole sequence is tested against a local copy of mainnet (`test/chain/deploy.chain.ts`).
+
+It has since been run on mainnet: the guard is deployed at **`35To1ASpyPs2baVuXvjAcrGCXvkjjAqY6fp9KzhKzSXZ`**, and its
+upgrade authority has been removed, so the program can no longer change. Read from chain on Dec 6 2026: the program
+data account's upgrade authority is none, and the program's first 24,112 bytes have the sha256 above. `verify` (above)
+checks both.
 
 ## Third-party code
 
 The program depends on [pinocchio](https://github.com/anza-xyz/pinocchio) 0.11.2 and its Solana crates (Apache-2.0),
 fetched by Cargo at build time and pinned by `Cargo.lock`; none of their code is copied here.
+
+## Licence
+
+Licensed under the [Apache License, Version 2.0](LICENSE). Copyright 2026 Bumpwise Traders (see [NOTICE](NOTICE)).
+
+It is offered as is, without warranty of any kind, and it is **not audited**. This licence covers this folder only; the
+rest of the repository is under the root [LICENSE](../../LICENSE).

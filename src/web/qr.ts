@@ -1,6 +1,24 @@
-// A small QR code encoder (ISO/IEC 18004): byte mode, error correction level M, versions 1 to 20 (up to 666 bytes),
-// mask chosen by the standard penalty score. Written for this page so the bundle carries no QR library.
-// Returns the module grid: true is dark.
+/*! @license
+ * A small QR code encoder (ISO/IEC 18004): byte mode, error correction level M, versions 1 to 20 (up to 666 bytes),
+ * mask chosen by a simplified penalty score. Returns the module grid: true is dark.
+ *
+ * Based on Project Nayuki's QR Code generator library (MIT License). Copyright (c) Project Nayuki.
+ * https://www.nayuki.io/page/qr-code-generator-library
+ * Cut down to byte mode, level M and versions 1 to 20; the penalty score is simplified.
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+ * documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+ * rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+ * persons to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+ * Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+ * WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+ * COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ */
 
 // Error-correction codewords per block, and number of blocks, for level M, versions 1..20 (index 0 unused).
 const ECC_PER_BLOCK = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26];
