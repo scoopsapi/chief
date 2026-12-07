@@ -151,7 +151,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
             Who sold, whether the whole market moved, what the news says. In a sentence.
           </Benefit>
           <Benefit icon="shield" title="You sign">
-            When something needs you, the transaction is built and checked first. You approve it in your wallet. The opt-in Danger Zone is the one exception: there Chief trades inside limits you set.
+            When something needs you, the transaction is built and checked first. You approve it in your wallet.
           </Benefit>
         </div>
         <p className="trust">
