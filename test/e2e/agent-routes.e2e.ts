@@ -55,3 +55,17 @@ describe("the agents route", () => {
     expect(await closed).toEqual({ code: 4404, reason: "Sub-agent connection rejected (404)" });
   });
 });
+
+describe("a card id with a malformed %", () => {
+  it("is the caller's mistake: 400, never a 502 \"outside service\" answer", async () => {
+    const key = await newKey();
+    const { cookie } = await chief.signIn(key);
+    for (const id of ["%", "%E0%A4%A", "abc%zz"]) {
+      const r = await chief.post<{ error: string }>(`/api/cards/${id}/build`, {}, cookie);
+      expect(r.status, id).toBe(400);
+      expect(r.body.error, id).toBe("that is not a card id");
+    }
+    // A well-formed id that isn't a card is still "not found", as before.
+    expect((await chief.post(`/api/cards/no-such-card/build`, {}, cookie)).status).toBe(404);
+  });
+});

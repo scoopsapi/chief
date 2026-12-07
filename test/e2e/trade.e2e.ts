@@ -57,6 +57,22 @@ describe("the Trade tab", () => {
     expect(again.status).toBe(409);
   });
 
+  it("unused quotes don't pile up: a new one clears those older than ten minutes (used ones too), and keeps the fresh", async () => {
+    const { key, cookie } = await owner();
+    const raw = 5_000_000n;
+    await jupiterSells(key.address, raw);
+    const old = JSON.stringify({ body: "{\"x\":1}", at: Date.now() - 11 * 60_000 });
+    await chief.agentKv(key.address, "trade:old-unused", old);
+    await chief.agentKv(key.address, "trade:old-used", JSON.stringify({ body: "{}", at: 0 }));
+    await chief.agentKv(key.address, "trade:fresh-unused", JSON.stringify({ body: "{\"y\":1}", at: Date.now() - 60_000 }));
+    const q = await chief.post<Quoted>("/api/trade/quote", { mint: JUP_MINT, side: "sell", quote: "USDC", amountRaw: raw.toString() }, cookie);
+    expect(q.status, JSON.stringify(q.body)).toBe(200);
+    expect(await chief.agentKv(key.address, "trade:old-unused")).toBeNull();
+    expect(await chief.agentKv(key.address, "trade:old-used")).toBeNull();
+    expect(await chief.agentKv(key.address, "trade:fresh-unused")).not.toBeNull();
+    expect(await chief.agentKv(key.address, `trade:${q.body.tradeId}`)).not.toBeNull();
+  });
+
   it("shows as the minimum the figure the signed swap enforces, not Jupiter's own", async () => {
     const { key, cookie } = await owner();
     const raw = 10_000_000n; // 10 JUP at $0.2232: 2.232 USDC quoted, 1% slippage

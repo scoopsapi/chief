@@ -6,6 +6,13 @@ const enc = new TextEncoder();
 const NONCE_TTL_MS = 10 * 60 * 1000;
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SESSION_COOKIE = "chief_session";
+/**
+ * The cookie's name over https (production): the __Host- prefix makes the browser keep it only when it is Secure, has
+ * Path=/ and no Domain, so no other site or subdomain can set or replace it. Plain-http local and test hosts keep the
+ * plain name (a browser refuses a __Host- cookie without Secure). Over https a cookie with the old name is ignored.
+ */
+export const SESSION_COOKIE_SECURE = "__Host-chief_session";
+export const sessionCookieName = (secure: boolean) => (secure ? SESSION_COOKIE_SECURE : SESSION_COOKIE);
 
 function b64url(bytes: Uint8Array): string {
   let s = "";
@@ -85,7 +92,7 @@ export async function verifySignIn(
 export async function sessionCookie(secret: string, walletAddress: string, secure: boolean, now = Date.now()) {
   const expires = now + SESSION_TTL_MS;
   const value = `${walletAddress}.${expires}.${await hmac(secret, `session:${walletAddress}.${expires}`)}`;
-  return `${SESSION_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}${secure ? "; Secure" : ""}`;
+  return `${sessionCookieName(secure)}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL_MS / 1000}${secure ? "; Secure" : ""}`;
 }
 
 /**
@@ -95,7 +102,8 @@ export async function sessionCookie(secret: string, walletAddress: string, secur
  */
 export async function sessionClaim(secret: string, request: Request, now = Date.now()): Promise<{ address: string; issuedAt: number } | null> {
   const cookie = request.headers.get("cookie") ?? "";
-  const m = cookie.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]+)`));
+  const name = sessionCookieName(new URL(request.url).protocol === "https:");
+  const m = cookie.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
   if (!m) return null;
   const [addr, expires, mac] = m[1].split(".");
   if (!addr || !expires || !mac || Number(expires) < now) return null;
@@ -108,5 +116,5 @@ export async function sessionAddress(secret: string, request: Request, now = Dat
 }
 
 export function clearSessionCookie(secure: boolean) {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? "; Secure" : ""}`;
+  return `${sessionCookieName(secure)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure ? "; Secure" : ""}`;
 }

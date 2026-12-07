@@ -2,7 +2,7 @@
 // was claimed already is refused. The claim store is an in-memory stand-in for the SharedCache object.
 import { generateKeyPairSigner, getBase64Decoder, signBytes, type KeyPairSigner } from "@solana/kit";
 import { describe, expect, it } from "vitest";
-import { issueNonce, NONCE_ALREADY_USED, SESSION_TTL_MS, sessionAddress, sessionClaim, sessionCookie, verifySignIn, type ClaimNonce } from "../src/worker/session";
+import { clearSessionCookie, issueNonce, NONCE_ALREADY_USED, SESSION_TTL_MS, sessionAddress, sessionClaim, sessionCookie, verifySignIn, type ClaimNonce } from "../src/worker/session";
 
 const SECRET = "unit-session-secret";
 const HOST = "chief.example";
@@ -69,5 +69,20 @@ describe("the session cookie's claim", () => {
     expect(await sessionClaim(SECRET, req(c), at + SESSION_TTL_MS + 1)).toBeNull();
     expect(await sessionClaim("another-secret-0123456789abcdef0123456", req(c), at + 1000)).toBeNull();
     expect(SESSION_TTL_MS).toBe(7 * 24 * 3600_000); // the owner's 7 days, unchanged
+  });
+  it("over https the cookie is __Host-chief_session (Secure, Path=/, no Domain) and the old name is ignored; plain http keeps chief_session", async () => {
+    const at = Date.now();
+    const secure = await sessionCookie(SECRET, A, true, at);
+    expect(secure).toMatch(/^__Host-chief_session=[^;]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=604800; Secure$/);
+    expect(secure).not.toMatch(/Domain=/i);
+    const value = secure.split(";")[0].split("=").slice(1).join("=");
+    const on = (url: string, cookie: string) => new Request(url, { headers: { cookie } });
+    expect(await sessionAddress(SECRET, on("https://chief.bumpwise.trade/api/me", `__Host-chief_session=${value}`))).toBe(A);
+    expect(await sessionAddress(SECRET, on("https://chief.bumpwise.trade/api/me", `chief_session=${value}`))).toBeNull(); // the old name, ignored
+    const plain = await sessionCookie(SECRET, A, false, at);
+    expect(plain).toMatch(/^chief_session=[^;]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=604800$/);
+    expect(await sessionAddress(SECRET, on("http://127.0.0.1:8787/api/me", plain.split(";")[0]))).toBe(A);
+    expect(clearSessionCookie(true)).toBe("__Host-chief_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Secure");
+    expect(clearSessionCookie(false)).toBe("chief_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
   });
 });

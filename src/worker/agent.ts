@@ -44,6 +44,8 @@ const WALLET_CLAUDE_CAP_USD = 0.6; // per wallet per UTC day
 const MIN_GAP_OWNER_S = 30;
 const MIN_GAP_OTHERS_S = 120;
 const SLEEP_AFTER_IDLE_DAYS = 7;
+/** How long a built trade (a quote) can be signed; older ones are cleared when a new one is kept. */
+const TRADE_QUOTE_TTL_MS = 10 * 60_000;
 const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs" longer died partway
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
 const KEEP_DAYS = 30; // stored snapshots and runs
@@ -538,16 +540,29 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   // ------------------------------------------------------------------------------------------------ trades
 
-  /** A built trade, kept server-side until it is signed (the page only ever sends back its id and the signed bytes). */
+  /**
+   * A built trade, kept server-side until it is signed (the page only ever sends back its id and the signed bytes).
+   * Quotes older than TRADE_QUOTE_TTL_MS (used ones included) can never be signed, so each new one clears them away.
+   */
   rememberTrade(id: string, body: string) {
-    this.kvSet(`trade:${id}`, JSON.stringify({ body, at: Date.now() }));
+    const now = Date.now();
+    for (const row of this.sql<{ k: string; v: string }>`SELECT k, v FROM kv WHERE k LIKE 'trade:%'`) {
+      let at = 0;
+      try {
+        at = (JSON.parse(row.v) as { at?: number }).at ?? 0;
+      } catch {
+        /* unreadable: stale */
+      }
+      if (now - at >= TRADE_QUOTE_TTL_MS) this.sql`DELETE FROM kv WHERE k = ${row.k}`;
+    }
+    this.kvSet(`trade:${id}`, JSON.stringify({ body, at: now }));
   }
 
   tradeFor(id: string): string | null {
     const raw = this.kvGet(`trade:${id}`);
     if (!raw) return null;
     const t = JSON.parse(raw) as { body: string; at: number };
-    return Date.now() - t.at < 10 * 60_000 ? t.body : null;
+    return Date.now() - t.at < TRADE_QUOTE_TTL_MS ? t.body : null;
   }
 
   /**

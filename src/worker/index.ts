@@ -331,7 +331,12 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     if (cardMatch && request.method === "POST") {
       const owner = await signedInAs(env, request);
       if (!owner) return json({ error: "sign in with this wallet first" }, 401);
-      const cardId = decodeURIComponent(cardMatch[1]);
+      let cardId: string;
+      try {
+        cardId = decodeURIComponent(cardMatch[1]);
+      } catch {
+        return json({ error: "that is not a card id" }, 400); // a malformed %: the caller's mistake, not an outside service's
+      }
       const agent = await agentFor(env, owner);
       if (cardMatch[2] === "build") {
         // A cleanup card may come with the accounts the person picked (a subset of the card's own).
