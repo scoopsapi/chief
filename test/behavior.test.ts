@@ -523,7 +523,50 @@ describe("an example wallet's reading: worded for this wallet, read-only", () =>
     for (const [from, to] of cases) expect(asThisWallet(from)).toBe(to);
     expect(labelForThisWallet("how long you typically held a token you then sold at a loss")).toBe("how long this wallet typically held a token this wallet then sold at a loss");
     expect(labelForThisWallet("your win rate across those tokens (our math)")).toBe("this wallet's win rate across those tokens (our math)");
-    expect(asThisWallet("Youth and yours stay")).toBe("Youth and yours stay"); // whole words only
+    expect(asThisWallet("Youth and yours")).toBe("Youth and its"); // whole words only: "Youth" stays
+  });
+
+  it("all six patterns fired for an example wallet: no line, template or label says you", () => {
+    const pnl = [pnlEntry(tok("w1"), 50, 1, 1.3), pnlEntry(tok("w2"), 40, 1, 1.25), pnlEntry(tok("l1"), -120, 1, 0.4), pnlEntry(tok("l2"), -100, 1, 0.5), pnlEntry(tok("l3"), -90, 1, 0.5)];
+    const round = (label: string, holdH: number, buyP: number, sellP: number, start: number) => [buy(tok(label), start, 100, buyP), sell(tok(label), start + holdH * H, 100, sellP)];
+    const holding = [...round("w1", 1, 1, 1.5, t0), ...round("w2", 1, 1, 1.4, t0 + 10 * H), ...round("w3", 1, 1, 1.6, t0 + 20 * H), ...[0, 1, 2].flatMap((i) => round(`l${i}`, 6, 1, 0.6, t0 + (30 + 10 * i) * H))];
+    const sold = Array.from({ length: 5 }, (_, i) => [buy(tok(`s${i}`), t0 + i * H, 100, 1), sell(tok(`s${i}`), t0 + i * H + 600_000, 100, 1)]).flat();
+    const soldNow = { [WSOL_MINT]: price(100), ...Object.fromEntries(Array.from({ length: 5 }, (_, i) => [tok(`s${i}`), price(i < 2 ? 2.2 : 0.9)])) };
+    const loser = (label: string, start: number, rebuyAfterH: number | null) => [buy(tok(label), start, 100, 1), sell(tok(label), start + H, 100, 0.5), ...(rebuyAfterH === null ? [] : [buy(tok(label), start + H + rebuyAfterH * H, 100, 0.45)])];
+    const rebuys = [...loser("a", t0, 2), ...loser("b", t0 + 50 * H, 3), ...loser("c", t0 + 100 * H, null), ...loser("d", t0 + 150 * H, null)];
+    const fell = (label: string, start: number) => [buy(tok(label), start, 100, 1, 100), buy(tok(label), start + 5 * H, 100, 0.6, 100)];
+    const adds = [...["o1", "o2", "o3"].map((l, i) => buy(tok(l), t0 + i * H, 10, 1)), ...fell("f1", t0), ...fell("f2", t0 + 10 * H)];
+    const addPrices = { [WSOL_MINT]: price(100), [tok("f1")]: price(0.4), [tok("f2")]: price(0.5) };
+    const conc = [buy(tok("big"), t0, 600, 1), ...[1, 2, 3, 4].map((i) => buy(tok(`x${i}`), t0 + i * H, 100, 1))];
+    const falling = { fromUsd: 100, toUsd: 70, changePct: -30 }; // so the lines carry their "part of this is the market" tail
+    const fixtures: [string, Parameters<typeof input>][] = [
+      ["win_rate", [[], { pnl }]],
+      ["hold_losers", [holding, { sol: falling }]],
+      ["sold_early", [sold, { prices: soldNow }]],
+      ["rebuy_after_loss", [rebuys, { sol: falling }]],
+      ["added_to_fallers", [adds, { prices: addPrices, sol: falling }]],
+      ["concentration", [conc, { symbols: { [tok("big")]: "BIG" } }]],
+    ];
+    const seen = new Set<string>();
+    for (const [id, [legs, o]] of fixtures) {
+      const out = findPatterns(input(legs, { ...o, viewer: "other" }), NOW.toISOString());
+      const n = out.find((x) => x.finding.id === id);
+      expect(n, id).toBeDefined();
+      seen.add(id);
+      for (const x of out) {
+        expect(x.finding.line, id).not.toMatch(YOU);
+        expect(x.template, id).not.toMatch(YOU);
+        for (const f of x.finding.facts) expect(f.label, id).not.toMatch(YOU);
+        expect(x.finding.suggestion).toBeUndefined();
+      }
+    }
+    expect([...seen].sort()).toEqual(["added_to_fallers", "concentration", "hold_losers", "rebuy_after_loss", "sold_early", "win_rate"]);
+  });
+
+  it("a capital You or Your, and yours or yourself, are reworded too", () => {
+    expect(asThisWallet("You held it. Yours fell; you blamed yourself.")).toBe("This wallet held it. Its fell; it blamed itself.");
+    expect(labelForThisWallet("Your win rate")).toBe("This wallet's win rate");
+    expect(labelForThisWallet("You sold it yourself")).toBe("This wallet sold it itself");
   });
 
   it("the same findings and facts, with this wallet in every line and label, and no suggestion", () => {

@@ -317,9 +317,10 @@ export class CoinGecko {
 
   /**
    * The wallet's own swaps between two dates (ISO days, at most 30 days apart), newest first, following the cursor for
-   * at most `maxPages` pages of 300 (1 credit each). Not cached: a wallet's trades are read for its owner alone, at most
-   * once a day. `complete` is false when pages were left unread (or a later page failed), so the caller knows the
-   * trades read reach back only to the oldest one returned. A failed first page throws.
+   * at most `maxPages` pages of 300 (1 credit each). Not cached: a wallet's trades are read for its owner, or
+   * read-only for an example wallet, at most once a day. `complete` is false when pages were left unread (or a later
+   * page failed), so the caller knows the trades read reach back only to the oldest one returned. A failed first page
+   * throws.
    */
   async walletTrades(wallet: string, from: string, to: string, maxPages: number): Promise<{ legs: TradeLeg[]; calls: CallRecord[]; complete: boolean }> {
     const legs: TradeLeg[] = [];

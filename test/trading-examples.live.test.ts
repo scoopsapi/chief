@@ -37,7 +37,9 @@ describe.runIf(process.env.LIVE === "1")("live: the example wallets' trading", (
           failedCalls: log.records.filter((r) => r.source === "coingecko" && r.status !== 200).length,
         }),
       );
-      expect(["ok", "too_few", "bot", "unavailable"]).toContain(t.status);
+      // A reading CoinGecko didn't answer is a failed check, not a result about the wallet.
+      expect(t.status, `${w.name}: ${t.reason ?? ""}`).not.toBe("unavailable");
+      expect(["ok", "too_few", "bot"]).toContain(t.status);
     }
   });
 });

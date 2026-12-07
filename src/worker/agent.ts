@@ -58,6 +58,11 @@ const MAX_ORDERS = 10;
 const TRADING_EVERY_MS = 24 * 3600_000;
 /** After CoinGecko failed to answer, the owner's next open may try again this much later (our rule). */
 const TRADING_RETRY_MS = 3600_000;
+/** An example wallet's failed readings a UTC day: its next try after these waits for the next UTC day, so anonymous
+ * visits can't retry it hourly all day (the owner's own reading keeps its hourly retry). */
+export const EXAMPLE_TRADING_TRIES_PER_DAY = 2;
+/** The kv key counting an example's failed trading readings in one UTC day. */
+const failedTriesKey = (now: number) => `tradingFails:${new Date(now).toISOString().slice(0, 10)}`;
 
 /** Workers' shared cache, so popular tokens' info and pools cost one credit for everyone. */
 /** Detectors that need more than the snapshot (outside reads, the person's orders, the move that woke the run). Wired as each lands. */
@@ -240,11 +245,15 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return this.isOwnAgent() || this.isExampleAgent();
   }
 
-  /** Due when never read, a day after the last read, or an hour after a read CoinGecko didn't answer. */
+  /**
+   * Due when never read, a day after the last read, or an hour after a read that didn't succeed; for an example wallet,
+   * not after EXAMPLE_TRADING_TRIES_PER_DAY such reads in the same UTC day (then the next UTC day).
+   */
   private tradingDue(now = Date.now()): boolean {
     const last = this.kvGet("tradingAt");
     if (!last) return true;
     const failed = this.kvGet("tradingFailed") === "1";
+    if (failed && !this.isOwnAgent() && Number(this.kvGet(failedTriesKey(now)) ?? "0") >= EXAMPLE_TRADING_TRIES_PER_DAY) return false;
     return now - Date.parse(last) >= (failed ? TRADING_RETRY_MS : TRADING_EVERY_MS);
   }
 
@@ -263,8 +272,13 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const budget = budgetStub(this.env);
     const usage = await budget.usage().catch(() => null);
     const keep = (failed: TradingAnalysis) => {
-      // A failed read never replaces a good one: the last reading stays, and the next open may try again in an hour.
+      // A failed read never replaces a good one: the last reading stays, and the next open may try again in an hour
+      // (an example: at most EXAMPLE_TRADING_TRIES_PER_DAY such reads a UTC day).
       this.kvSet("tradingFailed", "1");
+      if (example) {
+        const k = failedTriesKey(Date.now());
+        this.kvSet(k, String(Number(this.kvGet(k) ?? "0") + 1));
+      }
       if (!this.state.trading || this.state.trading.status === "unavailable") this.setState({ ...this.state, trading: failed });
     };
     if (!usage || usage.coingecko_credits.spent >= usage.coingecko_credits.cap) {
@@ -990,11 +1004,14 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     // Checked and started with no await between them (run() marks itself running before its first await), so two visits
     // at once can't both start a look.
     if (!publicLookDue(this.state.lastRun?.startedAt, this.state.status === "running", now)) {
-      await this.tradingAfterVisit(now);
+      // While a look is running, the visit that started it schedules the reading after its look; scheduling it here
+      // would land inside that look's measured Claude spend (exampleLook) and count the reading twice in the share.
+      if (this.state.status !== "running") await this.tradingAfterVisit(now);
       return { started: false, reason: `Chief looked at this example in the last ${CHECK_INTERVAL_S / 3600} hours; this is that look`, runId: this.state.lastRun?.id ?? null };
     }
     await this.run("peek");
-    // After the look, so the look's measured Claude spend (exampleLook) doesn't include the trading read's.
+    // After the look, a few seconds later: exampleLook measures the look's Claude spend right after this returns, so
+    // the reading (a separate, later run of analyzeTrading) is recorded once, by itself.
     await this.tradingAfterVisit(Date.now());
     return { started: true, runId: this.state.lastRun?.id ?? null };
   }
@@ -1005,9 +1022,15 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   }
 
   /** A visit to an example that started no look because the looks-at-others share is used up: the trading reading
-   * still gets its turn, which then says plainly that the share is used up (reading nothing and spending nothing). */
+   * still gets its turn, which then says plainly that the share is used up (reading nothing and spending nothing). An
+   * example nobody opened before learns its address here, as a visit would, so its panel can say so too. */
   async visitPublicTrading(wallet: string) {
-    if (this.state.wallet !== wallet) return;
+    if (this.state.wallet && this.state.wallet !== wallet) return;
+    if (this.name !== wallet) return; // only an example's own public agent
+    if (!this.state.wallet) {
+      this.kvSet("public", "1");
+      this.setState({ ...this.state, wallet });
+    }
     await this.tradingAfterVisit(Date.now());
   }
 

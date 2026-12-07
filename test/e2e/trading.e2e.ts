@@ -213,6 +213,17 @@ describe("the example wallets, read-only", () => {
     return c.waitForState(w, (s) => !!s.trading && pred(s.trading), 40_000);
   }
   const YOU = /\b(you|your|yours)\b/i;
+  /** patchState once the agent has settled: a restart can time out while it finishes a reading; wait and try again. */
+  async function patch(w: string, f: Parameters<Chief["patchState"]>[1]) {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await chief.patchState(w, f);
+      } catch (e) {
+        if (tries >= 4 || !/active references/.test((e as Error).message)) throw e;
+        await sleep(3_000);
+      }
+    }
+  }
 
   it("the demo is read once a day when someone opens it: the same findings and sources, worded for this wallet, no suggestions", async () => {
     await standardWallet(world, DEMO_WALLET);
@@ -236,19 +247,91 @@ describe("the example wallets, read-only", () => {
     expect(JSON.stringify(t.calls)).not.toContain(DEMO_WALLET);
     // The agent refuses suggestions on an example, whatever is asked.
     expect(await chief.callAgent(DEMO_WALLET, "turnOnSuggestion", "win_rate.drawdown_from_cost.any_token.30")).toEqual({ ok: false, reason: "Suggestions are only for your own wallet." });
-    // Paid from the looks-at-others share, like the example's own looks: at least the reading's CoinGecko calls.
+    // Paid from the looks-at-others share, like the example's own looks (exact, below).
     const others1 = await (await chief.budget()).usageFor("others");
     expect(others1.coingecko_credits - others0.coingecko_credits).toBeGreaterThanOrEqual(t.calls.filter((c) => c.source === "coingecko" && !c.cached).length);
-    // Once a day: more visits read nothing; a day later the next visit reads again.
+    // Once a day: more visits read nothing.
     const claudeBefore = world.tradingRequests.length;
     for (let i = 0; i < 3; i++) await chief.post("/api/peek", { address: DEMO_WALLET });
     await sleep(5_000);
     expect(tradesCalls(DEMO_WALLET)).toHaveLength(1);
     expect(world.tradingRequests.length).toBe(claudeBefore);
+    // A day later the next visit reads again. The look itself isn't due (it began moments ago), so everything the
+    // share gains now is the reading's own: exactly its CoinGecko credits and its Claude cost.
     await chief.agentKv(DEMO_WALLET, "tradingAt", new Date(Date.now() - 25 * 3600_000).toISOString());
-    const again = await visit(DEMO_WALLET, (x) => x.at !== t.at);
-    expect(again.trading!.status).toBe("ok");
+    const b = await chief.budget();
+    const [o0, c0] = [await b.usageFor("others"), await chief.callAgent<number>(DEMO_WALLET, "claudeSpentToday")];
+    const r = await chief.post<{ started: boolean }>("/api/peek", { address: DEMO_WALLET });
+    expect(r.body.started).toBe(false);
+    const again = (await chief.waitForState(DEMO_WALLET, (x) => !!x.trading && x.trading.at !== t.at, 40_000)).trading!;
+    expect(again.status).toBe("ok");
     expect(tradesCalls(DEMO_WALLET)).toHaveLength(2);
+    await sleep(1_000); // the share is recorded right after the state is set
+    const [o1, c1] = [await b.usageFor("others"), await chief.callAgent<number>(DEMO_WALLET, "claudeSpentToday")];
+    const cgCredits = again.calls.filter((c) => c.source === "coingecko" && !c.cached).reduce((n, c) => n + c.credits, 0);
+    expect(cgCredits).toBeGreaterThan(0);
+    expect(o1.coingecko_credits - o0.coingecko_credits).toBe(cgCredits);
+    expect(c1 - c0).toBeGreaterThan(0);
+    expect(o1.claude_usd - o0.claude_usd).toBeCloseTo(c1 - c0, 10);
+  });
+
+  it("while an example's look is running, a visit leaves the reading to that look's own visit (never counted twice)", async () => {
+    // The thin sample (its reading says "not enough trades", which is all this needs): no direct call to its agent
+    // has held it open, so the test can restart it with a state of its own.
+    const w = SAMPLE_WALLETS[1].address;
+    await standardWallet(world, w);
+    await visit(w); // its first look and reading
+    await chief.agentKv(w, "tradingAt", new Date(Date.now() - 25 * 3600_000).toISOString()); // the reading is due again
+    // TEST-ONLY: the agent says a look is under way (just started), as a visit during a real look would see it.
+    const now = new Date().toISOString();
+    await patch(w, (st) => ({ ...st, status: "running", currentRun: st.lastRun ? { ...st.lastRun, startedAt: now } : null, lastRun: st.lastRun ? { ...st.lastRun, startedAt: now } : null }));
+    const before = tradesCalls(w).length;
+    const r = await chief.post<{ started: boolean }>("/api/peek", { address: w });
+    expect(r.body.started).toBe(false);
+    await sleep(6_000); // longer than the 3 s a visit waits before reading
+    expect(tradesCalls(w)).toHaveLength(before);
+    await patch(w, (st) => ({ ...st, status: "idle", currentRun: null }));
+  });
+
+  it("an example whose trades endpoint fails all day costs at most two tries that day, however many visits arrive", async () => {
+    const w = SAMPLE_WALLETS[2].address;
+    await standardWallet(world, w);
+    ordinaryTrader(world, w);
+    const down = ({ url }: { url: URL }) => (url.pathname === TRADES_PATH(w) ? new Response("down", { status: 500 }) : undefined);
+    world.overrides.push(down);
+    const day = new Date().toISOString().slice(0, 10);
+    try {
+      for (let i = 0; i < 6; i++) {
+        await chief.post("/api/peek", { address: w });
+        if (i < 2) await expect.poll(() => chief.agentKv(w, `tradingFails:${day}`), { timeout: 40_000 }).toBe(String(i + 1));
+        else await sleep(5_000);
+        await chief.agentKv(w, "tradingAt", new Date(Date.now() - 61 * 60_000).toISOString()); // the hourly retry would be due
+      }
+      // Two tries, each up to three attempts at the failing page: never more, however many visits.
+      const attempts = world.requests.filter((r) => r.service === "coingecko" && new URL(r.url).pathname === TRADES_PATH(w)).length;
+      expect(attempts).toBeGreaterThanOrEqual(2);
+      expect(attempts).toBeLessThanOrEqual(6);
+      expect(await chief.agentKv(w, `tradingFails:${day}`)).toBe("2");
+      expect((await chief.state(w)).trading).toMatchObject({ status: "unavailable" });
+    } finally {
+      world.overrides.splice(world.overrides.indexOf(down), 1);
+    }
+    // The next UTC day it tries again (TEST-ONLY: today's count moved to yesterday's key).
+    await chief.agentKv(w, `tradingFails:${day}`, "0");
+    const ok = await visit(w, (x) => x.status === "ok");
+    expect(ok.trading!.status).toBe("ok");
+  });
+
+  it("a read-only look at an example's address (a peek agent) never reads its trades, even if asked directly", async () => {
+    await standardWallet(world, DEMO_WALLET);
+    ordinaryTrader(world, DEMO_WALLET);
+    const name = `peek-${DEMO_WALLET}`;
+    const before = tradesCalls(DEMO_WALLET).length;
+    await chief.callAgent(name, "runNow", DEMO_WALLET, "peek", false);
+    await chief.waitForState(name, (s) => s.wallet === DEMO_WALLET && s.lastRun?.stage === "done", 30_000);
+    await chief.callAgent(name, "analyzeTrading");
+    expect((await chief.state(name)).trading).toBeUndefined();
+    expect(tradesCalls(DEMO_WALLET)).toHaveLength(before);
   });
 
   it("code's own lines say this wallet too when Claude can't word them; a thin sample says so plainly", async () => {
@@ -293,6 +376,14 @@ describe("the example wallets, read-only", () => {
       const s = await c2.waitForState(DEMO_WALLET, (x) => x.trading?.at !== first.at, 30_000);
       expect(s.trading).toMatchObject({ status: "unavailable", reason: "Looks at other wallets have used today's share of the budget; I'll read this wallet's trades after midnight UTC." });
       expect(w2.requests.slice(calls).filter((q) => q.service === "coingecko" || q.service === "claude_trading")).toHaveLength(0);
+      // An example nobody has opened yet says the same, rather than "the first reading is on its way" until midnight.
+      const fresh = SAMPLE_WALLETS[0].address;
+      await standardWallet(w2, fresh);
+      expect((await c2.post<{ started: boolean }>("/api/peek", { address: fresh })).body.started).toBe(false);
+      const sf = await c2.waitForState(fresh, (x) => !!x.trading, 30_000);
+      expect(sf.wallet).toBe(fresh);
+      expect(sf.trading).toMatchObject({ status: "unavailable", reason: "Looks at other wallets have used today's share of the budget; I'll read this wallet's trades after midnight UTC." });
+      expect(w2.requests.slice(calls).filter((q) => q.service === "coingecko" || q.service === "claude_trading")).toHaveLength(0);
     } finally {
       await c2.close();
     }
@@ -310,7 +401,8 @@ describe("the owner keeps the owner's reading; a pasted wallet gets none", () =>
     ordinaryTrader(world, pasted.address);
     await chief.post("/api/peek", { address: pasted.address });
     await chief.waitForState(`peek-${pasted.address}`, (s) => s.lastRun?.stage === "done", 30_000);
-    await sleep(5_000);
+    await chief.callAgent(`peek-${pasted.address}`, "analyzeTrading"); // asked directly: still nothing
+    await sleep(2_000);
     expect((await chief.state(`peek-${pasted.address}`)).trading).toBeUndefined();
     expect(tradesCalls(pasted.address)).toHaveLength(0);
   });

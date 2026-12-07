@@ -480,23 +480,32 @@ export function suggestionId(finding: TradingFinding["id"], rule: OrderRule): st
   return `${finding}.${rule.type}.${scope}.${n}`;
 }
 
+const cap = (s: string, like: string) => (like[0] === like[0]!.toUpperCase() ? s[0]!.toUpperCase() + s.slice(1) : s);
+
 /**
- * Code's own line for someone who doesn't own the wallet: the first "you" becomes "this wallet" and later ones "it",
- * "your" becomes "its". Every template is written with "you" as the subject, so this reads naturally for all of them
- * ("This wallet held losers for {a} ... below its buy"); test/behavior.test.ts checks each one.
+ * Code's own line for someone who doesn't own the wallet: the first "you" becomes "this wallet" and later ones "it";
+ * "your" and "yours" become "its", "yourself" "itself", keeping a capital at the start of a sentence. Every template is
+ * written with "you" as the subject, so this reads naturally for all of them ("This wallet held losers for {a} ...
+ * below its buy"); test/behavior.test.ts fires all six patterns and checks each.
  */
 export function asThisWallet(line: string): string {
   let first = true;
-  return line
-    .replace(/\b(Y|y)ou\b/g, (_m, y: string) => {
+  return line.replace(/\b(you|your|yours|yourself)\b/gi, (w) => {
+    const low = w.toLowerCase();
+    if (low === "you") {
       const out = first ? "this wallet" : "it";
       first = false;
-      return y === "Y" ? out[0].toUpperCase() + out.slice(1) : out;
-    })
-    .replace(/\b(Y|y)our\b/g, (_m, y: string) => (y === "Y" ? "Its" : "its"));
+      return cap(out, w);
+    }
+    return cap(low === "yourself" ? "itself" : "its", w);
+  });
 }
 /** A fact's label read on its own: "you" is always "this wallet" there (no earlier mention for "it" to point to). */
-export const labelForThisWallet = (label: string) => label.replace(/\byour\b/g, "this wallet's").replace(/\byou\b/g, "this wallet");
+export const labelForThisWallet = (label: string) =>
+  label.replace(/\b(you|your|yours|yourself)\b/gi, (w) => {
+    const low = w.toLowerCase();
+    return cap(low === "you" ? "this wallet" : low === "yourself" ? "itself" : "this wallet's", w);
+  });
 
 /** A finding and its template line in numbered placeholders ({t3}), which the wording step checks Claude against. */
 export type Numbered = { finding: TradingFinding; template: string };
