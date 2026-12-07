@@ -143,7 +143,18 @@ const PLAN_STATUS: Record<PlanState["status"], string> = {
   stopped: "Stopped",
   problem: "Problem",
 };
-const toneOf = (status: string) => (status === "Running" ? "live" : status === "Paused" ? "paused" : status === "Stopped" || status === "Problem" || status === "Key removed" ? "stopped" : "plain");
+export const toneOf = (status: string) => (status === "Running" ? "live" : status === "Paused" || status === "Sells only" ? "paused" : status === "Stopped" || status === "Problem" || status === "Key removed" ? "stopped" : "plain");
+
+/** The plan tile's status word: "Sells only" (paused tone) while Chief has stopped new buys for every plan. */
+export function planTileStatus(plan: PlanState | null): string {
+  if (!plan) return "Not available right now";
+  const pSet = plan.status !== "not_set_up" && !!plan.account;
+  if (!plan.open && plan.status === "not_set_up") return "Closed during the beta";
+  if (plan.full && !pSet) return "Full for now";
+  const head = planState(plan)?.head;
+  if (head === "Key removed" || head === "Sells only") return head;
+  return PLAN_STATUS[plan.status];
+}
 
 /** A tile for one account: its value, change and state; it jumps to the account's chapter. */
 function Tile(props: {
@@ -194,17 +205,8 @@ function Overview({ follow, plan, onOpen }: { follow: FollowState | null; plan: 
   const totalGain = fGain === null && pGain === null ? null : (fGain ?? 0) + (pGain ?? 0);
   const putIn = (fSet ? (follow!.money?.putInUsd ?? 0) : 0) + (pSet ? (plan!.money?.putInUsd ?? 0) : 0);
   const pctOf = (g: number | null, base: number | undefined) => (g === null || !base ? null : (g / base) * 100);
-  const planClosed = plan !== null && !plan.open && plan.status === "not_set_up";
   const fStatus = follow ? (breakoutState(follow)?.head === "Key removed" ? "Key removed" : FOLLOW_STATUS[follow.status]) : "";
-  const pStatus = !plan
-    ? "Not available right now"
-    : planClosed
-      ? "Closed during the beta"
-      : plan.full && !pSet
-        ? "Full for now"
-        : planState(plan)?.head === "Key removed"
-          ? "Key removed"
-          : PLAN_STATUS[plan.status];
+  const pStatus = planTileStatus(plan);
   return (
     <section className="dz-overview" aria-labelledby="dz-h1">
       <h1 id="dz-h1" className="dz-h">

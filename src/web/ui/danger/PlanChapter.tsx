@@ -14,7 +14,14 @@ import type { ManageStart } from "./Sheets";
 import { symbolOr, tokenNames } from "./tokenNames";
 
 /** The state line while the Worker has stopped new buys for every plan (PLAN_BUYS_STOPPED). */
-export const PLAN_BUYS_STOPPED_LINE = "Chief has stopped new buys for every plan: no rule buys anything. Rules that sell still run, and you can withdraw under Manage.";
+export const PLAN_BUYS_STOPPED_LINE = "Chief has stopped new buys for every plan. Buys skipped while this is on are not made up later. Rules that sell still run, and you can withdraw under Manage.";
+
+/** A problem the plan's state line doesn't already say (the daily Solana allowance used up, plans not configured),
+ * shown as a quiet notice while the plan runs, buys stopped by Chief included. */
+export function planQuietProblem(s: PlanState): string | null {
+  const st = planState(s);
+  return st && (st.tone === "live" || st.head === "Sells only") && s.problem ? s.problem : null;
+}
 
 /** How a plan reads now (the pill and the state line). */
 export function planState(s: PlanState): ChapterState | null {
@@ -115,7 +122,7 @@ export function PlanChapter({
   const accepted = state.accepted?.version === PLAN_ACCEPT_VERSION;
   const revoked = wasRevoked(state);
   const low = !!state.trader && BigInt(state.trader.solLamports) < LOW_GAS && !revoked;
-  const quietProblem = st && st.tone === "live" && state.problem ? state.problem : null;
+  const quietProblem = planQuietProblem(state);
   const closed = !state.open && !has;
   const full = !has && state.open && state.full === true;
   return (

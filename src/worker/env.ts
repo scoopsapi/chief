@@ -26,7 +26,9 @@ export interface AppEnv extends Env {
   /** "Set your plan": "1" opens new plan setups (existing plans always keep working). */
   PLAN_OPEN?: string;
   /** "1" stops new buys for every plan (rules that sell, and every money control, go on; Breakout never reads it). Unset
-   * or anything else: plans buy as their rules say. No deploy needed (planOpen.ts planBuysStopped). */
+   * or anything else: plans buy as their rules say (planOpen.ts planBuysStopped). Set it as PLAN_OPEN is, with
+   * `wrangler secret put PLAN_BUYS_STOPPED` (value 1); remove it with `wrangler secret delete PLAN_BUYS_STOPPED`. A plain
+   * dashboard variable would be dropped by the next deploy. No code deploy needed. */
   PLAN_BUYS_STOPPED?: string;
   /** How many plan accounts may exist (a whole number; unset: 25, contract PLAN_ACCOUNT_CAP_DEFAULT). No deploy needed. */
   PLAN_ACCOUNT_CAP?: string;

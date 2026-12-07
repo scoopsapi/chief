@@ -270,7 +270,9 @@ To deploy your own copy (a Cloudflare account with Workers and Durable Objects):
    `scripts/guard-deploy.mjs`), or point `FOLLOW_GUARD_PROGRAM` at the deployed one, and set its variables
    (`src/worker/env.ts`). Without the guard's address the desks say the on-chain part is not configured; without
    `FOLLOW_WALLETS` nobody is allowed into Follow Breakout; without `PLAN_KEY_WRAP` there are no plans. With
-   `PLAN_BUYS_STOPPED` set to `1`, no plan buys anything (rules that sell, and every money control, go on).
+   `PLAN_BUYS_STOPPED` set to `1`, no plan buys anything (rules that sell, and every money control, go on): set it with
+   `wrangler secret put PLAN_BUYS_STOPPED` (value 1) and remove it with `wrangler secret delete PLAN_BUYS_STOPPED`, as
+   a plain dashboard variable would be dropped by the next deploy.
 
 ## Limits
 

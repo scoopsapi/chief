@@ -7,7 +7,8 @@ import { Desk, PLAN_BUYS_STOPPED_WHY, type DeskStore, type KeyRing } from "../sr
 import { planKeyRing } from "../src/core/follow/planKey";
 import { planBuysStopped } from "../src/core/follow/planOpen";
 import { USDC_MINT } from "../src/core/jupiter";
-import { PLAN_BUYS_STOPPED_LINE, planState } from "../src/web/ui/danger/PlanChapter";
+import { PLAN_BUYS_STOPPED_LINE, planQuietProblem, planState } from "../src/web/ui/danger/PlanChapter";
+import { planTileStatus, toneOf } from "../src/web/ui/danger/DangerZone";
 import { BREAKOUT_MINT, FakeDeskWorld, pushEvent, setUpOneByOne, testWrapSecret } from "./e2e/support/follow";
 import { newKey, signWire, type TestKey } from "./e2e/support/keys";
 
@@ -101,6 +102,21 @@ describe("a plan desk with new buys stopped for every plan", () => {
     expect(w.status, JSON.stringify(w.body)).toBe(200);
   });
 
+  it("a once buy rule that fires while it is on is skipped once and switches itself off: the buy is not made up later", async () => {
+    const r = await rig();
+    r.stopped.v = true;
+    const id = await addRule(r, { ...BUY, once: true });
+    await r.desk.tick();
+    await r.desk.tick();
+    r.stopped.v = false;
+    await r.desk.tick();
+    await r.desk.tick();
+    const s = r.desk.state();
+    expect(ruleRows(s, id).filter((e) => e.side === "buy").map((e) => [e.state, e.why])).toEqual([["skipped", PLAN_BUYS_STOPPED_WHY]]);
+    expect(s.rules.find((x) => x.id === id)).toMatchObject({ active: false });
+    expect(swaps(r.w)).toHaveLength(0);
+  });
+
   it("with the switch off, the same rule buys as before", async () => {
     const r = await rig();
     const id = await addRule(r, BUY);
@@ -130,11 +146,33 @@ describe("the plan page's state line", () => {
   const base = { status: "running", account: { vault: "v" }, problem: null, revoked: false, revokedAt: null } as unknown as PlanState;
   it("says new buys are stopped only while the switch is on, in place of Running", () => {
     expect(planState({ ...base, buysStopped: true })).toEqual({ head: "Sells only", tone: "paused", text: PLAN_BUYS_STOPPED_LINE });
-    expect(PLAN_BUYS_STOPPED_LINE).toBe("Chief has stopped new buys for every plan: no rule buys anything. Rules that sell still run, and you can withdraw under Manage.");
+    expect(PLAN_BUYS_STOPPED_LINE).toBe("Chief has stopped new buys for every plan. Buys skipped while this is on are not made up later. Rules that sell still run, and you can withdraw under Manage.");
     expect(planState({ ...base, buysStopped: false })?.head).toBe("Running");
     expect(planState(base)?.head).toBe("Running");
     // The owner's own pause and an on-chain stop read as before.
     expect(planState({ ...base, status: "paused", buysStopped: true })?.head).toBe("Paused");
     expect(planState({ ...base, status: "stopped", buysStopped: true })?.head).toBe("Stopped");
+  });
+
+  it("keeps a running plan's problem notice while it says Sells only", () => {
+    const problem = "the desks' daily Solana allowance is used up";
+    expect(planQuietProblem({ ...base, buysStopped: true, problem })).toBe(problem);
+    expect(planQuietProblem({ ...base, buysStopped: false, problem })).toBe(problem);
+    expect(planQuietProblem({ ...base, buysStopped: true })).toBeNull();
+    // The other states say their problem in the state line itself, as before.
+    expect(planQuietProblem({ ...base, status: "paused", buysStopped: true, problem })).toBeNull();
+  });
+});
+
+describe("the Danger Zone overview's plan tile", () => {
+  const base = { status: "running", open: true, account: { vault: "v" }, problem: null, revoked: false, revokedAt: null } as unknown as PlanState;
+  it("says Sells only in the paused tone while buys are stopped, Running in the live tone otherwise", () => {
+    expect(planTileStatus({ ...base, buysStopped: true })).toBe("Sells only");
+    expect(toneOf("Sells only")).toBe("paused");
+    expect(planTileStatus({ ...base, buysStopped: false })).toBe("Running");
+    expect(toneOf("Running")).toBe("live");
+    expect(planTileStatus({ ...base, status: "paused", buysStopped: true })).toBe("Paused");
+    expect(planTileStatus({ ...base, status: "not_set_up", account: null, open: false, buysStopped: true })).toBe("Closed during the beta");
+    expect(planTileStatus(null)).toBe("Not available right now");
   });
 });
