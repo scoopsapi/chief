@@ -23,8 +23,20 @@ function mintOf(c: Card): string | undefined {
   return c.caseFile?.subject.mint;
 }
 
+/**
+ * What the wallet paid for a holding on average, and how far the price is from it: "You paid" only on the owner's own
+ * wallet; a read-only look or an example says "This wallet paid".
+ */
+export function paidLine(own: boolean, avgBuyUsd: number, vsBuyPct: number): string {
+  return `${own ? "You" : "This wallet"} paid ${money(avgBuyUsd)} on average · ${vsBuyPct >= 0 ? "up" : "down"} ${Math.abs(vsBuyPct).toFixed(1)}% since`;
+}
+
+/** The note under the hidden tokens, once shown: only the owner can sell one. */
+export const hiddenNote = (own: boolean) =>
+  own ? "If Chief got one wrong, you can still look it up or sell it. Its name stays hidden." : "If Chief got one wrong, you can still look it up. Its name stays hidden.";
+
 /** What Chief found about why one holding moved, and every question it asked behind a fold. */
-function WhyAnswer({ why, h, all }: { why: HoldingWhy; h: HoldingRow; all: HoldingRow[] }) {
+function WhyAnswer({ why, h, all, own }: { why: HoldingWhy; h: HoldingRow; all: HoldingRow[]; own: boolean }) {
   const tidy = (t: string) => tidyMints(t, all);
   // A saved look whose words no longer fit the move today is shown as what it is: an earlier look, dated, with the
   // move it explained beside the move now. (A second ask the same day returns this same saved look, at no cost.)
@@ -47,7 +59,7 @@ function WhyAnswer({ why, h, all }: { why: HoldingWhy; h: HoldingRow; all: Holdi
       )}
       {h.avgBuyUsd !== null && h.vsBuyPct !== null && (
         <p className="h-why-paid">
-          You paid {money(h.avgBuyUsd)} on average · {h.vsBuyPct >= 0 ? "up" : "down"} {Math.abs(h.vsBuyPct).toFixed(1)}% since
+          {paidLine(own, h.avgBuyUsd, h.vsBuyPct)}
         </p>
       )}
       {why.desk && (
@@ -193,7 +205,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                   )}
                 </span>
               </p>
-              {open[h.mint] && (w ? <WhyAnswer why={w} h={h} all={[...listed, ...spam]} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
+              {open[h.mint] && (w ? <WhyAnswer why={w} h={h} all={[...listed, ...spam]} own={kind === "own"} /> : <p className="h-why-wait">{asking[h.mint] || "Looking into it…"}</p>)}
             </li>
           );
         })}
@@ -226,7 +238,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                   Show anyway
                 </button>
               )}
-              {showHidden && <p className="muted spam-why">If Chief got one wrong, you can still look it up or sell it. Its name stays hidden.</p>}
+              {showHidden && <p className="muted spam-why">{hiddenNote(kind === "own")}</p>}
             </Details>
           </li>
         )}
