@@ -177,15 +177,18 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json({ address: result.address, nextRunAt: enrolled.nextRunAt, hourlyFrom: enrolled.hourlyFrom }, 200, { "set-cookie": cookie });
     }
 
-    // Sign out: used when the wallet switches accounts, so the page never shows one wallet's inbox under another. It ends
-    // every session of the wallet everywhere (a copied cookie too), and closes the sockets open to its own agent.
+    // Sign out, two kinds. By default only this browser: its cookie is cleared, as the page does by itself when the
+    // wallet switches to another account or goes away (so a laptop wallet locking never signs the phone out, and never
+    // spends one of the wallet's sign-ins a day). With { everywhere: true } (the person pressing Sign out): every
+    // session of the wallet ends on every device, a copied cookie too, and the sockets open to its own agent close.
     if (path === "/api/auth/logout" && request.method === "POST") {
-      const who = await signedInAs(env, request);
+      const body = await readJson<{ everywhere?: unknown }>(request);
+      const who = body?.everywhere === true ? await signedInAs(env, request) : null;
       if (who) {
         await endSessions(env, who);
         await (await agentFor(env, who)).closeConnections("signed out").catch(() => {});
       }
-      return json({ ok: true }, 200, { "set-cookie": clearSessionCookie(url.protocol === "https:") });
+      return json({ ok: true, everywhere: who !== null }, 200, { "set-cookie": clearSessionCookie(url.protocol === "https:") });
     }
 
     // What this person may still use, and the shared budget's state (the page shows both).

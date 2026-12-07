@@ -157,10 +157,14 @@ export async function peekWallet(address: string): Promise<{ agentName: string; 
 /** The agent the server uses for a read-only look at a wallet that is not yours (mirrors the Worker's agentNameFor). */
 export const peekAgentName = (address: string) => `peek-${address}`;
 
-/** Ends the session (clears the cookie). The page also forgets its signer; a new sign-in needs the owner's tap. */
-export async function logout(): Promise<void> {
+/**
+ * Ends the session. By default only this browser's (the cookie is cleared): what the page does by itself when the
+ * wallet switches account or goes away. everywhere: every session of this wallet on every device (Sign out). The page
+ * also forgets its signer; a new sign-in needs the owner's tap.
+ */
+export async function logout(everywhere = false): Promise<void> {
   try {
-    await post("/api/auth/logout");
+    await post("/api/auth/logout", everywhere ? { everywhere: true } : undefined);
   } catch {
     /* the page still forgets the session locally; the cookie expires on its own */
   }

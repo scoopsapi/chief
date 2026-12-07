@@ -211,10 +211,13 @@ export function AccountSheet(props: { open: boolean; onClose: () => void; me: st
       title={<span className="mono">{shortAddr(props.me)}</span>}
       sub={props.walletName ? `Signed in with ${props.walletName}` : "Signed in"}
       footer={
-        <button type="button" className="btn" onClick={props.onSignOut}>
-          <Icon name="logout" />
-          Sign out
-        </button>
+        <>
+          <button type="button" className="btn" onClick={props.onSignOut}>
+            <Icon name="logout" />
+            Sign out
+          </button>
+          <p className="acct-signout-note muted">Signs this wallet out on every device.</p>
+        </>
       }
     >
       <div className="acct-sheet">

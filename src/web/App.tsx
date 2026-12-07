@@ -267,12 +267,14 @@ export function App() {
   );
   const connected = useAccountWatch({ me, meKnown, wallets, enabled: !FORCE_MOCK, onMismatch: switchTo });
 
+  // The person pressed Sign out: every session of this wallet ends, on every device. (The automatic sign-out above,
+  // when the wallet switches account, ends only this browser's.)
   async function doSignOut() {
     signer.current = null;
     setPrompt(null);
     setMe(null);
     setAccountOpen(false);
-    await logout();
+    await logout(true);
   }
 
   async function doSignIn(w: Wallet) {

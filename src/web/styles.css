@@ -2930,3 +2930,10 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* Under Sign out in your account: what it does. */
+.acct-signout-note {
+  margin: 0;
+  font-size: 0.8rem;
+  text-align: center;
+}

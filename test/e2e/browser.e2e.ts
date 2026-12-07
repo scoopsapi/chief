@@ -53,6 +53,14 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     }, selector);
 
   const me = () => page.evaluate(async () => ((await (await fetch("/api/me")).json()) as { address: string | null }).address);
+  /** The bodies of the page's sign-out requests from now on (null: sent with no body). */
+  const logoutsSent = () => {
+    const bodies: (string | null)[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname === "/api/auth/logout") bodies.push(r.postData());
+    });
+    return bodies;
+  };
   const url = () => new URL(page.url());
 
   async function keys(n: number): Promise<TestKey[]> {
@@ -130,9 +138,13 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     await page.getByRole("button", { name: "Review and pick" }).waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: `Your account, ${short(A.address)}` }).click();
+    const sent = logoutsSent();
+    expect(await page.locator('[data-sheet="account"] .acct-signout-note').textContent()).toBe("Signs this wallet out on every device.");
     await page.locator('[data-sheet="account"]').getByRole("button", { name: "Sign out" }).click();
     await page.getByRole("button", { name: "Connect Test Wallet" }).waitFor();
     await expect.poll(me).toBeNull();
+    // Pressing Sign out ends every session of the wallet, on every device.
+    await expect.poll(() => sent).toEqual(['{"everywhere":true}']);
   });
 
   it("signs in through the signMessage fallback when the wallet has no Sign In With Solana", async () => {
@@ -208,9 +220,13 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     const [A, B] = await keys(2);
     const wallet = await installWallet(page, [A, B]);
     await signInFromLanding(A);
+    const sent = logoutsSent();
     await wallet.switchTo(1);
     await page.waitForURL((u) => u.searchParams.get("w") === B.address && u.searchParams.get("k") !== "own");
     await expect.poll(me).toBeNull();
+    // The page's own sign-out, on a switch: this browser only (no "everywhere"), so A stays signed in elsewhere.
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0] ?? "").not.toContain("everywhere");
     await page.getByText(`Test Wallet is on ${short(B.address)}`).waitFor();
     // A's inbox is gone from the page, and B's cards can't be signed until B signs in.
     expect(await page.locator(".brief-kicker").textContent()).toContain(short(B.address));
@@ -227,9 +243,12 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     const [A] = await keys(1);
     const wallet = await installWallet(page, [A]);
     await signInFromLanding(A);
+    const sent = logoutsSent();
     await wallet.disconnect();
     await page.getByText("switched to an account this page has not seen. You were signed out").waitFor();
     await expect.poll(me).toBeNull();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0] ?? "").not.toContain("everywhere"); // this browser only
     await expect.poll(() => page.locator(".brief-kicker").textContent()).toContain("read-only");
     expect(url().searchParams.get("k")).toBeNull();
     // The owner's inbox is no longer on the page, and nothing on it can be signed: owner-only buttons are hidden.

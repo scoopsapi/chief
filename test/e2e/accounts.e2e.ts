@@ -1,4 +1,4 @@
-// Account switching at the Worker: sign in as A, sign out, sign in as B. Each session reaches only its own agent and
+// Account switching at the Worker: sign in as A, sign out (this browser only, as the page does on a switch), sign in as B. Each session reaches only its own agent and
 // its own cards; a cookie for A can never build, sign, reject or forget anything of B's, and asking about another
 // wallet only ever opens a read-only peek, never that wallet's own agent.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -11,7 +11,7 @@ import { World } from "./support/world";
 let chief: Chief;
 const world = new World();
 let A: TestKey, B: TestKey;
-let cookieA: string, cookieB: string, signedOutA: string;
+let cookieA: string, cookieB: string;
 let stateA: ChiefState, stateB: ChiefState;
 
 beforeAll(async () => {
@@ -20,11 +20,9 @@ beforeAll(async () => {
   B = await newKey();
   await standardWallet(world, A.address);
   await standardWallet(world, B.address);
-  ({ cookie: signedOutA, state: stateA } = await chief.signInAndFirstRun(A));
-  expect((await chief.post("/api/auth/logout", {}, signedOutA)).status).toBe(200);
+  ({ cookie: cookieA, state: stateA } = await chief.signInAndFirstRun(A));
+  expect((await chief.post("/api/auth/logout", {}, cookieA)).status).toBe(200);
   ({ cookie: cookieB, state: stateB } = await chief.signInAndFirstRun(B, "message"));
-  // A signs in again for the checks below (signing out ended every session A had, its first cookie included).
-  ({ cookie: cookieA } = await chief.signIn(A));
 });
 afterAll(() => chief?.close());
 
@@ -34,8 +32,6 @@ const accountsIn = (s: ChiefState) => s.cards.flatMap((c) => (c.action.type === 
 describe("sign in as A, sign out, sign in as B", () => {
   it("each session names its own wallet, and each agent holds only its own wallet's inbox", async () => {
     expect((await chief.call("/api/me", { cookie: cookieB })).body).toEqual({ address: B.address });
-    expect((await chief.call("/api/me", { cookie: signedOutA })).body).toEqual({ address: null }); // signed out: over
-    expect((await chief.call("/api/me", { cookie: cookieA })).body).toEqual({ address: A.address });
     expect(stateA.wallet).toBe(A.address);
     expect(stateB.wallet).toBe(B.address);
     const ownA = new Set(world.wallets.get(A.address)!.accounts.map((a) => a.address));
@@ -45,7 +41,7 @@ describe("sign in as A, sign out, sign in as B", () => {
     expect(openIds(stateA).filter((id) => openIds(stateB).includes(id))).toEqual([]);
   });
 
-  it("B's session cannot build, submit, reject or forget on A's cards, and A's own cookie cannot touch B's", async () => {
+  it("B's session cannot build, submit, reject or forget on A's cards, and A's (still valid) cookie cannot touch B's", async () => {
     const aCard = stateA.cards.find((c) => c.kind === "reclaim" && c.status === "open")!;
     const bCard = stateB.cards.find((c) => c.kind === "reclaim" && c.status === "open")!;
     expect((await chief.post(`/api/cards/${aCard.id}/build`, {}, cookieB)).status).toBe(404);

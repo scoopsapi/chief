@@ -105,7 +105,7 @@ describe("sign-in", () => {
     expect(state.nextRunAt).not.toBeNull();
   });
 
-  it("logout clears the cookie, and the old cookie names no wallet any more (the wallet's sign-out is kept on the server)", async () => {
+  it("logout (this browser only, the default) clears the cookie; the old cookie still names the wallet until it expires", async () => {
     const key = await newKey();
     await standardWallet(world, key.address);
     const { cookie } = await chief.signIn(key);
@@ -113,8 +113,9 @@ describe("sign-in", () => {
     expect(out.status).toBe(200);
     expect(out.setCookie).toMatch(/chief_session=; Path=\/; HttpOnly; SameSite=Strict; Max-Age=0/);
     expect((await chief.call("/api/me")).body).toEqual({ address: null });
-    // A copy of the cookie kept elsewhere is over too: every session of the wallet issued before the sign-out is.
-    expect((await chief.call("/api/me", { cookie })).body).toEqual({ address: null });
+    // The default sign-out is this browser's (the cookie is cleared there), as the page does by itself when the wallet
+    // switches account: a copy kept elsewhere still names the wallet. Sign out everywhere is in signout.e2e.ts.
+    expect((await chief.call("/api/me", { cookie })).body).toEqual({ address: key.address });
   });
 });
 
