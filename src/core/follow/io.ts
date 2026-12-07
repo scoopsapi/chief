@@ -32,6 +32,11 @@ export interface DeskIo {
   /** Plans: takes `n` token checks from this network's daily share (when `network` is given), then the global daily cap
    * (all wallets): true, or which one is used up. */
   planChecks?(n: number, network?: string): Promise<true | "network" | "all">;
+  /** Plans: today's verdict on a token anyone already checked (null: not yet today). A token's verdict depends on the
+   * token alone, so one check serves every wallet for the UTC day and costs nothing again; rememberCheck keeps a fresh
+   * one. Absent: every check is fresh. */
+  checkedToday?(mint: string): Promise<TokenVerdict | null>;
+  rememberCheck?(mint: string, verdict: TokenVerdict): Promise<void>;
   /** Whether the desks' daily Solana (Helius) allowance has room; absent: always. Sales never ask. */
   heliusRoom?(): Promise<boolean>;
   /** An address's SOL balance in lamports (plans: the trading key's gas); null when it couldn't be read. */
@@ -45,3 +50,6 @@ export interface DeskIo {
    * transaction on Solana; null when it can't be read. For accounts set up before deposits were recorded. */
   setupDeposit?(signature: string, vault: string): Promise<bigint | null>;
 }
+
+/** A plan's token check, as it is kept for the day: passed or not, why not, and the token's names. */
+export type TokenVerdict = { ok: boolean; why: string | null; symbol: string | null; name: string | null };

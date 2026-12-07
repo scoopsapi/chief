@@ -2,7 +2,7 @@
 // every owner action; put in / taken out / now worth, with deposits and withdrawals never counted as gains; the plan's
 // beta limit counting everything put in (deposits under way included); and the plan account cap (seats).
 import { describe, expect, it } from "vitest";
-import { ACCEPT_PHRASE, ACCEPT_VERSION, BREAKOUT_MAX_PUT_IN_USD, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD, PLAN_SEAT_HOLD_MS, PLANS_FULL } from "../src/core/follow/contract";
+import { ACCEPT_PHRASE, ACCEPT_VERSION, BREAKOUT_MAX_PUT_IN_USD, PLAN_ACCEPT_PHRASE, PLAN_ACCEPT_VERSION, PLAN_MAX_DEPOSIT_USD, PLAN_SEAT_HOLD_MS, PLANS_FULL, PLANS_FULL_NOT_SENT } from "../src/core/follow/contract";
 import { Desk, type DeskStore } from "../src/core/follow/desk";
 import { fakeEffect } from "../src/core/follow/fakeChain";
 import { planKeyRing } from "../src/core/follow/planKey";
@@ -20,7 +20,7 @@ class MapStore implements DeskStore {
     this.m.set(k, v);
   }
 }
-type Seat = { claim(): Promise<boolean>; confirm(): Promise<void>; release(): Promise<void> };
+type Seat = { room(): Promise<boolean>; claim(): Promise<boolean>; confirm(): Promise<void>; release(): Promise<void> };
 type Rig = { w: FakeDeskWorld; desk: Desk; store: MapStore; owner: TestKey; following: { v: boolean } };
 const usdc = (usd: number) => BigInt(Math.round(usd * 1e6));
 
@@ -272,14 +272,16 @@ describe("the plan account cap", () => {
   const HOUR = 3600_000;
   it("seats: a free one under the cap, the same wallet's again, none past it; an unconfirmed one lapses, a confirmed one never", () => {
     let seats: PlanSeats = {};
+    const MIN = 60_000;
+    expect(PLAN_SEAT_HOLD_MS).toBe(HOUR); // the backstop for a first step sent with no known end
     let r = claimSeat(seats, "a", 2, 0, PLAN_SEAT_HOLD_MS);
     expect(r.ok).toBe(true);
-    r = claimSeat(r.seats, "b", 2, HOUR, PLAN_SEAT_HOLD_MS);
+    r = claimSeat(r.seats, "b", 2, 10 * MIN, PLAN_SEAT_HOLD_MS);
     expect(r.ok).toBe(true);
-    seats = { ...r.seats, b: { at: HOUR, confirmed: true } };
-    expect(claimSeat(seats, "c", 2, 2 * HOUR, PLAN_SEAT_HOLD_MS).ok).toBe(false);
-    expect(claimSeat(seats, "a", 2, 2 * HOUR, PLAN_SEAT_HOLD_MS).ok).toBe(true);
-    // a's hold lapses after PLAN_SEAT_HOLD_MS without its first step: c gets it; b (confirmed) stays for good.
+    seats = { ...r.seats, b: { at: 10 * MIN, confirmed: true } };
+    expect(claimSeat(seats, "c", 2, 20 * MIN, PLAN_SEAT_HOLD_MS).ok).toBe(false);
+    expect(claimSeat(seats, "a", 2, 20 * MIN, PLAN_SEAT_HOLD_MS).ok).toBe(true);
+    // a's hold lapses after PLAN_SEAT_HOLD_MS with its first step never confirmed: c gets it; b (confirmed) stays for good.
     const later = PLAN_SEAT_HOLD_MS + 1;
     expect(Object.keys(liveSeats(seats, later, PLAN_SEAT_HOLD_MS))).toEqual(["b"]);
     expect(claimSeat(seats, "c", 2, later, PLAN_SEAT_HOLD_MS).ok).toBe(true);
@@ -293,59 +295,188 @@ describe("the plan account cap", () => {
     for (const bad of ["", "ten", "-1", "2.5", "1e3"]) expect(planAccountCap(bad, 25), bad).toBe(25);
   });
 
-  it("full: a new setup is refused plainly before anything is built or any key is made", async () => {
-    const w = await FakeDeskWorld.create();
+  /** A seat object that records what the desk asked, answering `room` and `claim` as given. */
+  const recorder = (o: { room?: () => boolean; claim?: () => boolean } = {}) => {
+    const calls: string[] = [];
+    const seat: Seat = {
+      room: async () => (calls.push("room"), o.room ? o.room() : true),
+      claim: async () => (calls.push("claim"), o.claim ? o.claim() : true),
+      confirm: async () => void calls.push("confirm"),
+      release: async () => void calls.push("release"),
+    };
+    return { calls, seat };
+  };
+  /** The real seat rules (planOpen.ts), in memory and shared between desks, as the one plan-seats object keeps them. */
+  const sharedSeats = (cap: number, now: () => number) => {
+    let seats: PlanSeats = {};
+    return {
+      get: () => seats,
+      for: (owner: string): Seat => ({
+        room: async () => {
+          const live = liveSeats(seats, now(), PLAN_SEAT_HOLD_MS);
+          return !!live[owner] || Object.keys(live).length < cap;
+        },
+        claim: async () => {
+          const r = claimSeat(seats, owner, cap, now(), PLAN_SEAT_HOLD_MS);
+          seats = r.seats;
+          return r.ok;
+        },
+        confirm: async () => void (seats = { ...seats, [owner]: { at: now(), confirmed: true } }),
+        release: async () => {
+          if (seats[owner] && !seats[owner].confirmed) seats = Object.fromEntries(Object.entries(seats).filter(([k]) => k !== owner));
+        },
+      }),
+    };
+  };
+  const AMOUNTS = { depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5, buyMints: [BREAKOUT_MINT] };
+  async function planDesk(seat: Seat, w?: FakeDeskWorld) {
+    const world = w ?? (await FakeDeskWorld.create());
     const owner = await newKey();
     const store = new MapStore();
-    const calls: string[] = [];
-    const seat: Seat = { claim: async () => (calls.push("claim"), false), confirm: async () => void calls.push("confirm"), release: async () => void calls.push("release") };
-    const desk = new Desk(store, w, w.chain(), owner.address, { kind: "plan", keys: planKeyRing(store, testWrapSecret(), owner.address), planOpen: () => true, planSeat: seat });
+    const desk = new Desk(store, world, world.chain(), owner.address, { kind: "plan", keys: planKeyRing(store, testWrapSecret(), owner.address), planOpen: () => true, planSeat: seat });
     await desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
-    const r = await desk.startSetup({ depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5, buyMints: [BREAKOUT_MINT] });
+    return { w: world, owner, store, desk };
+  }
+
+  it("full: a new setup is refused plainly before anything is built or any key is made, and nothing is taken", async () => {
+    const { calls, seat } = recorder({ room: () => false });
+    const { w, store, desk } = await planDesk(seat);
+    const r = await desk.startSetup(AMOUNTS);
     expect(r).toEqual({ status: 403, body: { error: PLANS_FULL, full: true } });
     expect(store.get("planKey")).toBeNull();
     expect(w.calls.cg).toBe(0); // no token checks spent
-    expect(calls).toEqual(["claim"]);
+    expect(calls).toEqual(["room"]);
     expect(desk.planState(true, null, true).full).toBe(true);
   });
 
+  it("starting a setup takes nothing; the seat is taken just before the signed first step is sent, and kept for good once it lands", async () => {
+    const { calls, seat } = recorder();
+    const { w, owner, desk } = await planDesk(seat);
+    const start = await desk.startSetup(AMOUNTS);
+    expect(start.status).toBe(200);
+    expect(calls).toEqual(["room"]); // asked, nothing taken
+    let sentBeforeClaim = -1;
+    w.beforeSend = () => void (sentBeforeClaim = calls.indexOf("claim"));
+    const next = start.body.next as { index: number; transaction: string };
+    const one = await desk.submitSetupStep(start.body.setupId, next.index, await signWire(next.transaction, owner));
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(sentBeforeClaim).toBe(1); // the claim came before the send
+    expect(calls).toEqual(["room", "claim", "confirm"]);
+  });
+
+  it("two wallets, one place left: both may start; the first signed first step takes it; the second is refused before anything is sent", async () => {
+    let clock = Date.now();
+    const seats = sharedSeats(1, () => clock);
+    const a = await planDesk(seats.for("a"));
+    const b = await planDesk(seats.for("b"));
+    const sa = await a.desk.startSetup(AMOUNTS);
+    const sb = await b.desk.startSetup(AMOUNTS);
+    expect([sa.status, sb.status]).toEqual([200, 200]); // starting takes nothing, so both can
+    expect(seats.get()).toEqual({});
+    const na = sa.body.next as { index: number; transaction: string };
+    const nb = sb.body.next as { index: number; transaction: string };
+    expect((await a.desk.submitSetupStep(sa.body.setupId, na.index, await signWire(na.transaction, a.owner))).status).toBe(200);
+    const sentBefore = b.w.sent.length;
+    const refused = await b.desk.submitSetupStep(sb.body.setupId, nb.index, await signWire(nb.transaction, b.owner));
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: PLANS_FULL_NOT_SENT, notSent: true, full: true, failedStep: 1 });
+    expect(b.w.sent.length).toBe(sentBefore); // nothing went to Solana
+    expect(Object.keys(seats.get())).toEqual(["a"]);
+    expect(seats.get().a.confirmed).toBe(true);
+    // And a new start for b now hears "full" at once.
+    expect((await b.desk.startSetup(AMOUNTS)).body).toEqual({ error: PLANS_FULL, full: true });
+    clock += 2 * PLAN_SEAT_HOLD_MS; // a confirmed seat never lapses
+    expect(Object.keys(liveSeats(seats.get(), clock, PLAN_SEAT_HOLD_MS))).toEqual(["a"]);
+  });
+
+  it("a first step refused before sending, or failed on Solana, gives its seat back; one sent with no known end keeps it until the desk finds it never landed", async () => {
+    for (const how of ["refused", "fail"] as const) {
+      const { calls, seat } = recorder();
+      const { w, owner, desk } = await planDesk(seat);
+      const start = await desk.startSetup(AMOUNTS);
+      const next = start.body.next as { index: number; transaction: string };
+      w.sendPlan.push(how);
+      const r = await desk.submitSetupStep(start.body.setupId, next.index, await signWire(next.transaction, owner));
+      expect(r.status, how).toBe(422);
+      expect(calls, how).toEqual(["room", "claim", "release"]);
+      // Signed again (rebuilt fresh): the seat is taken again just before that send.
+      const again = r.body.next as { index: number; transaction: string };
+      expect((await desk.submitSetupStep(r.body.setupId, again.index, await signWire(again.transaction, owner))).status, how).toBe(200);
+      expect(calls, how).toEqual(["room", "claim", "release", "claim", "confirm"]);
+    }
+    const { calls, seat } = recorder();
+    const { w, owner, desk } = await planDesk(seat);
+    const start = await desk.startSetup(AMOUNTS);
+    const next = start.body.next as { index: number; transaction: string };
+    w.sendPlan.push("lost");
+    const lost = await desk.submitSetupStep(start.body.setupId, next.index, await signWire(next.transaction, owner));
+    expect(lost.status).toBe(202);
+    expect(calls).toEqual(["room", "claim"]); // kept while its end is unknown
+    await desk.tick();
+    expect(calls).toEqual(["room", "claim"]);
+    w.clock += 31 * 60_000; // never found: it didn't land
+    await desk.tick();
+    expect(calls).toEqual(["room", "claim", "release"]);
+  });
+
   it("an owner with a step on chain is never affected: the cap is not asked again, and step 1 landing keeps the seat for good", async () => {
-    const calls: string[] = [];
     let open = true;
-    const seat: Seat = { claim: async () => (calls.push("claim"), open), confirm: async () => void calls.push("confirm"), release: async () => void calls.push("release") };
-    const w = await FakeDeskWorld.create();
-    const owner = await newKey();
-    const store = new MapStore();
-    const desk = new Desk(store, w, w.chain(), owner.address, { kind: "plan", keys: planKeyRing(store, testWrapSecret(), owner.address), planOpen: () => true, planSeat: seat });
-    await desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
-    const one = await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), { depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5, buyMints: [BREAKOUT_MINT] }, 1);
+    const { calls, seat } = recorder({ room: () => open, claim: () => open });
+    const { w, owner, desk } = await planDesk(seat);
+    const one = await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), AMOUNTS, 1);
     expect(one.last.status).toBe(200);
-    expect(calls).toEqual(["claim", "confirm"]);
+    expect(calls).toEqual(["room", "claim", "confirm"]);
     open = false; // the cap fills meanwhile
     const resumed = await desk.startSetup({});
     expect(resumed.status, JSON.stringify(resumed.body)).toBe(200);
     // Even new amounts after step 1 are a resume (the account is fixed): never refused as full.
-    expect((await desk.startSetup({ depositUsd: 30, usdcDailyCapUsd: 10, perSwapMaxUsd: 5, buyMints: [BREAKOUT_MINT] })).status).toBe(200);
+    expect((await desk.startSetup({ ...AMOUNTS, depositUsd: 30 })).status).toBe(200);
+    // The later steps take no seat either.
+    const rest = await setUpOneByOne(desk, owner, (t) => signWire(t, owner), (t) => w.simulateNow(t), AMOUNTS);
+    expect(rest.last.status, JSON.stringify(rest.last.body)).toBe(200);
     expect(calls.filter((c) => c === "claim")).toHaveLength(1);
+    expect(calls.filter((c) => c === "room")).toHaveLength(1);
   });
 
-  it("a setup refused by the token checks gives its seat back", async () => {
-    const calls: string[] = [];
-    const seat: Seat = { claim: async () => (calls.push("claim"), true), confirm: async () => void calls.push("confirm"), release: async () => void calls.push("release") };
+  it("a setup refused by the token checks took nothing, so there is nothing to give back", async () => {
+    const { calls, seat } = recorder();
     const w = await FakeDeskWorld.create();
     w.market = null; // no market facts: the token rules refuse
-    const owner = await newKey();
-    const store = new MapStore();
-    const desk = new Desk(store, w, w.chain(), owner.address, { kind: "plan", keys: planKeyRing(store, testWrapSecret(), owner.address), planOpen: () => true, planSeat: seat });
-    await desk.accept(PLAN_ACCEPT_VERSION, PLAN_ACCEPT_PHRASE);
-    const r = await desk.startSetup({ depositUsd: 20, usdcDailyCapUsd: 10, perSwapMaxUsd: 5, buyMints: [BREAKOUT_MINT] });
+    const { desk } = await planDesk(seat, w);
+    const r = await desk.startSetup(AMOUNTS);
     expect(r.status).toBe(400);
-    expect(calls).toEqual(["claim", "release"]);
+    expect(calls).toEqual(["room"]);
+  });
+
+  it("one token check serves every wallet for the day: a token checked today is free, even when the day's 300 are used up", async () => {
+    const kept = new Map<string, Awaited<ReturnType<NonNullable<FakeDeskWorld["checkedToday"]>>>>();
+    const share = (w: FakeDeskWorld) => {
+      w.checkedToday = async (m) => kept.get(m) ?? null;
+      w.rememberCheck = async (m, v) => void kept.set(m, v);
+      return w;
+    };
+    const first = await planDesk(recorder().seat, share(await FakeDeskWorld.create()));
+    first.w.checksLeft = 1;
+    const p1 = await first.desk.previewTokens([BREAKOUT_MINT]);
+    expect(p1.status).toBe(200);
+    expect(first.w.checksLeft).toBe(0); // a fresh check takes one
+    expect(kept.get(BREAKOUT_MINT)).toMatchObject({ ok: true });
+    // Another wallet, after everyone's checks for the day are used up: the same token is free and asks nobody.
+    const second = await planDesk(recorder().seat, share(await FakeDeskWorld.create()));
+    second.w.checksLeft = 0;
+    const cg = second.w.calls.cg;
+    const p2 = await second.desk.previewTokens([BREAKOUT_MINT]);
+    expect(p2.status).toBe(200);
+    expect(p2.body).toEqual(p1.body);
+    expect(second.w.calls.cg).toBe(cg);
+    expect((await second.desk.startSetup(AMOUNTS)).status).toBe(200); // a setup naming it isn't held back either
+    // A token nobody checked today still needs a fresh check, and the day's are used up.
+    expect((await second.desk.previewTokens([OTHER_MINT])).status).toBe(429);
   });
 
   it("existing plans keep every control when the cap is full: sells, withdrawals, stop, revoke and deposits within the limit", async () => {
-    const seat: Seat = { claim: async () => false, confirm: async () => {}, release: async () => {} };
-    // The seat refuses everyone new, but this plan was set up already (claim is only asked at a fresh start).
+    const seat: Seat = { room: async () => false, claim: async () => false, confirm: async () => {}, release: async () => {} };
+    // The seat refuses everyone new, but this plan was set up already (room and claim are only asked of a new setup).
     const w = await FakeDeskWorld.create();
     const owner = await newKey();
     const store = new MapStore();

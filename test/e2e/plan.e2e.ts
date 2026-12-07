@@ -429,11 +429,13 @@ describe("plans, through the Worker", () => {
     expect((await post("/api/plan/owner", { kind: "gas_back" }, cookie)).status).toBe(400); // nothing left above the fee
   });
 
-  it("token checks from one network share a daily allowance across its wallets; another network has its own", async () => {
-    const seven = Array.from({ length: 7 }, (_, i) => addr(`net-share-${i}`));
-    const preview = async (key: TestKey, ip: string) => {
+  it("token checks from one network share a daily allowance across its wallets; another network has its own; a token checked today is free", async () => {
+    // Seven tokens nobody checked yet, new for each preview (a token checked today is free: its verdict is reused).
+    let batch = 0;
+    const preview = async (key: TestKey, ip: string, mints = Array.from({ length: 7 }, (_, i) => addr(`net-share-${batch}-${i}`))) => {
+      batch++;
       const { cookie } = await chief.signIn(key);
-      const r = await chief.call<{ error?: string }>("/api/plan/tokens/preview", { method: "POST", body: { mints: seven }, cookie, headers: { "cf-connecting-ip": ip } });
+      const r = await chief.call<{ error?: string }>("/api/plan/tokens/preview", { method: "POST", body: { mints }, cookie, headers: { "cf-connecting-ip": ip } });
       seen.push(JSON.stringify(r.body));
       return r;
     };
@@ -449,6 +451,11 @@ describe("plans, through the Worker", () => {
     const over = await preview(planners[2], net); // 56 + 7 > PLAN_CHECKS_PER_NETWORK_DAY
     expect(over.status).toBe(429);
     expect(over.body.error).toBe(PLAN_CHECKS_NETWORK_FULL);
+    // Tokens already checked today cost nothing, so they go through on the full network, with no outside call.
+    const m = world.mark();
+    const again = await preview(planners[2], net, Array.from({ length: 7 }, (_, i) => addr(`net-share-0-${i}`)));
+    expect(again.status).toBe(200);
+    expect(world.since(m, "coingecko")).toEqual([]);
     expect((await preview(planners[2], "192.0.2.51")).status).toBe(200);
   });
 

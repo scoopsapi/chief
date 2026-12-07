@@ -19,7 +19,7 @@ import { jupiterHints, type DeskStore } from "../core/follow/desk";
 import { JUPITER_BUILD_HINTS } from "../core/squads/chain";
 import { pickFollowChain } from "../core/follow/pickChain";
 import { siteUrlAt } from "../core/follow/feed";
-import type { DeskIo } from "../core/follow/io";
+import type { DeskIo, TokenVerdict } from "../core/follow/io";
 import { BAD_PUSHES_PER_MIN, pushKeyFrom, PUSH_RATE_PER_MIN, verifyPush } from "../core/follow/push";
 import { mintFacts, type MarketFacts } from "../core/follow/rules";
 import { RULE_WALLET_CLAUDE_CAP_USD } from "../core/follow/ownerRules";
@@ -86,6 +86,16 @@ export function workerIo(env: AppEnv, chief: ChiefSigner, walletClaude?: { spent
       if (!r.ok) return "all";
       await budget.settle(r.ticket, n);
       return true;
+    },
+    // A plan token check, kept for everyone until the end of the UTC day (a token's verdict depends on the token alone).
+    async checkedToday(mint) {
+      const hit = await workersCache(env).get(`plan-check:${new Date().toISOString().slice(0, 10)}:${mint}`);
+      return (hit?.value as TokenVerdict | undefined) ?? null;
+    },
+    async rememberCheck(mint, verdict) {
+      const now = Date.now();
+      const endOfDay = Math.ceil((Math.floor(now / 86_400_000) + 1) * 86_400 - now / 1000);
+      await workersCache(env).put(`plan-check:${new Date(now).toISOString().slice(0, 10)}:${mint}`, verdict, Math.max(1, endOfDay));
     },
     async heliusRoom() {
       // The desks' own Solana allowance (budget.ts): when used up, no new buys and no scheduled reads; sales never ask.
@@ -229,7 +239,12 @@ export class FollowDesk extends DurableObject<AppEnv> {
       // A plan trades with its own key, never Chief's: the io's own signer is never used.
       const none = { address: "", sign: async () => Promise.reject(new Error("a plan signs only with its own trading key")) };
       const seats = planSeats(this.env);
-      const planSeat = { claim: () => seats.claimSeat(owner, this.cap()), confirm: () => seats.confirmSeat(owner), release: () => seats.releaseSeat(owner) };
+      const planSeat = {
+        room: async () => !(await seats.seatsFull(owner, this.cap())),
+        claim: () => seats.claimSeat(owner, this.cap()),
+        confirm: () => seats.confirmSeat(owner),
+        release: () => seats.releaseSeat(owner),
+      };
       this.desk = new Desk(this.store, workerIo(this.env, none, walletClaude, `plan-${owner}`), chainFor(this.env), owner, { kind: "plan", keys: planKeyRing(this.store, this.env.PLAN_KEY_WRAP, owner), planOpen: () => planOpenFor(this.env.PLAN_OPEN, owner), planSeat });
       return this.desk;
     }

@@ -542,11 +542,15 @@ export type PlanState = {
 };
 
 /** How many plan accounts may exist, unless the Worker variable PLAN_ACCOUNT_CAP says otherwise (a whole number;
- * changing it needs no deploy). A setup holds a seat from its start; one that never got its first step on chain gives it
- * back after PLAN_SEAT_HOLD_MS. */
+ * changing it needs no deploy). Starting a setup only reads whether there is room; a seat is taken when the owner's
+ * signed first step is about to be sent (desk.ts submitSetupStep), and kept for good once it lands. A step sent whose end
+ * isn't known keeps its seat until Solana says; the desk releases it when the step fails or is never found (30 minutes),
+ * and PLAN_SEAT_HOLD_MS is the backstop if the desk never looks again. */
 export const PLAN_ACCOUNT_CAP_DEFAULT = 25;
-export const PLAN_SEAT_HOLD_MS = 24 * 3600_000;
+export const PLAN_SEAT_HOLD_MS = 3600_000;
 export const PLANS_FULL = "Plans are full for now, check back soon.";
+/** The last place went to someone else between the start and the signed first step: nothing was sent. */
+export const PLANS_FULL_NOT_SENT = "Plans filled up just now, so step 1 was not sent and nothing left your wallet. Check back soon.";
 
 /**
  * Plan routes (owner only, any signed-in wallet, under the cross-site check). Shapes as the follow routes unless said:

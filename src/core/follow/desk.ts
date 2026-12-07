@@ -32,6 +32,7 @@ import {
   PLAN_MAX_DEPOSIT_USD,
   BREAKOUT_MAX_PUT_IN_USD,
   PLANS_FULL,
+  PLANS_FULL_NOT_SENT,
   limitsRefusal,
   type ChainLimits,
   type AccountMoney,
@@ -52,7 +53,7 @@ import {
   type JournalState,
 } from "./contract";
 import { diffSite, emptySiteMemory, parseSiteTrades, type SiteMemory, type SiteTrade } from "./feed";
-import type { DeskIo } from "./io";
+import type { DeskIo, TokenVerdict } from "./io";
 import {
   BACKSTOP,
   BUY_MAX_AGE_MS,
@@ -228,8 +229,9 @@ export type DeskOptions = {
   keys?: KeyRing;
   planOpen?: () => boolean;
   following?: () => boolean;
-  /** Plans: a seat under the plan account cap for this owner (true: held or free), and telling the cap the account is real. */
-  planSeat?: { claim(): Promise<boolean>; confirm(): Promise<void>; release(): Promise<void> };
+  /** Plans: the plan account cap's seats. room: whether this owner could take one (reads only); claim: take one (true:
+   * taken, or held already); confirm: the account is real, the seat is its for good; release: give back an unconfirmed one. */
+  planSeat?: { room(): Promise<boolean>; claim(): Promise<boolean>; confirm(): Promise<void>; release(): Promise<void> };
 };
 type SetupRun = {
   id: string;
@@ -758,18 +760,41 @@ export class Desk {
     return { status: [PLAN_CHECKS_FULL, PLAN_CHECKS_WALLET_FULL, PLAN_CHECKS_NETWORK_FULL, PLAN_CHECKS_HELIUS_OUT].includes(bad) ? 429 : 400, body: { error: bad } };
   }
 
+  /** Today's verdicts on the tokens anyone already checked: reused for free (io.checkedToday). */
+  private async knownVerdicts(mints: string[]): Promise<Map<string, TokenVerdict>> {
+    const out = new Map<string, TokenVerdict>();
+    if (!this.io.checkedToday) return out;
+    for (const m of new Set(mints)) {
+      const v = await this.io.checkedToday(m).catch(() => null);
+      if (v) out.set(m, v);
+    }
+    return out;
+  }
+
+  /** One fresh token check (Solana and CoinGecko), kept for everyone for the day; null when CoinGecko's budget is out. */
+  private async freshVerdict(mint: string, chainFacts?: Awaited<ReturnType<DeskIo["mintAccount"]>>): Promise<TokenVerdict | null> {
+    const facts = chainFacts !== undefined ? chainFacts : await this.io.mintAccount(mint);
+    const market = await this.io.marketFacts(mint);
+    if (market.budgetOut) return null;
+    const j = judgeToken(mint, facts, market.facts, this.io.now(), { plan: true });
+    const v: TokenVerdict = { ok: j.ok, why: j.ok ? null : j.refusals.join("; "), symbol: market.symbol, name: market.name ?? null };
+    await this.io.rememberCheck?.(mint, v).catch(() => {});
+    return v;
+  }
+
   private async checkBuyMints(mints: string[], d?: Data, network?: string): Promise<string | null> {
-    if (mints.length && d) {
-      const full = await this.takeChecks(d, mints.length, network);
+    // A token anyone already checked today is free; only fresh checks take from the daily allowances.
+    const known = await this.knownVerdicts(mints);
+    const fresh = new Set(mints.filter((m) => !known.has(m))).size;
+    if (fresh && d) {
+      const full = await this.takeChecks(d, fresh, network);
       if (full) return full;
     }
     for (const mint of mints) {
-      const chainFacts = await this.io.mintAccount(mint);
-      const market = await this.io.marketFacts(mint);
-      if (d && !market.budgetOut && (market.symbol || market.name)) (d.tokenNames ??= {})[mint] = { symbol: market.symbol, name: market.name ?? null };
-      if (market.budgetOut) return "the day's CoinGecko budget is used up, so the tokens can't be checked; try again tomorrow";
-      const v = judgeToken(mint, chainFacts, market.facts, this.io.now(), { plan: true });
-      if (!v.ok) return `${market.symbol ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`} can't be bought by a plan: ${v.refusals.join("; ")}`;
+      const v = known.get(mint) ?? (await this.freshVerdict(mint));
+      if (!v) return "the day's CoinGecko budget is used up, so the tokens can't be checked; try again tomorrow";
+      if (d && (v.symbol || v.name)) (d.tokenNames ??= {})[mint] = { symbol: v.symbol, name: v.name };
+      if (!v.ok) return `${v.symbol ?? `${mint.slice(0, 4)}…${mint.slice(-4)}`} can't be bought by a plan: ${v.why}`;
     }
     return null;
   }
@@ -790,8 +815,11 @@ export class Desk {
       d.tokenPreviews = (d.tokenPreviews ?? []).filter((t) => now - t < 3_600_000);
       if (d.tokenPreviews.length >= PLAN_TOKEN_PREVIEWS_PER_HOUR) return { status: 429, body: { error: "Too many token checks this hour; try again later." } };
       d.tokenPreviews.push(now);
-      // This wallet's daily share, then the global daily cap (all wallets), for the addresses that will really be looked up.
-      const toCheck = new Set(mints.filter((m): m is string => typeof m === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m.trim()) && m.trim() !== USDC_MINT).map((m) => m.trim())).size;
+      // This wallet's daily share, then the global daily cap (all wallets), for the addresses that will really be looked up:
+      // a token anyone already checked today is free (its verdict is reused).
+      const valid = [...new Set(mints.filter((m): m is string => typeof m === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m.trim()) && m.trim() !== USDC_MINT).map((m) => m.trim()))];
+      const known = await this.knownVerdicts(valid);
+      const toCheck = valid.filter((m) => !known.has(m)).length;
       const full = toCheck ? await this.takeChecks(d, toCheck, network) : null;
       this.save(d);
       if (full) return { status: 429, body: { error: full } };
@@ -810,15 +838,13 @@ export class Desk {
           tokens.push({ mint, ok: false, symbol: null, name: null, why: "named twice" });
           continue;
         }
-        const chainFacts = await this.io.mintAccount(mint).catch(() => null);
-        const market = await this.io.marketFacts(mint);
-        if (market.budgetOut) {
-          tokens.push({ mint, ok: false, symbol: market.symbol, name: market.name ?? null, why: "the day's CoinGecko budget is used up, so it can't be checked; try again tomorrow" });
+        const v = known.get(mint) ?? (await this.freshVerdict(mint, await this.io.mintAccount(mint).catch(() => null)));
+        if (!v) {
+          tokens.push({ mint, ok: false, symbol: null, name: null, why: "the day's CoinGecko budget is used up, so it can't be checked; try again tomorrow" });
           continue;
         }
-        const v = judgeToken(mint, chainFacts, market.facts, now, { plan: true });
-        tokens.push({ mint, ok: v.ok, symbol: market.symbol, name: market.name ?? null, why: v.ok ? null : v.refusals.join("; ") });
-        if (market.symbol || market.name) (d.tokenNames ??= {})[mint] = { symbol: market.symbol, name: market.name ?? null };
+        tokens.push({ mint, ok: v.ok, symbol: v.symbol, name: v.name, why: v.why });
+        if (v.symbol || v.name) (d.tokenNames ??= {})[mint] = { symbol: v.symbol, name: v.name };
       }
       this.save(d);
       return { status: 200, body: { tokens } };
@@ -886,24 +912,18 @@ export class Desk {
       if (this.isPlan && fresh) {
         // A new plan: only while plans are open, a few starts an hour per wallet, every token passing the token rules.
         if (!this.planOpen()) return { status: 403, body: { error: "Plans are closed during the beta. Plans already set up keep working." } };
-        // The plan account cap: a seat for this wallet (one it already holds counts), or "full". A wallet whose setup
-        // already has a step on chain never gets here (`fresh` is false), so existing owners are never affected.
-        if (this.planSeat && !(await this.planSeat.claim().catch(() => false))) return { status: 403, body: { error: PLANS_FULL, full: true } };
+        // The plan account cap, read only: "full" is said early, but nothing is taken until the signed first step is
+        // about to be sent (submitSetupStep). A wallet whose setup already has a step on chain never gets here (`fresh`
+        // is false), so existing owners are never affected.
+        if (this.planSeat && !(await this.planSeat.room().catch(() => false))) return { status: 403, body: { error: PLANS_FULL, full: true } };
         const now = this.io.now();
         d.planStarts = (d.planStarts ?? []).filter((t) => now - t < 3_600_000);
-        if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) {
-          if (!run) await this.planSeat?.release().catch(() => {});
-          return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
-        }
+        if (d.planStarts.length >= PLAN_SETUP_STARTS_PER_HOUR) return { status: 429, body: { error: "Too many setup starts this hour; try again later." } };
         d.planStarts.push(now);
         this.save(d);
         const bad = await this.checkBuyMints(given.buyMints ?? [], d, o.network);
         this.save(d);
-        if (bad) {
-          // Refused before anything was built: the seat goes back (unless an earlier setup of this wallet is under way).
-          if (!run) await this.planSeat?.release().catch(() => {});
-          return this.refusedChecks(d, bad);
-        }
+        if (bad) return this.refusedChecks(d, bad);
         const key = await this.keys.ensure();
         if (!d.trader || d.trader.address !== key.address) d.trader = { address: key.address, lamports: "0", at: iso(this.io.now()) };
       }
@@ -930,10 +950,18 @@ export class Desk {
       if (typeof signed !== "string") return { status: 400, body: { error: "bad request", notSent: true } };
       const tx = this.checkOwnerSigned(b.transaction, signed);
       if (typeof tx === "string") return { status: 403, body: { error: tx, notSent: true, failedStep: b.index, ...this.progress(run) } };
+      // A plan's place under the account cap is taken here, at the last moment before the signed first step is sent
+      // (one object keeps the seats, so two wallets can't both take the last one). Full: nothing is sent.
+      const seatAtStake = this.isPlan && !!this.planSeat && b.index === 1 && !run.done.includes(1);
+      if (seatAtStake && !(await this.planSeat!.claim().catch(() => false))) return { status: 403, body: { error: PLANS_FULL_NOT_SENT, notSent: true, full: true, failedStep: b.index, ...this.progress(run) } };
       b.used = true;
       this.save(d);
       const out = await this.io.send(tx.wire, tx.signature!);
       run.signatures[String(b.index)] = tx.signature!;
+      // Step 1 refused or failed and not on chain: its seat goes back. (Sent with no known end: kept until Solana says.)
+      const giveBackSeat = async () => {
+        if (seatAtStake && !run.done.includes(1)) await this.planSeat!.release().catch(() => {});
+      };
       if (out.kind === "landed" && out.ok) {
         run.done = [...new Set([...run.done, b.index])];
         await this.readProgress(run).catch(() => {});
@@ -947,6 +975,7 @@ export class Desk {
       const why = out.kind === "refused" ? `Solana refused step ${b.index} before sending (${out.why})` : `step ${b.index} failed on Solana`;
       if (out.kind === "landed") delete run.signatures[String(b.index)];
       await this.readProgress(run).catch(() => {});
+      await giveBackSeat();
       const again = await this.advance(d, run);
       return { status: 422, body: { ok: false, error: why, failedStep: b.index, ...(out.kind === "refused" ? { notSent: true } : {}), ...again } };
     });
@@ -1644,7 +1673,12 @@ export class Desk {
       try {
         await this.readProgress(d.setupRun);
         if (d.setupRun.done.length === SETUP_STEPS) await this.advance(d, d.setupRun);
-        else if (this.io.now() - Date.parse(d.setupRun.unknownAt ?? d.setupRun.startedAt) > 30 * 60_000) d.setupRun.unknownAt = null;
+        else if (this.isPlan && d.setupRun.done.includes(1)) await this.planSeat?.confirm().catch(() => {}); // step 1 found: the seat is the account's
+        else if (this.io.now() - Date.parse(d.setupRun.unknownAt ?? d.setupRun.startedAt) > 30 * 60_000) {
+          // Never found: the step didn't land (its blockhash has long expired). Its seat goes back.
+          d.setupRun.unknownAt = null;
+          if (this.isPlan) await this.planSeat?.release().catch(() => {});
+        }
       } catch {
         /* the next pass looks again */
       }

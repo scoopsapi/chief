@@ -155,6 +155,9 @@ export const GOOD_MARKET: MarketFacts = { liquidityUsd: 2_000_000, poolCreatedAt
 
 /** Everything outside the desk, in memory: balances, prices, Jupiter, Solana's answers, and their faults. */
 export class FakeDeskWorld implements DeskIo {
+  /** Plans' token checks kept for the day: absent unless a test shares a map between desks (as the Worker's cache is). */
+  checkedToday?: DeskIo["checkedToday"];
+  rememberCheck?: DeskIo["rememberCheck"];
   clock = Date.now();
   balances = new Map<string, Map<string, bigint>>();
   flags = new Set<string>();
