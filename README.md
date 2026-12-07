@@ -4,7 +4,8 @@
 
 Your own AI agent checks your holdings every 4 hours, and right away when one moves sharply. When you open it, it tells you what changed since you last looked,
 and why: one wallet dumped the token, the whole market sold off, or the tokenized stock moved because the share itself
-did. Nothing happens without your signature.
+did. Nothing leaves your wallet without your signature; in the opt-in Danger Zone you sign once to set up a separate
+account and Chief trades inside limits the blockchain enforces.
 
 Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superteam "Long Tail" hackathon (Consumer Apps).
 
@@ -14,8 +15,8 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 
 - **Your wallet first.** Every holding, SOL included, priced with its 24-hour move and how it compares with what you
   paid (CoinGecko's wallet profit and loss).
-- **Since you last looked.** A short brief of what changed since your last visit; on the first visit of the day it is
-  your daily brief. Claude writes it and code fills in every number, so no figure is ever made up.
+- **Since you last looked.** A short brief of what changed since your last visit (for a wallet that isn't yours, over
+  the last 24 hours). Claude writes it and code fills in every number, so no figure is ever made up.
 - **The why behind every move.** For each big mover the agent checks recent trades (is one wallet behind it?), holders,
   news, the token's sector and its pool's liquidity. For a tokenized stock it also checks the other issuers' versions,
   to tell "the share moved" from "this token's thin market moved". Tap **Why?** on any holding to see what it found and
@@ -25,16 +26,20 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
   wherever it appears.
 - **Woken by moves.** Between the checks every 4 hours, a watcher reads prices every minute (and streams them while you look).
   It wakes your agent when something you hold moves 12% within 15 minutes.
-- **Only what needs you.** Cards appear only when something calls for a decision:
+- **Only what needs you.** Cards appear only when something calls for a decision or is worth knowing:
   - a forgotten token approval someone could still use;
   - a position falling apart;
-  - one of your own standing orders tripping, written in plain words ("tell me if MEANCOIN drops below $0.001").
+  - one of your own standing orders tripping, written in plain words ("tell me if MEANCOIN drops below $0.001");
+  - why a holding jumped or fell, when a sharp move woke the agent (information, nothing to sign);
+  - a tokenized stock, ETF or commodity you hold worth $5 or more: who issues it, its premium or discount to the asset
+    itself, the other issuers' prices, and whether the US market is shut (information, nothing to sign).
 
-  The transaction is built and checked before you see it, and you sign it in your own wallet.
+  When a card has something to sign, the transaction is built and checked before you see it, and you sign it in your
+  own wallet.
 - **Trade what you hold.** Each holding has a Trade tab: sell 25%, 50%, 100% or an exact amount, or buy more, against
   SOL or USDC, through one Jupiter swap that you sign. The quote is checked before you see it (slippage cap, price
-  impact at most 5%, within 10% of CoinGecko's price, no fees), and you confirm before your wallet opens. The agent
-  never trades on its own.
+  impact at most 5%, within 10% of CoinGecko's price, no fees), and you confirm before your wallet opens. Outside the
+  Danger Zone, the agent never trades on its own.
 - **Your trading.** Once a day, from your own last 30 days of trades and your all-time profit and loss, it points out a
   few habits (holding losers longer than winners, selling before a token kept rising, buying back right after a losing
   sale, adding to positions that kept falling, one token taking most of your buys), each with its numbers and with SOL's
@@ -42,6 +47,17 @@ Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superte
 - **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
 - **Get SOL back, out of the way.** Rent sitting in empty token accounts waits behind the "Clean up" button (with its
   dollar amount) until you want it; you pick exactly which accounts go.
+- **The Danger Zone (opt-in, real money, a beta).** Chief trades for you, without asking each time, from a separate
+  account your wallet owns: a Squads smart account whose only owner is your wallet. Two ways to use it:
+  - **Follow Breakout:** copy each new trade of Breakout, one of Bumpwise Traders' AI traders (allowlisted wallets
+    only).
+  - **Set your plan:** your own rules (stop-losses, take-profits, dip buys, weekly buys), written in a form or in your
+    own words; at most $100 a plan and 25 plan accounts during the beta.
+
+  Your wallet signs the setup and every withdrawal, stop, limit change and key removal. The trades inside run without a
+  signature each: the account's trading key holds two narrow permissions (buy and sell through Jupiter), the swap guard program
+  checks every swap, and the per-swap and daily limits and a stop flag live on chain. Only your wallet can take money
+  out. Chief charges no fee. Not audited: you can lose what you put in.
 
 | | |
 |---|---|
@@ -70,8 +86,9 @@ and the signed transaction's memo carries `chief:v1 run=<run id> h=<first 16 hex
 
 ## How the CoinGecko API is used
 
-CoinGecko is the agent's main data source. Every number on the page links back to the call it came from (turn on
-"Show the sources"), and the page carries "Data by Coingecko API".
+CoinGecko is the agent's main data source. Every page's footer carries "Powered by CoinGecko API" with CoinGecko's
+logo. With `?inside=1`, every number on the page links back to the call it came from (turn on "Show the sources"),
+and the run console lists each call under "Data by CoinGecko API".
 
 | Endpoint | What for |
 |---|---|
@@ -89,17 +106,27 @@ CoinGecko is the agent's main data source. Every number on the page links back t
 | `/onchain/networks/solana/pools/{pool}/liquidity_events` | Liquidity pulled from a pool |
 | `/onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}` | Candles Claude may look at when deciding a card |
 | `/news`, `/insights` | Recent news and insights about a token |
+| `/search` | For a wrapped or bridged token, which coin it tracks (by symbol), to read that coin's news and insights |
 | `/rwas/issuers/list`, `/rwas/issuers/{id}`, `/rwas/list`, `/rwas/{id}` | Which holdings are tokenized stocks, ETFs or commodities, who issues them, and the other issuers' versions |
 
+The Danger Zone uses the same client and the same daily budget:
+
+| Endpoint | What for |
+|---|---|
+| `/onchain/simple/networks/solana/token_price/{addresses}` | `PriceWatch`: one call a minute for the tokens every desk needs, for stop-losses, take-profits and the backstops |
+| `/onchain/networks/solana/tokens/multi/{addresses}`, `/tokens/{address}/info`, `/pools/multi/{addresses}` | The buy-side token checks before a copied or planned buy |
+| `/onchain/networks/solana/tokens/multi/{addresses}`, `/onchain/simple/.../token_price/{addresses}`, `/tokens/{address}/info`, `/pools/{pool}/ohlcv/hour` | The plan form's market panel: a token's name, logo, price and 7-day chart |
+
 Answers every wallet can share (token details, pools, the tokenized-stock directory) are cached in one Durable Object.
-A typical check costs about 6 to 20 credits, and a "why" look about 8.
+Measured on the tests' recorded answers (not on live traffic), a typical check costs about 6 to 20 credits and a "why"
+look about 8; a wallet with many tokens costs more.
 
 ## How Solana is used
 
 - **Reading the wallet:** every token account (Token and Token-2022, empty ones included) and the SOL balance, through
   Helius RPC.
-- **Sign In With Solana,** with a signed-message fallback for wallets without it. Sessions are signed cookies, and no
-  keys ever reach the server.
+- **Sign In With Solana,** with a signed-message fallback for wallets without it. Sessions are signed cookies, and
+  your wallet's keys never reach the server.
 - **Transactions you sign:** built on the server with `@solana/kit` and simulated first. They can:
   - revoke a token approval;
   - exit a position to USDC through Jupiter's route (with its address lookup tables);
@@ -115,35 +142,77 @@ A typical check costs about 6 to 20 credits, and a "why" look about 8.
   - nothing sent to anyone else, and no fees to us;
   - no burn of anything worth $1 or more, or of anything without a price.
 
-  The page only ever sends a card id. The model never sees or writes addresses or amounts.
+  To build a card's transaction the page sends only the card's id; the Trade tab sends the token, the side and the
+  amount. Claude never writes an address or an amount: numbers are placeholders that code fills in. It does see token
+  addresses when it reads a standing order or a plan rule, so it can name the token you meant.
+- **The Danger Zone on chain** (`src/core/squads/`, `programs/swap-guard`):
+  - a [Squads](https://github.com/Squads-Protocol/smart-account-program) smart account whose only signer is your
+    wallet (threshold 1, no settings authority, no time lock), holding the USDC you put in;
+  - two Squads permissions for the account's one trading key (the Chief key for Follow Breakout, a key of its own for
+    each plan): buy (USDC into a token, through Jupiter's `shared_accounts_route_v2` only, into a token account the
+    account owns, with a daily USDC spending limit) and sell (a token back into the account's own USDC, never capped);
+  - the swap guard, a small Rust program, runs before and after every swap through either permission: the swap must be
+    a single known Jupiter swap, what it buys must arrive, a buy may not spend more than the per-swap maximum, and
+    nothing passes while the stop flag is raised. It is deployed on mainnet at
+    `35To1ASpyPs2baVuXvjAcrGCXvkjjAqY6fp9KzhKzSXZ` with its upgrade authority removed, and `scripts/guard-build.sh`
+    rebuilds it byte for byte ([its README](programs/swap-guard/README.md));
+  - the stop flag: a token account only your wallet can fill; while it holds anything, every swap is refused.
+
+  Your wallet signs setup, withdrawals, stop, limit changes and removing the key. The trading key signs swaps through
+  the two permissions, and for a plan, the return of its leftover fee SOL to your wallet (only to your wallet). Not
+  audited.
 
 ## Other services
 
-- **Anthropic (Claude Sonnet 5.5 and Haiku 5.5):** writes the brief and the card wording, decides which cards are
-  worth showing, and reads standing orders written in plain words. Numbers are placeholders that code fills in, and
-  Claude's wording may hold no web address or domain name (only bumpwise.dev, which Chief credits itself). A
-  high-severity revoke or exit card with $100 or more at stake is always shown, in plain wording if Claude left it
-  out; it never pushes out a standing-order card.
+- **Anthropic (Claude Sonnet 5.5 and Haiku 5.5):** Sonnet decides which cards are worth showing and words them (it may
+  look up a token's details, its pool's candles and news while deciding), writes the "since you last looked" brief,
+  and words the "Your trading" lines. Haiku reads standing orders and Danger Zone plan rules written in plain words
+  (picking from fixed lists that code checks field by field), and sorts the reason you give when you set a card aside.
+  Numbers are placeholders that code fills in, and Claude's wording may hold no web address or domain name (only
+  bumpwise.dev, which Chief credits itself). A high-severity revoke or exit card with $100 or more at stake is always
+  shown, in plain wording if Claude left it out; it never pushes out a standing-order card.
 - **Helius:** Solana RPC (reads, simulation, priority fees, sending).
-- **Jupiter:** swap routes for exit cards (no key needed).
-- **Bumpwise Traders' public desk** (`bumpwise.dev/data/site.json`): the market read and trade notes. Public data,
-  cached for 10 minutes and credited on the page.
+- **Jupiter:** swap routes and quotes (no key needed) for exit cards, standing-order sales and the Trade tab, and for
+  every Danger Zone swap, including the test sale simulated before each buy.
+- **Bumpwise Traders' public desk** (`bumpwise.dev/data/site.json`): the market read and trade notes, cached for 10
+  minutes and credited on the page; and, for Follow Breakout, Breakout's trades, read from the same file every minute
+  and, when configured, from a signed push (`POST /api/follow/events`, Ed25519, checked against `FOLLOW_PUSH_PUBKEY`).
+  The push's sender is part of Bumpwise, not of this repository.
 
 ## Run it yourself
 
-You need Node 24 and a Cloudflare account (Workers and Durable Objects).
+You need Node 22.12 or later (`engines` in `package.json`; it is developed and tested on Node 24). To try it on your machine you
+need no keys and no Cloudflare account: `npm run dev` runs the Worker and its Durable Objects locally.
 
 ```bash
 npm install
-cp env.example .dev.vars   # then fill in your keys
-npm run dev                # http://localhost:5173
+cp .env.example .dev.vars   # leave it empty to try it; add keys for real data
+npm run dev                 # http://localhost:5173
 ```
+
+Then open `http://localhost:5173/?mock=1` and tap "See an example wallet" (a sample wallet with made-up holdings, its
+cards and the "why"), and `http://localhost:5173/danger?mock=1` (the Danger Zone, with a switch for each of its
+states). Mock mode runs on sample data in the
+page and simulates every signature; nothing is sent.
+
+For real data, each feature needs its key in `.dev.vars`:
+- `COINGECKO_API_KEY` (a paid plan with the onchain wallet, holders, trades and tokenized-stock endpoints): every look
+  at a wallet, the why, prices and the watcher.
+- `HELIUS_API_KEY`: reading wallets and sending transactions (without it, reads fall back to Solana's public RPC,
+  which is rate-limited).
+- `ANTHROPIC_API_KEY`: Claude's wording, card choices and reading plain-word orders and rules (without it, the
+  cards and the brief fall back to plain template wording).
+- `SESSION_SECRET`: signing in.
+- The Danger Zone's optional variables (listed in `.env.example`, explained in `src/worker/env.ts`): the deployed swap
+  guard's address, the allowlist and trading key for Follow Breakout, Bumpwise's push key, and the plans' settings.
 
 Tests:
 
 ```bash
-npm test            # unit tests (no network)
-npm run test:e2e    # the real Worker and agents in workerd, a fake outside world, and Chrome if installed
+npm test             # unit tests (no network)
+npm run test:e2e     # the real Worker and agents in workerd, a fake outside world, and Chrome if installed
+npx tsc --noEmit     # type check
+npm run test:chain   # the Danger Zone on a local copy of mainnet (needs Docker: starts Surfpool, builds the guard)
 ```
 
 The link preview card (`public/og.png`, named by the Open Graph and X tags in `index.html`) is made from
@@ -162,11 +231,16 @@ is sent as `Content-Security-Policy-Report-Only` for now: it blocks nothing, and
 would block. It allows the two inline scripts in `index.html` by hash, so after changing either one, put its new hash
 in `src/worker/hsts.ts` and `public/_headers` (`npm test` fails until you do and says which).
 
-To deploy your own copy:
-1. Change the Worker `name` in `wrangler.jsonc` and in `scripts/check-target.mjs` (the deploy guard only allows one
-   name).
+To deploy your own copy (a Cloudflare account with Workers and Durable Objects):
+1. Pick your own Worker name and put it everywhere `chief` names the Worker, or the deploy refuses or still deploys as
+   `chief`: `name` in `wrangler.jsonc`; `ALLOWED` and the build path `dist/chief/wrangler.json` in
+   `scripts/check-target.mjs` (the deploy guard); and `--name chief` in the `deploy` script in `package.json`.
 2. Set each secret with `npx wrangler secret put <NAME>`.
 3. Run `npm run deploy`.
+4. For the Danger Zone, deploy the swap guard too (`programs/swap-guard/README.md`: `scripts/guard-build.sh`, then
+   `scripts/guard-deploy.mjs`), or point `FOLLOW_GUARD_PROGRAM` at the deployed one, and set its variables
+   (`src/worker/env.ts`). Without the guard's address the desks say the on-chain part is not configured; without
+   `FOLLOW_WALLETS` nobody is allowed into Follow Breakout; without `PLAN_KEY_WRAP` there are no plans.
 
 ## Limits
 
@@ -272,14 +346,42 @@ The numbers live in one table, `src/worker/limits.ts`.
   - `Watcher`: price polling and the live stream.
   - `Budget`: daily caps for Claude, CoinGecko and Helius.
   - `SharedCache`: answers shared across wallets.
+  - `FollowDesk`: the Danger Zone, one per owner and account (`follow-<owner>` for Follow Breakout, `plan-<owner>` for
+    a plan): a pass a minute by alarm, its rules,
+    buys, sells and backstops, and a journal that records each transaction before it is sent so a restart never sends
+    one twice.
+  - `PriceWatch`: one shared price read a minute for every desk.
+- **The swap guard:** a small Rust program (`programs/swap-guard`, on pinocchio), built reproducibly in Docker.
 - **The page:** React 19, Vite and Wallet Standard.
 
 ## What's new
 
-Everything in this repository was written during the hackathon (first commit Dec 2, 2026); it doesn't extend an
-earlier codebase. The only outside piece it relies on is Bumpwise Traders' public data file. Bumpwise is the author's
-separate project; the file is read over HTTPS like any visitor would, and no Bumpwise code is used.
+This repository's first commit is Dec 2, 2026, and its whole history is here. Built from then: Chief itself, the wallet
+side (the agent, the brief, the why, the cards and their transactions, the Trade tab, standing orders, "Your
+trading", the watcher, limits and receipts, and the page), and the Danger Zone's app side (setup, the desks, plans
+and their rules, the owner's controls, the pages and their routes).
+
+Reused from the author's earlier private project of Nov 2026, "the follow build": a no-money test of following a trader
+from a Squads account, run only on a local copy of mainnet and never live.
+- **Copied unchanged:** the swap guard, `programs/swap-guard` (only its first comment line and its package description
+  differ, commit `65a1a7b`); `scripts/guard-build.sh` rebuilds the follow build's program byte for byte.
+- **Adapted, then changed** (added Dec 3 in commits `15318c2`, `25d5b20` and `56d2b49`, and changed since; each file's
+  header says what came from where):
+  `src/core/follow/rules.ts` (sizing, token rules, the price rule, backstop values), `src/core/follow/desk.ts` (the
+  executor's buy and sell checks and the journal), `src/core/follow/tickets.ts` (events into tickets), the Squads
+  encoders in `src/core/squads/` (`bytes.ts`, `instructions.ts`, `policy.ts`), and the chain-test helpers in
+  `test/chain/support/fork.ts`.
+
+Outside data: Bumpwise Traders is the author's separate project. Chief reads its public file
+(`bumpwise.dev/data/site.json`) over HTTPS like any visitor, and, when configured, accepts a signed push of Breakout's
+trades whose sender is not in this repository.
+
+## Licence
+
+Everything here is copyright Bumpwise Traders, public to read and to run for evaluation (including by the hackathon's
+judges); any other use needs written permission ([LICENSE](LICENSE)). The swap guard in `programs/swap-guard` is under
+the Apache License 2.0, and `src/web/qr.ts` keeps its MIT notice from Project Nayuki's QR Code generator.
 
 ---
 
-Built by [Bumpwise Traders](https://bumpwise.dev) · Data by [Coingecko API](https://www.coingecko.com/en/api)
+Built by [Bumpwise Traders](https://bumpwise.dev) · Powered by [CoinGecko API](https://www.coingecko.com/en/api)
