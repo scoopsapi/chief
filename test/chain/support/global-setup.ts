@@ -11,7 +11,7 @@ import type { TestProject } from "vitest/node";
 
 export const SURFPOOL_IMAGE = "surfpool/surfpool@sha256:88d8c8a938cd41780caf1b52ecd6b97e863580aa97d52b9964ed4544631bf445";
 const ROOT = join(import.meta.dirname, "../../..");
-// Per run: several sessions may run the chain tests at once on this machine, and a fixed name made each run remove the
+// Per run: several runs of the chain tests may happen at once on this machine, and a fixed name made each run remove the
 // other's copy of mainnet half way (seen: "fetch failed", "Internal JSON-RPC error" across unrelated suites).
 const RUN = `${process.pid}-${Date.now().toString(36)}`;
 const NAME = `longtail-chain-surfpool-${RUN}`;

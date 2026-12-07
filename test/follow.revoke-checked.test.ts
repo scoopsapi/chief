@@ -1,7 +1,7 @@
 // "Revoked" is a fact a read of the chain checked, never an event the desk assumes: on the desk, with the stand-in chain
 // representing each state a revoke can leave (the recorded buy permission live and the sell one gone; another
 // permission naming the trading key live; one whose rent goes elsewhere; the owner's own policy that doesn't name the
-// key), the race the second review found (a revoke BUILT before step 2 landed, then sent), its two-tab form, a revoke
+// key), the race found on Dec 5 (a revoke BUILT before step 2 landed, then sent), its two-tab form, a revoke
 // in parts, a read that fails, a revoke made outside the app, and deposits while a revoke is under way.
 import { describe, expect, it } from "vitest";
 import { getBase58Decoder } from "@solana/kit";

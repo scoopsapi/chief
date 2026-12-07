@@ -576,9 +576,9 @@ export const PLANS_FULL_NOT_SENT = "Plans filled up just now, so step 1 was not 
  * The Breakout routes (/api/follow/*) stay allowlisted, unchanged.
  */
 
-// ------------------------------------------------------------------------------------------------ review 2 (Dec 5)
+// ------------------------------------------------------------------------------------------------ additions of Dec 5
 
-// Added after the second independent review:
+// Additions of Dec 5:
 //   Owner action "flag" (owner-signed): recreates the stop flag's token account when it was closed (e.g. by a wallet's
 //     "close empty accounts" tool), at the same address, empty (trading resumes only if the owner wants it lowered).
 //     read() reports a missing flag as a problem, in plain words, with this as the fix.

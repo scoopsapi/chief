@@ -1,4 +1,4 @@
-// Review 2: the stop flag's mint made over SOL someone sent its address (AllocateWithSeed, which only the owner signs),
+// Additions of Dec 5: the stop flag's mint made over SOL someone sent its address (AllocateWithSeed, which only the owner signs),
 // and the plain words read() and setup use. On-chain behaviour is in test/chain/flag.chain.ts.
 import { describe, expect, it } from "vitest";
 import { address, AccountRole, getAddressEncoder } from "@solana/kit";

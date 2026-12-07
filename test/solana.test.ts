@@ -33,7 +33,7 @@ function buildMemo() {
   return getBase64EncodedWireTransaction(compileTransaction(msg));
 }
 
-describe("the memo spike transaction", () => {
+describe("the memo transaction", () => {
   it("calls only the programs the send route allows (regression: a hand-typed memo address refused our own transaction)", () => {
     const tx = inspectSigned(buildMemo());
     const allowed = new Set([MEMO_PROGRAM, COMPUTE_BUDGET_PROGRAM]);

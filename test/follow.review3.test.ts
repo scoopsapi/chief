@@ -1,4 +1,4 @@
-// The lead's review of the review-2 fixes: the owner action "flag" (a closed stop flag put back, both kinds) and the
+// A further check of the Dec 5 additions: the owner action "flag" (a closed stop flag put back, both kinds) and the
 // plain words while it's missing; chain reads on a cadence (Breakout idle with only USDC, plans counting only the tokens
 // they can act on); token checks gated and shared per wallet on every path; the vault chart from the desk's own amounts;
 // a revoke whose end wasn't known; a removed owner still taking exits; gas_back's refusals said as "not sent".

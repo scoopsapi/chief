@@ -2,7 +2,7 @@
 // rebuilds a Breakout setup (all at once and step by step) and both permissions with a fixed stand-in chain, and
 // compares every byte with the golden copy recorded from main c93b786, before plans were added
 // (test/fixtures/squads-breakout-golden.json; GOLDEN_WRITE=1 rewrites it, which a change to Breakout must never need).
-// One deliberate change since (review 2): steps 2 and 3 ask for 120,000 compute units instead of 60,000 (GRANT_UNITS);
+// One deliberate change since (Dec 5): steps 2 and 3 ask for 120,000 compute units instead of 60,000 (GRANT_UNITS);
 // the comparison allows exactly that value to differ, in exactly those two transactions, and nothing else.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

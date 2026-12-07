@@ -16,3 +16,5 @@ probe-output/
 dist/
 # Screenshots the end-to-end tests write for review
 test-results/
+# Claude Code local settings
+.claude/

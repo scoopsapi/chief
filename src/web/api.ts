@@ -1,6 +1,6 @@
-// The integration points the lead wires to the Worker. The page calls only these; the mock in mock/store.ts implements
-// the same ChiefActions. Routes follow the plan: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek.
-// The page only ever sends a card id: the server rebuilds, re-simulates and policy-checks the transaction itself.
+// The page's calls to the Worker. The page calls only these; the mock in mock/store.ts implements the same
+// ChiefActions. Routes: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek, and the rest below.
+// For a card the page sends only its id: the server rebuilds, re-simulates and policy-checks the transaction itself.
 import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenChangeStep, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
 import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState, PlansPublic } from "../core/follow/contract";
 import type { ReceiptCard, OrderRule, RunSummary, StandingOrder } from "../core/types";
@@ -30,7 +30,7 @@ async function submitSigned(path: string, body: Record<string, unknown>, signedT
 
 /**
  * Tap to sign: the server builds the card's transaction with a fresh blockhash and simulates it, the wallet signs it,
- * and the server sends it through our connection. INTEGRATION: the response shapes below are what the page expects.
+ * and the server sends it through our connection. The response shapes below are what the page expects.
  */
 export async function signCard(cardId: string, signer: Signer, onStep: (s: SignStep) => void, accounts?: string[]): Promise<SignResult> {
   onStep("build");
@@ -50,15 +50,15 @@ export async function rejectCard(cardId: string, reason: RejectReason, text?: st
 }
 
 /**
- * "Got it" on an information-only card (action.type "none"). INTEGRATION: the lead adds the route; it marks the card
- * done without teaching memory anything. Any 2xx answer will do; the new card status arrives with the agent's state.
+ * "Got it" on an information-only card (action.type "none"). The route marks the card done without teaching memory
+ * anything. Any 2xx answer will do; the new card status arrives with the agent's state.
  */
 export async function dismissCard(cardId: string): Promise<void> {
   await post(card(cardId, "dismiss"));
 }
 
 /**
- * Standing orders. INTEGRATION: the lead builds these routes.
+ * Standing orders. The routes:
  * - POST /api/orders/preview { text } -> { ok: true, understood, rule } | { ok: false, why }
  * - POST /api/orders { text, rule } -> { order: StandingOrder }
  * - POST /api/orders/:id/delete -> any 2xx

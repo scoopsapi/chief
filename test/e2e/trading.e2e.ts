@@ -41,7 +41,7 @@ const suggestionsOf = (s: ChiefState) => (s.trading?.findings ?? []).flatMap((f)
 describe("your trading, for the owner", () => {
   it("is read when the owner opens their page (not at sign-in), from one page of trades and their profit and loss", async () => {
     const { key, cookie } = await owner();
-    expect(tradesCalls(key.address)).toHaveLength(0); // signing in and the hourly run never read trades
+    expect(tradesCalls(key.address)).toHaveLength(0); // signing in and the regular check never read trades
     const from = world.mark();
     const s = await openAndRead(key.address, cookie);
     const t = s.trading!;

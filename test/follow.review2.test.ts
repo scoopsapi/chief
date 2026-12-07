@@ -1,4 +1,4 @@
-// The second review's desk fixes (contract.ts "review 2"): a holding's cost and value from the desk's own amounts (an
+// The Dec 5 desk fixes (contract.ts "additions of Dec 5"): a holding's cost and value from the desk's own amounts (an
 // outside top-up can't switch off a stop-loss), prices asked only for what the desk acts on, passes every minute only
 // while there's something to watch and never after a revoke, chain RPC counted, a removed Breakout owner's desk making
 // no new copies, a plan's gas sent back to its owner, each price reading counted once, and Token-2022 tokens whose
@@ -73,7 +73,7 @@ const swaps = (w: FakeDeskWorld) => w.sent.map((x) => x.effect).filter((e) => e?
 const vaultOf = (r: Rig) => r.desk.state().account!.vault;
 
 describe("M2: cost and value from the desk's own amounts", () => {
-  it("the reviewer's airdrop: a 1% outside top-up doesn't stop a 20% stop-loss; only the desk's own amount is sold", async () => {
+  it("an outside airdrop: a 1% outside top-up doesn't stop a 20% stop-loss; only the desk's own amount is sold", async () => {
     const r = await plan();
     await own(r);
     r.w.setBal(vaultOf(r), BREAKOUT_MINT, 20_200_000n); // someone sends 1% more

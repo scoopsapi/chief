@@ -204,7 +204,7 @@ describe("signed in", SLOW, () => {
     for (const w of ws.slice(0, 5)) expect(((await expectFree(expect, () => peek(w, { cookie }))) as Res<{ saved?: boolean }>).body.saved).toBe(true);
   });
 
-  it("Run now on your own wallet is once a day; yesterday's doesn't count; the automatic hourly check is never counted", async ({ expect }) => {
+  it("Run now on your own wallet is once a day; yesterday's doesn't count; the automatic check every 4 hours is never counted", async ({ expect }) => {
     await clearOfTheHour();
     const key = await newKey();
     await standardWallet(world, key.address);
@@ -218,7 +218,7 @@ describe("signed in", SLOW, () => {
     expect(await used("run_now", { cookie })).toBe(1);
     await chief.ageLastRun(key.address);
     expectLimitRefusal(expect, await chief.call("/api/agent/run-now", { method: "POST", body: {}, cookie }), "run_now", 1);
-    // The automatic hourly check is not counted.
+    // The automatic check every 4 hours is not counted.
     const s = await chief.tick(key.address);
     expect(s.lastRun?.trigger).toBe("schedule");
     expect(await used("run_now", { cookie })).toBe(1);
@@ -634,7 +634,7 @@ describe("the shared budget and sign-in", SLOW, () => {
     expect(world.since(m)).toEqual([]);
     // Refused looks give their uses back.
     expect(await used("looks", { cookie })).toBe(1);
-    // The owner's own wallet still gets its hourly check and Why?; a receipt link still answers.
+    // The owner's own wallet still gets its regular check and Why?; a receipt link still answers.
     expect((await chief.tick(owner.address)).lastRun).toMatchObject({ trigger: "schedule", stage: "done" });
     const why = await chief.call<{ ok: boolean }>("/api/why", { method: "POST", body: { wallet: owner.address, mint: JUP_MINT }, cookie });
     expect(why.status).toBe(200);
@@ -677,7 +677,7 @@ describe("the shared budget and sign-in", SLOW, () => {
     expect((await chief.trySignIn(late, "siws", net)).status).toBe(200);
   });
 
-  it("past the day's new agents a new wallet still signs in, with no hourly runs until 00:00 UTC; the page's state says when", async ({ expect }) => {
+  it("past the day's new agents a new wallet still signs in, with no regular checks until 00:00 UTC; the page's state says when", async ({ expect }) => {
     await clearOfTheHour();
     const { start, end } = windowOf("day");
     await chief.useUp("global", counterKey("new_wallets", "everyone", start), NEW_AGENTS_PER_DAY, end, NEW_AGENTS_PER_DAY);
@@ -688,7 +688,7 @@ describe("the shared budget and sign-in", SLOW, () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body).toMatchObject({ nextRunAt: null, hourlyFrom: new Date(end).toISOString() });
     expect(await used("new_wallets", { ip: net })).toBe(1);
-    // Its first look still runs (the owner is on the page), but no hourly schedule exists: only the start at 00:00 UTC.
+    // Its first look still runs (the owner is on the page), but no regular schedule exists: only the start at 00:00 UTC.
     // (CoinGecko's day was used up by the test before, so that look ends at once; what matters is the schedule.)
     const s = await chief.waitForState(key.address, (x) => x.status === "idle" && !!x.lastRun);
     expect(s).toMatchObject({ nextRunAt: null, hourlyFrom: new Date(end).toISOString() });
@@ -698,7 +698,7 @@ describe("the shared budget and sign-in", SLOW, () => {
     const cookie = (await chief.signIn(key, "siws", net)).cookie;
     expect((await chief.call<{ started: boolean }>("/api/agent/run-now", { method: "POST", body: {}, cookie })).body.started).toBe(true);
     expect(await used("run_now", { cookie })).toBe(1);
-    // Signing in again that day kept it waiting: no hourly schedule, only the start at 00:00 UTC.
+    // Signing in again that day kept it waiting: no regular schedule, only the start at 00:00 UTC.
     type Sched = { callback: string; type: string; time: number };
     const schedules = async () => (await chief.callAgent<Sched[]>(key.address, "listSchedules")).map((x) => ({ callback: x.callback, type: x.type, time: x.time }));
     const before = await schedules();

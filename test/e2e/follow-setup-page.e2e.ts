@@ -135,7 +135,7 @@ describe.skipIf(!chrome.available)("setup on the page, one step at a time, with 
     expect(results[1]).toMatch(/^refused: \[object Object\] \/ .*AccountNotInitialized/);
     expect(results[2]).toMatch(/AccountNotInitialized/);
     expect(wallet.simulationRefusals.length).toBeGreaterThanOrEqual(2);
-    // This test is quick, and its owner's sign-in run (the hourly check, heavy with the standard wallet) is still going
+    // This test is quick, and its owner's sign-in run (the regular check, heavy with the standard wallet) is still going
     // when it ends. In Miniflare, closing this page while that run is going has stalled the next test's first setup
     // request (never answered, no outside call made; not seen with Node-only requests, nor once the run is over).
     // Not understood yet: the run is let finish here so the next test starts clean.

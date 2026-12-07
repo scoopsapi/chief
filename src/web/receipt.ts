@@ -1,6 +1,7 @@
-// The receipt check, done in the browser so nobody has to trust our server: recompute the run log hash exactly as the
-// agent did (src/worker/agent.ts logHash) and compare it with the hash stored on the run and written into the memo of
-// the transaction the owner signed: `chief:v1 run=<run id> h=<first 16 hex>`.
+// The receipt check, done in the browser: recompute the run log hash exactly as the agent did (src/worker/agent.ts
+// logHash) and compare it with the hash stored on the run and written into the memo of the transaction the owner
+// signed: `chief:v1 run=<run id> h=<first 16 hex>`. The hash is computed here, but the memo is read through our server
+// first (a public node only if that fails), so to rely on nobody check the memo on Solscan or any Solana explorer.
 import type { RunSummary } from "../core/types";
 
 /** Byte-for-byte the same canonical text the agent hashes. Do not reorder these keys. */

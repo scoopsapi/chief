@@ -60,14 +60,14 @@ export const SIGN_INS_PER_WALLET: Rule = { limit: 10, window: "day" };
 /** Sign-in: new wallets (an agent that never ran for that wallet before) per network a day. Above it, sign-in is refused. */
 export const NEW_WALLETS_PER_NETWORK: Rule = { limit: 25, window: "day" };
 /**
- * New hourly agents a day, for everyone. Past it a new wallet still signs in, but its agent starts its hourly runs only
- * at the next 00:00 UTC; until then it looks when its owner opens the page or taps Run now.
+ * New agents a day, for everyone. Past it a new wallet still signs in, but its agent starts its regular checks (every
+ * 4 hours) only at the next 00:00 UTC; until then it looks when its owner opens the page or taps Run now.
  */
 export const NEW_AGENTS_PER_DAY = 50;
 /**
  * Every look at a wallet that isn't the caller's own (a read-only look, the demo and sample wallets; Why? on them too),
  * signed in or not, shares one ledger that may spend at most this share of each daily cap (budget.ts DAILY_CAPS). Own
- * wallets' runs, hourly runs, cards, trades and the Danger Zone keep the rest.
+ * wallets' runs, the regular checks, cards, trades and the Danger Zone keep the rest.
  */
 export const OTHERS_SHARE = 0.4;
 /** The shared kinds a look spends; plan_checks belong to signed-in plans only. */

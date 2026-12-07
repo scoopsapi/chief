@@ -1,4 +1,4 @@
-// The second review's page fixes, in Chrome, on the mocks: returning a plan's gas to the owner's wallet (no wallet
+// The Dec 5 page fixes, in Chrome, on the mocks: returning a plan's gas to the owner's wallet (no wallet
 // signature, after an "Are you sure?" with the amount and a warning while anything is held; put forward after a revoke;
 // a refusal is "not sent"); a missing stop flag explained (every swap halted) and recreated, for both features; setup
 // step 1 blocked by an address already in use, said plainly with the wallet's words; what a stolen trading key could do,
@@ -16,7 +16,7 @@ import { dangerPage, SAFE_CLAIM } from "./support/danger-page";
 
 const chrome = await openChrome("danger-review2.e2e.ts");
 
-describe.skipIf(!chrome.available)("the second review's page fixes", () => {
+describe.skipIf(!chrome.available)("the Dec 5 page fixes", () => {
   let chief: Chief;
   let context: BrowserContext;
   let page: Page;

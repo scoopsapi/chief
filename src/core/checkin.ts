@@ -1,4 +1,4 @@
-// The one line each hourly check-in leaves in the timeline. Written by code, holdings first, and honest: the agent
+// The one line each regular check-in (every 4 hours) leaves in the timeline. Written by code, holdings first, and honest: the agent
 // watches and suggests; it never says it cleaned, returned or moved anything, because nothing happens until you sign.
 import { formatUsd } from "./detectors/format";
 import { cleanText } from "./sanitize";
@@ -43,7 +43,7 @@ export function checkInLine(o: {
 
 /**
  * What makes a card "the same" for "Got it" and for skipping Claude when nothing changed: its id, and its facts with
- * dollar figures left out (they drift with prices every hour) and percentages rounded to the nearest 5.
+ * dollar figures left out (they drift with prices between check-ins) and percentages rounded to the nearest 5.
  */
 export function materialKey(id: string, facts: Pick<Fact, "unit" | "value">[]): string {
   const parts = facts

@@ -1,5 +1,5 @@
 // The live connection to one wallet's ChiefAgent (Agents SDK). Loaded lazily so the landing page stays small and mock
-// mode never opens a socket. INTEGRATION: agent "chief-agent" is the kebab-case of the ChiefAgent binding.
+// mode never opens a socket. The agent name "chief-agent" is the kebab-case of the ChiefAgent binding.
 import { useAgent } from "agents/react";
 import { useEffect } from "react";
 import type { LiveState } from "./types";

@@ -1,4 +1,4 @@
-// Wallet Standard plumbing, moved from the day-1 spike unchanged in behaviour: Sign In With Solana where the wallet
+// Wallet Standard plumbing, the same since the project's first sign-in test: Sign In With Solana where the wallet
 // offers it, and Solflare's in-app browser fallback (connect, then sign the same sign-in text as a plain message, which
 // the server checks exactly like a signIn answer). Signing uses solana:signTransaction; we send through our connection.
 import { getWallets } from "@wallet-standard/app";

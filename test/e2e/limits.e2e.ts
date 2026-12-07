@@ -53,7 +53,7 @@ describe.concurrent("a run stuck as running", () => {
     ws.close();
   });
 
-  it("the hourly run clears it too", async ({ expect }) => {
+  it("the regular check (every 4 hours) clears it too", async ({ expect }) => {
     const key = await newKey();
     await standardWallet(world, key.address);
     await chief.signInAndFirstRun(key);

@@ -1,4 +1,4 @@
-// The final review of the merged review 2, desk side: the desks' Solana allowance enforced on everything but what
+// More checks of the Dec 5 additions, desk side: the desks' Solana allowance enforced on everything but what
 // protects money; a revoked desk still settling a sale already sent; revokes read from the chain (made elsewhere, or a
 // sent one never found); each network's share of plan token checks; the halted words tied to the chain's own.
 import { describe, expect, it } from "vitest";

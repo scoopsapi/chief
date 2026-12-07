@@ -320,7 +320,7 @@ export class FollowDesk extends DurableObject<AppEnv> {
     const live = liveSeats(this.seats(), Date.now(), PLAN_SEAT_HOLD_MS);
     return !live[owner] && Object.keys(live).length >= cap;
   }
-  /** How many seats are held now (for tests and the lead's checks). */
+  /** How many seats are held now (for tests and operator checks). */
   async seatCount(): Promise<{ held: number; confirmed: number }> {
     const live = Object.values(liveSeats(this.seats(), Date.now(), PLAN_SEAT_HOLD_MS));
     return { held: live.length, confirmed: live.filter((s) => s.confirmed).length };

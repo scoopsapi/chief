@@ -119,7 +119,7 @@ A plan account is built the same way, with three differences, and Breakout accou
 built):
 
 - **The buy permission** is the Breakout one plus one rule: the route's destination mint (account 7) must be one of the
-  plan's `buyMints` (1 to 8 distinct tokens, never USDC). The sell permission is the same as Breakout's.
+  plan's `buyMints` (1 to 7 distinct tokens, never USDC; `PLAN_MAX_BUY_MINTS`). The sell permission is the same as Breakout's.
 - **The trading key** the permissions name is the plan's own key; setup step 1 also sends it `gasLamports` (at least
   0.001 SOL) from the owner, in the same transaction as the account, so "step 1 on chain" means the gas landed.
 - **Owner actions** `gas` (SOL to the trading key) and `tokens` (a new token list). A new buy permission gets the next
@@ -135,7 +135,7 @@ gas 269. The buy permission's step grows 32 bytes a token: 7 tokens fit (1,216),
 8 before step 1 (computed with the stand-in chain in `test/squads.plan.test.ts`). By the same arithmetic a token change
 fits one transaction up to 4 tokens (computed, not measured).
 
-## Review 2: the stop flag in the owner's wallet, and addresses others can fund
+## Additions of Dec 5: the stop flag in the owner's wallet, and addresses others can fund
 
 - **Closed flag.** The flag is an empty token account in the owner's own wallet, so a "close empty accounts" tool can
   close it. Then every trade, sells included, fails (the guard's error 6), `read()` says so in plain words

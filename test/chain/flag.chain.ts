@@ -1,4 +1,4 @@
-// Review 2 (L4, L5) on the Surfpool copy of mainnet. L4: the stop flag is a token account in the owner's own wallet, so
+// The Dec 5 additions (L4, L5) on the Surfpool copy of mainnet. L4: the stop flag is a token account in the owner's own wallet, so
 // a wallet's "close empty accounts" tool can close it and a "burn spam" tool can burn a raised flag. L5: anyone can send
 // SOL to the addresses a setup will create (the guard's scratch account, the stop flag's mint) before it does.
 import { beforeAll, describe, expect, inject, it } from "vitest";

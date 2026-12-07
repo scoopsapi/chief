@@ -6,7 +6,7 @@ import type { BreakoutPublic, ChainLimits, FollowRule, FollowSettings, FollowSet
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 
-/** A call that has started but not answered yet. Not in ChiefState today; the lead may add it (see the report). */
+/** A call that has started but not answered yet. Not in ChiefState today; kept for a future live view of calls. */
 export type InFlightCall = { id: string; source: Source; label: string; path: string; startedAt: string; note?: string };
 
 export type LiveState = ChiefState & { inFlight?: InFlightCall[] };
