@@ -1,4 +1,10 @@
-# Served with the page and every file in public/ (Workers Assets). HTTPS only, for 30 days: see HSTS in
-# src/worker/index.ts, which sends the same header on everything the Worker answers.
+# Served with the page and every file in public/ (Workers Assets). The same headers, value for value, as
+# SECURITY_HEADERS in src/worker/hsts.ts, which the Worker adds to everything it answers (test/https.test.ts checks
+# the two match). What each one is for, and why the full Content-Security-Policy is report-only for now: hsts.ts.
 /*
   Strict-Transport-Security: max-age=2592000
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'sha256-Pc8pynrsxw5iqWvZbONT8AxTlNfC+5ME3VB9NofuOcA=' 'sha256-rB74s/grrNoUWjj8Tl9u9YfikKr43o1Mt9y/9eOl4Ss='; style-src 'self'; img-src 'self' data: https://*.coingecko.com https://*.geckoterminal.com; font-src 'self'; connect-src 'self' wss://chief.bumpwise.trade https://api.mainnet-beta.solana.com; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'

@@ -12,8 +12,33 @@
 //   npx playwright-core install chromium && E2E_BROWSER=chromium npm run test:e2e -- browser
 // E2E_HEADED=1 shows the browser.
 import { execSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
-import { freshIp } from "./harness";
+import { freshIp, ROOT } from "./harness";
+
+/**
+ * A Content-Security-Policy violation the page reported (its securitypolicyviolation event). "enforce" means the
+ * browser blocked something; "report" means the report-only policy would have. Every page these tests open reports
+ * here: an enforced one fails the file, and each file's list is written to test-results/csp/<file>.json.
+ */
+export type CspViolation = { file: string; url: string; disposition: string; directive: string; blocked: string; source: string; sample: string };
+export const CSP_DIR = join(ROOT, "test-results/csp");
+
+/** Listens on every page of the context and hands each violation to `report`. */
+async function watchCsp(context: BrowserContext, report: (v: Omit<CspViolation, "file">) => void) {
+  await context.exposeBinding("__e2eCsp", (_src, v: Omit<CspViolation, "file">) => report(v));
+  await context.addInitScript(() => {
+    document.addEventListener(
+      "securitypolicyviolation",
+      (e) => {
+        const send = (window as unknown as { __e2eCsp?: (v: unknown) => void }).__e2eCsp;
+        send?.({ url: location.href, disposition: e.disposition, directive: e.effectiveDirective, blocked: e.blockedURI, source: `${e.sourceFile}:${e.lineNumber}`, sample: e.sample });
+      },
+      true,
+    );
+  });
+}
 
 /** How long one setup step (a context, a page, closing a stuck Chrome) may take before it counts as a stall. */
 export const SETUP_LIMIT_MS = 20_000;
@@ -44,6 +69,8 @@ export type Chrome = {
   freshPage(o: Parameters<Browser["newContext"]>[0]): Promise<{ context: BrowserContext; page: Page }>;
   /** Restarts it after a stall: how many times this file had to. */
   restarts: number;
+  /** Every Content-Security-Policy violation this file's pages reported. */
+  csp: CspViolation[];
   close(): Promise<void>;
 };
 
@@ -61,12 +88,14 @@ export async function openChrome(file: string): Promise<Chrome> {
   const chrome: Chrome = {
     available: browser !== null,
     restarts: 0,
+    csp: [],
     async freshPage(o) {
       for (let attempt = 1; ; attempt++) {
         let context: BrowserContext | undefined;
         try {
           // Each test's browser is one network of its own (the Worker counts visitors and new sign-ins per network).
           context = await within(SETUP_LIMIT_MS, "newContext()", browser!.newContext({ ...o, extraHTTPHeaders: { "cf-connecting-ip": freshIp(), ...o?.extraHTTPHeaders } }));
+          await within(SETUP_LIMIT_MS, "watching for policy violations", watchCsp(context, (v) => chrome.csp.push({ file, ...v })));
           const page = await within(SETUP_LIMIT_MS, "newPage()", context.newPage());
           return { context, page };
         } catch (e) {
@@ -83,6 +112,14 @@ export async function openChrome(file: string): Promise<Chrome> {
     },
     async close() {
       await within(10_000, "closing Chrome", browser?.close() ?? Promise.resolve()).catch((e) => console.warn(`${file}: ${(e as Error).message}`));
+      if (!browser) return;
+      mkdirSync(CSP_DIR, { recursive: true });
+      writeFileSync(join(CSP_DIR, `${basename(file)}.json`), JSON.stringify(chrome.csp, null, 1));
+      const line = (v: CspViolation) => `${v.disposition} ${v.directive}: ${v.blocked || "(inline)"} at ${v.source} on ${v.url}${v.sample ? ` (${v.sample.slice(0, 60)})` : ""}`;
+      const reported = chrome.csp.filter((v) => v.disposition !== "enforce");
+      if (reported.length) console.warn(`${file}: the report-only policy would have blocked ${reported.length}:\n${reported.map(line).join("\n")}`);
+      const blocked = chrome.csp.filter((v) => v.disposition === "enforce");
+      if (blocked.length) throw new Error(`${file}: the enforced Content-Security-Policy blocked ${blocked.length}:\n${blocked.map(line).join("\n")}`);
     },
   };
   return chrome;

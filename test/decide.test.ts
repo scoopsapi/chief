@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CallLog, noCache, type CallRecord } from "../src/core/calls";
 import { CoinGecko, parseNews } from "../src/core/cg";
 import { PRICES, RunSpend, estimateTokens, usageUsd, worstCaseUsd, type ClaudeBudget } from "../src/core/costs";
-import { MAX_LOOKUPS, SYSTEM_PROMPT, buildCtx, checkText, decide, mutingRule, tagReason, validateInbox, type AnthropicLike, type CgLike, type DecideInput } from "../src/core/decide";
+import { MAX_LOOKUPS, SYSTEM_PROMPT, buildCtx, checkText, decide, mutingRule, tagReason, validateInbox, withAlwaysShown, type AnthropicLike, type CgLike, type DecideInput } from "../src/core/decide";
 import { cleanText } from "../src/core/sanitize";
 import { templateCard, templateHeadline } from "../src/core/templates";
 import type { Candidate, Fact, MemoryRule } from "../src/core/types";
@@ -454,5 +454,82 @@ describe("filling placeholders: a repeated lead-in", () => {
   it("collapses a phrase the wording repeats before the filled-in text", async () => {
     const { fill } = await import("../src/core/decide");
     expect(fill("No clear cause. It moved alone: {f1}", { f1: "It moved alone: the Cat sector moved +62% in 24 hours." })).toBe("No clear cause. It moved alone: the Cat sector moved +62% in 24 hours.");
+  });
+});
+
+// ----------------------------------------------------------------------------------------------- what code still decides
+
+describe("cards code always shows, and addresses Claude may not write", () => {
+  /** The fixture's candidates with the exit made high severity (three warning signs, or two and $100 or more). */
+  const highExit = (s: ReturnType<typeof setup>) => {
+    s.input.candidates.find((c) => c.id === "exit:hostile")!.severity = "high";
+    return s;
+  };
+
+  it("a high-severity revoke Claude leaves out is shown first, in plain wording, and is no longer listed as left out", async () => {
+    const pick = { headline: "One thing worth your time", cards: [GOOD.cards[1]], left_out: [{ candidate_id: "c2", why: "Too small to bother with." }, GOOD.left_out[0]] };
+    const s = setup([submit(pick)]);
+    const r = await decide(s.input);
+    expect(r.wording).toBe("claude");
+    expect(r.cards.map((c) => [c.candidateId, c.wording])).toEqual([["revoke:bonk", "template"], ["reclaim:abc", "claude"]]);
+    expect(r.cards[0].title).toBe(templateCard(s.input.candidates[1]).title);
+    expect(r.cards[0].severity).toBe("high");
+    expect(r.leftOut.map((l) => l.candidateId)).toEqual(["exit:hostile", "trim:wif"]);
+    // Claude's headline counted one card: the plain one counts the two shown.
+    expect(r.headline).toBe("2 things worth your time; 1 left out as you asked; 30 tokens skipped");
+  });
+
+  it("a high-severity exit is shown too; a medium one Claude leaves out stays out", async () => {
+    const pick = { headline: "{cards} things worth your time", cards: [GOOD.cards[0]], left_out: [] };
+    const medium = await decide(setup([submit(pick)]).input);
+    expect(medium.cards.map((c) => c.candidateId)).toEqual(["revoke:bonk"]);
+    expect(medium.headline).toBe("1 things worth your time");
+    const high = await decide(highExit(setup([submit(pick)])).input);
+    expect(high.cards.map((c) => [c.candidateId, c.wording])).toEqual([["exit:hostile", "template"], ["revoke:bonk", "claude"]]);
+  });
+
+  it("never one the person muted, and never anything when Claude already chose it", async () => {
+    const s = setup([submit(GOOD)]);
+    s.input.candidates.find((c) => c.id === "trim:wif")!.severity = "high"; // a trim: not an always-shown kind
+    s.input.memory = [...memory, { key: `mute:exit:${HOSTILE_MINT}`, kind: "exit", mint: HOSTILE_MINT, text: "No exit cards for it", why: "you said you are holding it", until: "2027-01-01T00:00:00.000Z", createdAt: AS_OF }];
+    s.input.candidates.find((c) => c.id === "exit:hostile")!.severity = "high";
+    const r = await decide(s.input);
+    expect(r.cards.map((c) => [c.candidateId, c.wording])).toEqual([["revoke:bonk", "claude"], ["reclaim:abc", "claude"]]);
+    expect(r.headline).toBe("2 things worth your time; trims on WIF stay quiet because you said you are holding it long term");
+  });
+
+  it("at most max cards: Claude's other cards give way, from the end of its order", () => {
+    const s = highExit(setup([]));
+    const ctx = buildCtx({ ...s.input, maxCards: 2 }, new Date(AS_OF));
+    const e = (id: string) => ctx.entries.get(id)!;
+    expect(withAlwaysShown([e("c1"), e("c2")], ctx).entries.map((x) => x.short)).toEqual(["c3", "c2"]);
+    // Both always-shown candidates left out and room for two: both, and none of Claude's.
+    expect(withAlwaysShown([e("c1")], ctx).entries.map((x) => x.short)).toEqual(["c2", "c3"]);
+    const one = buildCtx({ ...s.input, maxCards: 1 }, new Date(AS_OF));
+    // Two always-shown candidates and room for one: the revoke (first in kind order) stays.
+    expect(withAlwaysShown([], one)).toMatchObject({ entries: [{ short: "c2" }], added: [{ short: "c2" }] });
+  });
+
+  it("checkText refuses web addresses and domain names, and nothing else that was fine", () => {
+    const ok = (t: string) => checkText(t, new Set(["token", "f1"]), "x", 300);
+    for (const t of ["Visit sol-claim.io to claim", "Claim at VISIT-SOLGIFT.COM", "see t.me/airdrop", "https://example", "go to www.example", "news from U.Today", "claim.sol-airdrop.xyz is live", "sol-claim．io"])
+      expect(ok(t), t).toEqual(["x: a web address or domain name"]);
+    for (const t of ["Revoke the {token} approval", "Bumpwise Traders", "CoinGecko and GeckoTerminal agree", "Big sellers, e.g. one wallet, i.e. a whale.", "A U.S. listing helps.", "It fell {f1}. Sell it now.", "Done... for now.", "St. Patrick"])
+      expect(ok(t), t).toEqual([]);
+  });
+
+  it("a card naming a domain is sent back with the reason; the fixed draft is shown", async () => {
+    const bad = { ...GOOD, cards: [{ candidate_id: "c2", title: "Revoke the {token} approval", body: "The team says to visit sol-claim.io first." }, GOOD.cards[1]] };
+    const s = setup([submit(bad, "tu_1"), submit(GOOD, "tu_2")]);
+    const r = await decide(s.input);
+    expect(r.wording).toBe("claude");
+    expect(r.rejections).toEqual([["c2 body: a web address or domain name"]]);
+    const last = s.bodies[1].messages.at(-1)!.content as Anthropic.ToolResultBlockParam[];
+    expect(String(last[0].content)).toMatch(/c2 body: a web address or domain name[\s\S]*no web addresses or domain names/);
+    expect(r.cards.map((c) => c.body).join(" ")).not.toMatch(/claim/);
+    // Twice: plain wording, as for a digit.
+    const again = await decide(setup([submit(bad, "a"), submit({ ...GOOD, headline: "Read sol-claim.io" }, "b")]).input);
+    expect(again).toMatchObject({ wording: "template", fallbackReason: "invalid_twice" });
+    expect(SYSTEM_PROMPT).toMatch(/No web addresses or domain names/);
   });
 });

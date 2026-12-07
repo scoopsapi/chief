@@ -75,7 +75,7 @@ How you write:
 - Write {token} for the token's symbol. Never copy a token's name or symbol yourself.
 - Memory rules record what the person did before. To give one as a reason, cite it as {m1}, {m2}: code replaces the placeholder with the exact words shown for it in the data, such as "you said you are holding it long term", so write a sentence that reads well with those words in place. Memory never changes what code proposes or its thresholds.
 - In the headline you may write {cards} for the number of cards you chose and cite run facts {h1}, {h2}, {h3}.
-- No other braces. No markdown, emoji or exclamation marks. A title is at most eight words. A body is one or two short sentences saying what the card does and why now. The headline is one short sentence about this hour.
+- No other braces. No markdown, emoji or exclamation marks. No web addresses or domain names, even ones in the data. A title is at most eight words. A body is one or two short sentences saying what the card does and why now. The headline is one short sentence about this hour.
 
 How you judge:
 - Getting SOL back and removing someone else's access to tokens (revokes) are usually worth a card. An exit matters more when several warning signs line up. A trim is a suggestion, never urgent.
@@ -236,6 +236,12 @@ export function dataBlock(ctx: Ctx): string {
 const PLACEHOLDER = /\{([^{}]*)\}/g;
 const NUMBER_WORDS = /\b(zero|hundreds?|thousands?|millions?|billions?|percent|dozens?)\b/i;
 const MARKUP = /[<>`]|\*\*|^\s*#|\]\(/m;
+/**
+ * A web address or a domain name: "http://", "https://", "www.", or words joined by dots that end in two letters or
+ * more ("sol-claim.io", "claim.sol-airdrop.xyz", "U.Today"). Stranger-written token names and headlines could ask for
+ * one; Chief never repeats an address in its own words. "e.g." and "i.e." stay fine (one letter after the dot).
+ */
+const WEB_ADDRESS = /https?:|www[.．。]|(?<![\p{L}\p{N}-])[\p{L}\p{N}-]+(?:[.．。][\p{L}\p{N}-]+)*[.．。]\p{L}{2,}(?![\p{L}\p{N}])/iu;
 const LIMITS = { title: 70, body: 300, headline: 160, why: 200 };
 
 type SubmitInput = { headline?: unknown; cards?: unknown; left_out?: unknown };
@@ -251,6 +257,7 @@ export function checkText(text: unknown, allowed: Set<string>, where: string, ma
   if (/\p{N}/u.test(bare)) out.push(`${where}: digits outside a placeholder ("${text.slice(0, 80)}")`);
   if (NUMBER_WORDS.test(bare)) out.push(`${where}: a number written in words`);
   if (MARKUP.test(bare)) out.push(`${where}: markup`);
+  if (WEB_ADDRESS.test(bare)) out.push(`${where}: a web address or domain name`);
   return out;
 }
 
@@ -333,6 +340,34 @@ export function validateInbox(raw: SubmitInput, ctx: Ctx): { ok: true; value: Va
   const headValues: Record<string, string> = { ...memValues, cards: String(kept.length) };
   for (const f of ctx.runFacts) headValues[f.id] = f.display;
   return { ok: true, value: { cards: kept, headline: fill(raw.headline as string, headValues), leftOut } };
+}
+
+/** Kinds whose high-severity candidates are always shown, whatever Claude chose. */
+const ALWAYS_SHOWN = new Set<CardKind>(["revoke", "exit"]);
+
+/**
+ * Shown whatever Claude chose: a high-severity revoke (someone else can move $100 or more of the person's tokens, see
+ * detectors/revoke.ts) or a high-severity exit (a holding with three warning signs, or two and worth $100 or more, see
+ * detectors/exit.ts). Never one the person muted: muting is their own choice, not Claude's.
+ */
+export const alwaysShown = (e: Entry) => !e.mutedBy && e.c.severity === "high" && ALWAYS_SHOWN.has(e.c.kind);
+
+/**
+ * Claude's cards, with every always-shown candidate it left out added first in plain template wording. At most
+ * maxCards in all: Claude's other cards give way first, from the end of its order.
+ */
+export function withAlwaysShown(chosen: Entry[], ctx: Ctx): { entries: Entry[]; added: Entry[] } {
+  const have = new Set(chosen.map((e) => e.short));
+  const added = [...ctx.entries.values()]
+    .filter((e) => alwaysShown(e) && !have.has(e.short))
+    .sort((a, b) => KIND_ORDER[a.c.kind] - KIND_ORDER[b.c.kind]);
+  const all = [...added, ...chosen];
+  while (all.length > ctx.maxCards) {
+    let i = all.length - 1;
+    while (i >= 0 && alwaysShown(all[i]!)) i--;
+    all.splice(i >= 0 ? i : all.length - 1, 1);
+  }
+  return { entries: all, added: added.filter((e) => all.includes(e)) };
 }
 
 // ----------------------------------------------------------------------------------------------- lookups
@@ -496,16 +531,28 @@ export async function decide<T>(input: DecideInput<T>): Promise<DecideResult> {
     if (submit) {
       const v = validateInbox(submit.input as SubmitInput, ctx);
       if (v.ok) {
-        const cards = v.value.cards.map((c) => makeCard(c.entry.c, c.title, c.body, "claude", at));
-        const said = new Set(v.value.leftOut.map((l) => l.candidateId));
-        const leftOut = [...v.value.leftOut, ...memoryLeftOut(ctx).filter((l) => !said.has(l.candidateId))];
-        return { cards, headline: v.value.headline, wording: "claude", leftOut, investigations, rejections, costUsd: spend.spentUsd, claudeCalls };
+        // Claude chose from the candidates; code still shows every high-severity revoke and exit (withAlwaysShown).
+        const { entries, added } = withAlwaysShown(v.value.cards.map((c) => c.entry), ctx);
+        const worded = new Map(v.value.cards.map((c) => [c.entry.short, c]));
+        const cards = entries.map((e) => {
+          const w = worded.get(e.short);
+          if (w) return makeCard(e.c, w.title, w.body, "claude", at);
+          const t = templateCard(e.c);
+          return makeCard(e.c, t.title, t.body, "template", at);
+        });
+        const shown = new Set(cards.map((c) => c.candidateId));
+        const fromClaude = v.value.leftOut.filter((l) => !shown.has(l.candidateId));
+        const said = new Set(fromClaude.map((l) => l.candidateId));
+        const leftOut = [...fromClaude, ...memoryLeftOut(ctx).filter((l) => !said.has(l.candidateId))];
+        // Claude's headline counted its own cards: with cards added, the plain headline counts what is shown.
+        const headline = added.length || cards.length !== v.value.cards.length ? templateHeadline(cards.length, input.portfolio.skipped, memoryLeftOut(ctx).length) : v.value.headline;
+        return { cards, headline, wording: "claude", leftOut, investigations, rejections, costUsd: spend.spentUsd, claudeCalls };
       }
       rejections.push(v.reasons);
       if (rejections.length >= 2) return fallback("invalid_twice");
       const results: Anthropic.ToolResultBlockParam[] = uses.map((u) =>
         u === submit
-          ? { type: "tool_result", tool_use_id: u.id, is_error: true, content: `Rejected, nothing was shown. Fix these and call submit_inbox again:\n- ${v.reasons.slice(0, 12).join("\n- ")}\nNo digits or numbers outside placeholders; only the placeholders listed for that candidate; only candidate ids that are not muted.` }
+          ? { type: "tool_result", tool_use_id: u.id, is_error: true, content: `Rejected, nothing was shown. Fix these and call submit_inbox again:\n- ${v.reasons.slice(0, 12).join("\n- ")}\nNo digits or numbers outside placeholders; no web addresses or domain names; only the placeholders listed for that candidate; only candidate ids that are not muted.` }
           : { type: "tool_result", tool_use_id: u.id, is_error: true, content: "Not run: submit_inbox was in the same reply." },
       );
       messages.push({ role: "user", content: results });
