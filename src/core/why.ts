@@ -1,11 +1,12 @@
 // Why a holding moved, for the brief and the holdings list: the "why did it move" case file, run on the holding's own
 // move over the last day, reduced to what the page and the brief need. Every finding is code's, from CoinGecko's data.
-import { investigate } from "./investigate";
+import { investigateWithEvidence } from "./investigate";
+import { bareEvidence } from "./verdict";
 import type { CoinGecko } from "./cg";
 import type { RwaDetail } from "./rwa";
-import type { HoldingWhy, WalletSnapshot } from "./types";
+import type { HoldingWhy, WalletSnapshot, WhyBasis } from "./types";
 
-import { ASSET_MIN_PCT, judgeAgainst, movedWithMarket, WHY_VERSION, WHY_WARNING } from "./whyFresh";
+import { answerAt, ASSET_MIN_PCT, WHY_VERSION, WHY_WARNING } from "./whyFresh";
 export { WHY_FRESH_MS, WHY_VERSION, whyIsFresh } from "./whyFresh";
 /** The most holdings one run looks into on its own: the day's biggest movers, as many as the brief lists. */
 export const WHYS_PER_RUN = 3;
@@ -134,7 +135,7 @@ export async function explainHolding(
   market?: { solChangePct: number | null },
 ): Promise<HoldingWhy> {
   const now = deps.now?.() ?? new Date();
-  const c = await investigate(
+  const { candidate: c, evidence } = await investigateWithEvidence(
     { mint, snapshot, trigger: { kind: "move", changePct: move.changePct ?? 0, windowMinutes: 1440, fromUsd: null, toUsd: move.priceUsd, at: now.toISOString() } },
     { cg: deps.cg, now: deps.now },
   );
@@ -162,75 +163,70 @@ export async function explainHolding(
     also = [...(mainQuiet ? [] : [verdict]), ...(news ? [news] : []), ...also];
     verdict = v;
   };
-  // Which answer a comparison gave, and the other price's day move at the look: saved, so the sentence is shown only
-  // while today's figure still gives the same answer (whyHoldsNow).
-  let against: HoldingWhy["against"];
-  // A tokenized stock: did the asset itself move, or only this version of it?
-  if (rwa && move.changePct !== null) {
-    const a = await assetMove(rwa, deps.cg).catch(() => null);
-    if (a) {
-      const name = rwa.name || "the asset";
-      const own = move.changePct;
-      const kind = judgeAgainst(own, a.medianPct);
-      callIds.push(a.callId);
-      if (kind) against = { pct: a.medianPct, kind };
-      if (kind === "same") {
-        priceOfSomethingElse(
-          `${name} itself moved: its other tokenized versions moved ${pctWords(a.medianPct)} over the day too (the middle of ${a.versions}), so this is the price of ${name}, not this token's own market.`,
-          longerView("Its tokenized versions", "are", a.medianPct, a.weekPct, a.monthPct),
-        );
-      } else if (kind === "apart") {
-        // No figure of the token's own here: the row and the summary print its 24-hour change now.
-        ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", a.medianPct, own, a.versions)}, so this move is this token's own market.`);
-      }
-    }
+  // The bigger price to compare with, when there is one: a tokenized stock's other versions, or the coin a wrapped
+  // token stands for (each one CoinGecko call). Then one rule (answerAt, whyFresh.ts) gives the answer; the same rule
+  // decides later whether the saved sentence still holds beside the move then (whyHoldsNow).
+  const own = move.changePct;
+  let other: WhyBasis["other"];
+  const stock = rwa && own !== null ? await assetMove(rwa, deps.cg).catch(() => null) : null;
+  if (stock) {
+    callIds.push(stock.callId);
+    other = { kind: "stock", pct: stock.medianPct };
   }
-  // A wrapped or bridged copy of a coin (Zcash on Solana): the same question, against the coin itself. Our rule, the
-  // tokenized stock's: the coin moving the same way, at least ASSET_MIN_PCT and at least half as far, is the answer.
   const tracks = c.caseFile?.subject.tracks;
-  if (!rwa && tracks && mint !== SOL_MINT && move.changePct !== null) {
-    const k = await coinMove(tracks.coinId, tracks.name, deps.cg).catch(() => null);
-    if (k) {
-      const own = move.changePct;
+  const coinM = !rwa && tracks && mint !== SOL_MINT && own !== null ? await coinMove(tracks.coinId, tracks.name, deps.cg).catch(() => null) : null;
+  if (coinM) {
+    callIds.push(coinM.callId);
+    other = { kind: "coin", pct: coinM.pct };
+  }
+  const sol = market?.solChangePct ?? null;
+  let basis: WhyBasis | undefined;
+  if (own !== null) {
+    const b = { evidence: bareEvidence(evidence), ...(other ? { other } : {}), sol, isSol: mint === SOL_MINT };
+    const answer = answerAt(own, b);
+    basis = { ...b, answer };
+    const fellOrRose = (x: number) => (x < 0 ? "fell" : "rose");
+    if (stock && (answer === "same" || answer === "apart" || answer === "beyond")) {
+      const name = rwa!.name || "the asset";
+      if (answer === "same") {
+        priceOfSomethingElse(
+          `${name} itself moved: its other tokenized versions moved ${pctWords(stock.medianPct)} over the day too (the middle of ${stock.versions}), so this is the price of ${name}, not this token's own market.`,
+          longerView("Its tokenized versions", "are", stock.medianPct, stock.weekPct, stock.monthPct),
+        );
+      } else if (answer === "apart") {
+        // No figure of the token's own here: the row and the summary print its 24-hour change now.
+        ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", stock.medianPct, own, stock.versions)}, so this move is this token's own market.`);
+      } else {
+        ownMarket(`Not simply ${name}'s price: its other tokenized versions moved ${pctWords(stock.medianPct)} over the day (the middle of ${stock.versions}), much further than this token.`);
+      }
+    } else if (coinM && tracks && (answer === "same" || answer === "apart" || answer === "beyond")) {
       const name = tracks.name;
-      callIds.push(k.callId);
-      const kind = judgeAgainst(own, k.pct);
-      if (kind) against = { pct: k.pct, kind };
       // "ZEC here is Zcash on Solana". What the coin is (a privacy coin...) would need its own CoinGecko call per coin
       // (/coins/{id}): left out, by the standard the owner agreed on Dec 8.
       const here = `${c.subject.symbol ? `${c.subject.symbol} here` : "This token"} is ${name}${tracks.coinId === "solana" ? "" : " on Solana"}`;
       const coin = `${name} itself`;
-      if (kind === "same") {
-        priceOfSomethingElse(`${here}, so it follows ${name}'s price: ${coin} ${k.pct < 0 ? "fell" : "rose"} ${sizeWords(k.pct)} over the day.`, longerView(name, "is", k.pct, k.weekPct, k.monthPct));
-      } else if (kind === "apart") {
-        ownMarket(`Not ${name}'s price: ${here.replace(/^This/, "this")}, but ${otherMoveWords(coin, k.pct, own)}, so this move is this token's own market.`);
+      if (answer === "same") {
+        priceOfSomethingElse(`${here}, so it follows ${name}'s price: ${coin} ${fellOrRose(coinM.pct)} ${sizeWords(coinM.pct)} over the day.`, longerView(name, "is", coinM.pct, coinM.weekPct, coinM.monthPct));
+      } else if (answer === "apart") {
+        ownMarket(`Not ${name}'s price: ${here.replace(/^This/, "this")}, but ${otherMoveWords(coin, coinM.pct, own)}, so this move is this token's own market.`);
+      } else {
+        ownMarket(`${here}, but ${coin} ${fellOrRose(coinM.pct)} ${sizeWords(coinM.pct)} over the day, much further than this token, so this token did not simply follow ${name}'s price.`);
       }
+    } else if (answer === "sol_market" || answer === "market") {
+      // Nothing token-specific behind it: SOL moves with the whole market; another token moved with SOL. Its own part
+      // only: the desk's read of the market shows once on the page, always current, never saved here.
+      const before = verdict;
+      verdict =
+        answer === "sol_market"
+          ? "It moved with the wider market; nothing in its own trades stands out."
+          : `It moved with the market: SOL itself moved ${pctWords(sol!)} over the day, and nothing token-specific stands out.`;
+      // Keep any headline next to the market reading.
+      const headline = newsOnly(before);
+      if (headline) also.unshift(headline);
+    } else if (answer === "small") {
+      // A small day's move with nothing behind it is just that: say so rather than "no clear cause".
+      verdict = "A small move for one day: nothing in its trades, holders, news or sector stands out.";
     }
-  }
-  // Nothing token-specific behind it: did it simply move with the market? SOL itself moves with the whole market; another
-  // token counts as "with the market" when it moved the same way as SOL, between half and twice as far. Our rule.
-  const sol = market?.solChangePct ?? null;
-  // A token that barely traded but simply moved with SOL gets the market answer too: its few trades only followed it.
-  // Only when nothing token-specific was found beside it (its sector moving the same way is not token-specific).
-  const thin = /^it barely traded/i.test(verdict) && causes.every((t) => /^it moved with its sector/i.test(t));
-  const quiet = QUIET.test(verdict) || thin;
-  if (quiet && move.changePct !== null && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
-    const own = move.changePct;
-    const before = verdict;
-    if (mint === SOL_MINT) {
-      // Its own part only: the desk's read of the market shows once on the page, always current, never saved here.
-      verdict = "It moved with the wider market; nothing in its own trades stands out.";
-    } else if (movedWithMarket(own, sol)) {
-      verdict = `It moved with the market: SOL itself moved ${pctWords(sol)} over the day, and nothing token-specific stands out.`;
-      against = { pct: sol, kind: "market" }; // shown only while today's figure still moves with SOL's move at the look
-    }
-    // Keep any headline next to the market reading.
-    const headline = verdict !== before ? newsOnly(before) : null;
-    if (headline) also.unshift(headline);
-  }
-  // A small day's move with nothing behind it is just that: say so rather than "no clear cause".
-  if (move.changePct !== null && Math.abs(move.changePct) < ASSET_MIN_PCT && /^no clear cause/i.test(verdict)) {
-    verdict = "A small move for one day: nothing in its trades, holders, news or sector stands out.";
   }
   return {
     v: WHY_VERSION,
@@ -243,7 +239,7 @@ export async function explainHolding(
     also: also.slice(0, 3),
     checked: (c.caseFile?.sections ?? []).filter((s) => s.id !== "price").map((s) => ({ title: s.title, finding: s.finding, status: s.status })),
     callIds: [...new Set(callIds)],
-    ...(against ? { against } : {}),
+    ...(basis ? { basis } : {}),
   };
 }
 

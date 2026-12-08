@@ -16,6 +16,9 @@
 import { CallError, type CallRecord } from "./calls";
 import type { CoinGecko, NewsItem } from "./cg";
 import { cleanSymbol, FactList, formatUsd, ids, shortAddress } from "./detectors/format";
+import { formatPct, HOLDERS_FALLING_PCT, judge, NEWS_HOURS, plainPct, SECTOR_MIN_TOKENS, windowWords, YOUNG_TOKEN_HOURS, type Evidence } from "./verdict";
+// The rules and their constants live in verdict.ts (pure, shared with the page); named here as before.
+export * from "./verdict";
 import { cleanName, cleanQuote, cleanText } from "./sanitize";
 import type { Candidate, CaseFile, Fact, WalletSnapshot } from "./types";
 
@@ -23,43 +26,6 @@ import type { Candidate, CaseFile, Fact, WalletSnapshot } from "./types";
 
 /** The most CoinGecko requests one investigation may make (cache hits count too). */
 export const MAX_CALLS = 8;
-/** A move at least this large (in its window) makes the card medium severity. */
-export const LARGE_MOVE_PCT = 20;
-/** One wallet selling (or buying) at least this share of the pool's volume in the window explains the move. */
-export const ONE_WALLET_SHARE_PCT = 25;
-/** Liquidity removed, net, of at least this share of the pool over 24 hours counts as liquidity pulled. */
-export const LIQUIDITY_PULLED_PCT = 30;
-/** Big sells at least this many times big buys, and at least MIN_PRESSURE_SHARE_PCT of the window's volume, dominate. */
-export const PRESSURE_RATIO = 2;
-export const MIN_PRESSURE_SHARE_PCT = 20;
-/**
- * A sense of scale: one wallet's net trading, or the big trades' net, counts as a cause only when it is at least this
- * share of the money in the main pool (when CoinGecko gives the pool's size). Buying 1% of a simple pool's liquidity
- * moves its price by roughly 4%, so less than that cannot be what moved it. Our rule.
- */
-export const MIN_CAUSE_POOL_PCT = 1;
-/**
- * A token barely traded when its main pool saw some trades, but less than THIN_DAY_USD of trading in 24 hours, and that
- * was less than THIN_DAY_POOL_PCT of the money in the pool. "A few small trades were enough to move its price" is said
- * only when they could have: in a simple pool, buying 1% of its liquidity moves the price about SIMPLE_POOL_MOVE_PCT
- * (4%). Concentrated liquidity, or depth that sits away from the current price, can move further for the same money,
- * so we allow THIN_SLACK times that: the whole day's trading, all pushed one way, must reach the move at 8% per 1% of
- * the pool. No trades, no trading, or too little to reach the move: not this answer. Our rules.
- */
-export const THIN_DAY_USD = 5_000;
-export const THIN_DAY_POOL_PCT = 5;
-export const SIMPLE_POOL_MOVE_PCT = 4;
-export const THIN_SLACK = 2;
-/** A sector explains a move when it moved the same way by at least this much and at least half as far as the token. */
-export const SECTOR_MIN_PCT = 3;
-/** A sector needs at least this many other tokens with a price change to be measured. */
-export const SECTOR_MIN_TOKENS = 5;
-/** Holder data for tokens younger than this is thin, so it is shown but never used as a signal. */
-export const YOUNG_TOKEN_HOURS = 6;
-/** News and insights count as recent within this many hours. */
-export const NEWS_HOURS = 48;
-/** A token whose holder count fell at least this much in 24 hours is losing holders. */
-export const HOLDERS_FALLING_PCT = 5;
 
 // Launchpads and other "where it was made" tags: not a sector a token moves with.
 const NOT_A_SECTOR = /(-launchpad$|^pump-fun$|^sun-pump$|^timefun$|^spore-fun$|^clanker-world$|^clawpump$|^zora-|^pumpfun-|^cto$|^presale$|^livestream$|^spl22$|^long-launchpad$|^virtuals-protocol$|^the-bags-hackathon$)/;
@@ -252,20 +218,6 @@ export function parseLiquidityEvents(body: unknown): { events: LiquidityEvent[];
 
 // ----------------------------------------------------------------------------------------------- formatting
 
-/** "+18%", "-3.1%", "-0.04%", "0%": signed, one decimal under 10, two under 1. */
-export function formatPct(v: number, signed = true): string {
-  const a = Math.abs(v);
-  const r = a < 1 ? Math.round(v * 100) / 100 : a < 10 ? Math.round(v * 10) / 10 : Math.round(v);
-  if (r === 0) return "0%";
-  return `${signed && r > 0 ? "+" : ""}${r}%`;
-}
-const plainPct = (v: number) => formatPct(v, false);
-
-export function windowWords(minutes: number): string {
-  if (minutes % 1440 === 0 && minutes >= 1440) return minutes === 1440 ? "24 hours" : `${minutes / 1440} days`;
-  if (minutes % 60 === 0) return minutes === 60 ? "1 hour" : `${minutes / 60} hours`;
-  return `${minutes} minutes`;
-}
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export function timeWords(ms: number): string {
@@ -294,135 +246,6 @@ export function roundTo15(iso: string): string {
   return new Date(ms - (ms % (15 * 60_000))).toISOString().replace(":00.000Z", "Z");
 }
 
-// ----------------------------------------------------------------------------------------------- the verdict
-
-/** What the sections measured, in numbers only: the input to the verdict rules. */
-export type Evidence = {
-  movePct: number | null; // the token's move in the window the verdict judges
-  windowMinutes: number;
-  moveCallIds: string[];
-  topSeller: { wallet: string; sharePct: number; callIds: string[]; usd?: number } | null; // its net selling, as a share of the pool's window volume (and in dollars)
-  topBuyer: { wallet: string; sharePct: number; callIds: string[]; usd?: number } | null; // its net buying, likewise
-  bigSellsUsd: number | null;
-  bigBuysUsd: number | null;
-  biggestSellUsd?: number | null; // the biggest single sell and buy in the window
-  biggestBuyUsd?: number | null;
-  windowVolumeUsd: number | null;
-  poolUsd?: number | null; // the money in the main pool now (its liquidity)
-  dayVolumeUsd?: number | null; // traded on the main pool in 24 hours
-  tradesInWindow?: number | null; // trades read in the window (null: trades unknown)
-  poolCallIds?: string[];
-  tradeCallIds: string[];
-  sector: { name: string; changePct: number; tokens: number; callIds: string[] } | null;
-  liquidityRemovedPct: number | null; // net, of the pool 24 hours ago (estimated)
-  liquidityCallIds: string[];
-  news48h: number; // CoinGecko news and insights in the last 48 hours
-  newsCallIds: string[];
-  newsTop?: { title: string; source: string } | null; // the latest headline, when there is one
-  holdersChange24hPct: number | null; // only for tokens old enough to have holder data
-  holderCallIds: string[];
-};
-
-export type Verdict = { code: string; text: string; callIds: string[]; cause: boolean };
-
-/**
- * Our rules, in order of strength. Causes: liquidity pulled; the token barely trading (then its few small trades are the
- * answer, and no single wallet or side of the trades is named as a cause on its own); one wallet behind the move (net of
- * its trades the other way, and big enough against the pool); a sector move (same way, between half and twice as far);
- * big trades on one side (big enough against the pool); losing holders. Context: news in the last 48 hours, the token
- * moving alone, its sector moving much further. With no cause: "no clear cause found".
- */
-export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["severity"] } {
-  const v: Verdict[] = [];
-  const m = e.movePct;
-  const down = m !== null && m < 0;
-  const up = m !== null && m > 0;
-  const win = windowWords(e.windowMinutes);
-  const pool = e.poolUsd ?? null;
-  const dayVol = e.dayVolumeUsd ?? null;
-  // Big enough to matter: at least MIN_CAUSE_POOL_PCT of the pool (unknown pool size: judged on volume shares alone).
-  const sizeable = (usd: number | undefined) => pool === null || pool <= 0 || usd === undefined || (usd / pool) * 100 >= MIN_CAUSE_POOL_PCT;
-  // Barely traded: then the trades are the answer as one sentence, never one small wallet "behind" the move. Only with
-  // trades seen, and only when the day's trading could have moved the price this far (THIN_SLACK, above).
-  const thin =
-    m !== null &&
-    m !== 0 &&
-    pool !== null &&
-    pool > 0 &&
-    dayVol !== null &&
-    dayVol > 0 &&
-    (e.tradesInWindow ?? 0) > 0 &&
-    dayVol < THIN_DAY_USD &&
-    (dayVol / pool) * 100 < THIN_DAY_POOL_PCT &&
-    (dayVol / pool) * 100 * SIMPLE_POOL_MOVE_PCT * THIN_SLACK >= Math.abs(m);
-  if (e.liquidityRemovedPct !== null && e.liquidityRemovedPct >= LIQUIDITY_PULLED_PCT) {
-    v.push({ code: "liquidity_pulled", text: `liquidity was pulled: about ${plainPct(e.liquidityRemovedPct)} of its main pool removed in 24 hours`, callIds: e.liquidityCallIds, cause: true });
-  }
-  if (thin && pool !== null && dayVol !== null) {
-    const biggest = down ? e.biggestSellUsd : e.biggestBuyUsd;
-    const big = typeof biggest === "number" && biggest > 0 ? ` (the biggest ${formatUsd(biggest)})` : "";
-    v.push({
-      code: "thin_trading",
-      text: `it barely traded: only ${formatUsd(dayVol)} changed hands on its main pool in 24 hours, against ${formatUsd(pool)} in the pool, so a few small trades${big} were enough to move its price`,
-      callIds: ids(e.poolCallIds, e.tradeCallIds, e.moveCallIds),
-      cause: true,
-    });
-  }
-  const usdWords = (usd: number | undefined) => (usd !== undefined && usd > 0 ? `${formatUsd(usd)} net, ` : "");
-  if (!thin && down && e.topSeller && e.topSeller.sharePct >= ONE_WALLET_SHARE_PCT && sizeable(e.topSeller.usd)) {
-    v.push({ code: "one_wallet_sold", text: `one wallet (${shortAddress(e.topSeller.wallet)}) sold ${usdWords(e.topSeller.usd)}${plainPct(e.topSeller.sharePct)} of the pool's trading in ${win}`, callIds: e.topSeller.callIds, cause: true });
-  }
-  if (!thin && up && e.topBuyer && e.topBuyer.sharePct >= ONE_WALLET_SHARE_PCT && sizeable(e.topBuyer.usd)) {
-    v.push({ code: "one_wallet_bought", text: `one wallet (${shortAddress(e.topBuyer.wallet)}) bought ${usdWords(e.topBuyer.usd)}${plainPct(e.topBuyer.sharePct)} of the pool's trading in ${win}`, callIds: e.topBuyer.callIds, cause: true });
-  }
-  if (m !== null && e.sector && Math.abs(m) >= SECTOR_MIN_PCT) {
-    const s = e.sector.changePct;
-    const sameWay = Math.sign(s) === Math.sign(m);
-    const [as, am] = [Math.abs(s), Math.abs(m)];
-    const sectorCalls = ids(e.sector.callIds, e.moveCallIds);
-    if (sameWay && as >= SECTOR_MIN_PCT && as >= am / 2 && as <= am * 2) {
-      v.push({ code: "sector_move", text: `it moved with its sector: the ${e.sector.name} sector ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: true });
-    } else if (sameWay && as > am * 2) {
-      v.push({ code: "sector_moved_more", text: `its sector moved further: the ${e.sector.name} sector ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: false });
-    } else if (!sameWay || as < am / 4) {
-      v.push({ code: "moved_alone", text: `it moved alone: the ${e.sector.name} sector moved ${formatPct(s)} in ${win}`, callIds: sectorCalls, cause: false });
-    }
-  }
-  const vol = e.windowVolumeUsd;
-  if (e.bigSellsUsd !== null && e.bigBuysUsd !== null && vol && vol > 0) {
-    const sells = e.bigSellsUsd;
-    const buys = e.bigBuysUsd;
-    if (!thin && down && sells >= PRESSURE_RATIO * buys && (sells / vol) * 100 >= MIN_PRESSURE_SHARE_PCT && sizeable(sells - buys)) {
-      v.push({ code: "big_sells_dominate", text: `big sells outweighed big buys: ${formatUsd(sells)} sold against ${formatUsd(buys)} bought in ${win}`, callIds: e.tradeCallIds, cause: true });
-    }
-    if (!thin && up && buys >= PRESSURE_RATIO * sells && (buys / vol) * 100 >= MIN_PRESSURE_SHARE_PCT && sizeable(buys - sells)) {
-      v.push({ code: "big_buys_dominate", text: `big buys outweighed big sells: ${formatUsd(buys)} bought against ${formatUsd(sells)} sold in ${win}`, callIds: e.tradeCallIds, cause: true });
-    }
-  }
-  if (down && e.holdersChange24hPct !== null && e.holdersChange24hPct <= -HOLDERS_FALLING_PCT) {
-    v.push({ code: "holders_falling", text: `holders are leaving: ${formatPct(e.holdersChange24hPct)} holders in 24 hours`, callIds: e.holderCallIds, cause: true });
-  }
-  if (e.news48h > 0) {
-    v.push({ code: "news_recent", text: `CoinGecko has ${e.news48h} news item${e.news48h === 1 ? "" : "s"} about it from the last ${NEWS_HOURS} hours`, callIds: e.newsCallIds, cause: false });
-  }
-  if (!v.some((x) => x.cause)) {
-    const all = ids(e.moveCallIds, e.tradeCallIds, e.sector?.callIds, e.liquidityCallIds, e.newsCallIds, e.holderCallIds);
-    if (e.newsTop) {
-      // Nothing on chain explains it, but there is fresh news: lead with the headline (news, not proof).
-      const n = v.findIndex((x) => x.code === "news_recent");
-      if (n >= 0) v.splice(n, 1);
-      v.unshift({ code: "in_the_news", text: `nothing in its trades, holders or sector explains it, but it is in the news: "${e.newsTop.title}" (${e.newsTop.source})`, callIds: e.newsCallIds.length ? e.newsCallIds : all, cause: false });
-    } else v.unshift({ code: "no_clear_cause", text: "no clear cause found", callIds: all, cause: false });
-  }
-  const codes = new Set(v.map((x) => x.code));
-  const severity: Candidate["severity"] =
-    codes.has("liquidity_pulled") || codes.has("one_wallet_sold") || codes.has("big_sells_dominate")
-      ? "high"
-      : m !== null && Math.abs(m) >= LARGE_MOVE_PCT
-        ? "medium"
-        : "low";
-  return { verdicts: v, severity };
-}
 
 // ----------------------------------------------------------------------------------------------- the investigation
 
@@ -437,6 +260,11 @@ class Budget {
 }
 
 export async function investigate(input: InvestigateInput, deps: InvestigateDeps): Promise<Candidate> {
+  return (await investigateWithEvidence(input, deps)).candidate;
+}
+
+/** The case file, and the numbers its verdict was judged on (for a holding's why to save and re-check). */
+export async function investigateWithEvidence(input: InvestigateInput, deps: InvestigateDeps): Promise<{ candidate: Candidate; evidence: Evidence }> {
   const { mint, snapshot, trigger } = input;
   const { cg } = deps;
   const now = (deps.now?.() ?? new Date()).getTime();
@@ -890,7 +718,7 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
   };
   const reasonCodes = verdicts.map((v) => v.code);
   if (trigger.kind === "move") reasonCodes.unshift(`moved_${movePct !== null && movePct < 0 ? "down" : "up"}_${Math.round(Math.abs(movePct ?? 0))}pct_${windowMinutes}m`);
-  return {
+  const candidate: Candidate = {
     id: `insight:${mint}:${roundTo15(at)}`,
     kind: "insight",
     subject: { mint, ...(symbol ? { symbol } : {}), ...(name ? { name } : {}) },
@@ -900,6 +728,7 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
     reasonCodes,
     caseFile,
   };
+  return { candidate, evidence: ev };
 }
 
 /** A token price: four significant digits below $1 ("$0.1332", "$0.00001234"), cents from $1. */

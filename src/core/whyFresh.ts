@@ -1,20 +1,21 @@
 // Whether a stored "why it moved" can be reused: small on purpose, so the page can import it without the investigator.
-import type { HoldingWhy } from "./types";
+import type { HoldingWhy, WhyBasis } from "./types";
+import { judge } from "./verdict";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 7;
+export const WHY_VERSION = 8;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
 /** Our rule for "is this the price of something bigger?" (a tokenized stock's other versions, or the coin a wrapped token
- * stands for): its move counts as the same move when it went the same way, at least ASSET_MIN_PCT, and between half and
- * twice as far as the token's own. The same way but more than twice as far is neither (the token did not simply follow
- * it, and it did not move "only" that much): no comparison answer. Otherwise the token moved on its own market when it
- * moved at least ASSET_MIN_PCT and at least that far (and half its own move) away from it. */
+ * stands for). "same": it went the same way, at least ASSET_MIN_PCT, and between half and twice as far as the token.
+ * "beyond": the same way, at least ASSET_MIN_PCT, and more than twice as far (the token did not simply follow it; that
+ * is the token-specific fact). The same way and more than twice as far but under ASSET_MIN_PCT is no answer, never
+ * "apart". "apart": the token moved at least ASSET_MIN_PCT and at least that far (and half its own move) away from it. */
 export const ASSET_MIN_PCT = 3;
-export function judgeAgainst(own: number, other: number): "same" | "apart" | null {
+export function judgeAgainst(own: number, other: number): "same" | "apart" | "beyond" | null {
   const sameWay = Math.sign(other) === Math.sign(own) && Math.sign(own) !== 0;
-  if (sameWay && Math.abs(other) > 2 * Math.abs(own)) return null;
+  if (sameWay && Math.abs(other) > 2 * Math.abs(own)) return Math.abs(other) >= ASSET_MIN_PCT ? "beyond" : null;
   if (sameWay && Math.abs(other) >= ASSET_MIN_PCT && Math.abs(other) >= Math.abs(own) / 2) return "same";
   if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - other) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) return "apart";
   return null;
@@ -26,18 +27,42 @@ export function movedWithMarket(own: number, sol: number): boolean {
   return Math.abs(sol) >= ASSET_MIN_PCT && Math.sign(own) === Math.sign(sol) && Math.abs(own) >= Math.abs(sol) / 2 && Math.abs(own) <= Math.abs(sol) * 2;
 }
 
+const QUIET_CODES = new Set(["no_clear_cause", "in_the_news"]);
+/**
+ * The answer a holding's why gives for a move of `own` (its 24-hour change), from what it was decided on. The one rule:
+ * why.ts decides each look with it, and whyHoldsNow re-applies it to today's move. In order: a comparison with the
+ * bigger price ("same", "apart", "beyond"); with nothing token-specific found, SOL's own move for SOL ("sol_market") or
+ * moving with SOL ("market"); a small move with no cause ("small"); otherwise the case file's own verdict (its code).
+ */
+export function answerAt(own: number, b: Omit<WhyBasis, "answer">): string {
+  const v = judge({ ...b.evidence, movePct: own }).verdicts;
+  const main = v[0].code;
+  if (b.other) {
+    const k = judgeAgainst(own, b.other.pct);
+    if (k) return k;
+  }
+  // Nothing token-specific: no cause, or only that it barely traded (with at most its sector moving the same way).
+  const causes = v.slice(1).filter((x) => x.cause).map((x) => x.code);
+  const quiet = QUIET_CODES.has(main) || (main === "thin_trading" && causes.every((c) => c === "sector_move"));
+  const sol = b.isSol ? own : b.sol;
+  if (quiet && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
+    if (b.isSol) return "sol_market";
+    if (movedWithMarket(own, sol)) return "market";
+  }
+  if (Math.abs(own) < ASSET_MIN_PCT && main === "no_clear_cause") return "small";
+  return main;
+}
+
 /**
  * Whether a saved why's sentence may sit beside the holding's 24-hour change now (the summary's line, the closed row's
- * peek, and whether the open row says prices have moved since): it fits the move (whyFits), and an answer that came
- * from comparing with something bigger (a coin, a stock's other versions, or SOL for "it moved with the market") still
- * holds against today's figure (the other price as it was at the look).
+ * peek, and whether the open row says prices have moved since): it fits the move (whyFits), and the same rule gives
+ * the same answer at today's move as it gave at the look (answerAt).
  */
 export function whyHoldsNow(w: HoldingWhy | undefined, nowChangePct: number | null, now = Date.now()): boolean {
   if (!whyFits(w, nowChangePct, now)) return false;
-  const a = w!.against;
-  if (!a) return true;
-  if (nowChangePct === null) return false;
-  return a.kind === "market" ? movedWithMarket(nowChangePct, a.pct) : judgeAgainst(nowChangePct, a.pct) === a.kind;
+  const b = w!.basis;
+  if (!b) return true;
+  return nowChangePct !== null && answerAt(nowChangePct, b) === b.answer;
 }
 
 /** A line that warns a holder rather than explains the price: liquidity pulled, holders leaving. One test, shared by

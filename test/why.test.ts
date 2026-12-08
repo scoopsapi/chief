@@ -84,6 +84,7 @@ describe("a warning under the answer: one shared test, and the short form a clos
 });
 
 import { judgeAgainst, movedWithMarket, whyHoldsNow, WHY_VERSION as V7, ASSET_MIN_PCT as MIN } from "../src/core/whyFresh";
+import { basisAt } from "./support/basis";
 describe("one comparison rule, and a saved answer shown only while today's figure gives it again (second review, item 1)", () => {
   it("judgeAgainst holds why.ts's rule: same way, at least 3% and half as far; or apart by at least 3% and half the move", () => {
     expect(MIN).toBe(3);
@@ -94,33 +95,38 @@ describe("one comparison rule, and a saved answer shown only while today's figur
     expect(judgeAgainst(-10, 20)).toBe("apart");
     expect(judgeAgainst(2, 1)).toBeNull();
   });
-  it("third review: \"same\" only up to twice the token's move; the same way and further is neither, never \"apart\"", () => {
-    expect(judgeAgainst(-3.1, -40)).toBeNull(); // the reviewer's case: never "it follows Zcash's price" beside a 40% fall
+  it("\"same\" only up to twice the token's move; the same way and further is \"beyond\" (from 3%), never \"apart\"", () => {
+    // Fourth review: the same way and more than twice as far is "beyond" from 3%, and no answer under it: never "apart".
+    expect(judgeAgainst(-3.1, -40)).toBe("beyond");
+    expect(judgeAgainst(-5, -40)).toBe("beyond");
+    expect(judgeAgainst(-1, -2.5)).toBeNull();
     expect(judgeAgainst(-9, -8.4)).toBe("same");
-    expect(judgeAgainst(-4.1, -8.4)).toBeNull(); // 8.4 is more than twice 4.1
+    expect(judgeAgainst(-4.1, -8.4)).toBe("beyond"); // 8.4 is more than twice 4.1
+    for (const own of [-30, -9, -3.1, -1, 1, 3.1, 9, 30]) for (const other of [-60, -40, -9, -3, -2.9, 2.9, 3, 9, 40, 60])
+      if (Math.sign(own) === Math.sign(other) && Math.abs(other) > 2 * Math.abs(own)) expect(judgeAgainst(own, other), `${own} ${other}`).toBe(Math.abs(other) >= 3 ? "beyond" : null);
     expect(judgeAgainst(-4.5, -8.4)).toBe("same");
     expect(judgeAgainst(8, 3.5)).toBe("apart");
     expect(judgeAgainst(-12, 20)).toBe("apart");
-    for (const own of [-30, -9, -3.1, 3.1, 9, 30]) for (const other of [-60, -40, -9, -3, 3, 9, 40, 60])
-      if (Math.sign(own) === Math.sign(other) && Math.abs(other) > 2 * Math.abs(own)) expect(judgeAgainst(own, other), `${own} ${other}`).toBeNull();
-    expect(V7).toBe(7);
+    expect(V7).toBe(8);
   });
   it("third review: \"it moved with the market\" is shown only while today's figure still moves with SOL's move at the look", () => {
     expect(movedWithMarket(-2.6, -5)).toBe(true);
     expect(movedWithMarket(-2.6, -2.9)).toBe(false); // SOL under 3%
-    const mkt = { v: V, mint: "M", at: new Date(Date.parse("2026-12-08T12:00:00Z") - 3600_000).toISOString(), windowMinutes: 1440, changePct: -2.6, verdict: "It moved with the market: SOL itself moved −5.0% over the day, and nothing token-specific stands out.", also: [], checked: [], callIds: [], against: { pct: -5, kind: "market" as const } };
+    const mkt = { v: V, mint: "M", at: new Date(Date.parse("2026-12-08T12:00:00Z") - 3600_000).toISOString(), windowMinutes: 1440, changePct: -2.6, verdict: "It moved with the market: SOL itself moved −5.0% over the day, and nothing token-specific stands out.", also: [], checked: [], callIds: [], basis: basisAt(-2.6, { sol: -5 }) };
+    expect(mkt.basis.answer).toBe("market");
     const at = Date.parse("2026-12-08T12:00:00Z");
     expect(whyHoldsNow(mkt, -2.6, at)).toBe(true);
     expect(whyHoldsNow(mkt, -4.0, at)).toBe(true);
     for (const now of [-0.9, 0.4, -11]) expect(whyHoldsNow(mkt, now, at), String(now)).toBe(false);
   });
-  const look = (changePct: number, against?: { pct: number; kind: "same" | "apart" }) => ({ v: V, mint: "M", at: new Date(Date.parse("2026-12-08T12:00:00Z") - 3600_000).toISOString(), windowMinutes: 1440, changePct, verdict: "x", also: [], checked: [], callIds: [], ...(against ? { against } : {}) });
+  const look = (changePct: number, coin?: number) => ({ v: V, mint: "M", at: new Date(Date.parse("2026-12-08T12:00:00Z") - 3600_000).toISOString(), windowMinutes: 1440, changePct, verdict: "x", also: [], checked: [], callIds: [], ...(coin !== undefined ? { basis: basisAt(changePct, { other: { kind: "coin", pct: coin } }) } : {}) });
   const NOWMS = Date.parse("2026-12-08T12:00:00Z");
   it("the reviewer's input: +8.0 against Zcash +3.5, now +4.1: no peek, not quoted; the two that must still show do", () => {
-    expect(whyHoldsNow(look(8, { pct: 3.5, kind: "apart" }), 4.1, NOWMS)).toBe(false);
-    expect(whyHoldsNow(look(-8.6, { pct: -8.4, kind: "same" }), -8.1, NOWMS)).toBe(true);
-    expect(whyHoldsNow(look(-12, { pct: 20, kind: "apart" }), -10, NOWMS)).toBe(true);
-    expect(whyHoldsNow(look(-12, { pct: 20, kind: "apart" }), null, NOWMS)).toBe(false);
+    expect(look(8, 3.5).basis!.answer).toBe("apart");
+    expect(whyHoldsNow(look(8, 3.5), 4.1, NOWMS)).toBe(false);
+    expect(whyHoldsNow(look(-8.6, -8.4), -8.1, NOWMS)).toBe(true);
+    expect(whyHoldsNow(look(-12, 20), -10, NOWMS)).toBe(true);
+    expect(whyHoldsNow(look(-12, 20), null, NOWMS)).toBe(false);
     expect(whyHoldsNow(look(-8.6), -8.1, NOWMS)).toBe(true); // no comparison: whyFits alone, as before
   });
 });

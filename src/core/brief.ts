@@ -68,9 +68,9 @@ const endSentence = (t: string) => (/[.!?…]$/.test(t.trim()) ? t.trim() : `${t
  * sentence of Claude's that already says the same thing ("though the news shows: It is in the news: ...").
  * A why explains the last day's move, so it is used only when it cannot contradict the line. What decides:
  * - the look: made with today's rules (whyIsCurrent), still fitting the holding's 24-hour move now (whyHoldsNow: under
- *   12 hours old, not flipped, not drifted far, and an answer from comparing with a coin or a stock's other versions
- *   still the same answer against today's figure), and its own move the same way as the day's move now, so a reason about a
- *   rise is never put under a fall; a look that found only "a small move for one day" is left out once the day has moved;
+ *   12 hours old, not flipped, not drifted far, and the same rule giving the same answer at today's move as at the
+ *   look's), and its own move the same way as the day's move now, so a reason about a
+ *   rise is never put under a fall (a "small move" answer stops holding once the day has moved, by the same rule);
  * - the holding's 24-hour change now (its row, the figure the page shows beside it): the same way as the line's move and
  *   at least MOVER_MIN_PCT, so the day really moved;
  * - on a move "since you last looked" (any span), the line first says that 24-hour change now, so the reason is plainly
@@ -94,8 +94,7 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
     looked !== null &&
     Math.sign(day) === Math.sign(m.pct) &&
     Math.abs(day) >= MOVER_MIN_PCT &&
-    Math.sign(looked) === Math.sign(day) &&
-    !/^A small move for one day/.test(w.verdict)
+    Math.sign(looked) === Math.sign(day)
       ? w
       : null;
   if (!why || day === null) return { line: move, why: null };

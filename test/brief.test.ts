@@ -8,6 +8,7 @@ import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
 import { checkText, type AnthropicLike } from "../src/core/decide";
 import { WHY_VERSION, whyFits } from "../src/core/whyFresh";
+import { basisAt } from "./support/basis";
 import type { HoldingWhy, Portfolio } from "../src/core/types";
 import { JUP, WIF, snapshot } from "./support/wallet";
 
@@ -353,7 +354,8 @@ describe("the whys", () => {
     expect(whyFits(flat, 3, Date.parse(NOW))).toBe(true);
     expect(templateLines({ ...i, rows: rowsAt(3), whys: { [WIF.mint]: flat } })).toContain("WIF rose 3.0% over the last day, adding $5.83 to your wallet.");
     // A look that found only "a small move for one day", once the day has moved 4%: left out.
-    const quiet = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2.8 };
+    const quiet = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2.8, basis: basisAt(2.8) };
+    expect(quiet.basis.answer).toBe("small"); // by the rule, not by its words: at +4.0% the same rule says something else
     expect(templateLines({ ...i, rows: rowsAt(4), whys: { [WIF.mint]: quiet } }).join(" ")).not.toMatch(/small move/);
   });
 
@@ -371,12 +373,12 @@ describe("the whys", () => {
     const rowsAt = (c: number) => input().rows.map((r) => (r.mint === WIF.mint ? { ...r, change24hPct: c } : r));
     const at = (c: number, w: HoldingWhy) => templateLines({ ...input(), rows: rowsAt(c), whys: { [WIF.mint]: w } }).find((l) => l.startsWith("WIF"))!;
     // The reviewer's input: at the look +8.0% and Zcash +3.5% ("apart"); now +4.1%, where +3.5% is the same move.
-    const apart = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only +3.5% over the day, so this move is this token's own market."), changePct: 8, against: { pct: 3.5, kind: "apart" as const } };
+    const apart = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only +3.5% over the day, so this move is this token's own market."), changePct: 8, basis: basisAt(8, { other: { kind: "coin", pct: 3.5 } }) };
     expect(at(4.1, apart)).toBe("WIF rose 4.1% over the last day, adding $7.88 to your wallet.");
     // Still quoted: −8.6 against Zcash −8.4 ("same"), now −8.1; −12 against Zcash +20 ("apart"), now −10.
-    const same = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day."), changePct: -8.6, against: { pct: -8.4, kind: "same" as const } };
+    const same = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day."), changePct: -8.6, basis: basisAt(-8.6, { other: { kind: "coin", pct: -8.4 } }) };
     expect(at(-8.1, same)).toMatch(/fell 8\.1% over the last day, .*\. ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8\.4% over the day\.$/);
-    const opposite = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this move is this token's own market."), changePct: -12, against: { pct: 20, kind: "apart" as const } };
+    const opposite = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this move is this token's own market."), changePct: -12, basis: basisAt(-12, { other: { kind: "coin", pct: 20 } }) };
     expect(at(-10, opposite)).toMatch(/fell 10% over the last day, .*\. Not Zcash's price: .*went the other way \(\+20% over the day\), so this move is this token's own market\.$/);
   });
 

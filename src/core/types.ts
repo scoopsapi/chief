@@ -215,7 +215,20 @@ export type HoldingWhy = {
   checked: { title: string; finding: string; status: "ok" | "no_data" | "error" }[]; // every question asked
   callIds: string[];
   desk?: { trader: string; at: string; outcome: string; pnlPct: number | null; note: string }; // Bumpwise Traders' note on this token, when they traded it
-  against?: { pct: number; kind: "same" | "apart" | "market" }; // the answer came from comparing with a bigger price (a coin, a stock's other versions, or SOL): its day move at the look, and which answer (judgeAgainst, movedWithMarket)
+  basis?: WhyBasis; // what the answer was decided on, so it is shown only while today's move gives the same answer (whyFresh.ts)
+};
+
+/**
+ * What a holding's answer was decided on, numbers only: the case file's measurements, the bigger price it was compared
+ * with (a coin, or a tokenized stock's other versions) and SOL's day move, all as at the look. answerAt (whyFresh.ts)
+ * gives the answer for any move of the token's own; `answer` is the one given at the look.
+ */
+export type WhyBasis = {
+  evidence: import("./verdict").Evidence;
+  other?: { kind: "coin" | "stock"; pct: number };
+  sol: number | null;
+  isSol: boolean;
+  answer: string;
 };
 
 /** Bumpwise Traders' public read of the market today (bumpwise.dev), credited wherever it is shown. */

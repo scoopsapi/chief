@@ -6,6 +6,7 @@ import { CallLog, noCache } from "../src/core/calls";
 import { CoinGecko } from "../src/core/cg";
 import { formatPct, formatPrice, investigate, judge, MAX_CALLS, roundTo15, windowFor, type Evidence } from "../src/core/investigate";
 import { explainHolding } from "../src/core/why";
+import { whyFits, whyHoldsNow } from "../src/core/whyFresh";
 import type { Candidate, CaseFile, WalletSnapshot } from "../src/core/types";
 import type { RwaDetail } from "../src/core/rwa";
 
@@ -637,7 +638,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const { w, urls, log } = await why(ZEC, -8.6, zecRoutes(-8.4));
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
     expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
-    expect(w.against).toEqual({ pct: -8.4, kind: "same" }); // saved, so it shows only while today's figure agrees
+    expect(w.basis).toMatchObject({ other: { kind: "coin", pct: -8.4 }, answer: "same", isSol: false }); // saved, so it shows only while today's figure agrees
     expect(w.checked.find((c) => c.title === "News")!.finding).toContain("below $800");
     expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/\$254,278\.18 sold, \$142,611\.86 bought \(net selling \$111,666\.32\)/);
     // Cost: the coin's day, week and month are one /coins/markets call (it replaced /simple/price, same credit), on top
@@ -723,14 +724,86 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const own = async (pct: number) => (await why(ZEC, -9, zecRoutes(pct), -0.5)).w.verdict;
     expect(await own(0.02)).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself barely moved over the day, so this move is this token's own market.");
     expect(await own(2.4)).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+2.4% over the day), so this move is this token's own market.");
-    expect((await why(ZEC, -9, zecRoutes(2.4), -0.5)).w.against).toEqual({ pct: 2.4, kind: "apart" });
+    expect((await why(ZEC, -9, zecRoutes(2.4), -0.5)).w.basis).toMatchObject({ other: { kind: "coin", pct: 2.4 }, answer: "apart" });
     for (const pct of [0.02, 2.4, -1.2]) expect(await own(pct)).not.toMatch(/9\.0%|−9%|0\.0%/);
   });
-  it("third review: ZEC −3.1% while Zcash fell 40%: no comparison sentence, the case file's own answer stands", async () => {
-    const { w } = await why(ZEC, -3.1, zecRoutes(-40));
-    expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
-    expect(w.against).toBeUndefined();
-    expect(JSON.stringify(w)).not.toMatch(/follows Zcash|moved only/);
+  // The property, end to end (fourth review): a why made at move X is shown beside move Y (whyHoldsNow) exactly when a
+  // fresh look at Y gives the same answer; and then the fresh look writes the very same sentence.
+  const sectorOf = (h24: number) => ({ data: [0, 1, 2, 3, 4].map((i) => ({ id: `solana_P${i}`, attributes: { price_change_percentage: { h24: String(h24 + (i - 2) * 0.1) } }, relationships: { base_token: { data: { id: `solana_T${i}` } } } })) });
+  const doge = (h24: string, sector?: number): Routes => ({
+    info: info(DOGE1, "DOGE-1", null, sector === undefined ? [] : [["meme", "Meme"]]),
+    pool: pool(DOGE1_POOL, DOGE1, h24, "44528.53", "696.96"),
+    trades: { data: [trade("buy", 197.05, wallet(0), 1), trade("sell", 150, wallet(1), 3)] },
+    ...(sector === undefined ? {} : { sector: sectorOf(sector) }),
+  });
+  const big = (sector?: number): Routes => ({
+    info: info(DOGE1, "DOGE-1", null, sector === undefined ? [] : [["meme", "Meme"]]),
+    pool: pool(DOGE1_POOL, DOGE1, "-5", "2000000", "900000"),
+    trades: { data: [trade("sell", 1000, wallet(0), 1), trade("buy", 800, wallet(1), 3)] },
+    ...(sector === undefined ? {} : { sector: sectorOf(sector) }),
+  });
+  const kinds: [string, string, Routes, number, number[]][] = [
+    ["coin: same", ZEC, zecRoutes(-8.4), -2.1, [-8.6, -6]],
+    ["coin: apart", ZEC, zecRoutes(20), -2.1, [-12, 8]],
+    ["coin: beyond", ZEC, zecRoutes(-40), -3, [-3.1, -5]],
+    ["sector", DOGE1, big(-19), -2.1, [-10, -12]],
+    ["thin trading", DOGE1, doge("6.2"), -0.5, [6.2, 3]],
+    ["market", DOGE1, big(), -5, [-2.6, -4]],
+    ["small move", DOGE1, big(), -0.5, [1.5, -2]],
+  ];
+  const Ys = [-40, -19, -12, -11, -10, -8.6, -8.1, -6, -5.1, -4, -3.1, -2.6, -2, -0.9, -0.5, 0.4, 1.5, 3, 4.1, 6.2, 8, 12.6, 20];
+  for (const [name, mint, routes, sol, Xs] of kinds) {
+    it(`whyHoldsNow agrees with the making rule: ${name}`, async () => {
+      const at = (pct: number) => why(mint, pct, routes, sol).then((r) => r.w);
+      const fresh = new Map<number, Awaited<ReturnType<typeof at>>>();
+      for (const y of Ys) fresh.set(y, await at(y));
+      for (const x of Xs) {
+        const made = await at(x);
+        expect(made.basis, `${name} at ${x}`).toBeDefined();
+        for (const y of Ys) {
+          const now = fresh.get(y)!;
+          const shown = whyHoldsNow(made, y, NOW.getTime());
+          const same = made.basis!.answer === now.basis!.answer;
+          expect(shown, `${name}: made at ${x} (${made.basis!.answer}), shown at ${y} (${now.basis!.answer})`).toBe(same && whyFits(made, y, NOW.getTime()));
+          if (shown) expect(now.verdict, `${name} ${x} -> ${y}`).toBe(made.verdict);
+        }
+      }
+    });
+  }
+  it("fourth review, pinned: a tokenized stock whose other versions fell 40% while it fell 3.1%: \"not simply\" its price", async () => {
+    const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+    const rwa = { mint: STOCK, rwaId: "tesla", name: "Tesla", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 300, coinId: `tesla-${x}` })), priceUsd: 300, referenceUsd: 300, callIds: [] } as unknown as RwaDetail;
+    const routes: Routes = { info: info(STOCK, "TSLAx", null, []), pool: pool(DOGE1_POOL, STOCK, "-3.1", "3000000", "11383000"), trades: { data: [] }, markets: rowsOf({ "tesla-a": [-39], "tesla-b": [-40], "tesla-c": [-41] }) };
+    const { w } = await why(STOCK, -3.1, routes, -3, rwa);
+    expect(w.verdict).toBe("Not simply Tesla's price: its other tokenized versions moved −40% over the day (the middle of 3), much further than this token.");
+    expect(w.basis).toMatchObject({ other: { kind: "stock", pct: -40 }, answer: "beyond" });
+    expect(whyHoldsNow(w, -3.1, NOW.getTime())).toBe(true);
+    expect(whyHoldsNow(w, -25, NOW.getTime())).toBe(false); // not "beyond" at −25 (and drifted too far anyway)
+  });
+  it("fourth review, pinned: the sector answer at −10% (Meme −19%) is shown at −10%, not at −5.1% or −0.5%", async () => {
+    const made = (await why(DOGE1, -10, big(-19), -2.1)).w;
+    expect(made.verdict).toBe("It moved with its sector: the Meme sector fell 19% in 24 hours");
+    expect(made.basis!.answer).toBe("sector_move");
+    expect(whyHoldsNow(made, -10, NOW.getTime())).toBe(true);
+    expect(whyHoldsNow(made, -5.1, NOW.getTime())).toBe(false);
+    expect(whyHoldsNow(made, -0.5, NOW.getTime())).toBe(false);
+  });
+  it("fourth review, pinned: \"barely traded\" and \"a small move\" hold only while today's move gives them again", async () => {
+    const thin = (await why(DOGE1, 6.2, doge("6.2"), -0.5)).w;
+    expect(thin.basis!.answer).toBe("thin_trading");
+    expect(whyHoldsNow(thin, 6.2, NOW.getTime())).toBe(true);
+    expect(whyHoldsNow(thin, 12.6, NOW.getTime())).toBe(false); // too far for $696.96 of trading on $44,528.53 to move it
+    const small = (await why(DOGE1, 1.5, big(), -0.5)).w;
+    expect(small.verdict).toBe("A small move for one day: nothing in its trades, holders, news or sector stands out.");
+    expect(whyHoldsNow(small, 2.4, NOW.getTime())).toBe(true);
+    expect(whyHoldsNow(small, 4.1, NOW.getTime())).toBe(false);
+  });
+  it("fourth review: ZEC −3.1% while Zcash fell 40% and SOL −3.0%: the coin's much bigger move is the answer, never the market's", async () => {
+    const { w } = await why(ZEC, -3.1, zecRoutes(-40), -3.0);
+    expect(w.verdict).toBe("ZEC here is Zcash on Solana, but Zcash itself fell 40% over the day, much further than this token, so this token did not simply follow Zcash's price.");
+    expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.basis).toMatchObject({ other: { kind: "coin", pct: -40 }, answer: "beyond" });
+    expect(JSON.stringify(w)).not.toMatch(/follows Zcash's price:|moved only|moved with the market/);
   });
   it("Zcash going the other way, further: said as such, never \"only\"", async () => {
     const { w } = await why(ZEC, -12, zecRoutes(20));
@@ -821,8 +894,8 @@ describe("a holding's why carries its own part only, never the desk's read of th
     expect(solWhy.verdict).toBe("It moved with the wider market; nothing in its own trades stands out.");
     const other = await explainHolding(WIF, snapshotFor(WIF, { symbol: "WIF" }), { changePct: -5, priceUsd: 1 }, { cg, now: () => NOW }, undefined, { solChangePct: -4 });
     expect(other.verdict).toBe("It moved with the market: SOL itself moved −4.0% over the day, and nothing token-specific stands out.");
-    expect(other.against).toEqual({ pct: -4, kind: "market" }); // so it is shown only while today's figure still fits
-    expect(solWhy.against).toBeUndefined(); // SOL's own sentence carries no figure
+    expect(other.basis).toMatchObject({ sol: -4, answer: "market" }); // so it is shown only while today's figure still fits
+    expect(solWhy.basis).toMatchObject({ isSol: true, answer: "sol_market" });
     for (const w of [solWhy, other]) expect(JSON.stringify(w)).not.toMatch(/Bumpwise|desk|reads the market|fear/i);
   });
 });
