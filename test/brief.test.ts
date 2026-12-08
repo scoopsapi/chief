@@ -2,7 +2,7 @@
 // what makes a card "the same" (so SOL's price drifting never asks Claude again, and "Got it" sticks).
 import { describe, expect, it } from "vitest";
 import { CallLog } from "../src/core/calls";
-import { BRIEF_PROMPT, BRIEF_PROMPT_OTHER, briefFacts, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
+import { BRIEF_PROMPT, BRIEF_PROMPT_OTHER, briefFacts, FINISHED, finishedLineReasons, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
 import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
 import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
@@ -145,11 +145,11 @@ const budget = { reserve: async () => "t", settle: async () => {} };
 
 describe("Claude writes the brief, code fills the numbers", () => {
   it("fills placeholders with code's figures", async () => {
-    const claude = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the day.", "{b3} led the moves at {b4}."] })]);
+    const claude = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the day.", "{b3}"] })]);
     const r = await writeBrief(input(), { anthropic: claude, budget, log: new CallLog(1) });
     expect(r.brief.wording).toBe("claude");
     expect(r.brief.lines[0]).toBe("Your wallet is $900.00, +2.0% over the day.");
-    expect(r.brief.lines[1]).toBe("WIF led the moves at +25%.");
+    expect(r.brief.lines[1]).toBe("WIF rose 25% over the last day, adding $40.00 to your wallet.");
     expect(r.call?.label).toBe("Claude writes your brief");
   });
 
@@ -267,13 +267,65 @@ describe("what makes a card the same", () => {
 
 describe("the whys", () => {
   const why = (mint: string, verdict: string) => ({ mint, at: NOW, windowMinutes: 1440, changePct: 25, verdict, also: ["Its sector rose 4% too."], checked: [], callIds: ["cg-30"] });
-  it("each mover carries what code found about why it moved, and the template says it", () => {
+  it("each mover is one finished line, written by code: what it did, what that did to the wallet, and why", () => {
     const i = input({ whys: { [WIF.mint]: why(WIF.mint, "One wallet bought 41% of the day's volume.") } });
     const b = briefFacts(i);
-    const w = b.facts.find((f) => /^why WIF moved/.test(f.label))!;
-    expect(w).toMatchObject({ unit: "text", display: "One wallet bought 41% of the day's volume.", callIds: ["cg-30"], ours: true });
-    expect(b.facts.find((f) => /^more on WIF/.test(f.label))?.display).toBe("Its sector rose 4% too.");
-    expect(templateLines(i, b)).toContain("WIF +25% (+$40.00): One wallet bought 41% of the day's volume.");
+    const w = b.facts.find((f) => /^what WIF did/.test(f.label))!;
+    const line = "WIF rose 25% over the last day, adding $40.00 to your wallet. One wallet bought 41% of the day's volume.";
+    expect(w).toMatchObject({ unit: "text", display: line, ours: true });
+    expect(w.label.endsWith(FINISHED)).toBe(true);
+    expect(w.callIds).toEqual(expect.arrayContaining(["cg-9", "cg-30"]));
+    expect(b.facts.some((f) => /^more on WIF/.test(f.label))).toBe(false); // no loose "more on" text to paste around
+    expect(b.facts.some((f) => f.label === "a token that moved (its symbol, quoted data)")).toBe(false);
+    expect(templateLines(i, b)).toContain(line);
+    // A why that no longer fits the holding's move (it flipped since) is left out; the line says the move only.
+    const flipped = input({ whys: { [WIF.mint]: { ...why(WIF.mint, "Big sells outweighed big buys."), changePct: -20 } } });
+    expect(templateLines(flipped)).toContain("WIF rose 25% over the last day, adding $40.00 to your wallet.");
+  });
+
+  // The Dec 8 sentences, before: "ZEC moved −8.6%, costing this wallet −$352.98. No trades, holders or sector data explain
+  // it, though the news shows: Nothing in its trades, holders or sector explains it, but it is in the news: ..." and
+  // "SOL is also in the news: It is in the news: ...". The whys below are what the code now writes (investigate tests).
+  const ZEC_WHY = "This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market.";
+  const NEWS = 'It is in the news: "Solana Perps Faced $306M in Weekly Liquidations" (SolanaFloor)';
+  it("one clean sentence per holding on someone else's wallet, a headline after the answer, no doubled words", () => {
+    const i = input({
+      viewer: "other",
+      whys: {
+        [WIF.mint]: { ...why(WIF.mint, ZEC_WHY), also: ['It is in the news: "Zcash price falls below $800" (Crypto.news)'] },
+        [WSOL]: { ...why(WSOL, "It moved with the wider market; nothing in its own trades stands out."), changePct: -10, also: [NEWS] },
+      },
+    });
+    const lines = templateLines(i);
+    expect(lines).toContain(`WIF rose 25% over the last day, adding $40.00 to this wallet. ${ZEC_WHY} It is in the news: "Zcash price falls below $800" (Crypto.news).`);
+    expect(lines).toContain(`SOL fell 10% over the last day, costing this wallet $22.22. It moved with the wider market; nothing in its own trades stands out. ${NEWS}.`);
+    for (const l of lines) {
+      expect(l).not.toMatch(/in the news:.*in the news:/i);
+      expect(l).not.toMatch(/\b(you|your)\b/i);
+    }
+    // A verdict that already quotes the headline is not followed by it again.
+    const quoted = 'Nothing in its trades, holders or sector explains it, but it is in the news: "Zcash price falls below $800" (Crypto.news)';
+    const j = input({ whys: { [WIF.mint]: { ...why(WIF.mint, quoted), also: ['It is in the news: "Zcash price falls below $800" (Crypto.news)'] } } });
+    expect(templateLines(j)).toContain(`WIF rose 25% over the last day, adding $40.00 to your wallet. ${quoted}.`);
+  });
+
+  it("code refuses any wording of Claude's around a finished line, so a reason is never pasted into its own sentence", async () => {
+    const i = input({ viewer: "other", whys: { [WSOL]: { ...why(WSOL, "It moved with the wider market; nothing in its own trades stands out."), changePct: -10, also: [NEWS] } } });
+    const b = briefFacts(i);
+    const sol = b.facts.find((f) => /^what SOL did/.test(f.label))!.id;
+    const finished = new Set(b.facts.filter((f) => f.label.endsWith(FINISHED)).map((f) => f.id));
+    expect(finishedLineReasons([`SOL is also in the news: {${sol}}`], finished)).toEqual([`line 1: {${sol}} is a finished line: write it alone as its own line, with no words before or after it`]);
+    expect(finishedLineReasons([`{${sol}}`, `{${sol}}.`], finished)).toEqual([`line 2: {${sol}} is used twice`]);
+    expect(finishedLineReasons([`{${sol}}.`, "This wallet is {b1}."], finished)).toEqual([]);
+    // Wrapped twice: sent back, then the template; alone: taken as it is, with one full stop.
+    const wraps = fakeClaude([JSON.stringify({ lines: [`The news around it: {${sol}}`] }), JSON.stringify({ lines: [`SOL dropped: {${sol}}`] })]);
+    const r1 = await writeBrief(i, { anthropic: wraps, budget, log: new CallLog(1) });
+    expect(wraps.calls).toBe(2);
+    expect(r1.brief.wording).toBe("template");
+    const alone = fakeClaude([JSON.stringify({ lines: ["This wallet is {b1}, {b2} over the last day.", `{${sol}}.`] })]);
+    const r2 = await writeBrief(i, { anthropic: alone, budget, log: new CallLog(1) });
+    expect(r2.brief.wording).toBe("claude");
+    expect(r2.brief.lines[1]).toBe(`SOL fell 10% over the last day, costing this wallet $22.22. It moved with the wider market; nothing in its own trades stands out. ${NEWS}.`);
   });
   it("keeps the newest looks only", async () => {
     const { keepWhys, WHYS_KEEP } = await import("../src/core/why");
@@ -290,12 +342,12 @@ describe("the market backdrop from Bumpwise Traders' desk", () => {
   it("is a fact credited to the desk, and a template line", () => {
     const i = input({ market });
     const b = briefFacts(i);
-    expect(b.facts.find((f) => /Bumpwise Traders' public desk/.test(f.label))).toMatchObject({ display: "Extreme Fear (fear and greed index 13); SOL below its 50-day average; a broad sell-off", callIds: ["bw-1"] });
+    expect(b.facts.find((f) => /Bumpwise Traders' public desk/.test(f.label))).toMatchObject({ display: "The market: Extreme Fear; SOL below its 50-day average; a broad sell-off (Bumpwise Traders' desk).", callIds: ["bw-1"] });
     expect(templateLines(i, b)[1]).toBe("The market: Extreme Fear; SOL below its 50-day average; a broad sell-off (Bumpwise Traders' desk).");
   });
   it("adds a trader's note on a mover they traded", () => {
     const note = { mint: WIF.mint, symbol: "WIF", trader: "Breakout", at: NOW, outcome: "Hit its stop", pnlPct: -7.7, note: "Volume faded and the spike reversed." };
     const b = briefFacts(input({ market, deskNotes: { [WIF.mint]: note } }));
-    expect(b.facts.find((f) => /Breakout trader noted about WIF/.test(f.label))?.display).toBe("Volume faded and the spike reversed.");
+    expect(b.facts.find((f) => /Breakout trader noted about WIF/.test(f.label))?.display).toBe(`Bumpwise Traders' Breakout trader on WIF (Hit its stop): "Volume faded and the spike reversed."`);
   });
 });
