@@ -228,7 +228,6 @@ export type WhyBasis = {
   other?: { kind: "coin" | "stock"; pct: number };
   sol: number | null;
   isSol: boolean;
-  unread?: boolean; // a comparison was due (a tokenized stock, a wrapped coin) but its figure could not be read
   answer: string;
 };
 

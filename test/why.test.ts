@@ -129,7 +129,7 @@ describe("one comparison rule, and a saved answer shown only while today's figur
     expect(judgeAgainst(-4.5, -8.4)).toBe("same");
     expect(judgeAgainst(8, 3.5)).toBe("apart");
     expect(judgeAgainst(-12, 20)).toBe("apart");
-    expect(V7).toBe(10);
+    expect(V7).toBe(11);
   });
   it("third review: \"it moved with the market\" is shown only while today's figure still moves with SOL's move at the look", () => {
     expect(movedWithMarket(-2.6, -5)).toBe(true);

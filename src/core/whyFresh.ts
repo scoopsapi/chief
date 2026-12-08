@@ -1,9 +1,9 @@
 // Whether a stored "why it moved" can be reused: small on purpose, so the page can import it without the investigator.
 import type { HoldingWhy, WhyBasis } from "./types";
-import { judge } from "./verdict";
+import { judge, type UnreadPart } from "./verdict";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 10;
+export const WHY_VERSION = 11;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
@@ -66,13 +66,19 @@ export function answerAt(own: number, b: Omit<WhyBasis, "answer">): string {
   // For SOL itself the market is its own move: its row's 24-hour change, the same figure as `own`. (The look used to
   // take the SOL figure the agent passed in; in the app both are read from SOL's own row.)
   const sol = b.isSol ? own : b.sol;
-  // A token with something bigger to compare with (a tokenized stock, a wrapped coin) whose figure could not be read
-  // never gets "nothing token-specific stands out": nobody checked the one thing most likely to be it.
-  if (quiet && !b.unread && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
-    if (b.isSol) return "sol_market";
-    if (movedWithMarket(own, sol)) return "market";
+  // A sentence that says nothing stood out is given only when what it names was read (evidence.unread): otherwise the
+  // case file's own leading line stands ("No clear cause found", or a headline), which claims nothing about the checks.
+  const missing = new Set(b.evidence.unread ?? []);
+  const read = (...parts: UnreadPart[]) => parts.every((p) => !missing.has(p));
+  if (quiet && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
+    // "It moved with the wider market; nothing in its own trades stands out."
+    if (b.isSol && read("trades")) return "sol_market";
+    // "It moved with the market: ... nothing token-specific stands out." Also needs the token's own identity and, for a
+    // tokenized stock or a wrapped coin, the comparison that would have found its own story.
+    if (!b.isSol && movedWithMarket(own, sol) && read("info", "trades", "holders", "news", "sector", "liquidity", "coin", "comparison")) return "market";
   }
-  if (Math.abs(own) < ASSET_MIN_PCT && main === "no_clear_cause") return "small";
+  // "A small move for one day: nothing in its trades, holders, news or sector stands out."
+  if (Math.abs(own) < ASSET_MIN_PCT && main === "no_clear_cause" && read("trades", "holders", "news", "sector")) return "small";
   return main;
 }
 

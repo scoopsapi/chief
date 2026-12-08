@@ -16,7 +16,7 @@
 import { CallError, type CallRecord } from "./calls";
 import type { CoinGecko, NewsItem } from "./cg";
 import { cleanSymbol, FactList, formatUsd, ids, shortAddress } from "./detectors/format";
-import { formatPct, HOLDERS_FALLING_PCT, judge, NEWS_HOURS, plainPct, SECTOR_MIN_TOKENS, windowWords, YOUNG_TOKEN_HOURS, type Evidence } from "./verdict";
+import { formatPct, HOLDERS_FALLING_PCT, judge, NEWS_HOURS, plainPct, SECTOR_MIN_TOKENS, windowWords, YOUNG_TOKEN_HOURS, type Evidence, type UnreadPart } from "./verdict";
 // The rules and their constants live in verdict.ts (pure, shared with the page); named here as before.
 export * from "./verdict";
 import { cleanName, cleanQuote, cleanText } from "./sanitize";
@@ -414,6 +414,25 @@ export async function investigateWithEvidence(input: InvestigateInput, deps: Inv
     dayVolumeUsd: pool?.volume.h24 ?? null,
     poolCallIds: ids(poolCall),
   };
+  // What was not read, for a holding's why ("nothing stood out" only about what was read). A call that answered, even
+  // with nothing (404), is read; one that failed, timed out or was skipped by the call budget is not. A call that does
+  // not apply (no pool, no coin page, no category, a pool CoinGecko tracks no liquidity events for) is read, when what
+  // decided it was read. Not part of the case file: its facts and its cards are unchanged.
+  {
+    const answered = (r: Read<unknown> | null) => !!r && (r.ok || r.why === "not_found");
+    const infoRead = answered(infoR);
+    const coinUnresolved = !!ownCoinId && WRAPPED.test(ownCoinId) && !tracks;
+    const unread: UnreadPart[] = [];
+    if (!infoRead) unread.push("info");
+    if (pool ? !answered(tradesR) : !answered(poolR)) unread.push("trades");
+    if (!answered(holdersR)) unread.push("holders");
+    // News about a wrapped copy whose coin was not identified is about the copy, not the coin: not read.
+    if (coinId ? !(answered(newsR) && answered(insightsR)) || coinUnresolved : !infoRead) unread.push("news");
+    if (sectorId ? !answered(sectorR) : !infoRead) unread.push("sector");
+    if (liqR && !answered(liqR)) unread.push("liquidity");
+    if (coinUnresolved) unread.push("coin");
+    if (unread.length) ev.unread = unread;
+  }
   const put = (id: SectionId, title: string, status: Section["status"], finding: string, facts: Fact[]) => sections.set(id, { id, title, status, finding, facts });
   const failWords = (r: Read<unknown> | null, what: string) =>
     !r ? `${what}: not asked.` : !r.ok && r.why === "skipped" ? `${what}: skipped to stay within ${MAX_CALLS} CoinGecko calls.` : `CoinGecko did not answer about ${what}.`;

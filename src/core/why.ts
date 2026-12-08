@@ -185,10 +185,11 @@ export async function explainHolding(
   const sol = market?.solChangePct ?? null;
   let basis: WhyBasis | undefined;
   if (own !== null) {
-    // A comparison was due (a tokenized stock, or a wrapped coin) but its figure could not be read: saved, so neither
-    // this look nor a later replay says "nothing token-specific stands out" for it.
+    // What was not read, saved with the numbers: the case file's own unanswered calls, and a comparison that was due (a
+    // tokenized stock, or a wrapped coin) but could not be read. answerAt gives no "nothing stood out" sentence on it.
     const due = !!rwa || (!!tracks && mint !== SOL_MINT);
-    const b = { evidence: bareEvidence(evidence), ...(other ? { other } : {}), ...(due && !other ? { unread: true } : {}), sol, isSol: mint === SOL_MINT };
+    const unread = [...(evidence.unread ?? []), ...(due && !other ? (["comparison"] as const) : [])];
+    const b = { evidence: bareEvidence({ ...evidence, ...(unread.length ? { unread } : {}) }), ...(other ? { other } : {}), sol, isSol: mint === SOL_MINT };
     const answer = answerAt(own, b);
     basis = { ...b, answer };
     const fellOrRose = (x: number) => (x < 0 ? "fell" : "rose");

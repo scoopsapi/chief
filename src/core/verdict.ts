@@ -77,6 +77,10 @@ export type Evidence = {
   dayVolumeUsd?: number | null; // traded on the main pool in 24 hours
   tradesInWindow?: number | null; // trades read in the window (null: trades unknown)
   poolCallIds?: string[];
+  /** What a "nothing stood out" sentence would rest on but was NOT read: a call that failed, timed out or was skipped by
+   * the call budget (an answer of "nothing there", or a call that does not apply to this token, is read). Fixed keys
+   * only. judge never reads it; a holding's why gates its sentences on it (whyFresh.ts answerAt). */
+  unread?: UnreadPart[];
   tradeCallIds: string[];
   sector: { name: string; changePct: number; tokens: number; callIds: string[] } | null;
   liquidityRemovedPct: number | null; // net, of the pool 24 hours ago (estimated)
@@ -87,6 +91,11 @@ export type Evidence = {
   holdersChange24hPct: number | null; // only for tokens old enough to have holder data
   holderCallIds: string[];
 };
+
+/** info: the token's details; trades: its main pool and its trades; holders; news: news and insights about its coin;
+ * sector: its category's pools; liquidity: its pool's liquidity events (where CoinGecko tracks them); coin: the coin a
+ * wrapped copy stands for, not identified; comparison: that coin's, or a tokenized stock's other versions', day move. */
+export type UnreadPart = "info" | "trades" | "holders" | "news" | "sector" | "liquidity" | "coin" | "comparison";
 
 /** The same numbers with nothing but numbers (call ids, wallets and names emptied): what a holding's why saves so the
  * verdict can be judged again at another move (whyFresh.ts answerAt). */
