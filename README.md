@@ -9,7 +9,7 @@ account and Chief trades inside limits the blockchain enforces.
 
 Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superteam "Long Tail" hackathon (Consumer Apps).
 
-<!-- The judges' demo video link goes on its own line here, once the video exists. -->
+Demo video (2:33): **https://youtu.be/R8Xa3Zh64KQ**
 
 ![Chief's home page on the live site: "Know what's happening in your wallet, and why", "Nothing moves without your signature, unless you opt in to the Danger Zone.", a field to paste any Solana wallet, "See an example wallet", and the page's own illustration, labelled as made-up numbers](docs/screenshots/1-home.png)
 
