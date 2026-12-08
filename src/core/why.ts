@@ -115,7 +115,7 @@ export async function explainHolding(
   move: { changePct: number | null; priceUsd: number | null },
   deps: { cg: CoinGecko; now?: () => Date },
   rwa?: RwaDetail,
-  market?: { solChangePct: number | null; mood?: string | null },
+  market?: { solChangePct: number | null },
 ): Promise<HoldingWhy> {
   const now = deps.now?.() ?? new Date();
   const c = await investigate(
@@ -195,12 +195,12 @@ export async function explainHolding(
   const quiet = QUIET.test(verdict) || thin;
   if (quiet && move.changePct !== null && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
     const own = move.changePct;
-    const mood = market?.mood ? ` Bumpwise Traders' desk reads the market as ${market.mood}.` : "";
     const before = verdict;
     if (mint === SOL_MINT) {
-      verdict = `It moved with the wider market; nothing in its own trades stands out.${mood}`;
+      // Its own part only: the desk's read of the market shows once on the page, always current, never saved here.
+      verdict = "It moved with the wider market; nothing in its own trades stands out.";
     } else if (Math.sign(own) === Math.sign(sol) && Math.abs(own) >= Math.abs(sol) / 2 && Math.abs(own) <= Math.abs(sol) * 2) {
-      verdict = `It moved with the market: SOL itself moved ${pctWords(sol)} over the day, and nothing token-specific stands out.${mood}`;
+      verdict = `It moved with the market: SOL itself moved ${pctWords(sol)} over the day, and nothing token-specific stands out.`;
     }
     // Keep any headline next to the market reading.
     const headline = verdict !== before ? newsOnly(before) : null;

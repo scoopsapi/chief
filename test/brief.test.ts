@@ -419,3 +419,24 @@ describe("the market backdrop from Bumpwise Traders' desk", () => {
     expect(b.facts.find((f) => /Breakout trader noted about WIF/.test(f.label))?.display).toBe(`Bumpwise Traders' Breakout trader on WIF (Hit its stop): "Volume faded and the spike reversed."`);
   });
 });
+
+// The desk's read of the market is said once in the summary, through marketLine, and never inside a holding's why.
+import { marketLine } from "../src/core/brief";
+describe("the market in the summary: once, its label once", () => {
+  it("the label is never said twice, even when the desk's reason starts with it", () => {
+    expect(marketLine({ fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average; a broad sell-off" })).toBe("The market: Extreme Fear; SOL below its 50-day average; a broad sell-off (Bumpwise Traders' desk).");
+    expect(marketLine({ fearGreedLabel: "Extreme Fear", why: "extreme fear: SOL below its 50-day average." })).toBe("The market: Extreme Fear; SOL below its 50-day average (Bumpwise Traders' desk).");
+    expect(marketLine({ fearGreedLabel: "Fear", why: "Fear – SOL slid" })).toBe("The market: Fear; SOL slid (Bumpwise Traders' desk).");
+    expect(marketLine({ fearGreedLabel: "Greed", why: "" })).toBe("The market: Greed (Bumpwise Traders' desk).");
+  });
+  it("a mover's line never carries the desk's read: only the market line does, at most once", () => {
+    const market = { at: NOW, label: "bear", fearGreed: 7, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average, -18.0% over 7 days", callId: "bw-1" };
+    const sol = { v: WHY_VERSION, mint: WSOL, at: NOW, windowMinutes: 1440, changePct: -10, verdict: "It moved with the wider market; nothing in its own trades stands out.", also: [], checked: [], callIds: ["cg-2"] };
+    const i = input({ viewer: "other", market, whys: { [WSOL]: sol } });
+    const all = templateLines(i).join("\n");
+    expect(all.match(/Extreme Fear/gi)).toHaveLength(1);
+    expect(all.match(/50-day average/g)).toHaveLength(1);
+    const finished = briefFacts(i).facts.filter((f) => f.label.endsWith(FINISHED));
+    expect(finished.filter((f) => /Bumpwise Traders' desk|50-day/.test(f.display))).toHaveLength(1);
+  });
+});

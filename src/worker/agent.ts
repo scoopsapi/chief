@@ -892,9 +892,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         if (whyIsFresh(this.state.whys?.[m.mint])) continue;
         const row = rows.find((r) => r.mint === m.mint);
         try {
-          const mood = this.state.market ? `${this.state.market.fearGreedLabel.toLowerCase()} (${this.state.market.why})` : null;
           const solChangePct = rows.find((r) => r.native)?.change24hPct ?? snapshot.prices?.[WSOL_MINT]?.change24hPct ?? null;
-          const w = await explainHolding(m.mint, snapshot, { changePct: row?.change24hPct ?? null, priceUsd: row?.priceUsd ?? null }, { cg }, snapshot.rwa?.[m.mint] as RwaDetail | undefined, { solChangePct, mood });
+          const w = await explainHolding(m.mint, snapshot, { changePct: row?.change24hPct ?? null, priceUsd: row?.priceUsd ?? null }, { cg }, snapshot.rwa?.[m.mint] as RwaDetail | undefined, { solChangePct });
           const n = deskNotes[m.mint];
           fresh.push(n ? { ...w, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : w);
         } catch (e) {
@@ -1097,8 +1096,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       unpriced: [],
     };
     const rwaNow = JSON.parse(this.kvGet("rwaNow") ?? "{}") as Record<string, RwaDetail>;
-    const mood = this.state.market ? `${this.state.market.fearGreedLabel.toLowerCase()} (${this.state.market.why})` : null;
-    const found = await explainHolding(mint, snapshot, { changePct: row.change24hPct, priceUsd: row.priceUsd }, { cg }, rwaNow[mint], { solChangePct: rows.find((r) => r.native)?.change24hPct ?? null, mood });
+    const found = await explainHolding(mint, snapshot, { changePct: row.change24hPct, priceUsd: row.priceUsd }, { cg }, rwaNow[mint], { solChangePct: rows.find((r) => r.native)?.change24hPct ?? null });
     const n = (JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote>)[mint];
     const why = n ? { ...found, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : found;
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});

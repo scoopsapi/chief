@@ -629,7 +629,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const { fetchImpl, urls } = mockFetch(routes);
     const cg = new CoinGecko("test-key", log, noCache, fetchImpl);
     const snap = snapshotFor(mint, { symbol: mint === ZEC ? "ZEC" : mint === DOGE1 ? "DOGE-1" : "", topPool: mint === ZEC ? ZEC_POOL : DOGE1_POOL });
-    const w = await explainHolding(mint, snap, { changePct, priceUsd: 1 }, { cg, now: () => NOW }, rwa, { solChangePct, mood: null });
+    const w = await explainHolding(mint, snap, { changePct, priceUsd: 1 }, { cg, now: () => NOW }, rwa, { solChangePct });
     return { w, urls, log };
   }
 
@@ -796,5 +796,17 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     // Young versions: one with a month, none with a week: nothing said about the longer view.
     const { w: young } = await why(STOCK, -6.2, { ...base, markets: rowsOf({ "tesla-a": [-6.1, null, 3], "tesla-b": [-5.9], "tesla-c": [-6.4] }) }, -0.5, rwa);
     expect(young.also).toEqual([]);
+  });
+});
+
+describe("a holding's why carries its own part only, never the desk's read of the market", () => {
+  it("the market answers (SOL, and a token that moved with SOL) are saved without the desk's words", async () => {
+    const log = new CallLog(5);
+    const cg = new CoinGecko("test-key", log, noCache, mockFetch({}).fetchImpl);
+    const solWhy = await explainHolding(SOL, snapshotFor(SOL, { symbol: "SOL" }), { changePct: -4, priceUsd: 1 }, { cg, now: () => NOW }, undefined, { solChangePct: -4 });
+    expect(solWhy.verdict).toBe("It moved with the wider market; nothing in its own trades stands out.");
+    const other = await explainHolding(WIF, snapshotFor(WIF, { symbol: "WIF" }), { changePct: -5, priceUsd: 1 }, { cg, now: () => NOW }, undefined, { solChangePct: -4 });
+    expect(other.verdict).toBe("It moved with the market: SOL itself moved −4.0% over the day, and nothing token-specific stands out.");
+    for (const w of [solWhy, other]) expect(JSON.stringify(w)).not.toMatch(/Bumpwise|desk|reads the market|fear/i);
   });
 });

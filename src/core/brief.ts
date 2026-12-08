@@ -103,8 +103,15 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
   return { line: [move, ...dayWords, endSentence(why.verdict), ...(headline ? [endSentence(headline)] : [])].join(" "), why };
 }
 
-/** The market today as one finished line, credited to Bumpwise Traders' desk. */
-const marketLine = (m: MarketMood) => `The market: ${m.fearGreedLabel}; ${m.why.replace(/\.$/, "")} (Bumpwise Traders' desk).`;
+/** The market today as one finished line, credited to Bumpwise Traders' desk: its label once, then its reason (a
+ * reason that starts with the label again, "Extreme fear: ...", loses that start, so the label is never said twice).
+ * The only place the summary says the market: holdings' whys no longer carry the desk's read. */
+export const marketLine = (m: Pick<MarketMood, "fearGreedLabel" | "why">) => {
+  const label = m.fearGreedLabel.trim();
+  const esc = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const why = (label ? m.why.replace(new RegExp(`^\\s*${esc}\\s*(?:[:;,.]|\\p{Pd})?\\s*`, "iu"), "") : m.why).replace(/\.$/, "").trim();
+  return `The market: ${label}${why ? `; ${why}` : ""} (Bumpwise Traders' desk).`;
+};
 
 type Mover = { mint: string; symbol: string; pct: number; usd: number; basis: "since" | "24h" };
 
