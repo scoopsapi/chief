@@ -8,7 +8,7 @@ import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
 import { checkText, type AnthropicLike } from "../src/core/decide";
 import { WHY_VERSION, whyFits } from "../src/core/whyFresh";
-import type { Portfolio } from "../src/core/types";
+import type { HoldingWhy, Portfolio } from "../src/core/types";
 import { JUP, WIF, snapshot } from "./support/wallet";
 
 const NOW = "2026-12-03T14:00:00.000Z";
@@ -367,6 +367,19 @@ describe("the whys", () => {
     expect(line).not.toMatch(/8\.0%/);
   });
 
+  it("a comparison answer is quoted only while today's figure gives the same answer (second review, item 1)", () => {
+    const rowsAt = (c: number) => input().rows.map((r) => (r.mint === WIF.mint ? { ...r, change24hPct: c } : r));
+    const at = (c: number, w: HoldingWhy) => templateLines({ ...input(), rows: rowsAt(c), whys: { [WIF.mint]: w } }).find((l) => l.startsWith("WIF"))!;
+    // The reviewer's input: at the look +8.0% and Zcash +3.5% ("apart"); now +4.1%, where +3.5% is the same move.
+    const apart = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only +3.5% over the day, so this move is this token's own market."), changePct: 8, against: { pct: 3.5, kind: "apart" as const } };
+    expect(at(4.1, apart)).toBe("WIF rose 4.1% over the last day, adding $7.88 to your wallet.");
+    // Still quoted: −8.6 against Zcash −8.4 ("same"), now −8.1; −12 against Zcash +20 ("apart"), now −10.
+    const same = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day."), changePct: -8.6, against: { pct: -8.4, kind: "same" as const } };
+    expect(at(-8.1, same)).toMatch(/fell 8\.1% over the last day, .*\. ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8\.4% over the day\.$/);
+    const opposite = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this move is this token's own market."), changePct: -12, against: { pct: 20, kind: "apart" as const } };
+    expect(at(-10, opposite)).toMatch(/fell 10% over the last day, .*\. Not Zcash's price: .*went the other way \(\+20% over the day\), so this move is this token's own market\.$/);
+  });
+
   it("a why made with older rules is never quoted: the review's doubled SOL line", () => {
     const old = { ...why(WSOL, "SOL fell with the wider market (−10% over the day); nothing in its own trades stands out."), v: WHY_VERSION - 1, changePct: -10 };
     const lines = templateLines(input({ whys: { [WSOL]: old } }));
@@ -417,11 +430,12 @@ describe("the whys", () => {
 
 describe("the market backdrop from Bumpwise Traders' desk", () => {
   const market = { at: NOW, label: "bear", fearGreed: 13, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average; a broad sell-off", callId: "bw-1" };
-  it("is a fact credited to the desk, and a template line", () => {
+  it("is not in the summary at all: the strip right under it shows the desk's read, once", () => {
     const i = input({ market });
     const b = briefFacts(i);
-    expect(b.facts.find((f) => /Bumpwise Traders' public desk/.test(f.label))).toMatchObject({ display: "The market: Extreme Fear (Bumpwise Traders' desk).", callIds: ["bw-1"] });
-    expect(templateLines(i, b)[1]).toBe("The market: Extreme Fear (Bumpwise Traders' desk).");
+    expect(b.facts.some((f) => /market today|Bumpwise Traders' public desk/.test(f.label))).toBe(false);
+    for (const l of templateLines(i, b)) expect(l).not.toMatch(/The market|Extreme Fear|50-day/);
+    expect(BRIEF_PROMPT).not.toMatch(/market's line/);
   });
   it("adds a trader's note on a mover they traded", () => {
     const note = { mint: WIF.mint, symbol: "WIF", trader: "Breakout", at: NOW, outcome: "Hit its stop", pnlPct: -7.7, note: "Volume faded and the spike reversed." };
@@ -431,32 +445,30 @@ describe("the market backdrop from Bumpwise Traders' desk", () => {
 });
 
 // The desk's read of the market is said once in the summary, through marketLine, and never inside a holding's why.
-import { marketLine } from "../src/core/brief";
-describe("the market in the summary: the desk's label only; its reason shows once, in the strip under the summary", () => {
-  it("the label alone, credited; no label, no line (review 3)", () => {
-    expect(marketLine({ fearGreedLabel: "Extreme Fear" })).toBe("The market: Extreme Fear (Bumpwise Traders' desk).");
-    // The review's cases cut "Fear" off "Fearful" and "Fear and greed": with no reason in the line there is nothing to cut.
-    expect(marketLine({ fearGreedLabel: "Fear" })).toBe("The market: Fear (Bumpwise Traders' desk).");
-    expect(marketLine({ fearGreedLabel: "  " })).toBeNull();
-    const market = { at: NOW, label: "bear", fearGreed: 25, fearGreedLabel: "", why: "Fearful traders are selling.", callId: "bw-1" };
-    const i = input({ market });
-    expect(briefFacts(i).facts.some((f) => /Bumpwise/.test(f.label))).toBe(false);
-    expect(templateLines(i).join(" ")).not.toMatch(/market|Fearful/i);
-  });
-  it("a mover's line never carries the desk's read: only the market line does, at most once", () => {
+describe("the summary never says the market's mood (the strip under it does), whatever the desk's text", () => {
+  it("a mover's line never carries the desk's read, and there is no market line", () => {
     const market = { at: NOW, label: "bear", fearGreed: 7, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average, -18.0% over 7 days", callId: "bw-1" };
     const sol = { v: WHY_VERSION, mint: WSOL, at: NOW, windowMinutes: 1440, changePct: -10, verdict: "It moved with the wider market; nothing in its own trades stands out.", also: [], checked: [], callIds: ["cg-2"] };
     const i = input({ viewer: "other", market, whys: { [WSOL]: sol } });
     const all = templateLines(i).join("\n");
-    expect(all.match(/Extreme Fear/gi)).toHaveLength(1);
+    expect(all).not.toMatch(/Extreme Fear|The market/);
     // The desk's reason (its "why") is nowhere in the summary: not in a line, a fact Claude gets, or a label.
     expect(all).not.toMatch(/50-day/);
     for (const f of briefFacts(i).facts) expect(`${f.label} ${f.display}`).not.toMatch(/50-day|over 7 days/);
     // What the summary reads for a wallet that simply moved with the market (other voice):
-    expect(templateLines(i).slice(1)).toEqual([
-      "The market: Extreme Fear (Bumpwise Traders' desk).",
+    expect(templateLines(i)).toEqual([
+      "This wallet is $900.00, +2.0% over 24 hours.",
       "WIF rose 25% over the last day, adding $40.00 to this wallet.", // no look at WIF here, so its move only
       "SOL fell 10% over the last day, costing this wallet $22.22. It moved with the wider market; nothing in its own trades stands out.",
     ]);
+  });
+});
+
+describe("a quiet wallet's summary: one plain line, no market", () => {
+  it("little changed since the last look", () => {
+    const market = { at: NOW, label: "bear", fearGreed: 7, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average", callId: "bw-1" };
+    const i = input({ since: YESTERDAY, market, viewer: "other" });
+    const flat = thenSnap(i.now, {}, 899);
+    expect(templateLines({ ...i, then: flat })).toEqual(["Little has changed: this wallet is $900.00, up 0.1%."]);
   });
 });

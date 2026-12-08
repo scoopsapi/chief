@@ -82,3 +82,25 @@ describe("a warning under the answer: one shared test, and the short form a clos
     expect(WHY_WARNING.test("holders are leaving: x")).toBe(true);
   });
 });
+
+import { judgeAgainst, whyHoldsNow, ASSET_MIN_PCT as MIN } from "../src/core/whyFresh";
+describe("one comparison rule, and a saved answer shown only while today's figure gives it again (second review, item 1)", () => {
+  it("judgeAgainst holds why.ts's rule: same way, at least 3% and half as far; or apart by at least 3% and half the move", () => {
+    expect(MIN).toBe(3);
+    expect(judgeAgainst(-8.6, -8.4)).toBe("same");
+    expect(judgeAgainst(8, 3.5)).toBe("apart"); // 3.5 is under half of 8
+    expect(judgeAgainst(4.1, 3.5)).toBe("same"); // ...but most of 4.1
+    expect(judgeAgainst(-12, 20)).toBe("apart");
+    expect(judgeAgainst(-10, 20)).toBe("apart");
+    expect(judgeAgainst(2, 1)).toBeNull();
+  });
+  const look = (changePct: number, against?: { pct: number; kind: "same" | "apart" }) => ({ v: V, mint: "M", at: new Date(Date.parse("2026-12-08T12:00:00Z") - 3600_000).toISOString(), windowMinutes: 1440, changePct, verdict: "x", also: [], checked: [], callIds: [], ...(against ? { against } : {}) });
+  const NOWMS = Date.parse("2026-12-08T12:00:00Z");
+  it("the reviewer's input: +8.0 against Zcash +3.5, now +4.1: no peek, not quoted; the two that must still show do", () => {
+    expect(whyHoldsNow(look(8, { pct: 3.5, kind: "apart" }), 4.1, NOWMS)).toBe(false);
+    expect(whyHoldsNow(look(-8.6, { pct: -8.4, kind: "same" }), -8.1, NOWMS)).toBe(true);
+    expect(whyHoldsNow(look(-12, { pct: 20, kind: "apart" }), -10, NOWMS)).toBe(true);
+    expect(whyHoldsNow(look(-12, { pct: 20, kind: "apart" }), null, NOWMS)).toBe(false);
+    expect(whyHoldsNow(look(-8.6), -8.1, NOWMS)).toBe(true); // no comparison: whyFits alone, as before
+  });
+});

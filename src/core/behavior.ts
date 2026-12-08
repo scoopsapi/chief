@@ -302,8 +302,9 @@ export function winRate(input: PatternInput): Draft | null {
       { key: "a", label: `tokens you came out ahead on, out of the ones you sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time (CoinGecko's profit and loss)`, value: wins.length, unit: "count", display: String(wins.length), callIds: c },
       { key: "b", label: `all the tokens you sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time`, value: closed.length, unit: "count", display: countText(closed.length, "token"), callIds: c },
       { key: "c", label: "your win rate across those tokens (our math)", value: rate, unit: "pct", display: pctText(rate), callIds: c, ours: true },
-      { key: "d", label: "your average realized win per winning token", value: avgWin, unit: "usd", display: formatUsd(avgWin), callIds: c, ours: true },
-      { key: "e", label: "your average realized loss per losing token", value: avgLoss, unit: "usd", display: formatUsd(avgLoss), callIds: c, ours: true },
+      // A side with none has no average to cite (never a "$0.00 average win"): its fact is left out.
+      ...(wins.length ? [{ key: "d", label: "your average realized win per winning token", value: avgWin, unit: "usd" as const, display: formatUsd(avgWin), callIds: c, ours: true }] : []),
+      ...(losses.length ? [{ key: "e", label: "your average realized loss per losing token", value: avgLoss, unit: "usd" as const, display: formatUsd(avgLoss), callIds: c, ours: true }] : []),
       { key: "f", label: "your net realized result across those tokens, all time (CoinGecko's profit and loss, our sum)", value: net, unit: "usd", display: signedUsd(net), callIds: c, ours: true },
     ],
     // No "$0.00 average win" when nothing came out ahead, and no "$0.00 average loss" when nothing lost.
@@ -313,7 +314,8 @@ export function winRate(input: PatternInput): Draft | null {
         ? "All time, all {b} you sold came out ahead, for a net {f} ({d} average win)."
         : "All time, you came out ahead on {a} of the {b} you sold, for a net {f} ({d} average win, {e} average loss).",
   };
-  if (losses.length >= 2 && wins.length >= 1 && avgLoss > avgWin) {
+  // "Losses larger" only when the two averages differ as printed, so it is never said beside "$75.00 against $75.00".
+  if (losses.length >= 2 && wins.length >= 1 && avgLoss > avgWin && formatUsd(avgLoss) !== formatUsd(avgWin)) {
     const winPcts = wins.map((t) => (t.avgSellUsd && t.avgBuyUsd ? (t.avgSellUsd / t.avgBuyUsd - 1) * 100 : NaN)).filter((x) => Number.isFinite(x) && x > 0);
     const pct = winPcts.length ? clamp(round5(median(winPcts)), DRAWDOWN_ORDER_MIN_PCT, DRAWDOWN_ORDER_MAX_PCT) : DRAWDOWN_ORDER_DEFAULT_PCT;
     d.rule = { type: "drawdown_from_cost", scope: { kind: "any_token" }, pct };
@@ -411,7 +413,8 @@ export function rebuyAfterLoss(input: PatternInput): Draft | null {
   // stated as the whole.
   const used = new Set<TradeEvent>();
   for (const s of again) for (const b of buys) if (b.mint === s.mint && b.at > s.at && b.at - s.at <= REBUY_HOURS * HOUR) used.add(b);
-  const backIn = [...used].every((b) => b.usd !== null) ? [...used].reduce((t, b) => t + (b.usd as number), 0) : 0;
+  const summed = [...used].every((b) => b.usd !== null) ? [...used].reduce((t, b) => t + (b.usd as number), 0) : 0;
+  const backIn = summed >= 0.01 ? summed : 0; // a figure only from one cent as printed, never "under $0.01 in all"
   const c = input.calls.trades;
   return {
     id: "rebuy_after_loss",

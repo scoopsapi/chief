@@ -120,8 +120,8 @@ export const TRADING_WORDS = {
   },
 } as const;
 
-/** The panel's first line, one sentence: the span read, how many trades, and how SOL moved meanwhile (said once here,
- * so a finding says the market again only when it explains much of that finding). */
+/** The panel's first line, one sentence: the span read, how many trades, and how SOL moved meanwhile. The only place
+ * the panel says the market: no finding mentions SOL's move (it says nothing about when a finding's tokens were held). */
 export function tradingIntro(t: Pick<TradingAnalysis, "window" | "trades" | "sol">, own: boolean): string {
   const w = TRADING_WORDS[own ? "own" : "other"];
   const span = t.window ? days(t.window.days) : "30 days";

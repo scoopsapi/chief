@@ -637,6 +637,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const { w, urls, log } = await why(ZEC, -8.6, zecRoutes(-8.4));
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
     expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.against).toEqual({ pct: -8.4, kind: "same" }); // saved, so it shows only while today's figure agrees
     expect(w.checked.find((c) => c.title === "News")!.finding).toContain("below $800");
     expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/\$254,278\.18 sold, \$142,611\.86 bought \(net selling \$111,666\.32\)/);
     // Cost: the coin's day, week and month are one /coins/markets call (it replaced /simple/price, same credit), on top
@@ -722,6 +723,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const own = async (pct: number) => (await why(ZEC, -9, zecRoutes(pct), -0.5)).w.verdict;
     expect(await own(0.02)).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself barely moved over the day, so this move is this token's own market.");
     expect(await own(2.4)).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+2.4% over the day), so this move is this token's own market.");
+    expect((await why(ZEC, -9, zecRoutes(2.4), -0.5)).w.against).toEqual({ pct: 2.4, kind: "apart" });
     for (const pct of [0.02, 2.4, -1.2]) expect(await own(pct)).not.toMatch(/9\.0%|−9%|0\.0%/);
   });
   it("Zcash going the other way, further: said as such, never \"only\"", async () => {

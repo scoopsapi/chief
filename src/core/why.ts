@@ -5,17 +5,15 @@ import type { CoinGecko } from "./cg";
 import type { RwaDetail } from "./rwa";
 import type { HoldingWhy, WalletSnapshot } from "./types";
 
-import { WHY_VERSION, WHY_WARNING } from "./whyFresh";
+import { ASSET_MIN_PCT, judgeAgainst, WHY_VERSION, WHY_WARNING } from "./whyFresh";
 export { WHY_FRESH_MS, WHY_VERSION, whyIsFresh } from "./whyFresh";
 /** The most holdings one run looks into on its own: the day's biggest movers, as many as the brief lists. */
 export const WHYS_PER_RUN = 3;
 /** The state keeps at most this many looks, the newest. */
 export const WHYS_KEEP = 16;
 
-/** Our rules for a tokenized stock: its other versions moving at least this much, the same way and at least half as far,
- * means the asset itself moved. This token moving at least ASSET_MIN_PCT and at least that far (and half its own move)
- * away from them means it moved on its own market. */
-export const ASSET_MIN_PCT = 3;
+/** Our rule for a tokenized stock and a wrapped coin (judgeAgainst in whyFresh.ts, one definition). */
+export { ASSET_MIN_PCT };
 
 /** A percent as printed: one decimal under 10, none from 10. */
 const shown = (n: number) => {
@@ -164,20 +162,24 @@ export async function explainHolding(
     also = [...(mainQuiet ? [] : [verdict]), ...(news ? [news] : []), ...also];
     verdict = v;
   };
+  // Which answer a comparison gave, and the other price's day move at the look: saved, so the sentence is shown only
+  // while today's figure still gives the same answer (whyHoldsNow).
+  let against: HoldingWhy["against"];
   // A tokenized stock: did the asset itself move, or only this version of it?
   if (rwa && move.changePct !== null) {
     const a = await assetMove(rwa, deps.cg).catch(() => null);
     if (a) {
       const name = rwa.name || "the asset";
       const own = move.changePct;
-      const same = Math.sign(a.medianPct) === Math.sign(own) && Math.abs(a.medianPct) >= ASSET_MIN_PCT && Math.abs(a.medianPct) >= Math.abs(own) / 2;
+      const kind = judgeAgainst(own, a.medianPct);
       callIds.push(a.callId);
-      if (same) {
+      if (kind) against = { pct: a.medianPct, kind };
+      if (kind === "same") {
         priceOfSomethingElse(
           `${name} itself moved: its other tokenized versions moved ${pctWords(a.medianPct)} over the day too (the middle of ${a.versions}), so this is the price of ${name}, not this token's own market.`,
           longerView("Its tokenized versions", "are", a.medianPct, a.weekPct, a.monthPct),
         );
-      } else if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - a.medianPct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) {
+      } else if (kind === "apart") {
         // No figure of the token's own here: the row and the summary print its 24-hour change now.
         ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", a.medianPct, own, a.versions)}, so this move is this token's own market.`);
       }
@@ -192,15 +194,15 @@ export async function explainHolding(
       const own = move.changePct;
       const name = tracks.name;
       callIds.push(k.callId);
-      const same = Math.sign(k.pct) === Math.sign(own) && Math.abs(k.pct) >= ASSET_MIN_PCT && Math.abs(k.pct) >= Math.abs(own) / 2;
-      const apart = !same && Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - k.pct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2);
+      const kind = judgeAgainst(own, k.pct);
+      if (kind) against = { pct: k.pct, kind };
       // "ZEC here is Zcash on Solana". What the coin is (a privacy coin...) would need its own CoinGecko call per coin
       // (/coins/{id}): left out, by the standard the owner agreed on Dec 8.
       const here = `${c.subject.symbol ? `${c.subject.symbol} here` : "This token"} is ${name}${tracks.coinId === "solana" ? "" : " on Solana"}`;
       const coin = `${name} itself`;
-      if (same) {
+      if (kind === "same") {
         priceOfSomethingElse(`${here}, so it follows ${name}'s price: ${coin} ${k.pct < 0 ? "fell" : "rose"} ${sizeWords(k.pct)} over the day.`, longerView(name, "is", k.pct, k.weekPct, k.monthPct));
-      } else if (apart) {
+      } else if (kind === "apart") {
         ownMarket(`Not ${name}'s price: ${here.replace(/^This/, "this")}, but ${otherMoveWords(coin, k.pct, own)}, so this move is this token's own market.`);
       }
     }
@@ -240,6 +242,7 @@ export async function explainHolding(
     also: also.slice(0, 3),
     checked: (c.caseFile?.sections ?? []).filter((s) => s.id !== "price").map((s) => ({ title: s.title, finding: s.finding, status: s.status })),
     callIds: [...new Set(callIds)],
+    ...(against ? { against } : {}),
   };
 }
 

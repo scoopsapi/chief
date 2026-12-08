@@ -744,6 +744,25 @@ describe("the trading wording: every pattern, both voices, as the code prints it
     expect(line("win_rate", [], { pnl: evenWins }, "owner")).toBe("All time, you came out ahead on 2 of the 5 tokens you sold, for a net under $0.01 ($75.00 average win, $50.00 average loss).");
   });
 
+  it("second review: equal printed averages take the plain sentence; a side with none has no average fact; a sum under a cent is left out", () => {
+    // +75.001 x3 and -75.004 x2: "$75.00 against $75.00" would sit beside "lost more": the plain sentence, no alert.
+    const even = [1, 2, 3].map((i) => pnlEntry(tok(`p${i}`), 75.001)).concat([1, 2].map((i) => pnlEntry(tok(`n${i}`), -75.004)));
+    const d = winRate(input([], { pnl: even }))!;
+    expect(d.rule).toBeUndefined();
+    expect(line("win_rate", [], { pnl: even }, "owner")).toBe("All time, you came out ahead on 3 of the 5 tokens you sold, for a net +$75.00 ($75.00 average win, $75.00 average loss).");
+    // No wins: no "average win" fact for the model to cite; the facts left are numbered without a gap.
+    const none = [1, 2, 3, 4, 5].map((i) => pnlEntry(tok(`n${i}`), -10 * i));
+    const n = findPatterns(input([], { pnl: none }), NOW.toISOString())[0].finding;
+    expect(n.facts.map((f) => f.label).join(" | ")).not.toMatch(/average realized win/);
+    expect(n.facts.map((f) => f.id)).toEqual(n.facts.map((_, i) => `t${i + 1}`));
+    const all = [1, 2, 3, 4, 5].map((i) => pnlEntry(tok(`p${i}`), 10 * i));
+    expect(findPatterns(input([], { pnl: all }), NOW.toISOString())[0].finding.facts.map((f) => f.label).join(" | ")).not.toMatch(/average realized loss/);
+    // Buying back: priced, but under a cent in all: no figure ("under $0.01 in all" is never said).
+    const tiny = (label: string, start: number) => [buy(tok(label), start, 100, 1), sell(tok(label), start + H, 100, 0.5), buy(tok(label), start + 2 * H, 1, 0.003)];
+    const legs = [...tiny("a", t0), ...tiny("b", t0 + 50 * H), ...loser("c", t0 + 100 * H, null), ...loser("d", t0 + 150 * H, null)];
+    expect(line("rebuy_after_loss", legs, {}, "owner")).toBe("You bought tokens back soon after selling them at a loss: 2 of your 4 losing sales were followed by buys of the same token within a day.");
+  });
+
   it("buying back: every buy of the token within the day after each such sale, each once (review 5)", () => {
     // The review's case: after each of two losing sales, a $0.50 buy then a $1,000 buy within the day: $2,001.00 in all.
     const back = (label: string, start: number) => [buy(tok(label), start, 100, 1), sell(tok(label), start + H, 100, 0.5), buy(tok(label), start + 2 * H, 1, 0.5), buy(tok(label), start + 3 * H, 2000, 0.5)];

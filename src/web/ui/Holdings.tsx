@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
-import { whyFits, whyIsCurrent, whyIsSaved, whyWarning } from "../../core/whyFresh";
+import { whyHoldsNow, whyIsCurrent, whyIsSaved, whyWarning } from "../../core/whyFresh";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, money, pct, shortAddr, tokenAmount, toneOf } from "./format";
@@ -40,7 +40,7 @@ function WhyAnswer({ why, h, all, own }: { why: HoldingWhy; h: HoldingRow; all: 
   const tidy = (t: string) => tidyMints(t, all);
   // A saved look whose words no longer fit the move today is shown as what it is: an earlier look, dated, with the
   // move it explained beside the move now. (A second ask the same day returns this same saved look, at no cost.)
-  const stale = !whyFits(why, h.change24hPct);
+  const stale = !whyHoldsNow(why, h.change24hPct);
   return (
     <div className="h-why">
       {stale && (
@@ -167,7 +167,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
           const stored = state.whys?.[h.mint];
           const w = whyIsCurrent(stored) ? stored : undefined;
           // The one-line why shows only while it still fits the 24h change beside it, and always says when it was written.
-          const recent = !open[h.mint] && whyFits(w, h.change24hPct);
+          const recent = !open[h.mint] && whyHoldsNow(w, h.change24hPct);
           const sym = h.symbol ?? shortAddr(h.mint);
           return (
             <li key={h.mint} className="holding">
