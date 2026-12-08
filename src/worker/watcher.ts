@@ -24,10 +24,13 @@ const VIEW_TTL_MS = 10 * 60_000; // streaming continues this long after the page
 const STREAM_URL = "https://stream.coingecko.com/v1";
 
 export type WatchedToken = { mint: string; symbol?: string };
-type TokenState = { symbol?: string; wallets: string[]; history: [number, number][]; lastWake: Record<string, number> };
+/** lastMove: this token's last sharp move, so each wallet is told only about the tokens it holds. */
+type TokenState = { symbol?: string; wallets: string[]; history: [number, number][]; lastWake: Record<string, number>; lastMove?: { at: string; text: string } };
 /**
  * `visited`: each watched wallet's owner's last signed-in visit (ms), which decides whose tokens stay when the list is
- * full; `publicWallets`: the demo and sample wallets, which share a few slots below every owner.
+ * full; `publicWallets`: the demo and sample wallets, which share a few slots below every owner. `lastEventAt` and
+ * `lastEvent` are the old watcher-wide last move, which named any wallet's token to every wallet: no longer read or
+ * written, and dropped at the next save (the watch list is untouched).
  */
 type WatchState = { tokens: Record<string, TokenState>; viewers: Record<string, number>; visited?: Record<string, number>; publicWallets?: Record<string, boolean>; lastEventAt?: string; lastEvent?: string; streamMessages: number };
 
@@ -40,6 +43,8 @@ export class Watcher extends DurableObject<AppEnv> {
   }
 
   private async save(s: WatchState) {
+    delete s.lastEventAt;
+    delete s.lastEvent;
     await this.ctx.storage.put("state", s);
   }
 
@@ -125,7 +130,9 @@ export class Watcher extends DurableObject<AppEnv> {
   private statusFor(s: WatchState, wallet: string) {
     const mine = Object.entries(s.tokens).filter(([, t]) => t.wallets.includes(wallet)).map(([m]) => m);
     const streaming = this.ws !== null && mine.some((m) => this.streamed.has(m));
-    return { tokens: mine.length, mode: (mine.length ? (streaming ? "stream" : "poll") : "off") as "stream" | "poll" | "off", lastEventAt: s.lastEventAt, lastEvent: s.lastEvent };
+    // The latest sharp move among this wallet's own tokens, or none.
+    const last = mine.map((m) => s.tokens[m].lastMove).filter((x): x is { at: string; text: string } => !!x).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
+    return { tokens: mine.length, mode: (mine.length ? (streaming ? "stream" : "poll") : "off") as "stream" | "poll" | "off", lastEventAt: last?.at, lastEvent: last?.text };
   }
 
   async alarm() {
@@ -194,8 +201,7 @@ export class Watcher extends DurableObject<AppEnv> {
       if (!wallets.length) continue;
       for (const w of wallets) tok.lastWake[w] = now;
       const event: MoveEvent = { mint, symbol: tok.symbol, changePct: Math.round(move.changePct * 10) / 10, windowMinutes: WINDOW_MIN, fromUsd: move.fromUsd, toUsd: move.toUsd, at: new Date(now).toISOString() };
-      s.lastEventAt = event.at;
-      s.lastEvent = `${tok.symbol ?? mint.slice(0, 4)} ${event.changePct > 0 ? "+" : ""}${event.changePct}% in ${WINDOW_MIN} min`;
+      tok.lastMove = { at: event.at, text: `${tok.symbol ?? mint.slice(0, 4)} ${event.changePct > 0 ? "+" : ""}${event.changePct}% in ${WINDOW_MIN} min` };
       out.push({ event, wallets });
     }
     return out;

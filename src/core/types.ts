@@ -259,7 +259,7 @@ export type ChiefState = {
   hourlyFrom?: string | null;
   inFlight?: InFlightCall[];
   orders?: StandingOrder[];
-  watch?: { tokens: number; mode: "stream" | "poll" | "off"; lastEventAt?: string; lastEvent?: string };
+  watch?: { tokens: number; mode: "stream" | "poll" | "off"; lastEventAt?: string; lastEvent?: string; own?: boolean }; // own: the last move is this wallet's (set since it became per wallet)
   portfolio?: Portfolio | null;
   brief?: Brief | null;
   lastSeenAt?: string | null; // the owner's last visit (only the signed-in owner moves it)

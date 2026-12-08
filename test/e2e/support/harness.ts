@@ -246,7 +246,8 @@ export class Chief {
     const ns = (await this.mf.getDurableObjectNamespace("Watcher")) as unknown as DurableObjectNamespace;
     return ns.get(ns.idFromName("global")) as unknown as {
       track(wallet: string, tokens: { mint: string; symbol?: string }[], visitedAt?: number, isPublic?: boolean): Promise<{ tokens: number; mode: string }>;
-      status(wallet: string): Promise<{ tokens: number; mode: string }>;
+      status(wallet: string): Promise<{ tokens: number; mode: string; lastEventAt?: string; lastEvent?: string }>;
+      simulateMove(mint: string, changePct: number): Promise<{ woke: number }>;
       ranking(wallet: string): Promise<{ visited: number | null; isPublic: boolean }>;
     };
   }

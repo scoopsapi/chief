@@ -340,6 +340,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.sql`CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, at TEXT NOT NULL, body TEXT NOT NULL)`;
     this.sql`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)`;
     this.sql`CREATE TABLE IF NOT EXISTS snapshots (at TEXT PRIMARY KEY, body TEXT NOT NULL)`;
+    // A last sharp move saved before it was per wallet may name another wallet's token: drop it; the watcher's next
+    // answer (on a visit or after the next run) gives this wallet's own, or none.
+    const w = this.state?.watch;
+    if (w && !w.own && (w.lastEvent || w.lastEventAt)) this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode } });
   }
 
   /** The stored snapshot at or before `at` (the newest when `at` is omitted). */
@@ -479,7 +483,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (!this.state.wallet || this.state.status === "sleeping") return;
     this.clearStuckRun();
     if (this.state.status === "running") return;
-    this.setState({ ...this.state, watch: { ...(this.state.watch ?? { tokens: 0, mode: "poll" }), lastEventAt: event.at, lastEvent: `${event.symbol ?? event.mint.slice(0, 4)} ${event.changePct > 0 ? "+" : ""}${event.changePct}% in ${event.windowMinutes} min` } });
+    // This wallet's own token (the watcher wakes only the wallets that hold it).
+    this.setState({ ...this.state, watch: { ...(this.state.watch ?? { tokens: 0, mode: "poll" }), lastEventAt: event.at, lastEvent: `${event.symbol ?? event.mint.slice(0, 4)} ${event.changePct > 0 ? "+" : ""}${event.changePct}% in ${event.windowMinutes} min`, own: true } });
     await this.run("event", event);
   }
 
@@ -489,7 +494,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (!this.state.wallet || this.name.startsWith("peek-") || !this.state.nextRunAt) return;
     try {
       const w = await watcherStub(this.env).viewing(this.state.wallet);
-      this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
+      this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt, lastEvent: w.lastEvent, own: true } });
     } catch {
       /* watching is a bonus; the inbox works without it */
     }
@@ -510,7 +515,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const isPublic = this.kvGet("public") === "1";
     const visited = isPublic ? 0 : Number(this.kvGet("ownerVisitAt") ?? "0");
     const w = await watcherStub(this.env).track(this.state.wallet!, tokens, visited, isPublic);
-    this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt ?? this.state.watch?.lastEventAt, lastEvent: w.lastEvent ?? this.state.watch?.lastEvent } });
+    this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode, lastEventAt: w.lastEventAt, lastEvent: w.lastEvent, own: true } });
   }
 
   /** What the card signed with this transaction did, for the receipt's headline (display only; see ReceiptCard). */
