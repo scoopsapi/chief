@@ -322,7 +322,7 @@ export function winRate(input: PatternInput): Draft | null {
     const pct = winPcts.length ? clamp(round5(median(winPcts)), DRAWDOWN_ORDER_MIN_PCT, DRAWDOWN_ORDER_MAX_PCT) : DRAWDOWN_ORDER_DEFAULT_PCT;
     d.rule = { type: "drawdown_from_cost", scope: { kind: "any_token" }, pct };
     d.text = `Tell me if anything falls ${pct}% below what I paid`;
-    d.template = "Your losses ran larger than your wins ({e} average loss, {d} average win): all time, the {b} you sold came to {f}, with {a} ahead.";
+    d.template = "You lost more on each losing token than you made on each winner ({e} against {d} on average): all time, the {b} you sold came to {f}, with {a} ahead.";
   }
   return d;
 }
@@ -418,7 +418,8 @@ export function rebuyAfterLoss(input: PatternInput): Draft | null {
     const b = buys.find((x) => x.mint === s.mint && x.at > s.at && x.at - s.at <= REBUY_HOURS * HOUR && !used.has(x));
     if (b) used.add(b);
   }
-  const backIn = [...used].reduce((t, b) => t + (b.usd ?? 0), 0);
+  // Said only when every one of those buys has a price: a sum missing some would be stated as the whole.
+  const backIn = [...used].every((b) => b.usd !== null) ? [...used].reduce((t, b) => t + (b.usd as number), 0) : 0;
   const c = input.calls.trades;
   return {
     id: "rebuy_after_loss",

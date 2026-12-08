@@ -118,6 +118,38 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     expect(await panel.locator(".trading-finding").count()).toBe(0);
   });
 
+  it("a reading saved under the old wording: no count on the fold's header, and the panel says a new reading is on its way", async () => {
+    const C = await newKey();
+    await standardWallet(world, C.address);
+    ordinaryTrader(world, C.address);
+    await signIn(C);
+    await openFold("Your trading habits");
+    await page.locator('section.trading[data-status="ok"]').waitFor({ timeout: 40_000 });
+    const summary = page.locator("details.fold summary", { hasText: "Your trading habits" });
+    await expect.poll(() => summary.textContent()).toMatch(/\d+ found/);
+    // As right after a deploy: the saved reading is version 1. A failed try an hour's wait (set here) keeps the agent
+    // from reading again at once, so the page shows what a visitor sees until the next reading.
+    const here = page.url();
+    await page.goto("about:blank");
+    await chief.waitForState(C.address, (s) => s.status === "idle");
+    await chief.agentKv(C.address, "tradingFailed", "1");
+    await chief.agentKv(C.address, "tradingAt", new Date().toISOString());
+    for (let tries = 1; ; tries++) {
+      try {
+        await chief.patchState(C.address, (s) => ({ ...s, trading: { ...s.trading!, v: 1 } }));
+        break;
+      } catch (e) {
+        if (tries >= 4 || !/active references/.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, 3_000));
+      }
+    }
+    await page.goto(here);
+    await openFold("Your trading habits");
+    await page.locator("section.trading").getByText("Chief is reading your trades again; the new reading is on its way.").waitFor({ timeout: 40_000 });
+    expect(await summary.textContent()).not.toMatch(/found/);
+    expect(await page.locator(".trading-finding").count()).toBe(0);
+  });
+
   it("raised no page errors", () => {
     expect(errors).toEqual([]);
   });

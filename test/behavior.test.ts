@@ -27,7 +27,7 @@ import {
 } from "../src/core/behavior";
 import { checkLines, readYourTrading, TRADING_PROMPT, TRADING_PROMPT_OTHER, wordFindings } from "../src/core/yourTrading";
 import { knownCategories, validateParsed } from "../src/core/orders";
-import type { AnthropicLike } from "../src/core/decide";
+import { fill, type AnthropicLike } from "../src/core/decide";
 import { addr } from "./support/wallet";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -289,7 +289,7 @@ describe("findings, numbered, with their suggestions", () => {
     expect(out.map((n) => n.finding.id)).toEqual(["win_rate", "hold_losers"]); // six equal buys: no concentration
     const ids = out.flatMap((n) => n.finding.facts.map((f) => f.id));
     expect(ids).toEqual(ids.map((_, i) => `t${i + 1}`));
-    expect(out[0].finding.line).toBe("Your losses ran larger than your wins ($103.33 average loss, $45.00 average win): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.");
+    expect(out[0].finding.line).toBe("You lost more on each losing token than you made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.");
     expect(out[1].template).toMatch(/\{t7\}/);
     // win rate and hold-losers both suggest a drawdown on any token: only the first keeps it.
     expect(out[0].finding.suggestion?.rule.type).toBe("drawdown_from_cost");
@@ -613,7 +613,7 @@ describe("an example wallet's reading: worded for this wallet, read-only", () =>
       expect(n.finding.facts.map(({ label: _l, ...f }) => f)).toEqual(o.facts.map(({ label: _l, ...f }) => f));
       for (const f of n.finding.facts) expect(f.label).not.toMatch(YOU);
     });
-    expect(other[0].finding.line).toBe("Its losses ran larger than its wins ($103.33 average loss, $45.00 average win): all time, the 5 tokens this wallet sold came to −$220.00, with 2 ahead.");
+    expect(other[0].finding.line).toBe("This wallet lost more on each losing token than it made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens it sold came to −$220.00, with 2 ahead.");
     // Claude sees only the labels, not this line: the win count says it is out of the next fact's tokens, so the wording
     // keeps "2 of 5" rather than two separate counts (seen live: "sold 56 tokens at a profit and 99 tokens with ...").
     expect(other[0].finding.facts.slice(0, 2).map((f) => `${f.display}: ${f.label}`)).toEqual([
@@ -675,8 +675,8 @@ describe("the trading wording: every pattern, both voices, as the code prints it
   const line = (id: string, legs: TradeLeg[], o: Parameters<typeof input>[1], viewer: "owner" | "other") => findPatterns(input(legs, { ...o, viewer }), NOW.toISOString()).find((x) => x.finding.id === id)!.finding.line;
   const cases: [string, string, TradeLeg[], Parameters<typeof input>[1], string, string][] = [
     ["win_rate", "losses larger", [], { pnl },
-      "Your losses ran larger than your wins ($103.33 average loss, $45.00 average win): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.",
-      "Its losses ran larger than its wins ($103.33 average loss, $45.00 average win): all time, the 5 tokens this wallet sold came to −$220.00, with 2 ahead."],
+      "You lost more on each losing token than you made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.",
+      "This wallet lost more on each losing token than it made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens it sold came to −$220.00, with 2 ahead."],
     ["win_rate", "wins larger", [], { pnl: winners },
       "All time, you came out ahead on 3 of the 5 tokens you sold, for a net +$98.00 ($40.00 average win, $11.00 average loss).",
       "All time, this wallet came out ahead on 3 of the 5 tokens it sold, for a net +$98.00 ($40.00 average win, $11.00 average loss)."],
@@ -713,6 +713,22 @@ describe("the trading wording: every pattern, both voices, as the code prints it
     });
   }
 
+  it("no example-wallet line starts with \"Its\" or \"It\" (nothing yet for it to point to)", () => {
+    for (const [id, , legs, o] of cases) {
+      const l = line(id, legs, o, "other");
+      expect(l, l).not.toMatch(/^(Its|It)\b/);
+      if (/\b(its|it)\b/i.test(l)) expect(l.search(/\bthis wallet\b/i), l).toBeLessThan(l.search(/\b(its|it)\b/i));
+    }
+  });
+
+  it("buying back: no dollar figure unless every buy back counted has a price", () => {
+    const one = rebuys.map((l, i) => (i === 2 ? { ...l, toPriceUsd: null } : l)); // the first buy back has no price
+    expect(one[2].from).toBe(WSOL_MINT);
+    const d = rebuyAfterLoss(input(one))!;
+    expect(fill(d.template, Object.fromEntries(d.facts.map((f) => [f.key, f.display])))).toBe("You bought tokens back soon after selling them at a loss: 2 of your 4 losing sales were followed by a buy of the same token within a day.");
+    expect(d.facts.some((f) => f.key === "f")).toBe(false);
+  });
+
   it(`the market note: SOL fell at least ${MARKET_FELL_PCT}% AND at least ${MARKET_SHARE * 100}% of the finding's own drop; never a small part`, () => {
     // The live example: adds down 84%, SOL down 12%: no note. SOL −12% against a 20% fall: a note.
     const deep = { [WSOL_MINT]: price(100), [tok("f1")]: price(0.1), [tok("f2")]: price(0.08) };
@@ -721,12 +737,6 @@ describe("the trading wording: every pattern, both voices, as the code prints it
     expect(line("added_to_fallers", adds, { prices: mild, sol: { fromUsd: 100, toUsd: 88, changePct: -12 } }, "owner")).toMatch(/Much of this is the market: SOL itself moved −12%\.$/);
     expect(line("added_to_fallers", adds, { prices: mild, sol: { fromUsd: 100, toUsd: 92, changePct: -8 } }, "owner")).not.toMatch(/market/); // SOL under 10%
     expect(line("hold_losers", holding, { sol: { fromUsd: 100, toUsd: 130, changePct: 30 } }, "owner")).not.toMatch(/market/); // SOL rose
-  });
-
-  it("a buy back with no price: the count alone, no dollar figure", () => {
-    const unpriced = rebuys.map((l) => (l.to !== WSOL_MINT && l.from === WSOL_MINT ? { ...l, toPriceUsd: null } : l));
-    const d = rebuyAfterLoss(input(unpriced));
-    expect(d === null || !/back in/.test(d.template)).toBe(true);
   });
 
   it("the panel's intro: one sentence, every variant, both voices", () => {
