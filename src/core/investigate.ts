@@ -32,6 +32,18 @@ export const LIQUIDITY_PULLED_PCT = 30;
 /** Big sells at least this many times big buys, and at least MIN_PRESSURE_SHARE_PCT of the window's volume, dominate. */
 export const PRESSURE_RATIO = 2;
 export const MIN_PRESSURE_SHARE_PCT = 20;
+/**
+ * A sense of scale: one wallet's net trading, or the big trades' net, counts as a cause only when it is at least this
+ * share of the money in the main pool (when CoinGecko gives the pool's size). Buying 1% of a simple pool's liquidity
+ * moves its price by roughly 4%, so less than that cannot be what moved it. Our rule.
+ */
+export const MIN_CAUSE_POOL_PCT = 1;
+/**
+ * A token barely traded when its main pool saw less than THIN_DAY_USD of trading in 24 hours and that was less than
+ * THIN_DAY_POOL_PCT of the money in the pool: then a few small trades set the price, and that is the answer. Our rule.
+ */
+export const THIN_DAY_USD = 5_000;
+export const THIN_DAY_POOL_PCT = 5;
 /** A sector explains a move when it moved the same way by at least this much and at least half as far as the token. */
 export const SECTOR_MIN_PCT = 3;
 /** A sector needs at least this many other tokens with a price change to be measured. */
@@ -275,11 +287,16 @@ export type Evidence = {
   movePct: number | null; // the token's move in the window the verdict judges
   windowMinutes: number;
   moveCallIds: string[];
-  topSeller: { wallet: string; sharePct: number; callIds: string[] } | null; // its net selling, as a share of the pool's window volume
-  topBuyer: { wallet: string; sharePct: number; callIds: string[] } | null; // its net buying, likewise
+  topSeller: { wallet: string; sharePct: number; callIds: string[]; usd?: number } | null; // its net selling, as a share of the pool's window volume (and in dollars)
+  topBuyer: { wallet: string; sharePct: number; callIds: string[]; usd?: number } | null; // its net buying, likewise
   bigSellsUsd: number | null;
   bigBuysUsd: number | null;
+  biggestSellUsd?: number | null; // the biggest single sell and buy in the window
+  biggestBuyUsd?: number | null;
   windowVolumeUsd: number | null;
+  poolUsd?: number | null; // the money in the main pool now (its liquidity)
+  dayVolumeUsd?: number | null; // traded on the main pool in 24 hours
+  poolCallIds?: string[];
   tradeCallIds: string[];
   sector: { name: string; changePct: number; tokens: number; callIds: string[] } | null;
   liquidityRemovedPct: number | null; // net, of the pool 24 hours ago (estimated)
@@ -294,9 +311,11 @@ export type Evidence = {
 export type Verdict = { code: string; text: string; callIds: string[]; cause: boolean };
 
 /**
- * Our rules, in order of strength. Causes: liquidity pulled, one wallet behind the move (net of its trades the other
- * way), a sector move (same way, between half and twice as far), big trades on one side, losing holders. Context: news
- * in the last 48 hours, the token moving alone, its sector moving much further. With no cause: "no clear cause found".
+ * Our rules, in order of strength. Causes: liquidity pulled; the token barely trading (then its few small trades are the
+ * answer, and no single wallet or side of the trades is named as a cause on its own); one wallet behind the move (net of
+ * its trades the other way, and big enough against the pool); a sector move (same way, between half and twice as far);
+ * big trades on one side (big enough against the pool); losing holders. Context: news in the last 48 hours, the token
+ * moving alone, its sector moving much further. With no cause: "no clear cause found".
  */
 export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["severity"] } {
   const v: Verdict[] = [];
@@ -304,14 +323,31 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
   const down = m !== null && m < 0;
   const up = m !== null && m > 0;
   const win = windowWords(e.windowMinutes);
+  const pool = e.poolUsd ?? null;
+  const dayVol = e.dayVolumeUsd ?? null;
+  // Big enough to matter: at least MIN_CAUSE_POOL_PCT of the pool (unknown pool size: judged on volume shares alone).
+  const sizeable = (usd: number | undefined) => pool === null || pool <= 0 || usd === undefined || (usd / pool) * 100 >= MIN_CAUSE_POOL_PCT;
+  // Barely traded: then the trades are the answer as one sentence, never one small wallet "behind" the move.
+  const thin = m !== null && m !== 0 && pool !== null && pool > 0 && dayVol !== null && dayVol < THIN_DAY_USD && (dayVol / pool) * 100 < THIN_DAY_POOL_PCT;
   if (e.liquidityRemovedPct !== null && e.liquidityRemovedPct >= LIQUIDITY_PULLED_PCT) {
     v.push({ code: "liquidity_pulled", text: `liquidity was pulled: about ${plainPct(e.liquidityRemovedPct)} of its main pool removed in 24 hours`, callIds: e.liquidityCallIds, cause: true });
   }
-  if (down && e.topSeller && e.topSeller.sharePct >= ONE_WALLET_SHARE_PCT) {
-    v.push({ code: "one_wallet_sold", text: `one wallet (${shortAddress(e.topSeller.wallet)}) sold ${plainPct(e.topSeller.sharePct)} of the pool's volume in ${win}`, callIds: e.topSeller.callIds, cause: true });
+  if (thin && pool !== null && dayVol !== null) {
+    const biggest = down ? e.biggestSellUsd : e.biggestBuyUsd;
+    const big = typeof biggest === "number" && biggest > 0 ? ` (the biggest ${formatUsd(biggest)})` : "";
+    v.push({
+      code: "thin_trading",
+      text: `it barely traded: only ${formatUsd(dayVol)} changed hands on its main pool in 24 hours, against ${formatUsd(pool)} in the pool, so a few small trades${big} were enough to move its price`,
+      callIds: ids(e.poolCallIds, e.tradeCallIds, e.moveCallIds),
+      cause: true,
+    });
   }
-  if (up && e.topBuyer && e.topBuyer.sharePct >= ONE_WALLET_SHARE_PCT) {
-    v.push({ code: "one_wallet_bought", text: `one wallet (${shortAddress(e.topBuyer.wallet)}) bought ${plainPct(e.topBuyer.sharePct)} of the pool's volume in ${win}`, callIds: e.topBuyer.callIds, cause: true });
+  const usdWords = (usd: number | undefined) => (usd !== undefined && usd > 0 ? `${formatUsd(usd)} net, ` : "");
+  if (!thin && down && e.topSeller && e.topSeller.sharePct >= ONE_WALLET_SHARE_PCT && sizeable(e.topSeller.usd)) {
+    v.push({ code: "one_wallet_sold", text: `one wallet (${shortAddress(e.topSeller.wallet)}) sold ${usdWords(e.topSeller.usd)}${plainPct(e.topSeller.sharePct)} of the pool's trading in ${win}`, callIds: e.topSeller.callIds, cause: true });
+  }
+  if (!thin && up && e.topBuyer && e.topBuyer.sharePct >= ONE_WALLET_SHARE_PCT && sizeable(e.topBuyer.usd)) {
+    v.push({ code: "one_wallet_bought", text: `one wallet (${shortAddress(e.topBuyer.wallet)}) bought ${usdWords(e.topBuyer.usd)}${plainPct(e.topBuyer.sharePct)} of the pool's trading in ${win}`, callIds: e.topBuyer.callIds, cause: true });
   }
   if (m !== null && e.sector && Math.abs(m) >= SECTOR_MIN_PCT) {
     const s = e.sector.changePct;
@@ -319,7 +355,7 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
     const [as, am] = [Math.abs(s), Math.abs(m)];
     const sectorCalls = ids(e.sector.callIds, e.moveCallIds);
     if (sameWay && as >= SECTOR_MIN_PCT && as >= am / 2 && as <= am * 2) {
-      v.push({ code: "sector_move", text: `move explained by a sector move: the ${e.sector.name} sector ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: true });
+      v.push({ code: "sector_move", text: `it moved with its sector: the ${e.sector.name} sector ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: true });
     } else if (sameWay && as > am * 2) {
       v.push({ code: "sector_moved_more", text: `its sector moved further: the ${e.sector.name} sector ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: false });
     } else if (!sameWay || as < am / 4) {
@@ -330,10 +366,10 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
   if (e.bigSellsUsd !== null && e.bigBuysUsd !== null && vol && vol > 0) {
     const sells = e.bigSellsUsd;
     const buys = e.bigBuysUsd;
-    if (down && sells >= PRESSURE_RATIO * buys && (sells / vol) * 100 >= MIN_PRESSURE_SHARE_PCT) {
+    if (!thin && down && sells >= PRESSURE_RATIO * buys && (sells / vol) * 100 >= MIN_PRESSURE_SHARE_PCT && sizeable(sells - buys)) {
       v.push({ code: "big_sells_dominate", text: `big sells outweighed big buys: ${formatUsd(sells)} sold against ${formatUsd(buys)} bought in ${win}`, callIds: e.tradeCallIds, cause: true });
     }
-    if (up && buys >= PRESSURE_RATIO * sells && (buys / vol) * 100 >= MIN_PRESSURE_SHARE_PCT) {
+    if (!thin && up && buys >= PRESSURE_RATIO * sells && (buys / vol) * 100 >= MIN_PRESSURE_SHARE_PCT && sizeable(buys - sells)) {
       v.push({ code: "big_buys_dominate", text: `big buys outweighed big sells: ${formatUsd(buys)} bought against ${formatUsd(sells)} sold in ${win}`, callIds: e.tradeCallIds, cause: true });
     }
   }
@@ -515,6 +551,9 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
     newsCallIds: [],
     holdersChange24hPct: null,
     holderCallIds: [],
+    poolUsd: pool?.reserveUsd ?? null,
+    dayVolumeUsd: pool?.volume.h24 ?? null,
+    poolCallIds: ids(poolCall),
   };
   const put = (id: SectionId, title: string, status: Section["status"], finding: string, facts: Fact[]) => sections.set(id, { id, title, status, finding, facts });
   const failWords = (r: Read<unknown> | null, what: string) =>
@@ -595,19 +634,21 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
         if (topSeller && topSeller.net < 0) {
           const s = share(-topSeller.net);
           if (s !== null) {
-            ev.topSeller = { wallet: topSeller.wallet, sharePct: s, callIds: tradeIds };
+            ev.topSeller = { wallet: topSeller.wallet, sharePct: s, callIds: tradeIds, usd: -topSeller.net };
             facts.push(...fact({ label: `share of the pool's ${windowWords(win.minutes)} volume sold, net, by its biggest seller (${shortAddress(topSeller.wallet)})`, value: s, unit: "pct", display: plainPct(s), callIds: tradeIds, ours: true }));
           }
         }
         if (topBuyer && topBuyer.net > 0) {
           const s = share(topBuyer.net);
           if (s !== null) {
-            ev.topBuyer = { wallet: topBuyer.wallet, sharePct: s, callIds: tradeIds };
+            ev.topBuyer = { wallet: topBuyer.wallet, sharePct: s, callIds: tradeIds, usd: topBuyer.net };
             facts.push(...fact({ label: `share of the pool's ${windowWords(win.minutes)} volume bought, net, by its biggest buyer (${shortAddress(topBuyer.wallet)})`, value: s, unit: "pct", display: plainPct(s), callIds: tradeIds, ours: true }));
           }
         }
         ev.bigSellsUsd = sellUsd;
         ev.bigBuysUsd = buyUsd;
+        ev.biggestSellUsd = biggestSell?.usd ?? null;
+        ev.biggestBuyUsd = biggestBuy?.usd ?? null;
         ev.tradeCallIds = tradeIds;
         const net = buyUsd - sellUsd;
         const finding = [

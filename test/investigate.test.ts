@@ -243,7 +243,7 @@ describe("investigate: a fresh pump.fun token on PumpSwap", () => {
     expect(t.finding).toMatch(/^3 trades over \$10\.00 .* from 2 wallets: \$4,800\.00 sold, \$200\.00 bought \(net selling \$4,600\.00\)\. Biggest sell \$4,500\.00 by 9xQe…VFin\./);
     expect(c.reasonCodes).toEqual(["moved_down_55pct_60m", "liquidity_pulled", "one_wallet_sold", "big_sells_dominate"]);
     expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("liquidity was pulled: about 57% of its main pool removed in 24 hours");
-    expect(c.facts.find((f) => f.label === "also behind the move (our rules)")!.display).toBe("one wallet (9xQe…VFin) sold 48% of the pool's volume in 1 hour");
+    expect(c.facts.find((f) => f.label === "also behind the move (our rules)")!.display).toBe("one wallet (9xQe…VFin) sold $4,800.00 net, 48% of the pool's trading in 1 hour");
     expect(c.severity).toBe("high");
     expect(urls.length).toBe(5);
     expectFactsSound(c, log);
@@ -343,7 +343,7 @@ describe("investigate: verdicts on synthetic answers", () => {
   it("a sector move explains the move", async () => {
     const { c } = await run(WIF, wifSnap(), moveTrigger(-18, 60), { ...WIF_ROUTES, sector: sectorAll(-15) });
     expect(c.reasonCodes).toEqual(["moved_down_18pct_60m", "sector_move"]);
-    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("move explained by a sector move: the With Something sector fell 15% in 1 hour");
+    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("it moved with its sector: the With Something sector fell 15% in 1 hour");
     expect(c.severity).toBe("low");
   });
 
@@ -464,7 +464,7 @@ describe("judge: the verdict rules", () => {
     expect(codes({ topSeller: seller })).toEqual(["one_wallet_sold"]);
     expect(codes({ topSeller: seller, movePct: 30 })).toEqual(["no_clear_cause"]);
     expect(codes({ topBuyer: seller, movePct: 30 })).toEqual(["one_wallet_bought"]);
-    expect(judge({ ...base, topSeller: seller }).verdicts[0].text).toBe("one wallet (9xQe…VFin) sold 40% of the pool's volume in 1 hour");
+    expect(judge({ ...base, topSeller: seller }).verdicts[0].text).toBe("one wallet (9xQe…VFin) sold 40% of the pool's trading in 1 hour");
   });
   it("one wallet's share below 25% is not a cause", () => {
     expect(codes({ topSeller: { wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", sharePct: 24.9, callIds: ["cg-2"] } })).toEqual(["no_clear_cause"]);
@@ -474,7 +474,7 @@ describe("judge: the verdict rules", () => {
     expect(codes({ sector: sector(-18), movePct: -20 })).toEqual(["sector_move"]);
     expect(codes({ sector: sector(-40), movePct: -20 })).toEqual(["sector_move"]);
     expect(codes({ sector: sector(-41), movePct: -20 })).toEqual(["no_clear_cause", "sector_moved_more"]);
-    expect(judge({ ...base, sector: sector(18), movePct: 20 }).verdicts[0].text).toBe("move explained by a sector move: the AI sector rose 18% in 1 hour");
+    expect(judge({ ...base, sector: sector(18), movePct: 20 }).verdicts[0].text).toBe("it moved with its sector: the AI sector rose 18% in 1 hour");
     expect(codes({ sector: sector(-2), movePct: -2.5 })).toEqual(["no_clear_cause"]); // under 3%: too small to say
     expect(codes({ sector: sector(-6), movePct: -20 })).toEqual(["no_clear_cause"]); // between: neither
     expect(codes({ sector: sector(-1), movePct: -20 })).toEqual(["no_clear_cause", "moved_alone"]);
@@ -494,6 +494,62 @@ describe("judge: the verdict rules", () => {
     const all = judge({ ...base, liquidityRemovedPct: 50, liquidityCallIds: ["cg-9"], news48h: 1, newsCallIds: ["cg-6"], sector: { name: "AI", changePct: 0, tokens: 9, callIds: ["cg-5"] } });
     for (const v of all.verdicts) expect(v.callIds.length).toBeGreaterThan(0);
   });
+
+  // DOGE-1 on an example wallet, Dec 8 (the live "What Chief checked"): +6.2% over the day; 12 trades from 11 wallets,
+  // $726.00 bought and nothing sold, the biggest buy $197.05; the main pool holds $44,528.53 and saw $696.96 of trading.
+  const doge1: Partial<Evidence> = {
+    movePct: 6.2,
+    windowMinutes: 1440,
+    topBuyer: { wallet: "6LTDxxxxGoodLooking1111111111111111111VN9z", sharePct: 28.3, callIds: ["cg-2"], usd: 197.05 },
+    bigBuysUsd: 726,
+    bigSellsUsd: 0,
+    biggestBuyUsd: 197.05,
+    windowVolumeUsd: 696.96,
+    dayVolumeUsd: 696.96,
+    poolUsd: 44_528.53,
+    poolCallIds: ["cg-3"],
+    tradeCallIds: ["cg-2", "cg-3"],
+    sector: { name: "Doge", changePct: 4.1, tokens: 12, callIds: ["cg-5"] },
+  };
+  it("a token that barely traded: its few small trades are the answer, never one $197 wallet; the sector follows", () => {
+    const j = judge({ ...base, ...doge1 });
+    expect(j.verdicts.map((v) => v.code)).toEqual(["thin_trading", "sector_move"]);
+    expect(j.verdicts[0].text).toBe("it barely traded: only $696.96 changed hands on its main pool in 24 hours, against $44,528.53 in the pool, so a few small trades (the biggest $197.05) were enough to move its price");
+    expect(j.verdicts[1].text).toBe("it moved with its sector: the Doge sector rose 4.1% in 24 hours");
+    expect(j.verdicts[0].callIds).toEqual(["cg-3", "cg-2", "cg-1"]);
+    expect(j.severity).toBe("low");
+    // Before this rule the same evidence read as three causes pointing different ways.
+    expect(judge({ ...base, ...doge1, poolUsd: null }).verdicts.map((v) => v.code)).toEqual(["one_wallet_bought", "sector_move", "big_buys_dominate"]);
+  });
+  it("barely traded means under $5,000 in a day AND under 5% of the pool; a busy small pool is not thin", () => {
+    expect(codes({ ...doge1, dayVolumeUsd: 5_000 })).not.toContain("thin_trading");
+    expect(codes({ ...doge1, poolUsd: 20_000, dayVolumeUsd: 1_000 })).not.toContain("thin_trading"); // 5% of the pool
+    expect(codes({ ...doge1, poolUsd: 20_000, dayVolumeUsd: 999 })).toContain("thin_trading");
+    expect(codes({ ...doge1, dayVolumeUsd: null })).not.toContain("thin_trading");
+    expect(codes({ ...doge1, movePct: 0 })).not.toContain("thin_trading");
+    // A fall names the biggest sell; liquidity pulled still leads.
+    const down = judge({ ...base, ...doge1, sector: null, movePct: -7, biggestSellUsd: 88, liquidityRemovedPct: 40, liquidityCallIds: ["cg-9"] });
+    expect(down.verdicts.map((v) => v.code)).toEqual(["liquidity_pulled", "thin_trading"]);
+    expect(down.verdicts[1].text).toContain("(the biggest $88.00)");
+  });
+  it("a sense of scale: one wallet or the big trades count only at 1% of the pool or more, and say the dollars", () => {
+    const seller = (usd: number) => ({ wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", sharePct: 40, callIds: ["cg-2"], usd });
+    const big = { poolUsd: 1_000_000, dayVolumeUsd: 200_000 }; // busy: not thin
+    expect(codes({ ...big, topSeller: seller(9_999) })).toEqual(["no_clear_cause"]);
+    expect(codes({ ...big, topSeller: seller(10_000) })).toEqual(["one_wallet_sold"]);
+    expect(judge({ ...base, ...big, topSeller: seller(10_000) }).verdicts[0].text).toBe("one wallet (9xQe…VFin) sold $10,000.00 net, 40% of the pool's trading in 1 hour");
+    expect(codes({ ...big, bigSellsUsd: 20_000, bigBuysUsd: 10_001, windowVolumeUsd: 50_000 })).toEqual(["no_clear_cause"]); // net $9,999
+    expect(codes({ ...big, bigSellsUsd: 30_000, bigBuysUsd: 10_000, windowVolumeUsd: 50_000 })).toEqual(["big_sells_dominate"]);
+  });
+  // ZEC on an example wallet, Dec 8: −8.6% over the day; 23 trades over $11,383.00 (so about $11.4 million traded on its
+  // main pool that day), $254,278.18 sold and $142,611.86 bought. Why that net selling is not a cause, by our bar:
+  it("ZEC's big trades are not a cause: sells under twice the buys, and a few percent of the day's trading", () => {
+    const zec: Partial<Evidence> = { movePct: -8.6, windowMinutes: 1440, bigSellsUsd: 254_278.18, bigBuysUsd: 142_611.86, windowVolumeUsd: 11_383_000, tradeCallIds: ["cg-2"] };
+    expect(254_278.18 / 142_611.86).toBeLessThan(2); // 1.78 times the buys
+    expect((254_278.18 / 11_383_000) * 100).toBeLessThan(3); // 2.2% of the day's trading
+    expect(((254_278.18 - 142_611.86) / 11_383_000) * 100).toBeLessThan(1); // net selling: about 1% of the day
+    expect(codes(zec)).toEqual(["no_clear_cause"]);
+  });
 });
 
 describe("helpers", () => {
@@ -512,3 +568,4 @@ describe("helpers", () => {
     expect(windowFor(5000).key).toBe("h24");
   });
 });
+
