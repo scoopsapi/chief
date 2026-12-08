@@ -1,7 +1,7 @@
 // Plain wording used when Claude is unavailable, over its cap, or twice wrote something the validator refused. Built
 // from facts only (their labels and code-formatted displays), so every number still traces back to a call.
 import type { Candidate, CardKind, Fact } from "./types";
-import { cleanName, cleanSymbol, cleanText } from "./sanitize";
+import { cleanName, cleanQuote, cleanSymbol, cleanText } from "./sanitize";
 
 export function tokenLabel(c: Pick<Candidate, "subject">): string {
   return cleanSymbol(c.subject.symbol) || cleanName(c.subject.name) || "";
@@ -38,7 +38,7 @@ export function templateCard(c: Candidate): { title: string; body: string } {
   if (c.kind === "insight" && c.caseFile) {
     const price = c.caseFile.sections.find((x) => x.id === "price" && x.status === "ok");
     const checked = c.caseFile.sections.filter((x) => x.status === "ok" && x.id !== "price").map((x) => x.id);
-    const lead = price ? cleanText(price.finding, 220) : LEADS.insight;
+    const lead = price ? cleanQuote(price.finding, 220) : LEADS.insight; // keeps "from $1.20 to $1.42"
     const tail = checked.length ? ` I checked its ${checked.join(", ").replace(/, ([^,]*)$/, " and $1")}; the case file below has what I found.` : "";
     return { title: TITLES.insight(c, token), body: `${lead}${tail}` };
   }

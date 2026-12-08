@@ -2,7 +2,7 @@
 // about a token when they traded it. Public data only, read from the site's published file and cached; every piece is
 // treated as third-party text (cleaned, capped) and credited to Bumpwise Traders wherever it appears.
 import { fetchJson, type CallLog, type CallRecord, type JsonCache } from "./calls";
-import { cleanText } from "./sanitize";
+import { cleanQuote, cleanText } from "./sanitize";
 
 export const DESK_URL = "https://bumpwise.dev/data/site.json";
 export const DESK_PAGE = "https://bumpwise.dev";
@@ -15,7 +15,10 @@ export type DeskMarket = { at: string; label: string; fearGreed: number | null; 
 export type DeskNote = { mint: string; symbol: string; trader: string; at: string; outcome: string; pnlPct: number | null; note: string };
 export type Desk = { market: DeskMarket | null; notes: Record<string, DeskNote>; call: CallRecord };
 
-const str = (v: unknown, max: number) => cleanText(typeof v === "string" ? v.replace(/\$/g, "") : "", max);
+// Names and labels lose every "$" (a ticker like "$SOL" reads "SOL"); the desk's own prose, quoted as written, keeps a
+// dollar sign before a figure ("$285k"), like a news headline does (cleanQuote).
+const str = (v: unknown, max: number) => cleanText(typeof v === "string" ? v : "", max);
+const prose = (v: unknown, max: number) => cleanQuote(typeof v === "string" ? v : "", max);
 const num = (v: unknown) => {
   const n = typeof v === "number" ? v : Number(v);
   return v === null || v === undefined || v === "" || !Number.isFinite(n) ? null : n;
@@ -30,7 +33,7 @@ export function parseDesk(body: unknown, now = Date.now()): Omit<Desk, "call"> {
   if (m && typeof m === "object") {
     const at = String(m.at ?? "");
     if (Number.isFinite(Date.parse(at)) && now - Date.parse(at) <= MARKET_FRESH_MS) {
-      market = { at, label: str(m.label, 20), fearGreed: num(m.fear_greed), fearGreedLabel: str(m.fear_greed_label, 30), why: str(m.why, 200) };
+      market = { at, label: str(m.label, 20), fearGreed: num(m.fear_greed), fearGreedLabel: str(m.fear_greed_label, 30), why: prose(m.why, 200) };
     }
   }
   const notes: Record<string, DeskNote> = {};
@@ -43,7 +46,7 @@ export function parseDesk(body: unknown, now = Date.now()): Omit<Desk, "call"> {
     const pnl = num(t.pnl_pct);
     // What went wrong when it lost, what held when it won; the thesis while the trade is still open.
     const text = t.open ? t.thesis : pnl !== null && pnl < 0 ? (lesson.failed ?? lesson.held) : (lesson.held ?? lesson.failed);
-    const note = str(text, 220);
+    const note = prose(text, 220);
     if (!note) continue;
     notes[mint] = { mint, symbol: str(t.symbol, 16), trader: str(t.name ?? t.aka, 20) || "a trader", at, outcome: str(t.open ? "still open" : t.status, 40), pnlPct: pnl, note };
   }

@@ -16,7 +16,7 @@
 import { CallError, type CallRecord } from "./calls";
 import type { CoinGecko, NewsItem } from "./cg";
 import { cleanSymbol, FactList, formatUsd, ids, shortAddress } from "./detectors/format";
-import { cleanName, cleanText } from "./sanitize";
+import { cleanName, cleanQuote, cleanText } from "./sanitize";
 import type { Candidate, CaseFile, Fact, WalletSnapshot } from "./types";
 
 // ----------------------------------------------------------------------------------------------- our rules
@@ -680,13 +680,13 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
       facts.push(...fact({ label: `CoinGecko news and insights about ${label} in the last ${NEWS_HOURS} hours`, value: n, unit: "count", display: String(n), callIds: callIdsNews }));
       for (const a of articles.slice(0, 3)) {
         const url = safeUrl(a.url);
-        const t = cleanText(a.title, 120);
+        const t = cleanQuote(a.title, 120);
         if (!t || !url || !newsR?.ok) continue;
         // The page draws a news fact as a link: label = the headline, value = the article URL, display = the source.
         facts.push(...fact({ label: t, value: url, unit: "text", display: cleanText(a.source, 40) || "CoinGecko", callIds: [newsR.call.id], asOf: a.postedAt! }));
       }
       for (const i of insights.slice(0, 2)) {
-        const t = cleanText(i.title, 120);
+        const t = cleanQuote(i.title, 120);
         if (!t || !insightsR?.ok) continue;
         facts.push(...fact({ label: t, value: `https://www.coingecko.com/en/coins/${coinId}`, unit: "text", display: "CoinGecko insight", callIds: [insightsR.call.id], asOf: i.postedAt! }));
       }
@@ -707,19 +707,19 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
         return n;
       };
       const linkable = articles
-        .filter((x) => safeUrl(x.url) && cleanText(x.title, 120))
+        .filter((x) => safeUrl(x.url) && cleanQuote(x.title, 120))
         .map((x, i) => ({ x, s: score(x.title) * 100 - i }))
         .sort((a, b) => b.s - a.s)[0]?.x;
       ev.newsTop = linkable
-        ? { title: cleanText(linkable.title, 120), source: cleanText(linkable.source, 40) || "CoinGecko" }
-        : insights[0] && cleanText(insights[0].title, 120)
-          ? { title: cleanText(insights[0].title, 120), source: "CoinGecko insight" }
+        ? { title: cleanQuote(linkable.title, 120), source: cleanText(linkable.source, 40) || "CoinGecko" }
+        : insights[0] && cleanQuote(insights[0].title, 120)
+          ? { title: cleanQuote(insights[0].title, 120), source: "CoinGecko insight" }
           : null;
       const missing = [newsR && !newsR.ok ? "news" : null, insightsR && !insightsR.ok ? "insights" : null].filter(Boolean);
       const finding =
         (n === 0
           ? `No CoinGecko news or insights about ${label} in the last ${NEWS_HOURS} hours.`
-          : `${n} CoinGecko item${n === 1 ? "" : "s"} about ${label} in the last ${NEWS_HOURS} hours, latest: "${cleanText((articles[0] ?? insights[0]).title, 120)}".`) +
+          : `${n} CoinGecko item${n === 1 ? "" : "s"} about ${label} in the last ${NEWS_HOURS} hours, latest: "${cleanQuote((articles[0] ?? insights[0]).title, 120)}".`) +
         (missing.length ? ` CoinGecko did not answer for ${missing.join(" and ")}.` : "");
       put("news", title, "ok", finding, facts);
     }
