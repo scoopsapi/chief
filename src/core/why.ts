@@ -1,12 +1,12 @@
 // Why a holding moved, for the brief and the holdings list: the "why did it move" case file, run on the holding's own
 // move over the last day, reduced to what the page and the brief need. Every finding is code's, from CoinGecko's data.
 import { investigateWithEvidence } from "./investigate";
-import { bareEvidence } from "./verdict";
+import { bareEvidence, judge } from "./verdict";
 import type { CoinGecko } from "./cg";
 import type { RwaDetail } from "./rwa";
 import type { HoldingWhy, WalletSnapshot, WhyBasis } from "./types";
 
-import { answerAt, ASSET_MIN_PCT, WHY_VERSION, WHY_WARNING } from "./whyFresh";
+import { answerAt, ASSET_MIN_PCT, WHY_VERSION, WHY_WARNING, whyLead } from "./whyFresh";
 export { WHY_FRESH_MS, WHY_VERSION, whyIsFresh } from "./whyFresh";
 /** The most holdings one run looks into on its own: the day's biggest movers, as many as the brief lists. */
 export const WHYS_PER_RUN = 3;
@@ -139,12 +139,15 @@ export async function explainHolding(
     { mint, snapshot, trigger: { kind: "move", changePct: move.changePct ?? 0, windowMinutes: 1440, fromUsd: null, toUsd: move.priceUsd, at: now.toISOString() } },
     { cg: deps.cg, now: deps.now },
   );
-  const main = c.facts.find((f) => f.label === "what we found (our rules)");
+  // The case file's verdicts, in judge's order (the case file and its cards keep it). The why leads with the first
+  // cause when there is one (whyLead, the rule answerAt uses too); the line that led the case file, if a context line,
+  // goes under it with the other context, in judge's order.
   const sentence = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
-  const causes = c.facts.filter((f) => f.label === "also behind the move (our rules)").map((f) => sentence(String(f.display)));
-  const context = c.facts.filter((f) => f.label === "context (our rules)").map((f) => sentence(String(f.display)));
+  const { lead, rest } = whyLead(judge(evidence).verdicts);
+  const causes = rest.filter((x) => x.cause).map((x) => sentence(x.text));
+  const context = rest.filter((x) => !x.cause).map((x) => sentence(x.text));
   let also = [...causes, ...context];
-  let verdict = main ? sentence(String(main.display)) : "No clear cause found in what CoinGecko shows.";
+  let verdict = lead ? sentence(lead.text) : "No clear cause found in what CoinGecko shows.";
   const callIds = [...new Set(c.facts.flatMap((f) => f.callIds))];
   const mainQuiet = QUIET.test(verdict);
   const news = newsOnly(verdict);
@@ -182,7 +185,10 @@ export async function explainHolding(
   const sol = market?.solChangePct ?? null;
   let basis: WhyBasis | undefined;
   if (own !== null) {
-    const b = { evidence: bareEvidence(evidence), ...(other ? { other } : {}), sol, isSol: mint === SOL_MINT };
+    // A comparison was due (a tokenized stock, or a wrapped coin) but its figure could not be read: saved, so neither
+    // this look nor a later replay says "nothing token-specific stands out" for it.
+    const due = !!rwa || (!!tracks && mint !== SOL_MINT);
+    const b = { evidence: bareEvidence(evidence), ...(other ? { other } : {}), ...(due && !other ? { unread: true } : {}), sol, isSol: mint === SOL_MINT };
     const answer = answerAt(own, b);
     basis = { ...b, answer };
     const fellOrRose = (x: number) => (x < 0 ? "fell" : "rose");

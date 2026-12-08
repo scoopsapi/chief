@@ -3,7 +3,7 @@ import type { HoldingWhy, WhyBasis } from "./types";
 import { judge } from "./verdict";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 9;
+export const WHY_VERSION = 10;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
@@ -38,6 +38,15 @@ export function movedWithMarket(own: number, sol: number): boolean {
 
 const QUIET_CODES = new Set(["no_clear_cause", "in_the_news"]);
 /**
+ * The answer a holding's why leads with: the case file's first cause when it found any, else its first line (which is
+ * then "no clear cause" or a headline). The case file and its cards keep judge's own order; only the why leads this way,
+ * so a context line ("it moved alone") never leads while a cause sits under it.
+ */
+export function whyLead<V extends { cause: boolean }>(verdicts: V[]): { lead: V; rest: V[] } {
+  const lead = verdicts.find((x) => x.cause) ?? verdicts[0];
+  return { lead, rest: verdicts.filter((x) => x !== lead) };
+}
+/**
  * The answer a holding's why gives for a move of `own` (its 24-hour change), from what it was decided on. The one rule:
  * why.ts decides each look with it, and whyHoldsNow re-applies it to today's move. In order: a comparison with the
  * bigger price ("same", "apart", "beyond"); with nothing token-specific found, SOL's own move for SOL ("sol_market") or
@@ -45,18 +54,21 @@ const QUIET_CODES = new Set(["no_clear_cause", "in_the_news"]);
  */
 export function answerAt(own: number, b: Omit<WhyBasis, "answer">): string {
   const v = judge({ ...b.evidence, movePct: own }).verdicts;
-  const main = v[0].code;
+  const { lead, rest } = whyLead(v);
+  const main = lead.code;
   if (b.other) {
     const k = judgeAgainst(own, b.other.pct);
     if (k) return k;
   }
   // Nothing token-specific: no cause, or only that it barely traded (with at most its sector moving the same way).
-  const causes = v.slice(1).filter((x) => x.cause).map((x) => x.code);
+  const causes = rest.filter((x) => x.cause).map((x) => x.code);
   const quiet = QUIET_CODES.has(main) || (main === "thin_trading" && causes.every((c) => c === "sector_move"));
   // For SOL itself the market is its own move: its row's 24-hour change, the same figure as `own`. (The look used to
   // take the SOL figure the agent passed in; in the app both are read from SOL's own row.)
   const sol = b.isSol ? own : b.sol;
-  if (quiet && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
+  // A token with something bigger to compare with (a tokenized stock, a wrapped coin) whose figure could not be read
+  // never gets "nothing token-specific stands out": nobody checked the one thing most likely to be it.
+  if (quiet && !b.unread && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
     if (b.isSol) return "sol_market";
     if (movedWithMarket(own, sol)) return "market";
   }

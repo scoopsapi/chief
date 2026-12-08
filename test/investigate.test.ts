@@ -742,7 +742,25 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     trades: { data: [trade("sell", 1000, wallet(0), 1), trade("buy", 800, wallet(1), 3)] },
     ...(sector === undefined ? {} : { sector: sectorOf(sector) }),
   });
+  // Sixth review: a context line first in the case file, a cause under it (the why leads with the cause).
+  const sellers = (sells: number[], buys: number[]) => ({ data: [...sells.map((u, i) => trade("sell", u, wallet(i), 1 + i)), ...buys.map((u, i) => trade("buy", u, wallet(10 + i), 2 + i))] });
+  const aloneButLeaving = (): Routes => ({
+    info: info(DOGE1, "DOGE-1", null, [["doge", "Doge"]]),
+    pool: pool(DOGE1_POOL, DOGE1, "-6", "3000000", "833"),
+    trades: sellers([500], []),
+    sector: sectorOf(6),
+    holders: { data: { attributes: { token_holders_list: [[new Date(NOW.getTime() - 30 * 3_600_000).toISOString(), 1000], [new Date(NOW.getTime() - 25 * 3_600_000).toISOString(), 1000], [NOW.toISOString(), 900]] } } },
+  });
+  const furtherButSold = (): Routes => ({
+    info: info(DOGE1, "DOGE-1", null, [["doge", "Doge"]]),
+    pool: pool(DOGE1_POOL, DOGE1, "-10", "1000000", "200000"),
+    trades: sellers([20_000, 20_000, 20_000], [1_000]),
+    sector: sectorOf(-25),
+  });
   const kinds: [string, string, Routes, number, number[]][] = [
+    ["a cause under a context line: holders", DOGE1, aloneButLeaving(), -0.5, [-6, -9]],
+    ["a cause under a context line: big sells", DOGE1, furtherButSold(), -0.5, [-10, -8]],
+    ["coin unread, SOL +4", ZEC, { ...zecRoutes(-8.4), markets: { status: 404, body: {} } }, 4, [2.9, 4]], // 404: no retry wait
     ["coin: same", ZEC, zecRoutes(-8.4), -2.1, [-8.6, -6]],
     ["coin: apart", ZEC, zecRoutes(20), -2.1, [-12, 8]],
     ["coin: beyond", ZEC, zecRoutes(-40), -3, [-3.1, -5]],
@@ -802,6 +820,42 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     expect(whyHoldsNow(w, -3.1, NOW.getTime())).toBe(true);
     expect(whyHoldsNow(w, -25, NOW.getTime())).toBe(false); // not "beyond" at −25 (and drifted too far anyway)
   });
+  it("sixth review, pinned: a cause leads the why, the context line that led the case file goes under it", async () => {
+    const leaving = (await why(DOGE1, -6, aloneButLeaving(), -0.5)).w;
+    expect(leaving.verdict).toBe("Holders are leaving: -10% holders in 24 hours");
+    expect(leaving.also).toEqual(["It moved alone: the Doge sector moved +6% in 24 hours"]);
+    expect(leaving.basis!.answer).toBe("holders_falling");
+    const sold = (await why(DOGE1, -10, furtherButSold(), -0.5)).w;
+    expect(sold.verdict).toBe("Big sells outweighed big buys: $60,000.00 sold against $1,000.00 bought in 24 hours");
+    expect(sold.also).toEqual(["Its sector moved further: the Doge sector fell 25% in 24 hours"]);
+    expect(sold.basis!.answer).toBe("big_sells_dominate");
+    // The case file itself keeps judge's order: its first line is still the context line.
+    const log = new CallLog(5);
+    const cg = new CoinGecko("test-key", log, noCache, mockFetch(furtherButSold()).fetchImpl);
+    const c = await investigate({ mint: DOGE1, snapshot: snapshotFor(DOGE1, { symbol: "DOGE-1", topPool: DOGE1_POOL }), trigger: { kind: "move", changePct: -10, windowMinutes: 1440, fromUsd: null, toUsd: 1, at: NOW.toISOString() } }, { cg, now: () => NOW });
+    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("its sector moved further: the Doge sector fell 25% in 24 hours");
+    expect(c.reasonCodes).toEqual(["moved_down_10pct_1440m", "sector_moved_more", "big_sells_dominate"]);
+  });
+  it("sixth review, pinned: a coin or stock whose figure could not be read never gets \"nothing token-specific stands out\"", async () => {
+    const down = { ...zecRoutes(-8.4), markets: { status: 500, body: {} } };
+    const up = (await why(ZEC, 2.9, down, 4)).w;
+    expect(up.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(up.basis).toMatchObject({ unread: true, answer: "in_the_news" });
+    const fell = (await why(ZEC, -4, down, -4)).w;
+    expect(fell.verdict).not.toMatch(/moved with the market|token-specific/);
+    expect(fell.basis!.unread).toBe(true);
+    const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+    const rwa = { mint: STOCK, rwaId: "tesla", name: "Tesla", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 300, coinId: `tesla-${x}` })), priceUsd: 300, referenceUsd: 300, callIds: [] } as unknown as RwaDetail;
+    const base: Routes = { info: info(STOCK, "TSLAx", null, []), pool: pool(DOGE1_POOL, STOCK, "-4", "3000000", "11383000"), trades: { data: [] } };
+    for (const markets of [{ status: 500, body: {} }, rowsOf({ "tesla-a": [-4.1] })]) {
+      const w = (await why(STOCK, -4, { ...base, markets }, -4, rwa)).w;
+      expect(w.verdict, JSON.stringify(markets)).not.toMatch(/moved with the market|token-specific/);
+      expect(w.basis).toMatchObject({ unread: true });
+    }
+    // The same token with nothing to compare with does get the market answer.
+    const plain = (await why(DOGE1, -4, big(), -4)).w;
+    expect(plain.verdict).toBe("It moved with the market: SOL itself moved −4.0% over the day, and nothing token-specific stands out.");
+  }, 30_000); // each failing call is tried twice, about a second apart
   it("fourth review, pinned: the sector answer at −10% (Meme −19%) is shown at −10%, not at −5.1% or −0.5%", async () => {
     const made = (await why(DOGE1, -10, big(-19), -2.1)).w;
     expect(made.verdict).toBe("It moved with its sector: the Meme sector fell 19% in 24 hours");
