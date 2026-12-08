@@ -726,4 +726,33 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     expect(call).toMatchObject({ status: 429, credits: 2 });
     expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
   });
+  // Warnings a holder should see stay under an asset or coin answer; other explanations of the same move do not.
+  const pulled = (address: string, mint: string, h24: string, reserve: number) => {
+    const p = flatPool(address, mint, h24, String(reserve), "11383000");
+    p.data.relationships.dex.data.id = "pumpswap";
+    return p;
+  };
+  const removed = (usd: number) => ({ data: [{ attributes: { block_timestamp: new Date(NOW.getTime() - 3 * 3_600_000).toISOString(), kind: "remove", volume_in_usd: String(usd) } }], meta: { next_cursor: null } });
+  const leaving = { data: { attributes: { token_holders_list: [[new Date(NOW.getTime() - 30 * 3_600_000).toISOString(), 1000], [new Date(NOW.getTime() - 25 * 3_600_000).toISOString(), 1000], [NOW.toISOString(), 900]] } } };
+  it("a coin answer keeps the warnings under it: liquidity pulled (the case file's main finding) and holders leaving", async () => {
+    const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), pool: pulled(ZEC_POOL, ZEC, "-8.6", 3_000_000), liquidity: removed(4_500_000), holders: leaving });
+    expect(w.verdict).toBe("This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market.");
+    // Warnings first, then plain context (the news count); the coin's own answer has no headline here.
+    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Holders are leaving: -10% holders in 24 hours", "CoinGecko has 1 news item about it from the last 48 hours"]);
+  });
+  it("a tokenized-stock answer keeps liquidity pulled under it and drops the competing explanations", async () => {
+    const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+    const rwa = { mint: STOCK, rwaId: "tesla", name: "Tesla", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 300, coinId: `tesla-${x}` })), priceUsd: 300, referenceUsd: 300, callIds: [] } as unknown as RwaDetail;
+    const sells = { data: [trade("sell", 4_000_000, wallet(0), 2), trade("sell", 1_000_000, wallet(1), 4), trade("buy", 100_000, wallet(2), 6)] };
+    const { w, log } = await why(STOCK, -6.2, {
+      info: info(STOCK, "TSLAx", null, []),
+      pool: pulled(DOGE1_POOL, STOCK, "-6.2", 3_000_000),
+      liquidity: removed(4_500_000),
+      trades: sells,
+      price: { "tesla-a": { usd: 1, usd_24h_change: -6.1 }, "tesla-b": { usd: 1, usd_24h_change: -5.9 }, "tesla-c": { usd: 1, usd_24h_change: -6.4 } },
+    }, -0.5, rwa);
+    expect(log.records.some((r) => r.path === "/onchain/networks/solana/pools/{pool}/trades")).toBe(true);
+    expect(w.verdict).toMatch(/^Tesla itself moved:/);
+    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours"]); // no one wallet, no big sells
+  });
 });

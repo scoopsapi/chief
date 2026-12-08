@@ -7,7 +7,7 @@ import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
 import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
 import { checkText, type AnthropicLike } from "../src/core/decide";
-import { WHY_VERSION } from "../src/core/whyFresh";
+import { WHY_VERSION, whyFits } from "../src/core/whyFresh";
 import type { Portfolio } from "../src/core/types";
 import { JUP, WIF, snapshot } from "./support/wallet";
 
@@ -316,10 +316,11 @@ describe("the whys", () => {
     const down = thenSnap(i.now, { [WIF.mint]: 2 });
     const rose = { ...why(WIF.mint, "This token stands for Zcash on Solana, and Zcash itself rose 22% over the day, so this is Zcash's price, not this token's own market."), changePct: 22 };
     expect(templateLines({ ...i, then: down, whys: { [WIF.mint]: rose } })).toContain("WIF fell 50% since you last looked, costing you $200.00.");
-    // The same way: the day's move is named first, so the reason is plainly about that day.
+    // The same way: the day's move now (the row's +25%, as the page shows it) is named first, so the reason is plainly
+    // about that day.
     const up = thenSnap(i.now, { [WIF.mint]: 0.5 });
     expect(templateLines({ ...i, then: up, whys: { [WIF.mint]: rose } })).toContain(
-      "WIF rose 100% since you last looked, adding $100.00 to your wallet. Over the last day it rose 22%. This token stands for Zcash on Solana, and Zcash itself rose 22% over the day, so this is Zcash's price, not this token's own market.",
+      "WIF rose 100% since you last looked, adding $100.00 to your wallet. Over the last day it rose 25%. This token stands for Zcash on Solana, and Zcash itself rose 22% over the day, so this is Zcash's price, not this token's own market.",
     );
     // "+12% since", a look that called the day a small move: never both in one line.
     const small = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2 };
@@ -327,6 +328,33 @@ describe("the whys", () => {
     const lines = templateLines({ ...i, rows, then: thenSnap(i.now, { [WIF.mint]: 1 / 1.12 }), whys: { [WIF.mint]: small } });
     expect(lines).toContain("WIF rose 12% since you last looked, adding $21.43 to your wallet.");
     expect(lines.join(" ")).not.toMatch(/small move/);
+  });
+
+  it("the day's figure is today's, not the look's: a look made 10 hours ago at −8%, the day now −5.2%", () => {
+    const i = input({ since: YESTERDAY, at: NOW });
+    const rows = i.rows.map((r) => (r.mint === WIF.mint ? { ...r, change24hPct: -5.2 } : r));
+    const look = { ...why(WIF.mint, "Big sells outweighed big buys: $9,000.00 sold against $1,000.00 bought in 24 hours."), changePct: -8, at: new Date(Date.parse(NOW) - 10 * 3600_000).toISOString() };
+    const lines = templateLines({ ...i, rows, then: thenSnap(i.now, { [WIF.mint]: 1.3 }), whys: { [WIF.mint]: look } });
+    expect(lines).toContain("WIF fell 23% since you last looked, costing you $60.00. Over the last day it fell 5.2%. Big sells outweighed big buys: $9,000.00 sold against $1,000.00 bought in 24 hours.");
+  });
+
+  it("the 3% floor and the direction are judged on the day's move now; the look must still have gone the same way", () => {
+    const i = input();
+    const found = "One wallet (9xQe…VFin) bought $5,000.00 net, 40% of the pool's trading in 24 hours.";
+    const rowsAt = (c: number) => i.rows.map((r) => (r.mint === WIF.mint ? { ...r, change24hPct: c } : r));
+    // The look saw +2.8% and found a cause; the day is now +4.0%: the reason stays on the line.
+    const small = { ...why(WIF.mint, found), changePct: 2.8 };
+    const m4 = movers({ ...i, rows: rowsAt(4) });
+    expect(m4.map((m) => m.symbol)).toContain("WIF");
+    expect(templateLines({ ...i, rows: rowsAt(4), whys: { [WIF.mint]: small } }).join(" ")).toContain(`WIF rose 4.0% over the last day, adding $7.69 to your wallet. ${found}`);
+    // A look that did not see a rise (0%) under a day now +3.0%: whyFits lets it through (3 points of drift), the
+    // look's direction check leaves it out.
+    const flat = { ...why(WIF.mint, "Big sells outweighed big buys."), changePct: 0 };
+    expect(whyFits(flat, 3, Date.parse(NOW))).toBe(true);
+    expect(templateLines({ ...i, rows: rowsAt(3), whys: { [WIF.mint]: flat } })).toContain("WIF rose 3.0% over the last day, adding $5.83 to your wallet.");
+    // A look that found only "a small move for one day", once the day has moved 4%: left out.
+    const quiet = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2.8 };
+    expect(templateLines({ ...i, rows: rowsAt(4), whys: { [WIF.mint]: quiet } }).join(" ")).not.toMatch(/small move/);
   });
 
   it("a why made with older rules is never quoted: the review's doubled SOL line", () => {

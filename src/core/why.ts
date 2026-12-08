@@ -98,10 +98,14 @@ export async function explainHolding(
   const callIds = [...new Set(c.facts.flatMap((f) => f.callIds))];
   const mainQuiet = QUIET.test(verdict);
   const news = newsOnly(verdict);
-  // The asset or coin itself is the answer: nothing else may claim to be a cause of the same move (no chain cause, no
-  // "it barely traded", no "it moved alone"); only the headline and plain context follow.
+  // The asset or coin itself is the answer: nothing else may explain the same move another way ("it barely traded",
+  // one wallet, big sells or buys, its sector, "it moved alone"). Warnings a holder should still see are not other
+  // explanations of the price, so they stay under the answer, first: liquidity pulled, holders leaving (as the main
+  // finding or a further one). Then the headline and plain context.
+  const WARNING = /^(liquidity was pulled|holders are leaving)/i;
   const priceOfSomethingElse = (v: string) => {
-    also = [...(news ? [news] : []), ...context.filter((t) => !/^it moved alone/i.test(t))];
+    const warnings = [...(!mainQuiet && WARNING.test(verdict) ? [verdict] : []), ...causes.filter((t) => WARNING.test(t))];
+    also = [...warnings, ...(news ? [news] : []), ...context.filter((t) => !/^it moved alone/i.test(t))];
     verdict = v;
   };
   // Not the asset's or coin's price: the chain's own findings explain this token's own market, so they follow.

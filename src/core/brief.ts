@@ -66,10 +66,14 @@ const endSentence = (t: string) => (/[.!?…]$/.test(t.trim()) ? t.trim() : `${t
  * One mover as one finished line: what it did, what that did to the wallet, and why (code's verdict, then a headline
  * when the verdict is another answer and the look found one). Code joins it, so the reason is never pasted into a
  * sentence of Claude's that already says the same thing ("though the news shows: It is in the news: ...").
- * A why explains the last day's move, so it is used only when it cannot contradict the line: made with today's rules,
- * still fitting the holding's 24-hour move (the holdings list's rule), and about a move the same way as the line's of
- * at least MOVER_MIN_PCT. On a move "since you last looked" (any span), the line first says how it moved over the last
- * day, so the reason is plainly about that day.
+ * A why explains the last day's move, so it is used only when it cannot contradict the line. What decides:
+ * - the look: made with today's rules (whyIsCurrent), still fitting the holding's 24-hour move now (whyFits: under 12
+ *   hours old, not flipped, not drifted far), and its own move the same way as the day's move now, so a reason about a
+ *   rise is never put under a fall; a look that found only "a small move for one day" is left out once the day has moved;
+ * - the holding's 24-hour change now (its row, the figure the page shows beside it): the same way as the line's move and
+ *   at least MOVER_MIN_PCT, so the day really moved;
+ * - on a move "since you last looked" (any span), the line first says that 24-hour change now, so the reason is plainly
+ *   about the last day and its figure matches the page, never the look's older one.
  */
 export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "at" | "viewer">): { line: string; why: HoldingWhy | null } {
   const v = voice(input);
@@ -80,9 +84,19 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
   const move = `${m.symbol} ${m.pct < 0 ? "fell" : "rose"} ${size} ${when}, ${money}.`;
   const w = input.whys?.[m.mint];
   const row = input.rows.find((r) => r.mint === m.mint);
-  const day = w?.changePct ?? null;
+  const day = row?.change24hPct ?? null; // the 24-hour change now
+  const looked = w?.changePct ?? null; // the move the look explained (up to 12 hours old)
   const why =
-    whyIsCurrent(w) && whyFits(w, row?.change24hPct ?? null, Date.parse(input.at)) && day !== null && Math.sign(day) === Math.sign(m.pct) && Math.abs(day) >= MOVER_MIN_PCT ? w : null;
+    whyIsCurrent(w) &&
+    whyFits(w, day, Date.parse(input.at)) &&
+    day !== null &&
+    looked !== null &&
+    Math.sign(day) === Math.sign(m.pct) &&
+    Math.abs(day) >= MOVER_MIN_PCT &&
+    Math.sign(looked) === Math.sign(day) &&
+    !/^A small move for one day/.test(w.verdict)
+      ? w
+      : null;
   if (!why || day === null) return { line: move, why: null };
   const dayWords = m.basis === "since" ? [`Over the last day it ${day < 0 ? "fell" : "rose"} ${pctText(Math.abs(day)).replace(/^\+/, "")}.`] : [];
   const headline = !why.verdict.includes('"') ? why.also.find((a) => /^It is in the news: "/.test(a)) : undefined;
