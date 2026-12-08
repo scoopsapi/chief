@@ -726,6 +726,12 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     expect((await why(ZEC, -9, zecRoutes(2.4), -0.5)).w.against).toEqual({ pct: 2.4, kind: "apart" });
     for (const pct of [0.02, 2.4, -1.2]) expect(await own(pct)).not.toMatch(/9\.0%|−9%|0\.0%/);
   });
+  it("third review: ZEC −3.1% while Zcash fell 40%: no comparison sentence, the case file's own answer stands", async () => {
+    const { w } = await why(ZEC, -3.1, zecRoutes(-40));
+    expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(w.against).toBeUndefined();
+    expect(JSON.stringify(w)).not.toMatch(/follows Zcash|moved only/);
+  });
   it("Zcash going the other way, further: said as such, never \"only\"", async () => {
     const { w } = await why(ZEC, -12, zecRoutes(20));
     expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this move is this token's own market.");
@@ -815,6 +821,8 @@ describe("a holding's why carries its own part only, never the desk's read of th
     expect(solWhy.verdict).toBe("It moved with the wider market; nothing in its own trades stands out.");
     const other = await explainHolding(WIF, snapshotFor(WIF, { symbol: "WIF" }), { changePct: -5, priceUsd: 1 }, { cg, now: () => NOW }, undefined, { solChangePct: -4 });
     expect(other.verdict).toBe("It moved with the market: SOL itself moved −4.0% over the day, and nothing token-specific stands out.");
+    expect(other.against).toEqual({ pct: -4, kind: "market" }); // so it is shown only while today's figure still fits
+    expect(solWhy.against).toBeUndefined(); // SOL's own sentence carries no figure
     for (const w of [solWhy, other]) expect(JSON.stringify(w)).not.toMatch(/Bumpwise|desk|reads the market|fear/i);
   });
 });

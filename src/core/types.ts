@@ -215,7 +215,7 @@ export type HoldingWhy = {
   checked: { title: string; finding: string; status: "ok" | "no_data" | "error" }[]; // every question asked
   callIds: string[];
   desk?: { trader: string; at: string; outcome: string; pnlPct: number | null; note: string }; // Bumpwise Traders' note on this token, when they traded it
-  against?: { pct: number; kind: "same" | "apart" }; // the answer came from comparing with a bigger price: its day move at the look, and which answer (judgeAgainst)
+  against?: { pct: number; kind: "same" | "apart" | "market" }; // the answer came from comparing with a bigger price (a coin, a stock's other versions, or SOL): its day move at the look, and which answer (judgeAgainst, movedWithMarket)
 };
 
 /** Bumpwise Traders' public read of the market today (bumpwise.dev), credited wherever it is shown. */

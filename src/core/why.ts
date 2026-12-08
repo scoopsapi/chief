@@ -5,7 +5,7 @@ import type { CoinGecko } from "./cg";
 import type { RwaDetail } from "./rwa";
 import type { HoldingWhy, WalletSnapshot } from "./types";
 
-import { ASSET_MIN_PCT, judgeAgainst, WHY_VERSION, WHY_WARNING } from "./whyFresh";
+import { ASSET_MIN_PCT, judgeAgainst, movedWithMarket, WHY_VERSION, WHY_WARNING } from "./whyFresh";
 export { WHY_FRESH_MS, WHY_VERSION, whyIsFresh } from "./whyFresh";
 /** The most holdings one run looks into on its own: the day's biggest movers, as many as the brief lists. */
 export const WHYS_PER_RUN = 3;
@@ -220,8 +220,9 @@ export async function explainHolding(
     if (mint === SOL_MINT) {
       // Its own part only: the desk's read of the market shows once on the page, always current, never saved here.
       verdict = "It moved with the wider market; nothing in its own trades stands out.";
-    } else if (Math.sign(own) === Math.sign(sol) && Math.abs(own) >= Math.abs(sol) / 2 && Math.abs(own) <= Math.abs(sol) * 2) {
+    } else if (movedWithMarket(own, sol)) {
       verdict = `It moved with the market: SOL itself moved ${pctWords(sol)} over the day, and nothing token-specific stands out.`;
+      against = { pct: sol, kind: "market" }; // shown only while today's figure still moves with SOL's move at the look
     }
     // Keep any headline next to the market reading.
     const headline = verdict !== before ? newsOnly(before) : null;

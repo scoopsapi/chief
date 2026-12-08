@@ -2,30 +2,42 @@
 import type { HoldingWhy } from "./types";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 6;
+export const WHY_VERSION = 7;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
 /** Our rule for "is this the price of something bigger?" (a tokenized stock's other versions, or the coin a wrapped token
- * stands for): its move counts as the same move when it went the same way, at least ASSET_MIN_PCT and at least half as
- * far as the token's own; the token moved on its own market when it moved at least ASSET_MIN_PCT and at least that far
- * (and half its own move) away from it. */
+ * stands for): its move counts as the same move when it went the same way, at least ASSET_MIN_PCT, and between half and
+ * twice as far as the token's own. The same way but more than twice as far is neither (the token did not simply follow
+ * it, and it did not move "only" that much): no comparison answer. Otherwise the token moved on its own market when it
+ * moved at least ASSET_MIN_PCT and at least that far (and half its own move) away from it. */
 export const ASSET_MIN_PCT = 3;
 export function judgeAgainst(own: number, other: number): "same" | "apart" | null {
-  if (Math.sign(other) === Math.sign(own) && Math.abs(other) >= ASSET_MIN_PCT && Math.abs(other) >= Math.abs(own) / 2) return "same";
+  const sameWay = Math.sign(other) === Math.sign(own) && Math.sign(own) !== 0;
+  if (sameWay && Math.abs(other) > 2 * Math.abs(own)) return null;
+  if (sameWay && Math.abs(other) >= ASSET_MIN_PCT && Math.abs(other) >= Math.abs(own) / 2) return "same";
   if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - other) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) return "apart";
   return null;
+}
+
+/** Our rule for "it moved with the market": SOL itself moved at least ASSET_MIN_PCT, and the token moved the same way,
+ * between half and twice as far as SOL. */
+export function movedWithMarket(own: number, sol: number): boolean {
+  return Math.abs(sol) >= ASSET_MIN_PCT && Math.sign(own) === Math.sign(sol) && Math.abs(own) >= Math.abs(sol) / 2 && Math.abs(own) <= Math.abs(sol) * 2;
 }
 
 /**
  * Whether a saved why's sentence may sit beside the holding's 24-hour change now (the summary's line, the closed row's
  * peek, and whether the open row says prices have moved since): it fits the move (whyFits), and an answer that came
- * from comparing with something bigger still holds against today's figure (the other price as it was at the look).
+ * from comparing with something bigger (a coin, a stock's other versions, or SOL for "it moved with the market") still
+ * holds against today's figure (the other price as it was at the look).
  */
 export function whyHoldsNow(w: HoldingWhy | undefined, nowChangePct: number | null, now = Date.now()): boolean {
   if (!whyFits(w, nowChangePct, now)) return false;
-  if (!w!.against) return true;
-  return nowChangePct !== null && judgeAgainst(nowChangePct, w!.against.pct) === w!.against.kind;
+  const a = w!.against;
+  if (!a) return true;
+  if (nowChangePct === null) return false;
+  return a.kind === "market" ? movedWithMarket(nowChangePct, a.pct) : judgeAgainst(nowChangePct, a.pct) === a.kind;
 }
 
 /** A line that warns a holder rather than explains the price: liquidity pulled, holders leaving. One test, shared by

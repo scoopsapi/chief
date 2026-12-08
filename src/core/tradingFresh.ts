@@ -2,6 +2,6 @@
 
 /** The version of the trading wording (behavior.ts, yourTrading.ts). A reading saved under an older one is never shown
  * beside the new wording: the agent reads again on the next open or visit, and the page says a reading is on its way. */
-export const TRADING_VERSION = 2;
+export const TRADING_VERSION = 3;
 
 export const tradingIsCurrent = (t: { v?: number } | null | undefined): boolean => !!t && t.v === TRADING_VERSION;

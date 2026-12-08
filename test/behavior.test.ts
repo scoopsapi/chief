@@ -816,9 +816,10 @@ describe("the trading wording: every pattern, both voices, as the code prints it
   });
 
   it("a reading saved under the old wording is not current; today's is", () => {
-    expect(TRADING_VERSION).toBe(2);
+    expect(TRADING_VERSION).toBe(3);
     expect(tradingIsCurrent({ v: 1 })).toBe(false);
-    expect(tradingIsCurrent({ v: 2 })).toBe(true);
+    expect(tradingIsCurrent({ v: 2 })).toBe(false); // the first rewording, never saved outside tests
+    expect(tradingIsCurrent({ v: 3 })).toBe(true);
     expect(tradingIsCurrent(null)).toBe(false);
   });
 });

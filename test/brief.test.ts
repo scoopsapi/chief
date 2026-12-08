@@ -444,7 +444,8 @@ describe("the market backdrop from Bumpwise Traders' desk", () => {
   });
 });
 
-// The desk's read of the market is said once in the summary, through marketLine, and never inside a holding's why.
+// The desk's read of the market shows once on the page, in the strip under the summary: never in the summary's lines,
+// and never inside a holding's why.
 describe("the summary never says the market's mood (the strip under it does), whatever the desk's text", () => {
   it("a mover's line never carries the desk's read, and there is no market line", () => {
     const market = { at: NOW, label: "bear", fearGreed: 7, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average, -18.0% over 7 days", callId: "bw-1" };
