@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { CallLog, noCache } from "../src/core/calls";
 import { CoinGecko } from "../src/core/cg";
 import { formatPct, formatPrice, investigate, judge, MAX_CALLS, roundTo15, windowFor, type Evidence } from "../src/core/investigate";
+import { explainHolding } from "../src/core/why";
 import type { Candidate, CaseFile, WalletSnapshot } from "../src/core/types";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/casefile/${name}.json`, import.meta.url), "utf8"));
@@ -18,7 +19,7 @@ const SOL = "So11111111111111111111111111111111111111112";
 const BASE58 = /[1-9A-HJ-NP-Za-km-z]{32,44}/;
 
 type Reply = { status: number; body: unknown } | unknown;
-type Routes = Partial<Record<"info" | "pool" | "topPools" | "holders" | "trades" | "news" | "insights" | "sector" | "liquidity", Reply>>;
+type Routes = Partial<Record<"info" | "pool" | "topPools" | "holders" | "trades" | "news" | "insights" | "sector" | "liquidity" | "search" | "price", Reply>>;
 
 /** A fetch that answers by endpoint and remembers every URL it was asked for. */
 function mockFetch(routes: Routes) {
@@ -45,7 +46,11 @@ function mockFetch(routes: Routes) {
                     ? "insights"
                     : /^\/onchain\/categories\/[^/]+\/pools$/.test(p)
                       ? "sector"
-                      : null;
+                      : p === "/search"
+                        ? "search"
+                        : p === "/simple/price"
+                          ? "price"
+                          : null;
     const r = key ? routes[key] : undefined;
     if (r === undefined) return new Response(JSON.stringify({ error: "no route" }), { status: 404 });
     const isReply = typeof r === "object" && r !== null && "status" in r && "body" in r && Object.keys(r).length === 2;
@@ -569,3 +574,77 @@ describe("helpers", () => {
   });
 });
 
+// The Dec 8 examples, end to end through the case file and the holdings' why, on answers shaped like CoinGecko's.
+describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the example wallets, Dec 8)", () => {
+  const ZEC = "ZEcK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9e";
+  const ZEC_POOL = "ZPgQ7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9e";
+  const DOGE1 = "D1GEK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+  const DOGE1_POOL = "D1PLK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+  const pool = (address: string, mint: string, h24: string, reserve: string, volume24: string) => ({
+    data: {
+      id: `solana_${address}`,
+      type: "pool",
+      attributes: { address, name: "X / SOL", base_token_price_usd: "1", pool_created_at: "2025-01-01T00:00:00Z", price_change_percentage: { h1: "0.1", h24 }, transactions: {}, volume_usd: { h1: "10", h24: volume24 }, reserve_in_usd: reserve },
+      relationships: { base_token: { data: { id: `solana_${mint}` } }, quote_token: { data: { id: `solana_${SOL}` } }, dex: { data: { id: "raydium" } } },
+    },
+  });
+  const info = (mint: string, symbol: string, coinId: string | null, cats: [string, string][]) => ({
+    data: { attributes: { address: mint, symbol, name: symbol, coingecko_coin_id: coinId, gt_category_ids: cats.map((c) => c[0]), categories: cats.map((c) => c[1]), holders: {} } },
+  });
+  const trade = (kind: "buy" | "sell", usd: number, wallet: string, hoursAgo: number) => ({
+    attributes: { block_timestamp: new Date(NOW.getTime() - hoursAgo * 3_600_000).toISOString(), kind, volume_in_usd: String(usd), tx_from_address: wallet },
+  });
+  const wallet = (n: number) => `Wa11et${String.fromCharCode(65 + n)}xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrp`;
+  const HEADLINE = "Zcash price falls below $800 after 50% rally against Bitcoin despite $42.8M in ETF inflows";
+  const zecRoutes = (coinPct: number): Routes => ({
+    info: info(ZEC, "ZEC", "omnibridge-bridged-zcash-solana", []),
+    pool: pool(ZEC_POOL, ZEC, "-8.6", "3000000", "11383000"),
+    trades: { data: [trade("sell", 150_000, wallet(0), 2), trade("sell", 104_278.18, wallet(1), 5), trade("buy", 100_000, wallet(2), 3), trade("buy", 42_611.86, wallet(3), 9)] },
+    news: [{ title: HEADLINE, url: "https://example.com/zec", posted_at: "2026-12-03T05:00:00Z", source_name: "Crypto.news", type: "news" }],
+    insights: [],
+    search: { coins: [{ id: "omnibridge-bridged-zcash-solana", name: "Omnibridge Bridged Zcash", symbol: "ZEC", market_cap_rank: 900 }, { id: "zcash", name: "Zcash", symbol: "ZEC", market_cap_rank: 20 }] },
+    price: { zcash: { usd: 790, usd_24h_change: coinPct } },
+  });
+  async function why(mint: string, changePct: number, routes: Routes) {
+    const log = new CallLog(5);
+    const { fetchImpl, urls } = mockFetch(routes);
+    const cg = new CoinGecko("test-key", log, noCache, fetchImpl);
+    const snap = snapshotFor(mint, { symbol: mint === ZEC ? "ZEC" : "DOGE-1", topPool: mint === ZEC ? ZEC_POOL : DOGE1_POOL });
+    const w = await explainHolding(mint, snap, { changePct, priceUsd: 1 }, { cg, now: () => NOW }, undefined, { solChangePct: -2.1, mood: null });
+    return { w, urls, log };
+  }
+
+  it("ZEC, a bridged copy of Zcash: Zcash itself fell about as far, so that is the answer, and the headline keeps its dollar signs", async () => {
+    const { w, urls, log } = await why(ZEC, -8.6, zecRoutes(-8.4));
+    expect(w.verdict).toBe("This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market.");
+    expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.checked.find((c) => c.title === "News")!.finding).toContain("below $800");
+    expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/\$254,278\.18 sold, \$142,611\.86 bought \(net selling \$111,666\.32\)/);
+    // Cost: the coin's own move is one /simple/price call, on top of the /search the news lookup already made.
+    expect(urls.filter((u) => u.includes("/simple/price"))).toHaveLength(1);
+    expect(urls.filter((u) => u.includes("/search"))).toHaveLength(1);
+    expect(urls.find((u) => u.includes("/simple/price"))).toContain("ids=zcash");
+    const priceCall = log.records.find((r) => r.path === "/simple/price")!;
+    expect(w.callIds).toContain(priceCall.id);
+  });
+
+  it("ZEC when Zcash itself barely moved: this token's own market, said plainly", async () => {
+    const { w } = await why(ZEC, -8.6, zecRoutes(-0.4));
+    expect(w.verdict).toBe("Not Zcash's price: this token stands for Zcash on Solana, but Zcash itself moved only −0.4% over the day, so this −8.6% is this token's own market.");
+    expect(w.also[0]).toBe(`It is in the news: "${HEADLINE}" (Crypto.news)`);
+  });
+
+  it("ZEC when CoinGecko does not answer for Zcash: the case file's own answer, headline intact", async () => {
+    const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), price: { status: 500, body: {} } });
+    expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+  });
+
+  it("DOGE-1, +6.2% on $696.96 of trading: it barely traded, said as one answer with its sector after it", async () => {
+    const buys = [trade("buy", 197.05, wallet(0), 1), ...Array.from({ length: 10 }, (_, i) => trade("buy", 48.09, wallet(i + 1), 2 + i)), trade("buy", 48.05, wallet(1), 20)];
+    const sector = { data: [3.9, 4.0, 4.1, 4.2, 4.3].map((h24, i) => ({ id: `solana_P${i}`, attributes: { price_change_percentage: { h24: String(h24) } }, relationships: { base_token: { data: { id: `solana_T${i}` } } } })) };
+    const { w } = await why(DOGE1, 6.2, { info: info(DOGE1, "DOGE-1", null, [["doge", "Doge"]]), pool: pool(DOGE1_POOL, DOGE1, "6.2", "44528.53", "696.96"), trades: { data: buys }, sector });
+    expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/^12 trades on its main pool .* from 11 wallets: \$0\.00 sold, \$726\.00 bought/);
+    expect(w.verdict).toBe("It barely traded: only $696.96 changed hands on its main pool in 24 hours, against $44,528.53 in the pool, so a few small trades (the biggest $197.05) were enough to move its price");
+    expect(w.also).toEqual(["It moved with its sector: the Doge sector rose 4.1% in 24 hours"]);
+  });
+});

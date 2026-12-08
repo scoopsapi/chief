@@ -58,7 +58,8 @@ export type Candidate = {
  * the plain findings; Claude only adds the one-line summary, citing facts as {fN} like every card.
  */
 export type CaseFile = {
-  subject: { mint: string; symbol?: string; name?: string; coinId?: string | null };
+  /** tracks: the coin a wrapped or bridged copy stands for (its news is filed there), when this token is one. */
+  subject: { mint: string; symbol?: string; name?: string; coinId?: string | null; tracks?: { coinId: string; name: string } };
   trigger: { kind: "move"; changePct: number; windowMinutes: number; fromUsd: number | null; toUsd: number | null; at: string } | { kind: "scheduled" };
   sections: { id: "trades" | "holders" | "news" | "sector" | "price" | "liquidity"; title: string; finding: string; facts: Fact[]; status: "ok" | "no_data" | "error" }[];
   summary?: string; // Claude's one line, numbers filled by code

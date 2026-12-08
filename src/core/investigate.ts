@@ -461,7 +461,8 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
   const ownCoinId = [market?.coinId, info?.coinId].find((x): x is string => typeof x === "string" && SLUG.test(x)) ?? null;
   // News is filed under the coin itself, not under a wrapped or bridged copy of it on Solana ("wrapped-solana",
   // "omnibridge-bridged-zcash-solana"): find the coin it tracks, by an exact symbol match on CoinGecko's search.
-  const coinId = ownCoinId && WRAPPED.test(ownCoinId) ? ((await trackedCoin(ownCoinId, cleanSymbol(market?.symbol || info?.symbol || "") ?? "")) ?? ownCoinId) : ownCoinId;
+  const tracks = ownCoinId && WRAPPED.test(ownCoinId) ? await trackedCoin(ownCoinId, cleanSymbol(market?.symbol || info?.symbol || "") ?? "") : null;
+  const coinId = tracks?.coinId ?? ownCoinId;
   const poolAge = pool?.createdAt ? (now - Date.parse(pool.createdAt)) / 3_600_000 : null;
 
   // The window the verdict judges: the trigger's, or (scheduled) whichever of 1 h and 24 h moved more.
@@ -505,11 +506,11 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
       : null,
   ]);
 
-  async function trackedCoin(own: string, sym: string): Promise<string | null> {
-    if (own === "wrapped-solana") return "solana";
+  async function trackedCoin(own: string, sym: string): Promise<{ coinId: string; name: string } | null> {
+    if (own === "wrapped-solana") return { coinId: "solana", name: "Solana" };
     if (!sym) return null;
     try {
-      const r = await cg.request<{ coins?: { id?: string; symbol?: string; market_cap_rank?: number | null }[] }>(
+      const r = await cg.request<{ coins?: { id?: string; name?: string; symbol?: string; market_cap_rank?: number | null }[] }>(
         `the coin ${sym} tracks`,
         "/search",
         "/search",
@@ -519,7 +520,7 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
       const best = (r.data.coins ?? [])
         .filter((c) => typeof c.id === "string" && SLUG.test(c.id) && !WRAPPED.test(c.id) && (c.symbol ?? "").toUpperCase() === sym.toUpperCase() && typeof c.market_cap_rank === "number")
         .sort((a, b) => (a.market_cap_rank as number) - (b.market_cap_rank as number))[0];
-      return best?.id ?? null;
+      return best?.id ? { coinId: best.id, name: cleanName(best.name) || sym } : null;
     } catch {
       return null;
     }
@@ -852,7 +853,7 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
   const order: SectionId[] = ["price", "trades", "holders", "news", "sector", "liquidity"];
   const at = trigger.kind === "move" && Number.isFinite(Date.parse(trigger.at)) ? trigger.at : snapshot.asOf;
   const caseFile: CaseFile = {
-    subject: { mint, ...(symbol ? { symbol } : {}), ...(name ? { name } : {}), coinId },
+    subject: { mint, ...(symbol ? { symbol } : {}), ...(name ? { name } : {}), coinId, ...(tracks ? { tracks } : {}) },
     trigger,
     sections: order.map((id) => sections.get(id)!),
   };
