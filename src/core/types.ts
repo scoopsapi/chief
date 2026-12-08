@@ -335,6 +335,9 @@ export type WalletSnapshot = {
   asOf: string;
   solLamports: number;
   solUsd: number | null;
+  /** SOL's 24-hour change from CoinGecko's main market data (the same call as solUsd); null or absent: unknown. Never
+   * filled from `prices` (the onchain call's figure for wrapped SOL can be some pool's). */
+  solChange24hPct?: number | null;
   accounts: TokenAccount[];
   markets: Record<string, TokenMarket>; // by mint
   pnl: Record<string, PnlEntry>; // by mint
@@ -352,7 +355,7 @@ export type WalletSnapshot = {
   unpriced: string[]; // mints CoinGecko had no market for
   rwa?: Record<string, RwaInfo>; // by mint, holdings CoinGecko knows as real-world assets
   categories?: Record<string, string[]>; // by mint, CoinGecko's category ids for the token (from token info)
-  prices?: Record<string, TokenPrice>; // by mint (wrapped SOL for SOL): price and 24-hour change from the batched call
+  prices?: Record<string, TokenPrice>; // by mint: price and 24-hour change from the batched onchain call (never SOL's change: solChange24hPct)
   priceCallIds?: string[];
 };
 

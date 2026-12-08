@@ -52,8 +52,12 @@ export async function look(
     snapshot.solLamports = sol.value.lamports;
     snapshot.callIds.sol = sol.value.call.id;
   } else problems.push(`SOL balance: ${errText(sol.reason)}`);
+  // SOL's 24-hour change comes only from this call (CoinGecko's main market data): when it fails or has none, the change
+  // is unknown (null), never the onchain price call's figure for wrapped SOL (some pool's).
+  snapshot.solChange24hPct = null;
   if (solUsd.status === "fulfilled") {
     snapshot.solUsd = solUsd.value.priceUsd;
+    snapshot.solChange24hPct = solUsd.value.change24hPct;
     snapshot.callIds.solUsd = solUsd.value.call.id;
   } else problems.push(`SOL price: ${errText(solUsd.reason)}`);
   if (pnl.status === "fulfilled") {
@@ -86,7 +90,8 @@ export async function look(
     if (m.leftOut.length) problems.push(`${m.leftOut.length} tokens not looked up (call limit or errors)`);
   }
 
-  // 2b. Price and 24-hour change for SOL and the priced holdings, largest first, in one batched call (two at most).
+  // 2b. Price and 24-hour change for the priced holdings, largest first, in one batched call (two at most). Wrapped SOL
+  // is asked too, for a price only when the SOL price call above failed; its change here is never used (see 1).
   const byValue = held
     .filter((mint) => snapshot.markets[mint]?.priceUsd != null)
     .map((mint) => {

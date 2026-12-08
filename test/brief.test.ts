@@ -26,8 +26,11 @@ function wallet() {
     { markets: [{ ...WIF, priceUsd: 1 }, { ...JUP, priceUsd: 0.5 }], solUsd: 100 },
   );
   s.asOf = NOW;
+  // SOL's 24-hour change comes from CoinGecko's main market data (look.ts); the onchain call's figure for wrapped SOL
+  // (some pool's, here +0.47%) is never used for it.
+  s.solChange24hPct = -10;
   s.prices = {
-    [WSOL]: { priceUsd: 100, change24hPct: -10, marketCapUsd: null, volume24hUsd: null },
+    [WSOL]: { priceUsd: 100, change24hPct: 0.47, marketCapUsd: null, volume24hUsd: null },
     [WIF.mint]: { priceUsd: 1, change24hPct: 25, marketCapUsd: null, volume24hUsd: null },
     [JUP.mint]: { priceUsd: 0.5, change24hPct: 0, marketCapUsd: null, volume24hUsd: null },
   };

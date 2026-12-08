@@ -60,6 +60,19 @@ export function parseTokenPrices24h(body: unknown): Record<string, TokenPrice> {
   return out;
 }
 
+/** SOL from CoinGecko's main market data: its price and 24-hour change, each null when CoinGecko gives none. */
+export type SolMarket = { priceUsd: Num; change24hPct: Num };
+
+/**
+ * /coins/markets?vs_currency=usd&ids=solana&price_change_percentage=24h: [{ id: "solana", current_price,
+ * price_change_percentage_24h, price_change_percentage_24h_in_currency, ... }]. Only the row whose id is "solana"
+ * counts. The 24-hour change is read the way why.ts reads it for a coin (in the currency asked for, else the plain one).
+ */
+export function parseSolMarket(body: unknown): SolMarket {
+  const row = (Array.isArray(body) ? body : []).find((x): x is Record<string, unknown> => !!x && typeof x === "object" && (x as { id?: unknown }).id === "solana");
+  return { priceUsd: num(row?.current_price), change24hPct: num(row?.price_change_percentage_24h_in_currency) ?? num(row?.price_change_percentage_24h) };
+}
+
 export type TokenMarket = {
   mint: string;
   symbol: string;
@@ -386,7 +399,8 @@ export class CoinGecko {
 
   /**
    * Price, 24-hour change, market cap and 24-hour volume for up to 100 tokens per call (1 credit each), from the
-   * batched onchain price endpoint. Wrapped SOL's mint gives SOL's own price and change.
+   * batched onchain price endpoint. Not SOL's 24-hour change: for wrapped SOL's mint this endpoint can answer with some
+   * pool's own figure, so SOL's change is read from solPriceUsd only.
    */
   async tokenPrices(mints: string[], maxCalls = 2): Promise<{ prices: Record<string, TokenPrice>; calls: CallRecord[] }> {
     const unique = [...new Set(mints)];
@@ -433,9 +447,14 @@ export class CoinGecko {
     return { candles: parseOhlcv(r.data), call: r.call };
   }
 
-  async solPriceUsd() {
-    const r = await this.get<Record<string, { usd?: number }>>("the price of SOL", "/simple/price", "/simple/price", { ids: "solana", vs_currencies: "usd" }, { cacheTtl: 60 });
-    return { priceUsd: num(r.data.solana?.usd), call: r.call };
+  /**
+   * SOL's price and its 24-hour change from CoinGecko's main market data for the coin `solana` (/coins/markets, 1
+   * credit, the same as the /simple/price call it replaced). Never from the onchain price call: for wrapped SOL that one
+   * can answer with some pool's own figure (one Dec 8 gave +0.47% while SOL fell about 2.9%).
+   */
+  async solPriceUsd(): Promise<SolMarket & { call: CallRecord }> {
+    const r = await this.get<unknown>("the price of SOL", "/coins/markets", "/coins/markets", { vs_currency: "usd", ids: "solana", price_change_percentage: "24h" }, { cacheTtl: 60 });
+    return { ...parseSolMarket(r.data), call: r.call };
   }
 
   /** Latest CoinGecko news for up to 3 coins (Analyst plan), one call per coin id, cached for 15 minutes. */

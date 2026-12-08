@@ -155,8 +155,9 @@ describe("the total and today's change leave hidden tokens out", () => {
       { markets: [{ mint: REAL, symbol: "REAL", name: "Real", priceUsd: 1 } as never, { mint: FAKE, symbol: "USDC", name: "USD Coin", priceUsd: 1 } as never] },
     );
     s.prices = { [REAL]: { priceUsd: 1, change24hPct: 0, marketCapUsd: null, volume24hUsd: null }, [FAKE]: { priceUsd: 1, change24hPct: 200, marketCapUsd: null, volume24hUsd: null } };
+    // The test wallet also holds some SOL, flat today (with SOL's change unknown there would be no day change at all).
+    s.solChange24hPct = 0;
     const p = buildPortfolio(s);
-    // The test wallet also holds some SOL (no 24-hour change given, so it is out of the change on both sides).
     const real = p.holdings.reduce((n, h) => n + (h.valueUsd ?? 0), 0);
     expect(p.valueUsd).toBe(Math.round(real * 100) / 100);
     expect(p.holdings.find((h) => h.mint === REAL)?.valueUsd).toBe(1000);

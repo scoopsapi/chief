@@ -26,7 +26,7 @@ import { readDesk, type DeskNote } from "../core/bumpwise";
 import { readYourTrading } from "../core/yourTrading";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
-import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../core/portfolio";
+import { buildPortfolio, holdingRows, solChange24h, toStored, type StoredSnapshot } from "../core/portfolio";
 import { withSales } from "../core/cardSale";
 import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
@@ -48,7 +48,6 @@ const SLEEP_AFTER_IDLE_DAYS = 7;
 /** How long a built trade (a quote) can be signed; older ones are cleared when a new one is kept. */
 const TRADE_QUOTE_TTL_MS = 10 * 60_000;
 const STUCK_RUN_MS = 3 * 60_000; // a run never takes this long; one that "runs" longer died partway
-const WSOL_MINT = "So11111111111111111111111111111111111111112";
 const KEEP_DAYS = 30; // stored snapshots and runs
 const SAME_VISIT_MS = 30 * 60_000; // page opens within this long of the last count as one visit (a reload keeps the brief)
 const CLEANUP_MENTION_DAYS = 7; // the brief mentions housekeeping at most this often
@@ -892,7 +891,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         if (whyIsFresh(this.state.whys?.[m.mint])) continue;
         const row = rows.find((r) => r.mint === m.mint);
         try {
-          const solChangePct = rows.find((r) => r.native)?.change24hPct ?? snapshot.prices?.[WSOL_MINT]?.change24hPct ?? null;
+          // SOL's own 24-hour change, the same figure as SOL's row (never the onchain call's figure for wrapped SOL).
+          const solChangePct = solChange24h(snapshot);
           const w = await explainHolding(m.mint, snapshot, { changePct: row?.change24hPct ?? null, priceUsd: row?.priceUsd ?? null }, { cg }, snapshot.rwa?.[m.mint] as RwaDetail | undefined, { solChangePct });
           const n = deskNotes[m.mint];
           fresh.push(n ? { ...w, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : w);

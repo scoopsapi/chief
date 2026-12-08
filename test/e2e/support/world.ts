@@ -102,6 +102,10 @@ export class World {
   /** Lookup tables as Solana holds them (address -> entries). */
   lookupTables: Record<string, string[]> = {};
   solUsd = 140;
+  /** SOL's 24-hour change in CoinGecko's main market data (/coins/markets, ids=solana); null: CoinGecko gives none. */
+  solChange24hPct: number | null = null;
+  /** The onchain price call's 24-hour change for wrapped SOL (some pool's figure, which Chief must never use for SOL). */
+  solPoolChange24hPct: number | null = null;
   blockhash = "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N";
   simulateErr: unknown = null;
   /** How Solana answers a sent transaction's status: confirmed by default. */
@@ -344,6 +348,11 @@ export class World {
     const path = url.pathname.replace(/^\/api\/v3/, "");
     let m: RegExpMatchArray | null;
     if (path === "/simple/price") return json({ solana: { usd: this.solUsd } });
+    // CoinGecko's main market data, for SOL only (any other coin id is not faked, as before).
+    if (path === "/coins/markets" && url.searchParams.get("ids") === "solana") {
+      const c = this.solChange24hPct;
+      return json([{ id: "solana", symbol: "sol", name: "Solana", current_price: this.solUsd, price_change_percentage_24h: c, ...(url.searchParams.get("price_change_percentage")?.split(",").includes("24h") ? { price_change_percentage_24h_in_currency: c } : {}) }]);
+    }
     if ((m = path.match(/^\/onchain\/wallets\/([^/]+)\/pnl$/))) {
       const body = clone(PNL_RECORDED);
       if (m[1] !== PNL_WALLET) {
@@ -383,7 +392,7 @@ export class World {
       for (const mint of decodeURIComponent(m[1]).split(",")) {
         const p = mint === "So11111111111111111111111111111111111111112" ? this.solUsd : this.markets.get(mint)?.priceUsd;
         if (p != null) prices[mint] = String(p);
-        const c = this.markets.get(mint)?.change24hPct;
+        const c = mint === "So11111111111111111111111111111111111111112" ? (this.solPoolChange24hPct ?? this.markets.get(mint)?.change24hPct) : this.markets.get(mint)?.change24hPct;
         if (c != null) change[mint] = String(c);
       }
       return json({ data: { id: "e2e", type: "simple_token_price", attributes: { token_prices: prices, h24_price_change_percentage: change, market_cap_usd: {}, h24_volume_usd: {} } } });

@@ -6,7 +6,7 @@
 // people's own checks need; then it reserves those credits in the day's budget too, and records what it really spent.
 // Every refusal is in plain words; a counter taken before a refusal or a read that found nothing is given back.
 import { CallLog, noCache } from "../core/calls";
-import { CoinGecko } from "../core/cg";
+import { CoinGecko, WSOL_MINT } from "../core/cg";
 import { MARKET_PANEL_TTL_S, MARKET_PANELS_PER_HOUR, type MarketPanel } from "../core/follow/contract";
 import { buildMarketPanel, MARKET_PANEL_CREDITS, MARKET_PANEL_DAILY_CREDITS, MARKET_PANELS_PER_NETWORK_HOUR } from "../core/follow/marketPanel";
 import { budgetStub, workersCache } from "./agent";
@@ -70,8 +70,12 @@ export async function marketPanel(env: AppEnv, owner: string, mintRaw: string | 
   try {
     const multi = await cg.tokensMulti([mint], 1);
     const m = multi.tokens.find((t) => t.mint === mint) ?? null;
-    const [prices, info, candles] = await Promise.all([
-      cg.tokenPrices([mint], 1).catch(() => null),
+    const [change24hPct, info, candles] = await Promise.all([
+      // SOL's 24-hour change from CoinGecko's main market data (the same 1 credit): the onchain call's figure for wrapped
+      // SOL can be some pool's. Unknown (null) when that call fails, never the onchain figure.
+      mint === WSOL_MINT
+        ? cg.solPriceUsd().then((s) => s.change24hPct, () => null)
+        : cg.tokenPrices([mint], 1).then((p) => p.prices[mint]?.change24hPct ?? null, () => null),
       cg.request<{ data?: { attributes?: Record<string, unknown> } }>("one token's details", `/onchain/networks/solana/tokens/${mint}/info`, "/onchain/networks/solana/tokens/{address}/info").catch(() => null),
       m?.topPool ? cg.poolOhlcv(m.topPool, "hour", 168).catch(() => null) : Promise.resolve(null),
     ]);
@@ -83,7 +87,7 @@ export async function marketPanel(env: AppEnv, owner: string, mintRaw: string | 
       mint,
       at: new Date(now).toISOString(),
       market: m ? { symbol: m.symbol, name: m.name, priceUsd: m.priceUsd } : null,
-      change24hPct: prices?.prices[mint]?.change24hPct ?? null,
+      change24hPct,
       infoAttributes: info?.data?.data?.attributes ?? null,
       candles: candles?.candles ?? [],
     });

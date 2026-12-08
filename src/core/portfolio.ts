@@ -25,6 +25,15 @@ function setScale(r: HoldingRow, a: WalletSnapshot["accounts"][number]) {
   else delete r.uiScale;
 }
 
+/**
+ * SOL's 24-hour change: CoinGecko's main market data for the coin `solana` only (look.ts reads it with SOL's price).
+ * Never the onchain price call's figure for wrapped SOL (`prices`), which can be some pool's own. A snapshot without
+ * the figure (the call failed or had none, or one made before the field existed) gives null: unknown.
+ */
+export function solChange24h(s: Pick<WalletSnapshot, "solChange24hPct">): number | null {
+  return finite(s.solChange24hPct) ? s.solChange24hPct : null;
+}
+
 /** Every holding with an amount, priced where CoinGecko could. Native SOL and wrapped SOL count as one SOL row. */
 export function holdingRows(s: WalletSnapshot): HoldingRow[] {
   const rows = new Map<string, HoldingRow>();
@@ -42,7 +51,7 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
       amount: sol,
       priceUsd,
       valueUsd: finite(priceUsd) ? round2(sol * priceUsd) : null,
-      change24hPct: price24(WSOL)?.change24hPct ?? null,
+      change24hPct: solChange24h(s),
       avgBuyUsd: null,
       vsBuyPct: null,
       native: true,
@@ -104,10 +113,15 @@ export function buildPortfolio(s: WalletSnapshot): Portfolio {
     now += r.valueUsd as number;
     then += (r.valueUsd as number) / (1 + r.change24hPct / 100);
   }
+  // SOL's change comes from its own call (solChange24h), apart from the other holdings' batched one, so it can be
+  // unknown while theirs are known. A day figure that silently left SOL out would be read as the whole wallet's (SOL is
+  // usually most of it): with SOL priced and its change unknown, there is no day change. Other holdings without a
+  // change are still left out of both sides, as before.
+  const solUnknown = priced.some((r) => r.native && !finite(r.change24hPct));
   return {
     asOf: s.asOf,
     valueUsd: priced.length ? round2(total) : null,
-    change24hPct: then > 0 ? round2((now / then - 1) * 100) : null,
+    change24hPct: then > 0 && !solUnknown ? round2((now / then - 1) * 100) : null,
     holdings: listed,
     more: { count: rest.length, valueUsd: round2(rest.reduce((n, r) => n + (r.valueUsd as number), 0)) },
     unpriced: rows.filter((r) => !finite(r.valueUsd)).length,

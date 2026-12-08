@@ -105,7 +105,8 @@ and the run console lists each call under "Data by CoinGecko API".
 | WebSocket `stream.coingecko.com/v1` (`OnchainSimpleTokenPrice`) | Live prices while the page is open |
 | `/onchain/wallets/{address}/pnl` | Your average buy price per token ("vs buy"), standing orders like "tell me if it's down 50% from what I paid", and your all-time win rate in "Your trading" when CoinGecko's answer covers all your tokens (it lists the best 300 first; when there are more, Chief leaves the all-time line out rather than judge from the best ones) |
 | `/onchain/networks/solana/wallets/{address}/trades` | "Your trading": your own swaps over the last 30 days (at most 5 pages of 300, once a day), for hold times, sales, buy-backs and where your buys went; the same, read-only, for each example wallet |
-| `/simple/price` | SOL's price, and the 24-hour change of a tokenized stock's other versions |
+| `/coins/markets` | SOL's price and 24-hour change (CoinGecko's main market data for the coin, never an onchain pool's figure), and how the coin behind a wrapped token, or a tokenized stock's other versions, moved over a day, a week and a month |
+| `/simple/price` | The prices of a tokenized stock's other versions |
 | `/onchain/networks/solana/tokens/{address}/info` | Safety details (mint and freeze authority, top-10 holders, GeckoTerminal score) and categories |
 | `/onchain/networks/solana/pools/multi/{addresses}`, `/pools/{pool}`, `/tokens/{address}/pools` | Pool liquidity and price moves, for the exit warning and the why |
 | `/onchain/networks/solana/pools/{pool}/trades` | Who traded in the last 24 hours: one wallet behind the move, big sells against big buys |
