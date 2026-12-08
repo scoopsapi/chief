@@ -7,6 +7,7 @@ import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
 import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
 import { checkText, type AnthropicLike } from "../src/core/decide";
+import { WHY_VERSION } from "../src/core/whyFresh";
 import type { Portfolio } from "../src/core/types";
 import { JUP, WIF, snapshot } from "./support/wallet";
 
@@ -266,7 +267,7 @@ describe("what makes a card the same", () => {
 });
 
 describe("the whys", () => {
-  const why = (mint: string, verdict: string) => ({ mint, at: NOW, windowMinutes: 1440, changePct: 25, verdict, also: ["Its sector rose 4% too."], checked: [], callIds: ["cg-30"] });
+  const why = (mint: string, verdict: string) => ({ v: WHY_VERSION, mint, at: NOW, windowMinutes: 1440, changePct: 25, verdict, also: ["Its sector rose 4% too."], checked: [], callIds: ["cg-30"] });
   it("each mover is one finished line, written by code: what it did, what that did to the wallet, and why", () => {
     const i = input({ whys: { [WIF.mint]: why(WIF.mint, "One wallet bought 41% of the day's volume.") } });
     const b = briefFacts(i);
@@ -307,6 +308,35 @@ describe("the whys", () => {
     const quoted = 'Nothing in its trades, holders or sector explains it, but it is in the news: "Zcash price falls below $800" (Crypto.news)';
     const j = input({ whys: { [WIF.mint]: { ...why(WIF.mint, quoted), also: ['It is in the news: "Zcash price falls below $800" (Crypto.news)'] } } });
     expect(templateLines(j)).toContain(`WIF rose 25% over the last day, adding $40.00 to your wallet. ${quoted}.`);
+  });
+
+  it("a move since the last look: the day's why only when it went the same way, and said as the day's", () => {
+    // The review's case: WIF −50% since the last look, a why about a day when it rose (Zcash +22%): no why on the line.
+    const i = input({ since: YESTERDAY });
+    const down = thenSnap(i.now, { [WIF.mint]: 2 });
+    const rose = { ...why(WIF.mint, "This token stands for Zcash on Solana, and Zcash itself rose 22% over the day, so this is Zcash's price, not this token's own market."), changePct: 22 };
+    expect(templateLines({ ...i, then: down, whys: { [WIF.mint]: rose } })).toContain("WIF fell 50% since you last looked, costing you $200.00.");
+    // The same way: the day's move is named first, so the reason is plainly about that day.
+    const up = thenSnap(i.now, { [WIF.mint]: 0.5 });
+    expect(templateLines({ ...i, then: up, whys: { [WIF.mint]: rose } })).toContain(
+      "WIF rose 100% since you last looked, adding $100.00 to your wallet. Over the last day it rose 22%. This token stands for Zcash on Solana, and Zcash itself rose 22% over the day, so this is Zcash's price, not this token's own market.",
+    );
+    // "+12% since", a look that called the day a small move: never both in one line.
+    const small = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2 };
+    const rows = i.rows.map((r) => (r.mint === WIF.mint ? { ...r, change24hPct: 2 } : r));
+    const lines = templateLines({ ...i, rows, then: thenSnap(i.now, { [WIF.mint]: 1 / 1.12 }), whys: { [WIF.mint]: small } });
+    expect(lines).toContain("WIF rose 12% since you last looked, adding $21.43 to your wallet.");
+    expect(lines.join(" ")).not.toMatch(/small move/);
+  });
+
+  it("a why made with older rules is never quoted: the review's doubled SOL line", () => {
+    const old = { ...why(WSOL, "SOL fell with the wider market (−10% over the day); nothing in its own trades stands out."), v: WHY_VERSION - 1, changePct: -10 };
+    const lines = templateLines(input({ whys: { [WSOL]: old } }));
+    expect(lines).toContain("SOL fell 10% over the last day, costing you $22.22.");
+    expect(lines.join(" ")).not.toMatch(/wider market/);
+    const unversioned = { ...old } as { v?: number };
+    delete unversioned.v;
+    expect(templateLines(input({ whys: { [WSOL]: unversioned as never } })).join(" ")).not.toMatch(/wider market/);
   });
 
   it("code refuses any wording of Claude's around a finished line, so a reason is never pasted into its own sentence", async () => {

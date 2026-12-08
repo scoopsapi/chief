@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
-import { whyFits, whyIsSaved } from "../../core/whyFresh";
+import { whyFits, whyIsCurrent, whyIsSaved } from "../../core/whyFresh";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, money, pct, shortAddr, tokenAmount, toneOf } from "./format";
@@ -163,7 +163,9 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
       </div>
       <ul className="c-card flush holdings-list">
         {rows.map((h: HoldingRow) => {
-          const w = state.whys?.[h.mint];
+          // A look made with older rules is not shown: "Why?" asks again (whyIsSaved is false for it too).
+          const stored = state.whys?.[h.mint];
+          const w = whyIsCurrent(stored) ? stored : undefined;
           // The one-line why shows only while it still fits the 24h change beside it, and always says when it was written.
           const recent = !open[h.mint] && whyFits(w, h.change24hPct);
           const sym = h.symbol ?? shortAddr(h.mint);

@@ -6,6 +6,8 @@ export const WHY_VERSION = 5;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
+/** A look made with today's rules. An older one is never shown or quoted: its words follow older rules. */
+export const whyIsCurrent = (w: HoldingWhy | undefined): w is HoldingWhy => !!w && w.v === WHY_VERSION;
 export const whyIsFresh = (w: HoldingWhy | undefined, now = Date.now()): w is HoldingWhy => !!w && w.v === WHY_VERSION && now - Date.parse(w.at) < WHY_FRESH_MS;
 
 /**

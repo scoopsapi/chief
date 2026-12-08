@@ -10,7 +10,7 @@ import { formatSol, formatUsd, ids } from "./detectors/format";
 import type { StoredSnapshot } from "./portfolio";
 import type { Brief, Fact, HoldingRow, HoldingWhy, MarketMood, Portfolio } from "./types";
 import type { DeskNote } from "./bumpwise";
-import { whyFits } from "./whyFresh";
+import { whyFits, whyIsCurrent } from "./whyFresh";
 
 /** Our rules for what counts as a move worth a line: at least this much in price... */
 export const MOVER_MIN_PCT = 3;
@@ -66,7 +66,10 @@ const endSentence = (t: string) => (/[.!?…]$/.test(t.trim()) ? t.trim() : `${t
  * One mover as one finished line: what it did, what that did to the wallet, and why (code's verdict, then a headline
  * when the verdict is another answer and the look found one). Code joins it, so the reason is never pasted into a
  * sentence of Claude's that already says the same thing ("though the news shows: It is in the news: ...").
- * The why is used only while it still fits the holding's 24-hour move (the rule the holdings list uses).
+ * A why explains the last day's move, so it is used only when it cannot contradict the line: made with today's rules,
+ * still fitting the holding's 24-hour move (the holdings list's rule), and about a move the same way as the line's of
+ * at least MOVER_MIN_PCT. On a move "since you last looked" (any span), the line first says how it moved over the last
+ * day, so the reason is plainly about that day.
  */
 export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "at" | "viewer">): { line: string; why: HoldingWhy | null } {
   const v = voice(input);
@@ -77,10 +80,13 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
   const move = `${m.symbol} ${m.pct < 0 ? "fell" : "rose"} ${size} ${when}, ${money}.`;
   const w = input.whys?.[m.mint];
   const row = input.rows.find((r) => r.mint === m.mint);
-  const why = w && whyFits(w, row?.change24hPct ?? null, Date.parse(input.at)) ? w : null;
-  if (!why) return { line: move, why: null };
+  const day = w?.changePct ?? null;
+  const why =
+    whyIsCurrent(w) && whyFits(w, row?.change24hPct ?? null, Date.parse(input.at)) && day !== null && Math.sign(day) === Math.sign(m.pct) && Math.abs(day) >= MOVER_MIN_PCT ? w : null;
+  if (!why || day === null) return { line: move, why: null };
+  const dayWords = m.basis === "since" ? [`Over the last day it ${day < 0 ? "fell" : "rose"} ${pctText(Math.abs(day)).replace(/^\+/, "")}.`] : [];
   const headline = !why.verdict.includes('"') ? why.also.find((a) => /^It is in the news: "/.test(a)) : undefined;
-  return { line: [move, endSentence(why.verdict), ...(headline ? [endSentence(headline)] : [])].join(" "), why };
+  return { line: [move, ...dayWords, endSentence(why.verdict), ...(headline ? [endSentence(headline)] : [])].join(" "), why };
 }
 
 /** The market today as one finished line, credited to Bumpwise Traders' desk. */

@@ -357,6 +357,10 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     const at = new Date(Date.now() - 2 * 3600_000).toISOString();
     const look = (h: typeof fits, changePct: number, verdict: string): HoldingWhy => ({ v: WHY_VERSION, mint: h.mint, symbol: h.symbol ?? undefined, at, windowMinutes: 1440, changePct, verdict, also: [], checked: [], callIds: [] });
     const good = look(fits, 4.2, "TESTFITS moved with the wider market (+4.2% over the day).");
+    // A third holding whose look fits its move but was made with the previous rules: never shown, its button asks again.
+    const older = { ...held.find((h) => h.symbol && h.symbol !== "JUP" && h.symbol !== "SOL")!, change24hPct: 5 };
+    const oldRules = { ...look(older, 5, "TESTOLDRULES rose with the wider market (+5.0% over the day)."), v: WHY_VERSION - 1 };
+    expect(whyFits(oldRules, older.change24hPct)).toBe(true); // the version alone keeps it off the page
     const stale = look(gone, 8.3, "TESTSTALE rose with the wider market (+8.3% over the day).");
     expect(whyFits(good, fits.change24hPct)).toBe(true);
     expect(whyFits(stale, gone.change24hPct)).toBe(false);
@@ -370,8 +374,8 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
       try {
         await chief.patchState(k.address, (s) => ({
           ...s,
-          portfolio: s.portfolio && { ...s.portfolio, holdings: s.portfolio.holdings.map((h) => (h.mint === fits.mint ? fits : h.mint === gone.mint ? gone : h)) },
-          whys: { ...(s.whys ?? {}), [fits.mint]: good, [gone.mint]: stale },
+          portfolio: s.portfolio && { ...s.portfolio, holdings: s.portfolio.holdings.map((h) => (h.mint === fits.mint ? fits : h.mint === gone.mint ? gone : h.mint === older.mint ? older : h)) },
+          whys: { ...(s.whys ?? {}), [fits.mint]: good, [gone.mint]: stale, [older.mint]: oldRules },
         }));
         break;
       } catch (e) {
@@ -392,6 +396,9 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     // The stale one is not beside today's move; its button still says there is a look to open.
     expect(await row(gone).locator(".h-why-peek").count()).toBe(0);
     expect(await page.locator("main").innerText()).not.toContain("TESTSTALE");
+    expect(await row(older).locator(".h-why-peek").count()).toBe(0);
+    expect(await page.locator("main").innerText()).not.toContain("TESTOLDRULES");
+    expect(await row(older).getByRole("button", { name: "Why?" }).count()).toBe(1);
     await row(gone).getByRole("button", { name: "Why it moved" }).click();
     // Opened, it is the earlier look, said as such before its sentence, with the move it explained and the move now.
     const note = row(gone).locator(".h-why-stale");
