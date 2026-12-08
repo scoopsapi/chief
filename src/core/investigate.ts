@@ -39,11 +39,17 @@ export const MIN_PRESSURE_SHARE_PCT = 20;
  */
 export const MIN_CAUSE_POOL_PCT = 1;
 /**
- * A token barely traded when its main pool saw less than THIN_DAY_USD of trading in 24 hours and that was less than
- * THIN_DAY_POOL_PCT of the money in the pool: then a few small trades set the price, and that is the answer. Our rule.
+ * A token barely traded when its main pool saw some trades, but less than THIN_DAY_USD of trading in 24 hours, and that
+ * was less than THIN_DAY_POOL_PCT of the money in the pool. "A few small trades were enough to move its price" is said
+ * only when they could have: in a simple pool, buying 1% of its liquidity moves the price about SIMPLE_POOL_MOVE_PCT
+ * (4%). Concentrated liquidity, or depth that sits away from the current price, can move further for the same money,
+ * so we allow THIN_SLACK times that: the whole day's trading, all pushed one way, must reach the move at 8% per 1% of
+ * the pool. No trades, no trading, or too little to reach the move: not this answer. Our rules.
  */
 export const THIN_DAY_USD = 5_000;
 export const THIN_DAY_POOL_PCT = 5;
+export const SIMPLE_POOL_MOVE_PCT = 4;
+export const THIN_SLACK = 2;
 /** A sector explains a move when it moved the same way by at least this much and at least half as far as the token. */
 export const SECTOR_MIN_PCT = 3;
 /** A sector needs at least this many other tokens with a price change to be measured. */
@@ -65,6 +71,14 @@ const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 /** CoinGecko ids of wrapped or bridged copies of a coin on Solana. Our reading of CoinGecko's naming. */
 const WRAPPED = /(^wrapped-|bridged|wormhole|portal|allbridge|omnibridge|sollet)/;
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,80}$/;
+
+const words = (t: string) => ` ${t.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, " ").trim()} `;
+/** Whether a coin found by symbol is surely the one a wrapped or bridged copy stands for: the coin's id or name, as
+ * whole words of three letters or more, appears in the copy's own id or name. */
+export function sameCoin(coin: { coinId: string; name: string }, own: string[]): boolean {
+  const hay = own.map(words).join(" ");
+  return [words(coin.coinId), words(coin.name)].some((n) => n.trim().length >= 3 && hay.includes(n));
+}
 
 // ----------------------------------------------------------------------------------------------- types
 
@@ -296,6 +310,7 @@ export type Evidence = {
   windowVolumeUsd: number | null;
   poolUsd?: number | null; // the money in the main pool now (its liquidity)
   dayVolumeUsd?: number | null; // traded on the main pool in 24 hours
+  tradesInWindow?: number | null; // trades read in the window (null: trades unknown)
   poolCallIds?: string[];
   tradeCallIds: string[];
   sector: { name: string; changePct: number; tokens: number; callIds: string[] } | null;
@@ -327,8 +342,19 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
   const dayVol = e.dayVolumeUsd ?? null;
   // Big enough to matter: at least MIN_CAUSE_POOL_PCT of the pool (unknown pool size: judged on volume shares alone).
   const sizeable = (usd: number | undefined) => pool === null || pool <= 0 || usd === undefined || (usd / pool) * 100 >= MIN_CAUSE_POOL_PCT;
-  // Barely traded: then the trades are the answer as one sentence, never one small wallet "behind" the move.
-  const thin = m !== null && m !== 0 && pool !== null && pool > 0 && dayVol !== null && dayVol < THIN_DAY_USD && (dayVol / pool) * 100 < THIN_DAY_POOL_PCT;
+  // Barely traded: then the trades are the answer as one sentence, never one small wallet "behind" the move. Only with
+  // trades seen, and only when the day's trading could have moved the price this far (THIN_SLACK, above).
+  const thin =
+    m !== null &&
+    m !== 0 &&
+    pool !== null &&
+    pool > 0 &&
+    dayVol !== null &&
+    dayVol > 0 &&
+    (e.tradesInWindow ?? 0) > 0 &&
+    dayVol < THIN_DAY_USD &&
+    (dayVol / pool) * 100 < THIN_DAY_POOL_PCT &&
+    (dayVol / pool) * 100 * SIMPLE_POOL_MOVE_PCT * THIN_SLACK >= Math.abs(m);
   if (e.liquidityRemovedPct !== null && e.liquidityRemovedPct >= LIQUIDITY_PULLED_PCT) {
     v.push({ code: "liquidity_pulled", text: `liquidity was pulled: about ${plainPct(e.liquidityRemovedPct)} of its main pool removed in 24 hours`, callIds: e.liquidityCallIds, cause: true });
   }
@@ -461,8 +487,12 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
   const ownCoinId = [market?.coinId, info?.coinId].find((x): x is string => typeof x === "string" && SLUG.test(x)) ?? null;
   // News is filed under the coin itself, not under a wrapped or bridged copy of it on Solana ("wrapped-solana",
   // "omnibridge-bridged-zcash-solana"): find the coin it tracks, by an exact symbol match on CoinGecko's search.
-  const tracks = ownCoinId && WRAPPED.test(ownCoinId) ? await trackedCoin(ownCoinId, cleanSymbol(market?.symbol || info?.symbol || "") ?? "") : null;
-  const coinId = tracks?.coinId ?? ownCoinId;
+  const tracked = ownCoinId && WRAPPED.test(ownCoinId) ? await trackedCoin(ownCoinId, cleanSymbol(market?.symbol || info?.symbol || "") ?? "") : null;
+  const coinId = tracked?.coinId ?? ownCoinId;
+  // "This token stands for X" (why.ts) only when the match is surely that coin: its id or name is in the copy's own
+  // CoinGecko id or name ("omnibridge-bridged-zcash-solana", "Zcash (Omnibridge)"). A symbol shared by another coin
+  // is not. News still uses the match, as before.
+  const tracks = tracked && (tracked.coinId === "solana" || sameCoin(tracked, [ownCoinId ?? "", market?.name ?? "", info?.name ?? ""])) ? { coinId: tracked.coinId, name: tracked.name } : null;
   const poolAge = pool?.createdAt ? (now - Date.parse(pool.createdAt)) / 3_600_000 : null;
 
   // The window the verdict judges: the trigger's, or (scheduled) whichever of 1 h and 24 h moved more.
@@ -648,6 +678,7 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
         }
         ev.bigSellsUsd = sellUsd;
         ev.bigBuysUsd = buyUsd;
+        ev.tradesInWindow = inWin.length;
         ev.biggestSellUsd = biggestSell?.usd ?? null;
         ev.biggestBuyUsd = biggestBuy?.usd ?? null;
         ev.tradeCallIds = tradeIds;

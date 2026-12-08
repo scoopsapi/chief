@@ -7,6 +7,7 @@ import { CoinGecko } from "../src/core/cg";
 import { formatPct, formatPrice, investigate, judge, MAX_CALLS, roundTo15, windowFor, type Evidence } from "../src/core/investigate";
 import { explainHolding } from "../src/core/why";
 import type { Candidate, CaseFile, WalletSnapshot } from "../src/core/types";
+import type { RwaDetail } from "../src/core/rwa";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/casefile/${name}.json`, import.meta.url), "utf8"));
 
@@ -511,6 +512,7 @@ describe("judge: the verdict rules", () => {
     biggestBuyUsd: 197.05,
     windowVolumeUsd: 696.96,
     dayVolumeUsd: 696.96,
+    tradesInWindow: 12,
     poolUsd: 44_528.53,
     poolCallIds: ["cg-3"],
     tradeCallIds: ["cg-2", "cg-3"],
@@ -536,6 +538,16 @@ describe("judge: the verdict rules", () => {
     const down = judge({ ...base, ...doge1, sector: null, movePct: -7, biggestSellUsd: 88, liquidityRemovedPct: 40, liquidityCallIds: ["cg-9"] });
     expect(down.verdicts.map((v) => v.code)).toEqual(["liquidity_pulled", "thin_trading"]);
     expect(down.verdicts[1].text).toContain("(the biggest $88.00)");
+  });
+  it("never barely traded with no trading or no trades, nor when the day's trading could not reach the move", () => {
+    expect(codes({ ...doge1, dayVolumeUsd: 0, tradesInWindow: 0 })).not.toContain("thin_trading");
+    expect(codes({ ...doge1, tradesInWindow: 0 })).not.toContain("thin_trading"); // volume says some, but no trades seen
+    expect(codes({ ...doge1, tradesInWindow: null })).not.toContain("thin_trading"); // trades unknown
+    // $4,000 on a $2,000,000 pool is 0.2% of it: at 8% per 1% (twice a simple pool's 4%) about 1.6%, not 9%.
+    expect(codes({ ...doge1, poolUsd: 2_000_000, dayVolumeUsd: 4_000, movePct: -9, sector: null, topBuyer: null })).not.toContain("thin_trading");
+    // DOGE-1's $696.96 on $44,528.53 reaches 12.5% at that rate: a 12.5% move is still its few trades, 12.6% is not.
+    expect(codes({ ...doge1, movePct: 12.5 })).toContain("thin_trading");
+    expect(codes({ ...doge1, movePct: 12.6 })).not.toContain("thin_trading");
   });
   it("a sense of scale: one wallet or the big trades count only at 1% of the pool or more, and say the dollars", () => {
     const seller = (usd: number) => ({ wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", sharePct: 40, callIds: ["cg-2"], usd });
@@ -605,12 +617,12 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     search: { coins: [{ id: "omnibridge-bridged-zcash-solana", name: "Omnibridge Bridged Zcash", symbol: "ZEC", market_cap_rank: 900 }, { id: "zcash", name: "Zcash", symbol: "ZEC", market_cap_rank: 20 }] },
     price: { zcash: { usd: 790, usd_24h_change: coinPct } },
   });
-  async function why(mint: string, changePct: number, routes: Routes) {
+  async function why(mint: string, changePct: number, routes: Routes, solChangePct = -2.1, rwa?: RwaDetail) {
     const log = new CallLog(5);
     const { fetchImpl, urls } = mockFetch(routes);
     const cg = new CoinGecko("test-key", log, noCache, fetchImpl);
-    const snap = snapshotFor(mint, { symbol: mint === ZEC ? "ZEC" : "DOGE-1", topPool: mint === ZEC ? ZEC_POOL : DOGE1_POOL });
-    const w = await explainHolding(mint, snap, { changePct, priceUsd: 1 }, { cg, now: () => NOW }, undefined, { solChangePct: -2.1, mood: null });
+    const snap = snapshotFor(mint, { symbol: mint === ZEC ? "ZEC" : mint === DOGE1 ? "DOGE-1" : "", topPool: mint === ZEC ? ZEC_POOL : DOGE1_POOL });
+    const w = await explainHolding(mint, snap, { changePct, priceUsd: 1 }, { cg, now: () => NOW }, rwa, { solChangePct, mood: null });
     return { w, urls, log };
   }
 
@@ -646,5 +658,72 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/^12 trades on its main pool .* from 11 wallets: \$0\.00 sold, \$726\.00 bought/);
     expect(w.verdict).toBe("It barely traded: only $696.96 changed hands on its main pool in 24 hours, against $44,528.53 in the pool, so a few small trades (the biggest $197.05) were enough to move its price");
     expect(w.also).toEqual(["It moved with its sector: the Doge sector rose 4.1% in 24 hours"]);
+  });
+  // The review's cases (Dec 8): where "it barely traded" must not be said, and where the asset or coin is the answer.
+  const flatPool = (address: string, mint: string, h24: string, reserve: string, volume24: string) => pool(address, mint, h24, reserve, volume24);
+  it("no trading at all and SOL moved as far: the market answer, as before, never \"barely traded\"", async () => {
+    const { w } = await why(DOGE1, -7, { info: info(DOGE1, "DOGE-1", null, []), pool: flatPool(DOGE1_POOL, DOGE1, "-7", "40000", "0"), trades: { data: [] } }, -7);
+    expect(w.verdict).toBe("It moved with the market: SOL itself moved −7.0% over the day, and nothing token-specific stands out.");
+    expect(JSON.stringify(w)).not.toMatch(/barely traded/);
+  });
+  it("$4,000 of trading on a $2,000,000 pool cannot have moved it 9%: not \"barely traded\"", async () => {
+    const { w } = await why(DOGE1, -9, { info: info(DOGE1, "DOGE-1", null, []), pool: flatPool(DOGE1_POOL, DOGE1, "-9", "2000000", "4000"), trades: { data: [trade("sell", 900, wallet(0), 3), trade("buy", 400, wallet(1), 5)] } });
+    expect(w.verdict).toBe("No clear cause found");
+  });
+  it("a thin token that simply moved with SOL gets the market answer, with no \"barely traded\" beside it", async () => {
+    const sells = [trade("sell", 197.05, wallet(0), 1), trade("sell", 120, wallet(1), 4), trade("sell", 80, wallet(2), 6)];
+    const { w } = await why(DOGE1, -6.2, { info: info(DOGE1, "DOGE-1", null, []), pool: flatPool(DOGE1_POOL, DOGE1, "-6.2", "44528.53", "696.96"), trades: { data: sells } }, -5);
+    expect(w.verdict).toBe("It moved with the market: SOL itself moved −5.0% over the day, and nothing token-specific stands out.");
+    expect(JSON.stringify(w)).not.toMatch(/barely traded/);
+    // The same token when SOL barely moved: its few trades are the answer.
+    const { w: alone } = await why(DOGE1, -6.2, { info: info(DOGE1, "DOGE-1", null, []), pool: flatPool(DOGE1_POOL, DOGE1, "-6.2", "44528.53", "696.96"), trades: { data: sells } }, -0.5);
+    expect(alone.verdict).toMatch(/^It barely traded: only \$696\.96 changed hands .* \(the biggest \$197\.05\)/);
+  });
+  it("a thin bridged copy of SOL: SOL's own price is the answer, and nothing under it claims another cause", async () => {
+    const BSOL = "BSoLK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+    const buys = [trade("sell", 197.05, wallet(0), 1), trade("sell", 100, wallet(1), 3)];
+    const { w } = await why(BSOL, -6.2, {
+      info: info(BSOL, "SOL", "wormhole-bridged-sol", []),
+      pool: flatPool(DOGE1_POOL, BSOL, "-6.2", "44528.53", "696.96"),
+      trades: { data: buys },
+      search: { coins: [{ id: "solana", name: "Solana", symbol: "SOL", market_cap_rank: 6 }] },
+      price: { solana: { usd: 130, usd_24h_change: -6.0 } },
+    }, -0.5);
+    expect(w.verdict).toBe("This token stands for Solana, and Solana itself fell 6.0% over the day, so this is Solana's price, not this token's own market.");
+    expect(w.also).toEqual([]);
+  });
+  it("a thin tokenized stock whose asset moved as far: the asset is the answer, and \"barely traded\" is not under it", async () => {
+    const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+    const rwa = { mint: STOCK, rwaId: "tesla", name: "Tesla", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 300, coinId: `tesla-${x}` })), priceUsd: 300, referenceUsd: 300, callIds: [] } as unknown as RwaDetail;
+    const routes: Routes = {
+      info: info(STOCK, "TSLAx", null, []),
+      pool: flatPool(DOGE1_POOL, STOCK, "-6.2", "44528.53", "696.96"),
+      trades: { data: [trade("sell", 197.05, wallet(0), 1)] },
+      price: { "tesla-a": { usd: 1, usd_24h_change: -6.1 }, "tesla-b": { usd: 1, usd_24h_change: -5.9 }, "tesla-c": { usd: 1, usd_24h_change: -6.4 } },
+    };
+    const { w } = await why(STOCK, -6.2, routes, -0.5, rwa);
+    expect(w.verdict).toBe("Tesla itself moved: its other tokenized versions moved −6.1% over the day too (the middle of 3), so this is the price of Tesla, not this token's own market.");
+    expect(JSON.stringify(w.also)).not.toMatch(/barely traded/);
+    // The other versions going the other way, and further: "went the other way", never "only".
+    const up = { ...routes, price: { "tesla-a": { usd: 1, usd_24h_change: 19 }, "tesla-b": { usd: 1, usd_24h_change: 20 }, "tesla-c": { usd: 1, usd_24h_change: 21 } } };
+    const { w: other } = await why(STOCK, -12, up, -0.5, rwa);
+    expect(other.verdict).toBe("Not Tesla's price: its other tokenized versions went the other way (+20% over the day, the middle of 3), so this −12% is this token's own market.");
+  });
+  it("Zcash going the other way, further: said as such, never \"only\"", async () => {
+    const { w } = await why(ZEC, -12, zecRoutes(20));
+    expect(w.verdict).toBe("Not Zcash's price: this token stands for Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this −12% is this token's own market.");
+  });
+  it("a symbol shared by another coin: no \"stands for\" answer, the case file's own answer stays", async () => {
+    const clash = { ...zecRoutes(-8.4), search: { coins: [{ id: "zcash-classic-token", name: "ZClassic Token", symbol: "ZEC", market_cap_rank: 400 }] }, price: { "zcash-classic-token": { usd: 1, usd_24h_change: -8.4 } } };
+    const { w, urls } = await why(ZEC, -8.6, clash);
+    expect(w.verdict).not.toMatch(/stands for/);
+    expect(urls.some((u) => u.includes("/simple/price"))).toBe(false);
+  });
+  it("the coin's price call failing on a 429: tried twice (2 credits), then the case file's own answer", async () => {
+    const { w, urls, log } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), price: { status: 429, body: {} } });
+    expect(urls.filter((u) => u.includes("/simple/price"))).toHaveLength(2);
+    const call = log.records.find((r) => r.path === "/simple/price")!;
+    expect(call).toMatchObject({ status: 429, credits: 2 });
+    expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
   });
 });

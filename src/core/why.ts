@@ -30,6 +30,19 @@ export function newsOnly(text: string): string | null {
   return m ? `It is in the news: ${m[1]}` : null;
 }
 
+/** One price call's limits, the investigation's own: a 15-second timeout and one retry on a 429, a 5xx or a network
+ * error. A call that fails twice costs 2 credits (every attempt that reaches CoinGecko counts) and at most about 31
+ * seconds; a cached answer costs nothing. */
+const PRICE_CALL = { cacheTtl: 300, timeoutMs: 15_000, retries: 1 } as const;
+/** A move this close to zero has no direction (whyFresh's flat band). */
+const FLAT_PCT = 1;
+/** "moved only +0.4%" for a smaller move the same way or a flat one; "went the other way (+20%)" for an opposite one.
+ * Called only for an "own market" answer, where a move the same way is under half the token's, so "only" is true. */
+const otherMoveWords = (who: string, pct: number, own: number, versions?: number) =>
+  Math.abs(pct) >= FLAT_PCT && Math.sign(pct) !== Math.sign(own)
+    ? `${who} went the other way (${pctWords(pct)} over the day${versions ? `, the middle of ${versions}` : ""})`
+    : `${who} moved only ${pctWords(pct)} over the day${versions ? ` (the middle of ${versions})` : ""}`;
+
 /** How the coin a wrapped or bridged token stands for moved over 24 hours: one CoinGecko price call (1 credit), cached
  * for 5 minutes and shared by every wallet that holds a copy of it. */
 export async function coinMove(coinId: string, name: string, cg: CoinGecko): Promise<{ pct: number; callId: string } | null> {
@@ -39,7 +52,7 @@ export async function coinMove(coinId: string, name: string, cg: CoinGecko): Pro
     "/simple/price",
     "/simple/price",
     { ids: coinId, vs_currencies: "usd", include_24hr_change: "true" },
-    { cacheTtl: 300 },
+    PRICE_CALL,
   );
   const pct = r.data?.[coinId]?.usd_24h_change;
   return typeof pct === "number" && Number.isFinite(pct) ? { pct, callId: r.call.id } : null;
@@ -54,7 +67,7 @@ export async function assetMove(rwa: RwaDetail, cg: CoinGecko): Promise<{ median
     "/simple/price",
     "/simple/price",
     { ids: ids.join(","), vs_currencies: "usd", include_24hr_change: "true" },
-    { cacheTtl: 300 },
+    PRICE_CALL,
   );
   const changes = ids.map((id) => r.data?.[id]?.usd_24h_change).filter((x): x is number => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);
   if (changes.length < 2) return null;
@@ -78,13 +91,24 @@ export async function explainHolding(
   );
   const main = c.facts.find((f) => f.label === "what we found (our rules)");
   const sentence = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
-  const also = c.facts.filter((f) => /^(also behind the move|context) \(our rules\)$/.test(f.label)).map((f) => sentence(String(f.display)));
+  const causes = c.facts.filter((f) => f.label === "also behind the move (our rules)").map((f) => sentence(String(f.display)));
+  const context = c.facts.filter((f) => f.label === "context (our rules)").map((f) => sentence(String(f.display)));
+  let also = [...causes, ...context];
   let verdict = main ? sentence(String(main.display)) : "No clear cause found in what CoinGecko shows.";
   const callIds = [...new Set(c.facts.flatMap((f) => f.callIds))];
-  // When a bigger answer takes the lead: the chain's own cause (if it found one) and the headline (if any) follow it.
   const mainQuiet = QUIET.test(verdict);
   const news = newsOnly(verdict);
-  const followers = () => [...(mainQuiet ? [] : [verdict]), ...(news ? [news] : [])];
+  // The asset or coin itself is the answer: nothing else may claim to be a cause of the same move (no chain cause, no
+  // "it barely traded", no "it moved alone"); only the headline and plain context follow.
+  const priceOfSomethingElse = (v: string) => {
+    also = [...(news ? [news] : []), ...context.filter((t) => !/^it moved alone/i.test(t))];
+    verdict = v;
+  };
+  // Not the asset's or coin's price: the chain's own findings explain this token's own market, so they follow.
+  const ownMarket = (v: string) => {
+    also = [...(mainQuiet ? [] : [verdict]), ...(news ? [news] : []), ...also];
+    verdict = v;
+  };
   // A tokenized stock: did the asset itself move, or only this version of it?
   if (rwa && move.changePct !== null) {
     const a = await assetMove(rwa, deps.cg).catch(() => null);
@@ -94,14 +118,9 @@ export async function explainHolding(
       const same = Math.sign(a.medianPct) === Math.sign(own) && Math.abs(a.medianPct) >= ASSET_MIN_PCT && Math.abs(a.medianPct) >= Math.abs(own) / 2;
       callIds.push(a.callId);
       if (same) {
-        // The asset's own price is the cause: drop "no clear cause" and "it moved alone" (its sector there is all
-        // tokenized stocks, not the asset), keep any other cause found on chain.
-        const keep = also.filter((t) => !/^it moved alone/i.test(t));
-        also.splice(0, also.length, ...followers(), ...keep);
-        verdict = `${name} itself moved: its other tokenized versions moved ${pctWords(a.medianPct)} over the day too (the middle of ${a.versions}), so this is the price of ${name}, not this token's own market.`;
+        priceOfSomethingElse(`${name} itself moved: its other tokenized versions moved ${pctWords(a.medianPct)} over the day too (the middle of ${a.versions}), so this is the price of ${name}, not this token's own market.`);
       } else if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - a.medianPct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) {
-        also.unshift(...followers());
-        verdict = `Not ${name}'s price: its other tokenized versions moved only ${pctWords(a.medianPct)} over the day (the middle of ${a.versions}), so this ${pctWords(own)} is this token's own market.`;
+        ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", a.medianPct, own, a.versions)}, so this ${pctWords(own)} is this token's own market.`);
       }
     }
   }
@@ -113,21 +132,22 @@ export async function explainHolding(
     if (k) {
       const own = move.changePct;
       const name = tracks.name;
+      const standsFor = `This token stands for ${name}${tracks.coinId === "solana" ? "" : " on Solana"}`;
       callIds.push(k.callId);
       if (Math.sign(k.pct) === Math.sign(own) && Math.abs(k.pct) >= ASSET_MIN_PCT && Math.abs(k.pct) >= Math.abs(own) / 2) {
-        const keep = also.filter((t) => !/^it moved alone/i.test(t));
-        also.splice(0, also.length, ...followers(), ...keep);
-        verdict = `This token stands for ${name} on Solana, and ${name} itself ${k.pct < 0 ? "fell" : "rose"} ${sizeWords(k.pct)} over the day, so this is ${name}'s price, not this token's own market.`;
+        priceOfSomethingElse(`${standsFor}, and ${name} itself ${k.pct < 0 ? "fell" : "rose"} ${sizeWords(k.pct)} over the day, so this is ${name}'s price, not this token's own market.`);
       } else if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - k.pct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) {
-        also.unshift(...followers());
-        verdict = `Not ${name}'s price: this token stands for ${name} on Solana, but ${name} itself moved only ${pctWords(k.pct)} over the day, so this ${pctWords(own)} is this token's own market.`;
+        ownMarket(`Not ${name}'s price: ${standsFor.replace(/^This/, "this")}, but ${otherMoveWords(`${name} itself`, k.pct, own)}, so this ${pctWords(own)} is this token's own market.`);
       }
     }
   }
   // Nothing token-specific behind it: did it simply move with the market? SOL itself moves with the whole market; another
   // token counts as "with the market" when it moved the same way as SOL, between half and twice as far. Our rule.
   const sol = market?.solChangePct ?? null;
-  const quiet = QUIET.test(verdict);
+  // A token that barely traded but simply moved with SOL gets the market answer too: its few trades only followed it.
+  // Only when nothing token-specific was found beside it (its sector moving the same way is not token-specific).
+  const thin = /^it barely traded/i.test(verdict) && causes.every((t) => /^it moved with its sector/i.test(t));
+  const quiet = QUIET.test(verdict) || thin;
   if (quiet && move.changePct !== null && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
     const own = move.changePct;
     const mood = market?.mood ? ` Bumpwise Traders' desk reads the market as ${market.mood}.` : "";
