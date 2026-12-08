@@ -62,8 +62,11 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     const lines = panel.locator(".trading-finding .trading-line");
     expect(await lines.count()).toBe(2);
     expect(await lines.first().textContent()).toBe("Something stood out here: 2.");
-    // "30 days" at any hour of the day (the read starts at midnight UTC 30 days back; the whole window was read).
-    expect(await panel.locator(".panel-sub").textContent()).toMatch(/last 30 days \(10 transactions\)/);
+    // One plain sentence first: "30 days" at any hour of the day (the read starts at midnight UTC 30 days back; the
+    // whole window was read), the trades, and SOL's move said once for the panel.
+    expect(await panel.locator(".panel-sub").textContent()).toMatch(/^Your last 30 days of trading: 10 trades(, while SOL (went from \$[\d,.]+ to \$[\d,.]+ \([+−]\d+%\)|was about flat))?\.$/);
+    // Under the findings: where the figures come from, whose rule a habit is, never advice.
+    expect(await panel.locator(".brief-by").textContent()).toBe("From CoinGecko's record of your trades and your all-time profit and loss. What counts as a habit is Chief's own rule. Never advice to buy or sell.");
     // The sources: each number with its call.
     expect(await panel.locator(".trading-sources").count()).toBe(0);
     await page.locator("label.switch").click();
@@ -111,7 +114,7 @@ describe.skipIf(!chrome.available)("Your trading on the page", () => {
     await openFold("Your trading habits");
     const panel = page.locator('section.trading[data-status="bot"]');
     await panel.waitFor({ timeout: 40_000 });
-    expect(await panel.locator(".trading-empty").textContent()).toMatch(/^This wallet trades like a bot/);
+    expect(await panel.locator(".trading-empty").textContent()).toMatch(/^Your wallet trades like a bot, about [\d,]+ trades a day/);
     expect(await panel.locator(".trading-finding").count()).toBe(0);
   });
 

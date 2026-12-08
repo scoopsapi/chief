@@ -429,8 +429,8 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await expect.poll(() => panel.getAttribute("data-status"), { timeout: 40_000 }).toBe("ok");
     expect(await panel.locator(".trading-finding").count()).toBe(2);
     const text = await panel.innerText();
-    expect(text).toContain("From this wallet's trades over the last 30 days (10 transactions) and its all-time profit and loss, from CoinGecko.");
-    expect(text).toContain("What Chief notices about this wallet's habits, read-only. Never advice to buy or sell.");
+    expect(text).toMatch(/This wallet's last 30 days of trading: 10 trades(, while SOL (went from \$[\d,.]+ to \$[\d,.]+ \([+−]\d+%\)|was about flat))?\./);
+    expect(text).toContain("From CoinGecko's record of this wallet's trades and its all-time profit and loss. What counts as a habit is Chief's own rule. Read-only; never advice to buy or sell.");
     expect(text).not.toMatch(/\b(you|your)\b/i);
     expect(await panel.getByRole("button").count()).toBe(0); // no "Turn on"
     expect(await page.locator("summary", { hasText: "Your trading habits" }).count()).toBe(0);

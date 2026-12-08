@@ -8,6 +8,7 @@ import { useChief } from "../live/ChiefProvider";
 import { errorText } from "../wallet";
 import { useView } from "./shared";
 import { formatUsd } from "../../core/detectors/format";
+import { tradingIsCurrent } from "../../core/tradingFresh";
 
 const pct = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n))}%`;
 const days = (n: number) => (n >= 2 ? `${Math.round(n)} days` : n >= 1 ? "day" : `${Math.max(1, Math.round(n * 24))} hours`);
@@ -100,22 +101,34 @@ export const TRADING_WORDS = {
   own: {
     heading: "Your trading",
     waiting: "Chief reads your trades once a day; the first reading is on its way.",
-    from: "From your trades over the last",
-    pnl: "and your all-time profit and loss, from CoinGecko.",
-    pnlPartial: "from CoinGecko. Its all-time profit and loss covers only part of your tokens, so there is no all-time line.",
+    again: "Chief is reading your trades again; the new reading is on its way.",
+    whose: "Your",
     none: "Nothing stands out in your trades right now.",
-    by: "What Chief notices about your habits. Never advice to buy or sell.",
+    source: "From CoinGecko's record of your trades and your all-time profit and loss.",
+    sourcePartial: "From CoinGecko's record of your trades. Its all-time profit and loss covers only part of your tokens, so there is no all-time line.",
+    by: "What counts as a habit is Chief's own rule. Never advice to buy or sell.",
   },
   other: {
     heading: "This wallet's trading",
     waiting: "Chief reads this wallet's trades once a day; the first reading is on its way.",
-    from: "From this wallet's trades over the last",
-    pnl: "and its all-time profit and loss, from CoinGecko.",
-    pnlPartial: "from CoinGecko. Its all-time profit and loss covers only part of this wallet's tokens, so there is no all-time line.",
+    again: "Chief is reading this wallet's trades again; the new reading is on its way.",
+    whose: "This wallet's",
     none: "Nothing stands out in this wallet's trades right now.",
-    by: "What Chief notices about this wallet's habits, read-only. Never advice to buy or sell.",
+    source: "From CoinGecko's record of this wallet's trades and its all-time profit and loss.",
+    sourcePartial: "From CoinGecko's record of this wallet's trades. Its all-time profit and loss covers only part of this wallet's tokens, so there is no all-time line.",
+    by: "What counts as a habit is Chief's own rule. Read-only; never advice to buy or sell.",
   },
 } as const;
+
+/** The panel's first line, one sentence: the span read, how many trades, and how SOL moved meanwhile (said once here,
+ * so a finding says the market again only when it explains much of that finding). */
+export function tradingIntro(t: Pick<TradingAnalysis, "window" | "trades" | "sol">, own: boolean): string {
+  const w = TRADING_WORDS[own ? "own" : "other"];
+  const span = t.window ? days(t.window.days) : "30 days";
+  const partial = t.window && !t.window.complete ? ", as far back as Chief read" : "";
+  const sol = !t.sol ? "" : Math.abs(t.sol.changePct) >= 1 ? `, while SOL went from ${formatUsd(t.sol.fromUsd)} to ${formatUsd(t.sol.toUsd)} (${pct(t.sol.changePct)})` : ", while SOL was about flat";
+  return `${w.whose} last ${span} of trading${partial}: ${t.trades.toLocaleString("en-US")} trade${t.trades === 1 ? "" : "s"}${sol}.`;
+}
 
 export function TradingPanel({ canAct }: { canAct: boolean }) {
   const { state, kind } = useChief();
@@ -135,15 +148,13 @@ export function TradingPanel({ canAct }: { canAct: boolean }) {
       </h3>
       {!t ? (
         <p className="muted">{w.waiting}</p>
+      ) : !tradingIsCurrent(t) ? (
+        <p className="muted">{w.again}</p>
       ) : t.status !== "ok" ? (
         <p className="muted trading-empty">{t.reason}</p>
       ) : (
         <>
-          <p className="panel-sub">
-            {w.from} {t.window ? days(t.window.days) : "30 days"}
-            {t.window && !t.window.complete ? " (as far back as Chief read)" : ""} ({t.trades} transaction{t.trades === 1 ? "" : "s"}) {t.pnlPartial ? w.pnlPartial : w.pnl}
-            {t.sol && (Math.abs(t.sol.changePct) >= 1 ? ` SOL itself went from ${formatUsd(t.sol.fromUsd)} to ${formatUsd(t.sol.toUsd)} (${pct(t.sol.changePct)}) over these days.` : " SOL itself was about flat over these days.")}
-          </p>
+          <p className="panel-sub">{tradingIntro(t, own)}</p>
           {t.findings.length === 0 ? (
             <p className="muted">{w.none}</p>
           ) : (
@@ -157,7 +168,9 @@ export function TradingPanel({ canAct }: { canAct: boolean }) {
               ))}
             </ul>
           )}
-          <p className="brief-by">{w.by}</p>
+          <p className="brief-by">
+            {t.pnlPartial ? w.sourcePartial : w.source} {w.by}
+          </p>
         </>
       )}
     </section>

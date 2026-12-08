@@ -20,6 +20,7 @@ import { investigate } from "../core/investigate";
 import { templateCard } from "../core/templates";
 import { movers, writeBrief, type BriefInput } from "../core/brief";
 import { explainHolding, keepWhys, whyIsFresh, WHYS_PER_RUN } from "../core/why";
+import { TRADING_VERSION, tradingIsCurrent } from "../core/tradingFresh";
 import { whyIsSaved } from "../core/whyFresh";
 import { readDesk, type DeskNote } from "../core/bumpwise";
 import { readYourTrading } from "../core/yourTrading";
@@ -254,6 +255,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (!last) return true;
     const failed = this.kvGet("tradingFailed") === "1";
     if (failed && !this.isOwnAgent() && Number(this.kvGet(failedTriesKey(now)) ?? "0") >= EXAMPLE_TRADING_TRIES_PER_DAY) return false;
+    // A reading saved under older wording is due at once (after a failed try, the usual hour's wait still applies).
+    if (!failed && this.state.trading && !tradingIsCurrent(this.state.trading)) return true;
     return now - Date.parse(last) >= (failed ? TRADING_RETRY_MS : TRADING_EVERY_MS);
   }
 
@@ -279,14 +282,14 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         const k = failedTriesKey(Date.now());
         this.kvSet(k, String(Number(this.kvGet(k) ?? "0") + 1));
       }
-      if (!this.state.trading || this.state.trading.status === "unavailable") this.setState({ ...this.state, trading: failed });
+      if (!this.state.trading || this.state.trading.status === "unavailable" || !tradingIsCurrent(this.state.trading)) this.setState({ ...this.state, trading: failed });
     };
     if (!usage || usage.coingecko_credits.spent >= usage.coingecko_credits.cap) {
-      keep({ v: 1, at: new Date().toISOString(), status: "unavailable", reason: `The daily CoinGecko limit is used up; I'll read ${whose} trades after midnight UTC.`, window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
+      keep({ v: TRADING_VERSION, at: new Date().toISOString(), status: "unavailable", reason: `The daily CoinGecko limit is used up; I'll read ${whose} trades after midnight UTC.`, window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
       return;
     }
     if (example && !(await budgetView(this.env).catch(() => null))?.lookOthers.open) {
-      keep({ v: 1, at: new Date().toISOString(), status: "unavailable", reason: "Looks at other wallets have used today's share of the budget; I'll read this wallet's trades after midnight UTC.", window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
+      keep({ v: TRADING_VERSION, at: new Date().toISOString(), status: "unavailable", reason: "Looks at other wallets have used today's share of the budget; I'll read this wallet's trades after midnight UTC.", window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [] });
       return;
     }
     const log = new CallLog(3);
@@ -295,7 +298,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     try {
       r = await readYourTrading(this.state.wallet!, { cg, anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log, viewer: example ? "other" : "owner" });
     } catch {
-      r = { analysis: { v: 1, at: new Date().toISOString(), status: "unavailable", reason: `I couldn't read ${whose} trades this time; I'll try again later.`, window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [...log.records] }, costUsd: 0 };
+      r = { analysis: { v: TRADING_VERSION, at: new Date().toISOString(), status: "unavailable", reason: `I couldn't read ${whose} trades this time; I'll try again later.`, window: null, trades: 0, tradesPerDay: null, sol: null, findings: [], wording: "template", calls: [...log.records] }, costUsd: 0 };
     }
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
     // An example's reading also counts against the looks-at-others share (the main ledger is recorded above for

@@ -286,7 +286,7 @@ export type TradingFinding = {
  * no reading of habits; unavailable: CoinGecko did not answer or the daily limit is used up.
  */
 export type TradingAnalysis = {
-  v: 1;
+  v: number; // TRADING_VERSION (tradingFresh.ts): the wording rules it was made with
   at: string;
   status: "ok" | "too_few" | "bot" | "unavailable";
   reason?: string; // plain words when status is not ok

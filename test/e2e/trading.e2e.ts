@@ -11,6 +11,7 @@ import { newKey } from "./support/keys";
 import { botTrader, ordinaryTrader, tradingMint } from "./support/trading";
 import { standardWallet } from "./support/wallets";
 import { World } from "./support/world";
+import { TRADING_VERSION } from "../../src/core/tradingFresh";
 
 let chief: Chief;
 const world = new World();
@@ -88,6 +89,25 @@ describe("your trading, for the owner", () => {
     expect(tradesCalls(key.address)).toHaveLength(2);
   });
 
+  it("a reading saved under the old wording is read again on the next open, never shown beside the new", async () => {
+    const { key, cookie } = await owner();
+    const first = (await openAndRead(key.address, cookie)).trading!;
+    expect(first.v).toBe(TRADING_VERSION);
+    // A reading from before the wording changed (version 1), read just now: not due by the clock, due by its version.
+    for (let tries = 1; ; tries++) {
+      try {
+        await chief.patchState(key.address, (st) => ({ ...st, trading: { ...st.trading!, v: 1 } }));
+        break;
+      } catch (e) {
+        if (tries >= 4 || !/active references/.test((e as Error).message)) throw e;
+        await sleep(3_000);
+      }
+    }
+    const again = await openAndRead(key.address, cookie, (t) => t.v === TRADING_VERSION && t.at !== first.at);
+    expect(again.trading!.status).toBe("ok");
+    expect(tradesCalls(key.address)).toHaveLength(2);
+  });
+
   it("when CoinGecko's profit and loss lists only part of the tokens, there is no all-time line; the 30 days' findings stay", async () => {
     const key = await newKey();
     await standardWallet(world, key.address);
@@ -107,8 +127,8 @@ describe("your trading, for the owner", () => {
       const t = (await openAndRead(key.address, cookie)).trading!;
       expect(t.status).toBe("ok");
       expect(t.wording).toBe("template");
-      expect(t.findings[0].line).toMatch(/^All time, you came out ahead on 2 of 5 tokens you sold \(40%\); your average win was \$45\.00 and your average loss \$103\.33\./);
-      expect(t.findings[1].line).toBe("BIG took 55% of what you spent on buys ($600.00 of $1,100.00).");
+      expect(t.findings[0].line).toMatch(/^Your losses ran larger than your wins \(\$103\.33 average loss, \$45\.00 average win\): all time, the 5 tokens you sold came to −\$[\d,.]+, with 2 ahead\.$/);
+      expect(t.findings[1].line).toBe("One token took most of what you spent on buys: BIG, $600.00 of $1,100.00 (55%).");
       expect(t.calls.some((c) => c.source === "claude" && c.status !== 200)).toBe(true);
     } finally {
       world.tradingClaude = (await import("./support/world")).compliantTradingClaude();
@@ -122,7 +142,7 @@ describe("your trading, for the owner", () => {
     const { cookie } = await chief.signInAndFirstRun(key);
     const t = (await openAndRead(key.address, cookie)).trading!;
     expect(t.status).toBe("bot");
-    expect(t.reason).toMatch(/^This wallet trades like a bot \(about \d+ transactions a day\)/);
+    expect(t.reason).toMatch(/^Your wallet trades like a bot, about [\d,]+ trades a day, so Chief doesn't read habits from it\.$/);
     expect(t.findings).toEqual([]);
     expect(tradesCalls(key.address)).toHaveLength(5); // 1,600 swaps: five pages of 300, the rest left unread
     expect(t.window?.complete).toBe(false);
@@ -354,8 +374,8 @@ describe("the example wallets, read-only", () => {
     try {
       const t = (await visit(rich)).trading!;
       expect(t.wording).toBe("template");
-      expect(t.findings[0].line).toMatch(/^All time, this wallet came out ahead on 2 of 5 tokens it sold \(40%\); its average win was \$45\.00 and its average loss \$103\.33\. Its losses run larger than its wins\.$/);
-      expect(t.findings[1].line).toBe("BIG took 55% of what this wallet spent on buys ($600.00 of $1,100.00).");
+      expect(t.findings[0].line).toMatch(/^Its losses ran larger than its wins \(\$103\.33 average loss, \$45\.00 average win\): all time, the 5 tokens this wallet sold came to −\$[\d,.]+, with 2 ahead\.$/);
+      expect(t.findings[1].line).toBe("One token took most of what this wallet spent on buys: BIG, $600.00 of $1,100.00 (55%).");
     } finally {
       world.tradingClaude = (await import("./support/world")).compliantTradingClaude();
     }
@@ -363,7 +383,7 @@ describe("the example wallets, read-only", () => {
     await standardWallet(world, thin);
     const u = (await visit(thin)).trading!;
     expect(u.status).toBe("too_few");
-    expect(u.reason).toBe("Not enough trades yet: I need a few more buys and sales before this wallet's habits say anything.");
+    expect(u.reason).toBe("Not enough trades yet to see this wallet's habits: Chief needs a few more buys and sales.");
   });
 
   it("when the looks-at-others share is used up, an example's reading says so plainly and reads nothing", async () => {

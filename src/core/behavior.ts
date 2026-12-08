@@ -75,8 +75,11 @@ export const CONCENTRATION_SHARE_PCT = 50;
 /** The suggested order: a card when any single token grows past this share of the wallet. */
 export const CONCENTRATION_ORDER_PCT = 30;
 
-/** SOL falling at least this much over the window gets said next to any finding about losses. */
+/** The market note inside a finding: SOL fell at least this much over the window, AND SOL's fall is at least
+ * MARKET_SHARE of the finding's own drop (its losing sales' loss, or its adds' fall since). Then the market explains
+ * much of it; a smaller share is not worth a sentence (the panel's intro already says how SOL moved). Our rule. */
 export const MARKET_FELL_PCT = 10;
+export const MARKET_SHARE = 0.5;
 
 /** The quote side of a trade, never "the token": SOL (native and wrapped) and the dollar stablecoins USDC and USDT. */
 export const QUOTE_MINTS = new Set([WSOL_MINT, "11111111111111111111111111111111", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"]);
@@ -264,6 +267,7 @@ const round5 = (n: number) => Math.round(n / 5) * 5;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const pctText = (n: number) => `${Math.round(n)}%`;
 const signedPct = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n))}%`;
+const signedUsd = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${formatUsd(Math.abs(n))}`;
 const countText = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** "40 minutes", "5 hours", "2.5 days". */
@@ -280,13 +284,13 @@ export function durationText(ms: number): string {
 const shortMint = (m: string) => `${m.slice(0, 4)}…${m.slice(-4)}`;
 const symbolOf = (input: PatternInput, mint: string) => cleanText(input.symbols[mint] ?? "", 16) || shortMint(mint);
 
-/** SOL fell over the window: a fact to say next to a finding about losses. */
-function marketFact(input: PatternInput): Draft["facts"] {
+/** SOL fell over the window by enough to explain much of a finding's own drop (dropPct, negative): the fact, else none. */
+function marketFact(input: PatternInput, dropPct: number): Draft["facts"] {
   const s = input.sol;
-  if (!s || s.changePct > -MARKET_FELL_PCT) return [];
+  if (!s || s.changePct > -MARKET_FELL_PCT || !(dropPct < 0) || -s.changePct < MARKET_SHARE * -dropPct) return [];
   return [{ key: "m", label: "how SOL itself moved over these days (CoinGecko prices in your trades and now)", value: s.changePct, unit: "pct", display: signedPct(s.changePct), callIds: [...input.calls.trades.slice(0, 1), ...input.calls.prices] }];
 }
-const marketTail = (facts: Draft["facts"]) => (facts.length ? " SOL itself moved {m} over the same days, so part of this is the market." : "");
+const marketTail = (facts: Draft["facts"]) => (facts.length ? " Much of this is the market: SOL itself moved {m}." : "");
 
 /** Win rate and average win against average loss, all time, from CoinGecko's profit and loss. */
 export function winRate(input: PatternInput): Draft | null {
@@ -299,6 +303,7 @@ export function winRate(input: PatternInput): Draft | null {
   const avgWin = avg(wins.map((t) => t.realizedUsd as number));
   const avgLoss = avg(losses.map((t) => -(t.realizedUsd as number)));
   const rate = (wins.length / closed.length) * 100;
+  const net = closed.reduce((s, t) => s + (t.realizedUsd as number), 0);
   const c = [input.calls.pnl];
   const d: Draft = {
     id: "win_rate",
@@ -308,15 +313,16 @@ export function winRate(input: PatternInput): Draft | null {
       { key: "c", label: "your win rate across those tokens (our math)", value: rate, unit: "pct", display: pctText(rate), callIds: c, ours: true },
       { key: "d", label: "your average realized win per winning token", value: avgWin, unit: "usd", display: formatUsd(avgWin), callIds: c, ours: true },
       { key: "e", label: "your average realized loss per losing token", value: avgLoss, unit: "usd", display: formatUsd(avgLoss), callIds: c, ours: true },
+      { key: "f", label: "your net realized result across those tokens, all time (CoinGecko's profit and loss, our sum)", value: net, unit: "usd", display: signedUsd(net), callIds: c, ours: true },
     ],
-    template: "All time, you came out ahead on {a} of {b} you sold ({c}); your average win was {d} and your average loss {e}.",
+    template: "All time, you came out ahead on {a} of the {b} you sold, for a net {f} ({d} average win, {e} average loss).",
   };
   if (losses.length >= 2 && wins.length >= 1 && avgLoss > avgWin) {
     const winPcts = wins.map((t) => (t.avgSellUsd && t.avgBuyUsd ? (t.avgSellUsd / t.avgBuyUsd - 1) * 100 : NaN)).filter((x) => Number.isFinite(x) && x > 0);
     const pct = winPcts.length ? clamp(round5(median(winPcts)), DRAWDOWN_ORDER_MIN_PCT, DRAWDOWN_ORDER_MAX_PCT) : DRAWDOWN_ORDER_DEFAULT_PCT;
     d.rule = { type: "drawdown_from_cost", scope: { kind: "any_token" }, pct };
     d.text = `Tell me if anything falls ${pct}% below what I paid`;
-    d.template += " Your losses run larger than your wins.";
+    d.template = "Your losses ran larger than your wins ({e} average loss, {d} average win): all time, the {b} you sold came to {f}, with {a} ahead.";
   }
   return d;
 }
@@ -331,7 +337,9 @@ export function holdLosers(input: PatternInput): Draft | null {
   const holdLoss = median(lost.map((s) => s.holdMs));
   if (holdLoss < HOLD_RATIO * Math.max(holdWin, 60_000)) return null;
   const c = input.calls.trades;
-  const m = marketFact(input);
+  const lostUsd = lost.reduce((s, x) => s - x.pnlUsd, 0);
+  const lostCost = lost.reduce((s, x) => s + x.cost, 0);
+  const m = marketFact(input, lostCost > 0 ? (-lostUsd / lostCost) * 100 : 0);
   const lossPct = median(lost.map((s) => -s.pnlPct));
   const pct = clamp(round5(lossPct * HOLD_ORDER_SHARE), DRAWDOWN_ORDER_MIN_PCT, DRAWDOWN_ORDER_MAX_PCT);
   return {
@@ -342,9 +350,10 @@ export function holdLosers(input: PatternInput): Draft | null {
       { key: "c", label: "losing sales in these days", value: lost.length, unit: "count", display: countText(lost.length, "losing sale"), callIds: c, ours: true },
       { key: "d", label: "winning sales in these days", value: won.length, unit: "count", display: countText(won.length, "winning sale"), callIds: c, ours: true },
       { key: "e", label: "your typical drop on a losing sale (median, from your buy price)", value: lossPct, unit: "pct", display: pctText(lossPct), callIds: c, ours: true },
+      { key: "f", label: "what those losing sales lost in all, against what you paid (first in first out, our sum)", value: lostUsd, unit: "usd", display: formatUsd(lostUsd), callIds: c, ours: true },
       ...m,
     ],
-    template: `You held losers for {a} before selling, against {b} for winners ({c}, {d}); the typical losing sale was {e} below your buy.${marketTail(m)}`,
+    template: `You held losing tokens longer than winning ones: typically {a} before selling at a loss, {b} at a profit. Those {c} lost {f}.${marketTail(m)}`,
     rule: { type: "drawdown_from_cost", scope: { kind: "any_token" }, pct },
     text: `Tell me if anything falls ${pct}% below what I paid`,
   };
@@ -367,18 +376,19 @@ export function soldEarly(input: PatternInput): Draft | null {
   }
   const priced = [...byMint].filter(([m]) => (input.prices[m]?.priceUsd ?? 0) > 0);
   if (priced.length < SOLD_EARLY_MIN_SOLD) return null;
-  const early: { mint: string; rise: number }[] = [];
+  const early: { mint: string; rise: number; missed: number }[] = [];
   for (const [mint, s] of priced) {
     const sale = s.usd / s.amount;
     const rise = ((input.prices[mint].priceUsd as number) / sale - 1) * 100;
     const solAtSale = s.solUsd > 0 ? s.solWeighted / s.solUsd : null;
     const solMove = solNow && solAtSale ? (solNow / solAtSale - 1) * 100 : 0;
-    if (rise - Math.max(0, solMove) >= SOLD_EARLY_RISE_PCT) early.push({ mint, rise });
+    if (rise - Math.max(0, solMove) >= SOLD_EARLY_RISE_PCT) early.push({ mint, rise, missed: s.amount * (input.prices[mint].priceUsd as number) - s.usd });
   }
   if (early.length < 2 || early.length < SOLD_EARLY_MIN_SHARE * priced.length) return null;
   early.sort((a, b) => b.rise - a.rise);
   const c = [...input.calls.trades, ...input.calls.prices];
   const top = early[0];
+  const missed = early.reduce((s, e) => s + e.missed, 0);
   return {
     id: "sold_early",
     facts: [
@@ -387,8 +397,9 @@ export function soldEarly(input: PatternInput): Draft | null {
       { key: "c", label: "how far above your sale price they trade now (median)", value: median(early.map((e) => e.rise)), unit: "pct", display: signedPct(median(early.map((e) => e.rise))), callIds: c, ours: true },
       { key: "d", label: "the one that rose most since you sold (its symbol, quoted data)", value: symbolOf(input, top.mint), unit: "text", display: symbolOf(input, top.mint), callIds: c },
       { key: "e", label: "how far above your sale price that one trades now", value: top.rise, unit: "pct", display: signedPct(top.rise), callIds: c, ours: true },
+      { key: "f", label: "what the amounts you sold of those tokens would be worth now, above what you sold them for (CoinGecko price now, our sum)", value: missed, unit: "usd", display: formatUsd(missed), callIds: c, ours: true },
     ],
-    template: "{a} of {b} you sold trade well above your sale price now (typically {c}); {d} is {e} since you sold.",
+    template: "You sold tokens that kept rising: {a} of the {b} you sold trade well above your sale price now, and what you sold of them would be worth {f} more today.",
     rule: { type: "gain_from_cost", scope: { kind: "any_token" }, pct: GAIN_ORDER_PCT },
     text: `Tell me when anything is up ${GAIN_ORDER_PCT}% from what I paid`,
   };
@@ -401,17 +412,23 @@ export function rebuyAfterLoss(input: PatternInput): Draft | null {
   const buys = input.prepared.events.filter((e) => e.side === "buy");
   const again = losing.filter((s) => buys.some((b) => b.mint === s.mint && b.at > s.at && b.at - s.at <= REBUY_HOURS * HOUR));
   if (again.length < REBUY_MIN_EVENTS) return null;
+  // What went back in: the first buy of the same token within the day after each such sale, each buy counted once.
+  const used = new Set<TradeEvent>();
+  for (const s of again) {
+    const b = buys.find((x) => x.mint === s.mint && x.at > s.at && x.at - s.at <= REBUY_HOURS * HOUR && !used.has(x));
+    if (b) used.add(b);
+  }
+  const backIn = [...used].reduce((t, b) => t + (b.usd ?? 0), 0);
   const c = input.calls.trades;
-  const m = marketFact(input);
   return {
     id: "rebuy_after_loss",
     facts: [
       { key: "a", label: `losing sales followed by a buy of the same token within ${REBUY_HOURS} hours (our rule)`, value: again.length, unit: "count", display: String(again.length), callIds: c, ours: true },
       { key: "b", label: "losing sales in these days", value: losing.length, unit: "count", display: countText(losing.length, "losing sale"), callIds: c, ours: true },
       { key: "c", label: "the time our rule looks at after a losing sale", value: REBUY_HOURS, unit: "text", display: `${REBUY_HOURS} hours`, callIds: [], ours: true },
-      ...m,
+      ...(backIn > 0 ? [{ key: "f", label: "what those buys back came to (the first buy within the day after each such sale, our sum)", value: backIn, unit: "usd" as const, display: formatUsd(backIn), callIds: c, ours: true }] : []),
     ],
-    template: `After {a} of {b}, you bought the same token again within {c}.${marketTail(m)}`,
+    template: `You bought tokens back soon after selling them at a loss: {a} of your {b} were followed by a buy of the same token within a day${backIn > 0 ? ", putting {f} back in" : ""}.`,
   };
 }
 
@@ -426,10 +443,12 @@ export function addedToFallers(input: PatternInput): Draft | null {
   const tokens = [...new Set(kept.map((a) => a.mint))];
   if (tokens.length < AVG_DOWN_MIN_TOKENS) return null;
   const c = [...input.calls.trades, ...input.calls.prices];
-  const m = marketFact(input);
   const drop = median(kept.map((a) => a.dropPct));
   const since = median(kept.map((a) => ((input.prices[a.mint].priceUsd as number) / a.priceUsd - 1) * 100));
   const usd = kept.reduce((s, a) => s + a.usd, 0);
+  // What those added buys are worth now: each add's amount (what it cost over its price) at CoinGecko's price now.
+  const worth = kept.reduce((s, a) => s + (a.usd / a.priceUsd) * (input.prices[a.mint].priceUsd as number), 0);
+  const m = marketFact(input, usd > 0 ? (worth / usd - 1) * 100 : 0);
   const pct = clamp(round5(drop), DRAWDOWN_ORDER_MIN_PCT, DRAWDOWN_ORDER_MAX_PCT);
   return {
     id: "added_to_fallers",
@@ -438,9 +457,10 @@ export function addedToFallers(input: PatternInput): Draft | null {
       { key: "b", label: "how far below your earlier buy you added (median)", value: drop, unit: "pct", display: pctText(drop), callIds: c, ours: true },
       { key: "c", label: "what those added buys came to", value: usd, unit: "usd", display: formatUsd(usd), callIds: c, ours: true },
       { key: "d", label: "how those added buys have moved since (median, CoinGecko price now)", value: since, unit: "pct", display: signedPct(since), callIds: c, ours: true },
+      { key: "g", label: "what those added buys are worth now (CoinGecko price now, our sum)", value: worth, unit: "usd", display: formatUsd(worth), callIds: c, ours: true },
       ...m,
     ],
-    template: `In {a}, you added {c} after a drop of about {b} from your earlier buy, and those buys are {d} since.${marketTail(m)}`,
+    template: `You added to tokens that kept falling: in {a}, you put in {c} after a big drop from your earlier buy, and those buys are worth {g} now.${marketTail(m)}`,
     rule: { type: "drawdown_from_cost", scope: { kind: "any_token" }, pct },
     text: `Tell me if anything falls ${pct}% below what I paid`,
   };
@@ -465,7 +485,7 @@ export function concentration(input: PatternInput): Draft | null {
       { key: "c", label: "what you spent on it", value: usd, unit: "usd", display: formatUsd(usd), callIds: c, ours: true },
       { key: "d", label: "what you spent on buys in all", value: total, unit: "usd", display: formatUsd(total), callIds: c, ours: true },
     ],
-    template: "{a} took {b} of what you spent on buys ({c} of {d}).",
+    template: "One token took most of what you spent on buys: {a}, {c} of {d} ({b}).",
     rule: { type: "max_share", scope: { kind: "any_token" }, maxPct: CONCENTRATION_ORDER_PCT },
     text: `Tell me if any single token grows past ${CONCENTRATION_ORDER_PCT}% of my wallet`,
   };
@@ -551,9 +571,10 @@ export function solOverWindow(prepared: Prepared, prices: Record<string, TokenPr
 }
 
 /** Plain words for a wallet that trades like a bot, or has too few trades, shown instead of findings. */
-export const BOT_REASON = (perDay: number) => `This wallet trades like a bot (about ${Math.round(perDay)} transactions a day), so I don't read habits from it.`;
-export const TOO_FEW_REASON = "Not enough trades yet: I need a few more buys and sales before your habits say anything.";
-export const TOO_FEW_REASON_OTHER = "Not enough trades yet: I need a few more buys and sales before this wallet's habits say anything.";
+export const BOT_REASON = (perDay: number, viewer: Viewer = "other") =>
+  `${viewer === "owner" ? "Your wallet" : "This wallet"} trades like a bot, about ${Math.round(perDay).toLocaleString("en-US")} trades a day, so Chief doesn't read habits from it.`;
+export const TOO_FEW_REASON = "Not enough trades yet to see your habits: Chief needs a few more buys and sales.";
+export const TOO_FEW_REASON_OTHER = "Not enough trades yet to see this wallet's habits: Chief needs a few more buys and sales.";
 
 /** Whether there is enough to read at all: enough trades in the window, or enough tokens with results all time. */
 export function enoughToRead(prepared: Prepared, pnl: PnlEntry[] | null): boolean {
