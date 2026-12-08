@@ -186,7 +186,7 @@ export async function explainHolding(
     const answer = answerAt(own, b);
     basis = { ...b, answer };
     const fellOrRose = (x: number) => (x < 0 ? "fell" : "rose");
-    if (stock && (answer === "same" || answer === "apart" || answer === "beyond")) {
+    if (stock && (answer === "same" || answer === "apart" || answer === "beyond" || answer === "unmoved")) {
       const name = rwa!.name || "the asset";
       if (answer === "same") {
         priceOfSomethingElse(
@@ -196,10 +196,13 @@ export async function explainHolding(
       } else if (answer === "apart") {
         // No figure of the token's own here: the row and the summary print its 24-hour change now.
         ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", stock.medianPct, own, stock.versions)}, so this move is this token's own market.`);
+      } else if (answer === "beyond") {
+        ownMarket(`Not simply ${name}'s price: its other tokenized versions moved ${pctWords(stock.medianPct)} over the day (the middle of ${stock.versions}), further than this token.`);
       } else {
-        ownMarket(`Not simply ${name}'s price: its other tokenized versions moved ${pctWords(stock.medianPct)} over the day (the middle of ${stock.versions}), much further than this token.`);
+        // "unmoved": the versions moved at least 3% one way; this token stayed flat or moved the other way.
+        ownMarket(`Not ${name}'s price today: its other tokenized versions ${fellOrRose(stock.medianPct)} ${sizeWords(stock.medianPct)} over the day (the middle of ${stock.versions}) while this token did not.`);
       }
-    } else if (coinM && tracks && (answer === "same" || answer === "apart" || answer === "beyond")) {
+    } else if (coinM && tracks && (answer === "same" || answer === "apart" || answer === "beyond" || answer === "unmoved")) {
       const name = tracks.name;
       // "ZEC here is Zcash on Solana". What the coin is (a privacy coin...) would need its own CoinGecko call per coin
       // (/coins/{id}): left out, by the standard the owner agreed on Dec 8.
@@ -209,8 +212,11 @@ export async function explainHolding(
         priceOfSomethingElse(`${here}, so it follows ${name}'s price: ${coin} ${fellOrRose(coinM.pct)} ${sizeWords(coinM.pct)} over the day.`, longerView(name, "is", coinM.pct, coinM.weekPct, coinM.monthPct));
       } else if (answer === "apart") {
         ownMarket(`Not ${name}'s price: ${here.replace(/^This/, "this")}, but ${otherMoveWords(coin, coinM.pct, own)}, so this move is this token's own market.`);
+      } else if (answer === "beyond") {
+        ownMarket(`${here}, but ${coin} ${fellOrRose(coinM.pct)} ${sizeWords(coinM.pct)} over the day, further than this token, so this token did not simply follow ${name}'s price.`);
       } else {
-        ownMarket(`${here}, but ${coin} ${fellOrRose(coinM.pct)} ${sizeWords(coinM.pct)} over the day, much further than this token, so this token did not simply follow ${name}'s price.`);
+        // "unmoved": the coin moved at least 3% one way; this token stayed flat or moved the other way.
+        ownMarket(`${here}, but ${coin} ${fellOrRose(coinM.pct)} ${sizeWords(coinM.pct)} over the day while this token did not, so this token did not follow ${name}'s price.`);
       }
     } else if (answer === "sol_market" || answer === "market") {
       // Nothing token-specific behind it: SOL moves with the whole market; another token moved with SOL. Its own part

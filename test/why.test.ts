@@ -104,10 +104,32 @@ describe("one comparison rule, and a saved answer shown only while today's figur
     expect(judgeAgainst(-4.1, -8.4)).toBe("beyond"); // 8.4 is more than twice 4.1
     for (const own of [-30, -9, -3.1, -1, 1, 3.1, 9, 30]) for (const other of [-60, -40, -9, -3, -2.9, 2.9, 3, 9, 40, 60])
       if (Math.sign(own) === Math.sign(other) && Math.abs(other) > 2 * Math.abs(own)) expect(judgeAgainst(own, other), `${own} ${other}`).toBe(Math.abs(other) >= 3 ? "beyond" : null);
+  });
+  it("fifth review: complete. Every pair with the other price at 3% or more gets exactly one answer, and its sentence is true", () => {
+    // What each answer's sentence claims, as a property of the pair (own = the token, o = the bigger price):
+    const claims: Record<string, (own: number, o: number) => boolean> = {
+      same: (own, o) => Math.sign(own) === Math.sign(o) && Math.abs(o) >= Math.abs(own) / 2 && Math.abs(o) <= 2 * Math.abs(own), // "it follows its price"
+      beyond: (own, o) => Math.sign(own) === Math.sign(o) && own !== 0 && Math.abs(o) > Math.abs(own), // "further than this token"
+      apart: (own, o) => Math.abs(own) >= 3 && (Math.sign(own) !== Math.sign(o) || Math.abs(o) < Math.abs(own)), // "went the other way" / "moved only"
+      unmoved: (own, o) => own === 0 || Math.sign(own) !== Math.sign(o), // "fell/rose ... while this token did not"
+    };
+    let pairs = 0;
+    for (let own = -60; own <= 60; own += 0.1) {
+      for (let o = -80; o <= 80; o += 0.1) {
+        const [a, b] = [Math.round(own * 10) / 10, Math.round(o * 10) / 10];
+        const k = judgeAgainst(a, b);
+        if (Math.abs(b) >= 3) {
+          pairs++;
+          if (!k) throw new Error(`no answer for ${a} against ${b}`);
+          if (!claims[k](a, b)) throw new Error(`"${k}" is false for ${a} against ${b}`);
+        } else if (k && k !== "apart") throw new Error(`"${k}" for ${a} against a small ${b}`);
+      }
+    }
+    expect(pairs).toBeGreaterThan(1_000_000);
     expect(judgeAgainst(-4.5, -8.4)).toBe("same");
     expect(judgeAgainst(8, 3.5)).toBe("apart");
     expect(judgeAgainst(-12, 20)).toBe("apart");
-    expect(V7).toBe(8);
+    expect(V7).toBe(9);
   });
   it("third review: \"it moved with the market\" is shown only while today's figure still moves with SOL's move at the look", () => {
     expect(movedWithMarket(-2.6, -5)).toBe(true);

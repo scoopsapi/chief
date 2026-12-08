@@ -746,6 +746,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     ["coin: same", ZEC, zecRoutes(-8.4), -2.1, [-8.6, -6]],
     ["coin: apart", ZEC, zecRoutes(20), -2.1, [-12, 8]],
     ["coin: beyond", ZEC, zecRoutes(-40), -3, [-3.1, -5]],
+    ["coin: unmoved", ZEC, zecRoutes(-40), 4, [0.3, 2.9]],
     ["sector", DOGE1, big(-19), -2.1, [-10, -12]],
     ["thin trading", DOGE1, doge("6.2"), -0.5, [6.2, 3]],
     ["market", DOGE1, big(), -5, [-2.6, -4]],
@@ -770,12 +771,33 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
       }
     });
   }
+  it("fifth review, pinned: a coin that moved 3% or more always gives a comparison answer, never the small move or the market", async () => {
+    // ZEC +0.3% while Zcash fell 40%: before, "A small move for one day: nothing ... stands out."
+    const flat = (await why(ZEC, 0.3, zecRoutes(-40), -0.5)).w;
+    expect(flat.verdict).toBe("ZEC here is Zcash on Solana, but Zcash itself fell 40% over the day while this token did not, so this token did not follow Zcash's price.");
+    expect(flat.basis!.answer).toBe("unmoved");
+    // ZEC +2.9% while Zcash fell 40% and SOL rose 4%: before, "It moved with the market: ... nothing token-specific stands out."
+    const up = (await why(ZEC, 2.9, zecRoutes(-40), 4)).w;
+    expect(up.verdict).toBe("ZEC here is Zcash on Solana, but Zcash itself fell 40% over the day while this token did not, so this token did not follow Zcash's price.");
+    // Just past twice: +1.5% against a coin +3.04% ("3.0%"): "further", not "much further".
+    const past = (await why(ZEC, 1.5, zecRoutes(3.04), -0.5)).w;
+    expect(past.verdict).toBe("ZEC here is Zcash on Solana, but Zcash itself rose 3.0% over the day, further than this token, so this token did not simply follow Zcash's price.");
+    for (const w of [flat, up, past]) expect(w.verdict).not.toMatch(/small move|moved with the market|much further/);
+  });
+  it("fifth review, pinned: a tokenized stock whose versions rose 40% while it fell 2%: \"while this token did not\" (it did not rise)", async () => {
+    const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+    const rwa = { mint: STOCK, rwaId: "tesla", name: "Tesla", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 300, coinId: `tesla-${x}` })), priceUsd: 300, referenceUsd: 300, callIds: [] } as unknown as RwaDetail;
+    const routes: Routes = { info: info(STOCK, "TSLAx", null, []), pool: pool(DOGE1_POOL, STOCK, "-2", "3000000", "11383000"), trades: { data: [] }, markets: rowsOf({ "tesla-a": [39], "tesla-b": [40], "tesla-c": [41] }) };
+    const { w } = await why(STOCK, -2, routes, -0.5, rwa);
+    expect(w.verdict).toBe("Not Tesla's price today: its other tokenized versions rose 40% over the day (the middle of 3) while this token did not.");
+    expect(w.basis!.answer).toBe("unmoved");
+  });
   it("fourth review, pinned: a tokenized stock whose other versions fell 40% while it fell 3.1%: \"not simply\" its price", async () => {
     const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
     const rwa = { mint: STOCK, rwaId: "tesla", name: "Tesla", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 300, coinId: `tesla-${x}` })), priceUsd: 300, referenceUsd: 300, callIds: [] } as unknown as RwaDetail;
     const routes: Routes = { info: info(STOCK, "TSLAx", null, []), pool: pool(DOGE1_POOL, STOCK, "-3.1", "3000000", "11383000"), trades: { data: [] }, markets: rowsOf({ "tesla-a": [-39], "tesla-b": [-40], "tesla-c": [-41] }) };
     const { w } = await why(STOCK, -3.1, routes, -3, rwa);
-    expect(w.verdict).toBe("Not simply Tesla's price: its other tokenized versions moved −40% over the day (the middle of 3), much further than this token.");
+    expect(w.verdict).toBe("Not simply Tesla's price: its other tokenized versions moved −40% over the day (the middle of 3), further than this token.");
     expect(w.basis).toMatchObject({ other: { kind: "stock", pct: -40 }, answer: "beyond" });
     expect(whyHoldsNow(w, -3.1, NOW.getTime())).toBe(true);
     expect(whyHoldsNow(w, -25, NOW.getTime())).toBe(false); // not "beyond" at −25 (and drifted too far anyway)
@@ -800,7 +822,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   });
   it("fourth review: ZEC −3.1% while Zcash fell 40% and SOL −3.0%: the coin's much bigger move is the answer, never the market's", async () => {
     const { w } = await why(ZEC, -3.1, zecRoutes(-40), -3.0);
-    expect(w.verdict).toBe("ZEC here is Zcash on Solana, but Zcash itself fell 40% over the day, much further than this token, so this token did not simply follow Zcash's price.");
+    expect(w.verdict).toBe("ZEC here is Zcash on Solana, but Zcash itself fell 40% over the day, further than this token, so this token did not simply follow Zcash's price.");
     expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
     expect(w.basis).toMatchObject({ other: { kind: "coin", pct: -40 }, answer: "beyond" });
     expect(JSON.stringify(w)).not.toMatch(/follows Zcash's price:|moved only|moved with the market/);

@@ -3,21 +3,30 @@ import type { HoldingWhy, WhyBasis } from "./types";
 import { judge } from "./verdict";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 8;
+export const WHY_VERSION = 9;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
-/** Our rule for "is this the price of something bigger?" (a tokenized stock's other versions, or the coin a wrapped token
- * stands for). "same": it went the same way, at least ASSET_MIN_PCT, and between half and twice as far as the token.
- * "beyond": the same way, at least ASSET_MIN_PCT, and more than twice as far (the token did not simply follow it; that
- * is the token-specific fact). The same way and more than twice as far but under ASSET_MIN_PCT is no answer, never
- * "apart". "apart": the token moved at least ASSET_MIN_PCT and at least that far (and half its own move) away from it. */
+/**
+ * Our rule for "is this the price of something bigger?" (a tokenized stock's other versions, or the coin a wrapped token
+ * stands for). Complete: whenever the other price moved at least ASSET_MIN_PCT, there is an answer.
+ * - "same": the same way, and between half and twice as far as the token: it follows that price.
+ * - "beyond": the same way, and more than twice as far: the token did not simply follow it.
+ * - "apart": the token moved at least ASSET_MIN_PCT and at least that far (and half its own move) away from the other
+ *   price: under half as far the same way, or the other way. (Also when the other moved under ASSET_MIN_PCT.)
+ * - "unmoved": the other price moved at least ASSET_MIN_PCT, and the token stayed flat or moved under ASSET_MIN_PCT the
+ *   other way: it did not follow that price.
+ * The other price under ASSET_MIN_PCT gives no answer, unless the token's own move was "apart" from it.
+ */
 export const ASSET_MIN_PCT = 3;
-export function judgeAgainst(own: number, other: number): "same" | "apart" | "beyond" | null {
+export function judgeAgainst(own: number, other: number): "same" | "apart" | "beyond" | "unmoved" | null {
   const sameWay = Math.sign(other) === Math.sign(own) && Math.sign(own) !== 0;
-  if (sameWay && Math.abs(other) > 2 * Math.abs(own)) return Math.abs(other) >= ASSET_MIN_PCT ? "beyond" : null;
-  if (sameWay && Math.abs(other) >= ASSET_MIN_PCT && Math.abs(other) >= Math.abs(own) / 2) return "same";
+  const big = Math.abs(other) >= ASSET_MIN_PCT;
+  if (sameWay && big && Math.abs(other) > 2 * Math.abs(own)) return "beyond";
+  if (sameWay && big && Math.abs(other) >= Math.abs(own) / 2) return "same";
+  if (sameWay && !big && Math.abs(other) > 2 * Math.abs(own)) return null; // a small move the same way and further: never "apart"
   if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - other) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) return "apart";
+  if (big && !sameWay) return "unmoved"; // the token flat, or under ASSET_MIN_PCT the other way
   return null;
 }
 
@@ -44,6 +53,8 @@ export function answerAt(own: number, b: Omit<WhyBasis, "answer">): string {
   // Nothing token-specific: no cause, or only that it barely traded (with at most its sector moving the same way).
   const causes = v.slice(1).filter((x) => x.cause).map((x) => x.code);
   const quiet = QUIET_CODES.has(main) || (main === "thin_trading" && causes.every((c) => c === "sector_move"));
+  // For SOL itself the market is its own move: its row's 24-hour change, the same figure as `own`. (The look used to
+  // take the SOL figure the agent passed in; in the app both are read from SOL's own row.)
   const sol = b.isSol ? own : b.sol;
   if (quiet && sol !== null && Math.abs(sol) >= ASSET_MIN_PCT) {
     if (b.isSol) return "sol_market";
