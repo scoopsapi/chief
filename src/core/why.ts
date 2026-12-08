@@ -17,8 +17,18 @@ export const WHYS_KEEP = 16;
  * away from them means it moved on its own market. */
 export const ASSET_MIN_PCT = 3;
 
-const pctWords = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(Math.abs(n) >= 10 ? 0 : 1)}%`;
-const sizeWords = (n: number) => pctWords(Math.abs(n)).replace(/^\+/, "");
+/** A percent as printed: one decimal under 10, none from 10. */
+const shown = (n: number) => {
+  const a = Math.abs(n);
+  const r = Number(a.toFixed(a >= 10 ? 0 : 1));
+  return { size: r, text: r.toFixed(r >= 10 ? 0 : 1), sign: r === 0 ? 0 : Math.sign(n) };
+};
+/** "+8.4%", "−12%"; a figure that prints as zero has no sign: "0.0%". */
+const pctWords = (n: number) => {
+  const s = shown(n);
+  return `${s.sign > 0 ? "+" : s.sign < 0 ? "−" : ""}${s.text}%`;
+};
+const sizeWords = (n: number) => `${shown(n).text}%`;
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,80}$/;
 /** The case file's "nothing explains it" verdicts, with or without a headline. */
@@ -36,12 +46,17 @@ export function newsOnly(text: string): string | null {
 const PRICE_CALL = { cacheTtl: 300, timeoutMs: 15_000, retries: 1 } as const;
 /** A move this close to zero has no direction (whyFresh's flat band). */
 const FLAT_PCT = 1;
-/** "moved only +0.4%" for a smaller move the same way or a flat one; "went the other way (+20%)" for an opposite one.
- * Called only for an "own market" answer, where a move the same way is under half the token's, so "only" is true. */
-const otherMoveWords = (who: string, pct: number, own: number, versions?: number) =>
-  Math.abs(pct) >= FLAT_PCT && Math.sign(pct) !== Math.sign(own)
-    ? `${who} went the other way (${pctWords(pct)} over the day${versions ? `, the middle of ${versions}` : ""})`
-    : `${who} moved only ${pctWords(pct)} over the day${versions ? ` (the middle of ${versions})` : ""}`;
+/** "moved only +0.4%" for a smaller move the same way or a flat one; "went the other way (+20%)" for an opposite one;
+ * "barely moved" for one that prints as zero. Called only for an "own market" answer, where a move the same way is
+ * under half the token's, so "only" is true. Flat or not is decided on the figure as printed. */
+const otherMoveWords = (who: string, pct: number, own: number, versions?: number) => {
+  const s = shown(pct);
+  const mid = (open: string, close: string) => (versions ? `${open}the middle of ${versions}${close}` : "");
+  if (s.size === 0) return `${who} barely moved over the day${mid(" (", ")")}`;
+  return s.size >= FLAT_PCT && s.sign !== Math.sign(own)
+    ? `${who} went the other way (${pctWords(pct)} over the day${mid(", ", "")})`
+    : `${who} moved only ${pctWords(pct)} over the day${mid(" (", ")")}`;
+};
 
 /** CoinGecko's /coins/markets rows, the fields we read. One call carries the day's, week's and month's changes. */
 type MarketRow = { id?: string; price_change_percentage_24h_in_currency?: number | null; price_change_percentage_24h?: number | null; price_change_percentage_7d_in_currency?: number | null; price_change_percentage_30d_in_currency?: number | null };
@@ -74,9 +89,12 @@ export async function coinMove(coinId: string, name: string, cg: CoinGecko): Pro
  * figure exists. For a tokenized stock the figures are the middle of its versions, as the answer above it says.
  */
 export function longerView(who: string, verb: "is" | "are", today: number, week: number | null, month: number | null): string | null {
-  const dir = (x: number) => (x >= FLAT_PCT ? 1 : x <= -FLAT_PCT ? -1 : 0);
+  // Flat or moved is decided on the figure as printed, so one printed figure is never both.
+  const dir = (x: number) => (shown(x).size >= FLAT_PCT ? shown(x).sign : 0);
   const span = (x: number, words: string, ago: string) =>
-    dir(x) === 0 ? `about where ${verb === "is" ? "it was" : "they were"} ${ago} (${pctWords(x)})` : `${dir(x) !== dir(today) ? "still " : ""}${dir(x) > 0 ? "up" : "down"} ${sizeWords(x)} over the past ${words}`;
+    dir(x) === 0
+      ? `about where ${verb === "is" ? "it was" : "they were"} ${ago}${shown(x).size === 0 ? "" : ` (${pctWords(x)})`}`
+      : `${dir(x) !== dir(today) ? "still " : ""}${dir(x) > 0 ? "up" : "down"} ${sizeWords(x)} over the past ${words}`;
   if (month !== null) {
     const weekToo = week !== null && dir(week) !== 0 && dir(week) !== dir(month) ? `, though ${dir(week) > 0 ? "up" : "down"} ${sizeWords(week)} over the past week` : "";
     return `${who} ${verb} ${span(month, "30 days", "30 days ago")}${weekToo}.`;
@@ -160,7 +178,8 @@ export async function explainHolding(
           longerView("Its tokenized versions", "are", a.medianPct, a.weekPct, a.monthPct),
         );
       } else if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - a.medianPct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) {
-        ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", a.medianPct, own, a.versions)}, so this ${pctWords(own)} is this token's own market.`);
+        // No figure of the token's own here: the row and the summary print its 24-hour change now.
+        ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", a.medianPct, own, a.versions)}, so this move is this token's own market.`);
       }
     }
   }
@@ -182,7 +201,7 @@ export async function explainHolding(
       if (same) {
         priceOfSomethingElse(`${here}, so it follows ${name}'s price: ${coin} ${k.pct < 0 ? "fell" : "rose"} ${sizeWords(k.pct)} over the day.`, longerView(name, "is", k.pct, k.weekPct, k.monthPct));
       } else if (apart) {
-        ownMarket(`Not ${name}'s price: ${here.replace(/^This/, "this")}, but ${otherMoveWords(coin, k.pct, own)}, so this ${pctWords(own)} is this token's own market.`);
+        ownMarket(`Not ${name}'s price: ${here.replace(/^This/, "this")}, but ${otherMoveWords(coin, k.pct, own)}, so this move is this token's own market.`);
       }
     }
   }

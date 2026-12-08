@@ -651,7 +651,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
 
   it("ZEC when Zcash itself barely moved: this token's own market, said plainly", async () => {
     const { w } = await why(ZEC, -8.6, zecRoutes(-0.4));
-    expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only −0.4% over the day, so this −8.6% is this token's own market.");
+    expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only −0.4% over the day, so this move is this token's own market.");
     expect(w.also[0]).toBe(`It is in the news: "${HEADLINE}" (Crypto.news)`);
   });
 
@@ -716,11 +716,17 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     // The other versions going the other way, and further: "went the other way", never "only".
     const up = { ...routes, markets: rowsOf({ "tesla-a": [19], "tesla-b": [20], "tesla-c": [21] }) };
     const { w: other } = await why(STOCK, -12, up, -0.5, rwa);
-    expect(other.verdict).toBe("Not Tesla's price: its other tokenized versions went the other way (+20% over the day, the middle of 3), so this −12% is this token's own market.");
+    expect(other.verdict).toBe("Not Tesla's price: its other tokenized versions went the other way (+20% over the day, the middle of 3), so this move is this token's own market.");
+  });
+  it("no own-market answer restates the token's own day figure (review 2); a coin that barely moved prints no 0.0% (review 7)", async () => {
+    const own = async (pct: number) => (await why(ZEC, -9, zecRoutes(pct), -0.5)).w.verdict;
+    expect(await own(0.02)).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself barely moved over the day, so this move is this token's own market.");
+    expect(await own(2.4)).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+2.4% over the day), so this move is this token's own market.");
+    for (const pct of [0.02, 2.4, -1.2]) expect(await own(pct)).not.toMatch(/9\.0%|−9%|0\.0%/);
   });
   it("Zcash going the other way, further: said as such, never \"only\"", async () => {
     const { w } = await why(ZEC, -12, zecRoutes(20));
-    expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this −12% is this token's own market.");
+    expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this move is this token's own market.");
   });
   it("a symbol shared by another coin: no \"stands for\" answer, the case file's own answer stays", async () => {
     const clash = { ...zecRoutes(-8.4), search: { coins: [{ id: "zcash-classic-token", name: "ZClassic Token", symbol: "ZEC", market_cap_rank: 400 }] }, markets: rowsOf({ "zcash-classic-token": [-8.4] }) };

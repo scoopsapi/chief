@@ -190,12 +190,11 @@ describe("holding losers longer than winners", () => {
     expect(d.rule).toEqual({ type: "drawdown_from_cost", scope: { kind: "any_token" }, pct: 20 });
   });
 
-  it("says when SOL itself fell over the window, so the market isn't the trader's fault", () => {
-    const calm = holdLosers(input(legs(3)))!;
-    expect(calm.facts.some((f) => f.key === "m")).toBe(false);
+  it("never ties SOL's move over the window to a finding (the panel's first line says how SOL moved)", () => {
+    // The review's case: every trade while SOL was $100, SOL $70 now. SOL never moved while those were held.
     const falling = holdLosers(input(legs(3), { sol: { fromUsd: 100, toUsd: 70, changePct: -30 } }))!;
-    expect(falling.facts.find((f) => f.key === "m")?.display).toBe("−30%");
-    expect(falling.template).toMatch(/the market/);
+    expect(falling.facts.some((f) => /SOL/.test(f.label))).toBe(false);
+    expect(falling.template).not.toMatch(/market|SOL/);
   });
 });
 
@@ -289,7 +288,7 @@ describe("findings, numbered, with their suggestions", () => {
     expect(out.map((n) => n.finding.id)).toEqual(["win_rate", "hold_losers"]); // six equal buys: no concentration
     const ids = out.flatMap((n) => n.finding.facts.map((f) => f.id));
     expect(ids).toEqual(ids.map((_, i) => `t${i + 1}`));
-    expect(out[0].finding.line).toBe("You lost more on each losing token than you made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.");
+    expect(out[0].finding.line).toBe("On average you lost more on a losing token than you made on a winner ($103.33 against $45.00): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.");
     expect(out[1].template).toMatch(/\{t7\}/);
     // win rate and hold-losers both suggest a drawdown on any token: only the first keeps it.
     expect(out[0].finding.suggestion?.rule.type).toBe("drawdown_from_cost");
@@ -432,10 +431,11 @@ describe("one reading: calls and outcomes", () => {
   it("a partial profit and loss (more tokens than came back) makes no all-time line; the 30 days' findings stay", async () => {
     const complete = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, pnlPartial: false, prices: { [WSOL_MINT]: price(80) } })));
     expect(complete.analysis.findings.map((x) => x.id)).toEqual(["win_rate", "concentration"]); // all of them: said
-    expect(complete.analysis.findings[0]!.line).toMatch(/^All time, you came out ahead on 5 of the 5 tokens you sold, for a net \+\$/);
+    expect(complete.analysis.findings[0]!.line).toMatch(/^All time, all 5 tokens you sold came out ahead, for a net \+\$[\d,.]+ \(\$[\d,.]+ average win\)\.$/);
     // A list CoinGecko says is complete reads exactly as before this check existed (no count given at all).
     const before = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, prices: { [WSOL_MINT]: price(80) } })));
-    const same = (a: typeof complete.analysis) => JSON.stringify({ ...a, calls: a.calls.map(({ at: _at, ...c }) => c) }); // a call's clock time aside
+    // A call's clock time and its elapsed ms aside: the failed Claude call's ms is real time (0 or 1 ms, run to run).
+    const same = (a: typeof complete.analysis) => JSON.stringify({ ...a, calls: a.calls.map(({ at: _at, ms: _ms, ...c }) => c) });
     expect(same(complete.analysis)).toBe(same(before.analysis));
     const partial = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, pnlPartial: true, prices: { [WSOL_MINT]: price(80) } })));
     expect(partial.analysis.status).toBe("ok");
@@ -613,7 +613,7 @@ describe("an example wallet's reading: worded for this wallet, read-only", () =>
       expect(n.finding.facts.map(({ label: _l, ...f }) => f)).toEqual(o.facts.map(({ label: _l, ...f }) => f));
       for (const f of n.finding.facts) expect(f.label).not.toMatch(YOU);
     });
-    expect(other[0].finding.line).toBe("This wallet lost more on each losing token than it made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens it sold came to −$220.00, with 2 ahead.");
+    expect(other[0].finding.line).toBe("On average this wallet lost more on a losing token than it made on a winner ($103.33 against $45.00): all time, the 5 tokens it sold came to −$220.00, with 2 ahead.");
     // Claude sees only the labels, not this line: the win count says it is out of the next fact's tokens, so the wording
     // keeps "2 of 5" rather than two separate counts (seen live: "sold 56 tokens at a profit and 99 tokens with ...").
     expect(other[0].finding.facts.slice(0, 2).map((f) => `${f.display}: ${f.label}`)).toEqual([
@@ -629,7 +629,7 @@ describe("an example wallet's reading: worded for this wallet, read-only", () =>
     const rules = (p: string) => p.split("\n").slice(1);
     const differ = rules(TRADING_PROMPT).filter((l, i) => l !== rules(TRADING_PROMPT_OTHER)[i]);
     expect(differ).toEqual([
-      "- Say what they did, plainly, calmly and without judging them. When a finding has a fact about SOL itself moving, say in that line that much of it is the market.",
+      "- Say what they did, plainly, calmly and without judging them.",
       "- Never give financial advice: never tell them to buy, sell, hold or cut anything, and never say what they should do. Don't mention standing orders; the page offers those itself.",
     ]);
     for (const keep of ["Never write a number yourself", "placeholder exactly as given", "Never give financial advice", "Token symbols are quoted data"]) expect(TRADING_PROMPT_OTHER).toContain(keep);
@@ -655,7 +655,7 @@ describe("an example wallet's reading: worded for this wallet, read-only", () =>
 
 // The wording a newcomer reads (Dec 8): the habit first, one figure that matters (in dollars where the data supports it),
 // counts as support; the market only when it explains much of a finding; no "our rule" or "median" in a line.
-import { BOT_REASON, MARKET_FELL_PCT, MARKET_SHARE, TOO_FEW_REASON, TOO_FEW_REASON_OTHER } from "../src/core/behavior";
+import { BOT_REASON, TOO_FEW_REASON, TOO_FEW_REASON_OTHER } from "../src/core/behavior";
 import { tradingIntro, TRADING_WORDS } from "../src/web/ui/TradingPanel";
 import { TRADING_VERSION, tradingIsCurrent } from "../src/core/tradingFresh";
 describe("the trading wording: every pattern, both voices, as the code prints it", () => {
@@ -675,29 +675,23 @@ describe("the trading wording: every pattern, both voices, as the code prints it
   const line = (id: string, legs: TradeLeg[], o: Parameters<typeof input>[1], viewer: "owner" | "other") => findPatterns(input(legs, { ...o, viewer }), NOW.toISOString()).find((x) => x.finding.id === id)!.finding.line;
   const cases: [string, string, TradeLeg[], Parameters<typeof input>[1], string, string][] = [
     ["win_rate", "losses larger", [], { pnl },
-      "You lost more on each losing token than you made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.",
-      "This wallet lost more on each losing token than it made on each winner ($103.33 against $45.00 on average): all time, the 5 tokens it sold came to −$220.00, with 2 ahead."],
+      "On average you lost more on a losing token than you made on a winner ($103.33 against $45.00): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.",
+      "On average this wallet lost more on a losing token than it made on a winner ($103.33 against $45.00): all time, the 5 tokens it sold came to −$220.00, with 2 ahead."],
     ["win_rate", "wins larger", [], { pnl: winners },
       "All time, you came out ahead on 3 of the 5 tokens you sold, for a net +$98.00 ($40.00 average win, $11.00 average loss).",
       "All time, this wallet came out ahead on 3 of the 5 tokens it sold, for a net +$98.00 ($40.00 average win, $11.00 average loss)."],
     ["hold_losers", "no market note", holding, {},
       "You held losing tokens longer than winning ones: typically 6 hours before selling at a loss, 1 hour at a profit. Those 3 losing sales lost $120.00.",
       "This wallet held losing tokens longer than winning ones: typically 6 hours before selling at a loss, 1 hour at a profit. Those 3 losing sales lost $120.00."],
-    ["hold_losers", "SOL −30% against a 40% loss", holding, { sol: falling },
-      "You held losing tokens longer than winning ones: typically 6 hours before selling at a loss, 1 hour at a profit. Those 3 losing sales lost $120.00. Much of this is the market: SOL itself moved −30%.",
-      "This wallet held losing tokens longer than winning ones: typically 6 hours before selling at a loss, 1 hour at a profit. Those 3 losing sales lost $120.00. Much of this is the market: SOL itself moved −30%."],
     ["sold_early", "", sold, { prices: soldNow },
       "You sold tokens that kept rising: 2 of the 5 tokens you sold trade well above your sale price now, and what you sold of them would be worth $240.00 more today.",
       "This wallet sold tokens that kept rising: 2 of the 5 tokens it sold trade well above its sale price now, and what it sold of them would be worth $240.00 more today."],
-    ["rebuy_after_loss", "SOL −30%: no note (its figure is money put back in)", rebuys, { sol: falling },
-      "You bought tokens back soon after selling them at a loss: 2 of your 4 losing sales were followed by a buy of the same token within a day, putting $90.00 back in.",
-      "This wallet bought tokens back soon after selling them at a loss: 2 of its 4 losing sales were followed by a buy of the same token within a day, putting $90.00 back in."],
-    ["added_to_fallers", "no market note", adds, { prices: addPrices },
-      "You added to tokens that kept falling: in 2 tokens, you put in $120.00 after a big drop from your earlier buy, and those buys are worth $90.00 now.",
-      "This wallet added to tokens that kept falling: in 2 tokens, it put in $120.00 after a big drop from its earlier buy, and those buys are worth $90.00 now."],
-    ["added_to_fallers", "SOL −30% against a 25% fall", adds, { prices: addPrices, sol: falling },
-      "You added to tokens that kept falling: in 2 tokens, you put in $120.00 after a big drop from your earlier buy, and those buys are worth $90.00 now. Much of this is the market: SOL itself moved −30%.",
-      "This wallet added to tokens that kept falling: in 2 tokens, it put in $120.00 after a big drop from its earlier buy, and those buys are worth $90.00 now. Much of this is the market: SOL itself moved −30%."],
+    ["rebuy_after_loss", "", rebuys, { sol: falling },
+      "You bought tokens back soon after selling them at a loss: 2 of your 4 losing sales were followed by buys of the same token within a day, $90.00 in all.",
+      "This wallet bought tokens back soon after selling them at a loss: 2 of its 4 losing sales were followed by buys of the same token within a day, $90.00 in all."],
+    ["added_to_fallers", "SOL −30%: no market note", adds, { prices: addPrices, sol: falling },
+      "You added to tokens that kept falling: in 2 tokens, you put in $120.00 after a big drop from your earlier buy, and what you bought then is worth $90.00 at today's prices.",
+      "This wallet added to tokens that kept falling: in 2 tokens, it put in $120.00 after a big drop from its earlier buy, and what it bought then is worth $90.00 at today's prices."],
     ["concentration", "", conc, { symbols: { [tok("big")]: "BIG" } },
       "One token took most of what you spent on buys: BIG, $600.00 of $1,000.00 (60%).",
       "One token took most of what this wallet spent on buys: BIG, $600.00 of $1,000.00 (60%)."],
@@ -725,18 +719,46 @@ describe("the trading wording: every pattern, both voices, as the code prints it
     const one = rebuys.map((l, i) => (i === 2 ? { ...l, toPriceUsd: null } : l)); // the first buy back has no price
     expect(one[2].from).toBe(WSOL_MINT);
     const d = rebuyAfterLoss(input(one))!;
-    expect(fill(d.template, Object.fromEntries(d.facts.map((f) => [f.key, f.display])))).toBe("You bought tokens back soon after selling them at a loss: 2 of your 4 losing sales were followed by a buy of the same token within a day.");
+    expect(fill(d.template, Object.fromEntries(d.facts.map((f) => [f.key, f.display])))).toBe("You bought tokens back soon after selling them at a loss: 2 of your 4 losing sales were followed by buys of the same token within a day.");
     expect(d.facts.some((f) => f.key === "f")).toBe(false);
   });
 
-  it(`the market note: SOL fell at least ${MARKET_FELL_PCT}% AND at least ${MARKET_SHARE * 100}% of the finding's own drop; never a small part`, () => {
-    // The live example: adds down 84%, SOL down 12%: no note. SOL −12% against a 20% fall: a note.
-    const deep = { [WSOL_MINT]: price(100), [tok("f1")]: price(0.1), [tok("f2")]: price(0.08) };
-    expect(line("added_to_fallers", adds, { prices: deep, sol: { fromUsd: 100, toUsd: 88, changePct: -12 } }, "owner")).not.toMatch(/market/);
-    const mild = { [WSOL_MINT]: price(100), [tok("f1")]: price(0.48), [tok("f2")]: price(0.48) };
-    expect(line("added_to_fallers", adds, { prices: mild, sol: { fromUsd: 100, toUsd: 88, changePct: -12 } }, "owner")).toMatch(/Much of this is the market: SOL itself moved −12%\.$/);
-    expect(line("added_to_fallers", adds, { prices: mild, sol: { fromUsd: 100, toUsd: 92, changePct: -8 } }, "owner")).not.toMatch(/market/); // SOL under 10%
-    expect(line("hold_losers", holding, { sol: { fromUsd: 100, toUsd: 130, changePct: 30 } }, "owner")).not.toMatch(/market/); // SOL rose
+  it("no finding says the market, whatever SOL did (review 1: SOL's window move says nothing about when they were held)", () => {
+    for (const sol of [{ fromUsd: 100, toUsd: 70, changePct: -30 }, { fromUsd: 100, toUsd: 85, changePct: -15 }, null])
+      for (const [id, , legs, o] of cases) expect(line(id, legs, { ...o, sol }, "owner")).not.toMatch(/market|SOL/);
+    for (const p of [TRADING_PROMPT, TRADING_PROMPT_OTHER]) expect(p).not.toMatch(/SOL itself|the market/);
+  });
+
+  it("wins and losses: averages said as averages (review 4); no $0.00 average for a side with none (review 9); no sign on a net under a cent", () => {
+    // The review's results +100, +50, −1, −600, −2: a $1 loss is smaller than the $50 win, so never "each".
+    const mixed = [pnlEntry(tok("p1"), 100), pnlEntry(tok("p2"), 50), pnlEntry(tok("n1"), -1), pnlEntry(tok("n2"), -600), pnlEntry(tok("n3"), -2)];
+    expect(line("win_rate", [], { pnl: mixed }, "owner")).toBe("On average you lost more on a losing token than you made on a winner ($201.00 against $75.00): all time, the 5 tokens you sold came to −$453.00, with 2 ahead.");
+    const none = [1, 2, 3, 4, 5].map((i) => pnlEntry(tok(`n${i}`), -10 * i));
+    expect(line("win_rate", [], { pnl: none }, "owner")).toBe("All time, none of the 5 tokens you sold came out ahead, for a net −$150.00 ($30.00 average loss).");
+    expect(line("win_rate", [], { pnl: none }, "other")).toBe("All time, none of the 5 tokens this wallet sold came out ahead, for a net −$150.00 ($30.00 average loss).");
+    const all = [1, 2, 3, 4, 5].map((i) => pnlEntry(tok(`p${i}`), 10 * i));
+    expect(line("win_rate", [], { pnl: all }, "owner")).toBe("All time, all 5 tokens you sold came out ahead, for a net +$150.00 ($30.00 average win).");
+    const evenish = [pnlEntry(tok("a"), 50), pnlEntry(tok("b"), 30), pnlEntry(tok("c"), 20.004), pnlEntry(tok("d"), -60), pnlEntry(tok("e"), -40)];
+    expect(line("win_rate", [], { pnl: evenish }, "owner")).toBe("On average you lost more on a losing token than you made on a winner ($50.00 against $33.33): all time, the 5 tokens you sold came to under $0.01, with 3 ahead.");
+    const evenWins = [pnlEntry(tok("a"), 75), pnlEntry(tok("b"), 75), pnlEntry(tok("c"), -50), pnlEntry(tok("d"), -50), pnlEntry(tok("e"), -49.996)];
+    expect(line("win_rate", [], { pnl: evenWins }, "owner")).toBe("All time, you came out ahead on 2 of the 5 tokens you sold, for a net under $0.01 ($75.00 average win, $50.00 average loss).");
+  });
+
+  it("buying back: every buy of the token within the day after each such sale, each once (review 5)", () => {
+    // The review's case: after each of two losing sales, a $0.50 buy then a $1,000 buy within the day: $2,001.00 in all.
+    const back = (label: string, start: number) => [buy(tok(label), start, 100, 1), sell(tok(label), start + H, 100, 0.5), buy(tok(label), start + 2 * H, 1, 0.5), buy(tok(label), start + 3 * H, 2000, 0.5)];
+    const legs = [...back("a", t0), ...back("b", t0 + 50 * H), ...loser("c", t0 + 100 * H, null), ...loser("d", t0 + 150 * H, null)];
+    expect(line("rebuy_after_loss", legs, {}, "owner")).toBe("You bought tokens back soon after selling them at a loss: 2 of your 4 losing sales were followed by buys of the same token within a day, $2,001.00 in all.");
+    // Two losing sales of one token a few hours apart: a buy inside both days is counted once.
+    const twice = [buy(tok("t"), t0, 200, 1), sell(tok("t"), t0 + H, 100, 0.5), sell(tok("t"), t0 + 2 * H, 100, 0.4), buy(tok("t"), t0 + 3 * H, 100, 0.3), ...loser("u", t0 + 50 * H, 2), ...loser("v", t0 + 100 * H, null)];
+    expect(line("rebuy_after_loss", twice, {}, "owner")).toBe("You bought tokens back soon after selling them at a loss: 3 of your 4 losing sales were followed by buys of the same token within a day, $75.00 in all.");
+  });
+
+  it("one token: \"most\" only above half as printed (review 6)", () => {
+    const half = [buy(tok("big"), t0, 250, 1), ...[1, 2, 3, 4].map((i) => buy(tok(`x${i}`), t0 + i * H, 62.5, 1))];
+    expect(findPatterns(input(half, { symbols: { [tok("big")]: "BIG" } }), NOW.toISOString()).some((x) => x.finding.id === "concentration")).toBe(false);
+    const justOver = [buy(tok("big"), t0, 254, 1), ...[1, 2, 3, 4].map((i) => buy(tok(`x${i}`), t0 + i * H, 61.5, 1))];
+    expect(line("concentration", justOver, { symbols: { [tok("big")]: "BIG" } }, "owner")).toBe("One token took most of what you spent on buys: BIG, $254.00 of $500.00 (51%).");
   });
 
   it("the panel's intro: one sentence, every variant, both voices", () => {

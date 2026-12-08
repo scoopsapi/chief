@@ -103,14 +103,11 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
   return { line: [move, ...dayWords, endSentence(why.verdict), ...(headline ? [endSentence(headline)] : [])].join(" "), why };
 }
 
-/** The market today as one finished line, credited to Bumpwise Traders' desk: its label once, then its reason (a
- * reason that starts with the label again, "Extreme fear: ...", loses that start, so the label is never said twice).
- * The only place the summary says the market: holdings' whys no longer carry the desk's read. */
-export const marketLine = (m: Pick<MarketMood, "fearGreedLabel" | "why">) => {
+/** The market today as one finished line: the desk's label only, credited ("The market: Extreme Fear (Bumpwise Traders'
+ * desk)."). The desk's reason shows once on the page, in the strip under the summary, never here; no label, no line. */
+export const marketLine = (m: Pick<MarketMood, "fearGreedLabel">): string | null => {
   const label = m.fearGreedLabel.trim();
-  const esc = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const why = (label ? m.why.replace(new RegExp(`^\\s*${esc}\\s*(?:[:;,.]|\\p{Pd})?\\s*`, "iu"), "") : m.why).replace(/\.$/, "").trim();
-  return `The market: ${label}${why ? `; ${why}` : ""} (Bumpwise Traders' desk).`;
+  return label ? `The market: ${label} (Bumpwise Traders' desk).` : null;
 };
 
 type Mover = { mint: string; symbol: string; pct: number; usd: number; basis: "since" | "24h" };
@@ -164,8 +161,9 @@ export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; 
   const changePct = nowV != null && thenV != null && thenV > 0 ? ((nowV - thenV) / thenV) * 100 : null;
 
   if (nowV != null) add({ label: `what ${v.wallet} is worth now (everything CoinGecko can price, SOL included)`, value: nowV, unit: "usd", display: formatUsd(nowV) });
-  if (input.market) {
-    const line = marketLine(input.market);
+  const mLine = input.market ? marketLine(input.market) : null;
+  if (input.market && mLine) {
+    const line = mLine;
     add({ label: `the market today, as Bumpwise Traders' public desk reads it (bumpwise.dev): ${FINISHED}`, value: line, unit: "text", display: line, callIds: [input.market.callId] });
   }
   if (thenV != null && nowV != null && changePct != null) {

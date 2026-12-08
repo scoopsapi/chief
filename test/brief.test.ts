@@ -357,6 +357,16 @@ describe("the whys", () => {
     expect(templateLines({ ...i, rows: rowsAt(4), whys: { [WIF.mint]: quiet } }).join(" ")).not.toMatch(/small move/);
   });
 
+  it("one day figure per line: an own-market why names none of its own (review 2)", () => {
+    // The review's case: ZEC +6.0% since the last look, +4.1% over the day now, a look written at +8.0%.
+    const i = input({ since: YESTERDAY });
+    const rows = i.rows.map((r) => (r.mint === WIF.mint ? { ...r, change24hPct: 4.1 } : r));
+    const look = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only +1.2% over the day, so this move is this token's own market."), changePct: 8 };
+    const line = templateLines({ ...i, rows, then: thenSnap(i.now, { [WIF.mint]: 1 / 1.06 }), whys: { [WIF.mint]: look } }).find((l) => l.startsWith("WIF"))!;
+    expect(line).toBe("WIF rose 6.0% since you last looked, adding $11.32 to your wallet. Over the last day it rose 4.1%. Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only +1.2% over the day, so this move is this token's own market.");
+    expect(line).not.toMatch(/8\.0%/);
+  });
+
   it("a why made with older rules is never quoted: the review's doubled SOL line", () => {
     const old = { ...why(WSOL, "SOL fell with the wider market (−10% over the day); nothing in its own trades stands out."), v: WHY_VERSION - 1, changePct: -10 };
     const lines = templateLines(input({ whys: { [WSOL]: old } }));
@@ -410,8 +420,8 @@ describe("the market backdrop from Bumpwise Traders' desk", () => {
   it("is a fact credited to the desk, and a template line", () => {
     const i = input({ market });
     const b = briefFacts(i);
-    expect(b.facts.find((f) => /Bumpwise Traders' public desk/.test(f.label))).toMatchObject({ display: "The market: Extreme Fear; SOL below its 50-day average; a broad sell-off (Bumpwise Traders' desk).", callIds: ["bw-1"] });
-    expect(templateLines(i, b)[1]).toBe("The market: Extreme Fear; SOL below its 50-day average; a broad sell-off (Bumpwise Traders' desk).");
+    expect(b.facts.find((f) => /Bumpwise Traders' public desk/.test(f.label))).toMatchObject({ display: "The market: Extreme Fear (Bumpwise Traders' desk).", callIds: ["bw-1"] });
+    expect(templateLines(i, b)[1]).toBe("The market: Extreme Fear (Bumpwise Traders' desk).");
   });
   it("adds a trader's note on a mover they traded", () => {
     const note = { mint: WIF.mint, symbol: "WIF", trader: "Breakout", at: NOW, outcome: "Hit its stop", pnlPct: -7.7, note: "Volume faded and the spike reversed." };
@@ -422,12 +432,16 @@ describe("the market backdrop from Bumpwise Traders' desk", () => {
 
 // The desk's read of the market is said once in the summary, through marketLine, and never inside a holding's why.
 import { marketLine } from "../src/core/brief";
-describe("the market in the summary: once, its label once", () => {
-  it("the label is never said twice, even when the desk's reason starts with it", () => {
-    expect(marketLine({ fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average; a broad sell-off" })).toBe("The market: Extreme Fear; SOL below its 50-day average; a broad sell-off (Bumpwise Traders' desk).");
-    expect(marketLine({ fearGreedLabel: "Extreme Fear", why: "extreme fear: SOL below its 50-day average." })).toBe("The market: Extreme Fear; SOL below its 50-day average (Bumpwise Traders' desk).");
-    expect(marketLine({ fearGreedLabel: "Fear", why: "Fear – SOL slid" })).toBe("The market: Fear; SOL slid (Bumpwise Traders' desk).");
-    expect(marketLine({ fearGreedLabel: "Greed", why: "" })).toBe("The market: Greed (Bumpwise Traders' desk).");
+describe("the market in the summary: the desk's label only; its reason shows once, in the strip under the summary", () => {
+  it("the label alone, credited; no label, no line (review 3)", () => {
+    expect(marketLine({ fearGreedLabel: "Extreme Fear" })).toBe("The market: Extreme Fear (Bumpwise Traders' desk).");
+    // The review's cases cut "Fear" off "Fearful" and "Fear and greed": with no reason in the line there is nothing to cut.
+    expect(marketLine({ fearGreedLabel: "Fear" })).toBe("The market: Fear (Bumpwise Traders' desk).");
+    expect(marketLine({ fearGreedLabel: "  " })).toBeNull();
+    const market = { at: NOW, label: "bear", fearGreed: 25, fearGreedLabel: "", why: "Fearful traders are selling.", callId: "bw-1" };
+    const i = input({ market });
+    expect(briefFacts(i).facts.some((f) => /Bumpwise/.test(f.label))).toBe(false);
+    expect(templateLines(i).join(" ")).not.toMatch(/market|Fearful/i);
   });
   it("a mover's line never carries the desk's read: only the market line does, at most once", () => {
     const market = { at: NOW, label: "bear", fearGreed: 7, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average, -18.0% over 7 days", callId: "bw-1" };
@@ -435,8 +449,14 @@ describe("the market in the summary: once, its label once", () => {
     const i = input({ viewer: "other", market, whys: { [WSOL]: sol } });
     const all = templateLines(i).join("\n");
     expect(all.match(/Extreme Fear/gi)).toHaveLength(1);
-    expect(all.match(/50-day average/g)).toHaveLength(1);
-    const finished = briefFacts(i).facts.filter((f) => f.label.endsWith(FINISHED));
-    expect(finished.filter((f) => /Bumpwise Traders' desk|50-day/.test(f.display))).toHaveLength(1);
+    // The desk's reason (its "why") is nowhere in the summary: not in a line, a fact Claude gets, or a label.
+    expect(all).not.toMatch(/50-day/);
+    for (const f of briefFacts(i).facts) expect(`${f.label} ${f.display}`).not.toMatch(/50-day|over 7 days/);
+    // What the summary reads for a wallet that simply moved with the market (other voice):
+    expect(templateLines(i).slice(1)).toEqual([
+      "The market: Extreme Fear (Bumpwise Traders' desk).",
+      "WIF rose 25% over the last day, adding $40.00 to this wallet.", // no look at WIF here, so its move only
+      "SOL fell 10% over the last day, costing this wallet $22.22. It moved with the wider market; nothing in its own trades stands out.",
+    ]);
   });
 });

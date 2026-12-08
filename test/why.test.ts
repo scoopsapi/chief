@@ -40,6 +40,14 @@ describe("the longer view: the past month, and the week only when it says someth
     expect(v(-8.4, 0.5, 0.4)).toBe("Zcash is about where it was 30 days ago (+0.4%).");
     expect(v(-8.4, -12, -0.6)).toBe("Zcash is about where it was 30 days ago (−0.6%), though down 12% over the past week.");
   });
+  it("flat or moved is decided on the figure as printed (review 7)", () => {
+    // The review's case: month −0.99, week −1: once "about where it was (−1.0%)" and "down 1.0%" at once.
+    expect(v(-8.4, -1, -0.99)).toBe("Zcash is down 1.0% over the past 30 days.");
+    expect(v(-8.4, null, -0.04)).toBe("Zcash is about where it was 30 days ago."); // prints as zero: no "(−0.0%)"
+    expect(v(-8.4, -12, 0.04)).toBe("Zcash is about where it was 30 days ago, though down 12% over the past week.");
+    expect(v(-8.4, 0.949, null)).toBe("Zcash is about where it was a week ago (+0.9%).");
+    expect(v(-8.4, 0.951, null)).toBe("Zcash is still up 1.0% over the past week.");
+  });
   it("no month (a young listing): the week alone; nothing at all without either", () => {
     expect(v(-8.4, 12, null)).toBe("Zcash is still up 12% over the past week.");
     expect(v(-8.4, -12, null)).toBe("Zcash is down 12% over the past week.");
