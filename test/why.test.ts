@@ -5,13 +5,72 @@ import type { CoinGecko } from "../src/core/cg";
 import type { RwaDetail } from "../src/core/rwa";
 
 const rwa = { mint: "M", rwaId: "micron-technology", name: "Micron Technology", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 740, coinId: `micron-${x}` })), priceUsd: 700, referenceUsd: 740, callIds: [] } as unknown as RwaDetail;
-const cg = (changes: Record<string, number | null>) => ({ request: async () => ({ data: Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, { usd: 1, usd_24h_change: v }])), call: { id: "cg-40" } }) }) as unknown as CoinGecko;
+const cg = (changes: Record<string, number | null>) => ({ request: async () => ({ data: Object.entries(changes).map(([id, v]) => ({ id, price_change_percentage_24h_in_currency: v })), call: { id: "cg-40" } }) }) as unknown as CoinGecko;
 
 describe("the asset behind a tokenized stock", () => {
   it("takes the middle of the other versions' 24-hour moves", async () => {
-    expect(await assetMove(rwa, cg({ "micron-a": -1.5, "micron-b": -1.9, "micron-c": 0.7 }))).toEqual({ medianPct: -1.5, versions: 3, callId: "cg-40" });
+    expect(await assetMove(rwa, cg({ "micron-a": -1.5, "micron-b": -1.9, "micron-c": 0.7 }))).toEqual({ medianPct: -1.5, versions: 3, weekPct: null, monthPct: null, callId: "cg-40" });
   });
   it("needs at least two versions with a change", async () => {
     expect(await assetMove(rwa, cg({ "micron-a": -1.5, "micron-b": null }))).toBeNull();
+  });
+});
+
+// The longer view under a coin's (or asset's) own-price answer: every case, as the code prints it.
+import { longerView } from "../src/core/why";
+describe("the longer view: the past month, and the week only when it says something the month does not", () => {
+  const v = (today: number, week: number | null, month: number | null) => longerView("Zcash", "is", today, week, month);
+  it("today down, month up: \"still up\"; the week only when it went the other way", () => {
+    expect(v(-8.4, 3, 41)).toBe("Zcash is still up 41% over the past 30 days.");
+    expect(v(-8.4, -12, 41)).toBe("Zcash is still up 41% over the past 30 days, though down 12% over the past week.");
+  });
+  it("today down, month down: down, never \"still\"", () => {
+    expect(v(-4.2, -8.3, -39)).toBe("Zcash is down 39% over the past 30 days.");
+    expect(v(-4.2, 6, -39)).toBe("Zcash is down 39% over the past 30 days, though up 6.0% over the past week.");
+  });
+  it("today up, month up: up, never \"still\"", () => {
+    expect(v(5, 9, 22)).toBe("Zcash is up 22% over the past 30 days.");
+    expect(v(5, -3, 22)).toBe("Zcash is up 22% over the past 30 days, though down 3.0% over the past week.");
+  });
+  it("today up, month down: \"still down\"", () => {
+    expect(v(5, -9, -22)).toBe("Zcash is still down 22% over the past 30 days.");
+    expect(v(5, 4, -22)).toBe("Zcash is still down 22% over the past 30 days, though up 4.0% over the past week.");
+  });
+  it("a flat month (inside 1%) is \"about where it was\"; a week that moved is still worth saying", () => {
+    expect(v(-8.4, 0.5, 0.4)).toBe("Zcash is about where it was 30 days ago (+0.4%).");
+    expect(v(-8.4, -12, -0.6)).toBe("Zcash is about where it was 30 days ago (−0.6%), though down 12% over the past week.");
+  });
+  it("no month (a young listing): the week alone; nothing at all without either", () => {
+    expect(v(-8.4, 12, null)).toBe("Zcash is still up 12% over the past week.");
+    expect(v(-8.4, -12, null)).toBe("Zcash is down 12% over the past week.");
+    expect(v(-8.4, 0.3, null)).toBe("Zcash is about where it was a week ago (+0.3%).");
+    expect(v(-8.4, null, null)).toBeNull();
+  });
+  it("for a tokenized stock: its versions, plural (the answer above says the figures are the middle of them)", () => {
+    expect(longerView("Its tokenized versions", "are", -10.3, -10.4, 3.2)).toBe("Its tokenized versions are still up 3.2% over the past 30 days, though down 10% over the past week.");
+    expect(longerView("Its tokenized versions", "are", -10.3, -10.4, 0.2)).toBe("Its tokenized versions are about where they were 30 days ago (+0.2%), though down 10% over the past week.");
+  });
+  it("never says \"still up\" or \"still down\" unless the longer move went against today's", () => {
+    for (const today of [-9, -2, 2, 9])
+      for (const month of [-30, -0.5, 0.5, 30]) {
+        const t = v(today, null, month)!;
+        if (/still up/.test(t)) expect(month > 0 && today < 0).toBe(true);
+        if (/still down/.test(t)) expect(month < 0 && today > 0).toBe(true);
+        if (/\bup\b/.test(t)) expect(month).toBeGreaterThan(0);
+        if (/\bdown\b/.test(t)) expect(month).toBeLessThan(0);
+      }
+  });
+});
+
+import { whyWarning, WHY_WARNING, WHY_VERSION as V } from "../src/core/whyFresh";
+describe("a warning under the answer: one shared test, and the short form a closed holdings row shows first", () => {
+  const w = (verdict: string, also: string[]) => ({ v: V, mint: "M", at: "2026-12-08T04:00:00Z", windowMinutes: 1440, changePct: -6, verdict, also, checked: [], callIds: [] });
+  it("the first warning line, cut to its short form; none when the answer is itself the warning or there is none", () => {
+    expect(whyWarning(w("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 6.0% over the day.", ["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Zcash is down 38% over the past 30 days."]))).toBe("Liquidity was pulled");
+    expect(whyWarning(w("Tesla itself moved: …", ["Its tokenized versions are down 3.0% over the past 30 days.", "Holders are leaving: -10% holders in 24 hours"]))).toBe("Holders are leaving");
+    expect(whyWarning(w("Liquidity was pulled: about 60% of its main pool removed in 24 hours", ["Holders are leaving: -10% holders in 24 hours"]))).toBeNull();
+    expect(whyWarning(w("It moved with the market: …", ["Zcash is down 38% over the past 30 days."]))).toBeNull();
+    expect(whyWarning(undefined)).toBeNull();
+    expect(WHY_WARNING.test("holders are leaving: x")).toBe(true);
   });
 });

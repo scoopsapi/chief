@@ -489,7 +489,7 @@ export async function investigate(input: InvestigateInput, deps: InvestigateDeps
   // "omnibridge-bridged-zcash-solana"): find the coin it tracks, by an exact symbol match on CoinGecko's search.
   const tracked = ownCoinId && WRAPPED.test(ownCoinId) ? await trackedCoin(ownCoinId, cleanSymbol(market?.symbol || info?.symbol || "") ?? "") : null;
   const coinId = tracked?.coinId ?? ownCoinId;
-  // "This token stands for X" (why.ts) only when the match is surely that coin: its id or name is in the copy's own
+  // "ZEC here is Zcash on Solana" (why.ts) only when the match is surely that coin: its id or name is in the copy's own
   // CoinGecko id or name ("omnibridge-bridged-zcash-solana", "Zcash (Omnibridge)"). A symbol shared by another coin
   // is not. News still uses the match, as before.
   const tracks = tracked && (tracked.coinId === "solana" || sameCoin(tracked, [ownCoinId ?? "", market?.name ?? "", info?.name ?? ""])) ? { coinId: tracked.coinId, name: tracked.name } : null;

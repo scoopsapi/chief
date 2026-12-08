@@ -5,7 +5,7 @@ import type { CoinGecko } from "./cg";
 import type { RwaDetail } from "./rwa";
 import type { HoldingWhy, WalletSnapshot } from "./types";
 
-import { WHY_VERSION } from "./whyFresh";
+import { WHY_VERSION, WHY_WARNING } from "./whyFresh";
 export { WHY_FRESH_MS, WHY_VERSION, whyIsFresh } from "./whyFresh";
 /** The most holdings one run looks into on its own: the day's biggest movers, as many as the brief lists. */
 export const WHYS_PER_RUN = 3;
@@ -43,37 +43,70 @@ const otherMoveWords = (who: string, pct: number, own: number, versions?: number
     ? `${who} went the other way (${pctWords(pct)} over the day${versions ? `, the middle of ${versions}` : ""})`
     : `${who} moved only ${pctWords(pct)} over the day${versions ? ` (the middle of ${versions})` : ""}`;
 
-/** How the coin a wrapped or bridged token stands for moved over 24 hours: one CoinGecko price call (1 credit), cached
- * for 5 minutes and shared by every wallet that holds a copy of it. */
-export async function coinMove(coinId: string, name: string, cg: CoinGecko): Promise<{ pct: number; callId: string } | null> {
+/** CoinGecko's /coins/markets rows, the fields we read. One call carries the day's, week's and month's changes. */
+type MarketRow = { id?: string; price_change_percentage_24h_in_currency?: number | null; price_change_percentage_24h?: number | null; price_change_percentage_7d_in_currency?: number | null; price_change_percentage_30d_in_currency?: number | null };
+const finite = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+};
+const marketsCall = (label: string, ids: string[], cg: CoinGecko) =>
+  cg.request<MarketRow[]>(label, "/coins/markets", "/coins/markets", { vs_currency: "usd", ids: ids.join(","), price_change_percentage: "24h,7d,30d", per_page: 50 }, PRICE_CALL);
+
+/** How the coin a wrapped or bridged token stands for moved over 24 hours, 7 days and 30 days: one CoinGecko call (1
+ * credit, /coins/markets, which replaced /simple/price at the same cost), cached for 5 minutes and shared by every
+ * wallet that holds a copy of it. The week and month are null when CoinGecko has none (a young listing). */
+export async function coinMove(coinId: string, name: string, cg: CoinGecko): Promise<{ pct: number; weekPct: number | null; monthPct: number | null; callId: string } | null> {
   if (!SLUG.test(coinId)) return null;
-  const r = await cg.request<Record<string, { usd_24h_change?: number | null }>>(
-    `how ${name} itself moved in 24 hours`,
-    "/simple/price",
-    "/simple/price",
-    { ids: coinId, vs_currencies: "usd", include_24hr_change: "true" },
-    PRICE_CALL,
-  );
-  const pct = r.data?.[coinId]?.usd_24h_change;
-  return typeof pct === "number" && Number.isFinite(pct) ? { pct, callId: r.call.id } : null;
+  const r = await marketsCall(`how ${name} itself moved over a day, a week and a month`, [coinId], cg);
+  const row = (Array.isArray(r.data) ? r.data : []).find((x) => x?.id === coinId);
+  const pct = finite(row?.price_change_percentage_24h_in_currency) ?? finite(row?.price_change_percentage_24h);
+  if (pct === null) return null;
+  return { pct, weekPct: finite(row?.price_change_percentage_7d_in_currency), monthPct: finite(row?.price_change_percentage_30d_in_currency), callId: r.call.id };
 }
 
-/** How the other tokenized versions of the same asset moved over 24 hours (their median), from CoinGecko's coin prices. */
-export async function assetMove(rwa: RwaDetail, cg: CoinGecko): Promise<{ medianPct: number; versions: number; callId: string } | null> {
+/**
+ * The longer view under an answer that is the coin's (or the asset's) own price, in one short line: the past 30 days,
+ * and the past week only when it went another way than the month (outside FLAT_PCT: it says when today's move began)
+ * or there is no month (a young listing). "Still" only when the longer move goes against today's: "still up" after a
+ * fall today, never when it is not up. A month or week inside FLAT_PCT is "about where it was". Nothing when neither
+ * figure exists. For a tokenized stock the figures are the middle of its versions, as the answer above it says.
+ */
+export function longerView(who: string, verb: "is" | "are", today: number, week: number | null, month: number | null): string | null {
+  const dir = (x: number) => (x >= FLAT_PCT ? 1 : x <= -FLAT_PCT ? -1 : 0);
+  const span = (x: number, words: string, ago: string) =>
+    dir(x) === 0 ? `about where ${verb === "is" ? "it was" : "they were"} ${ago} (${pctWords(x)})` : `${dir(x) !== dir(today) ? "still " : ""}${dir(x) > 0 ? "up" : "down"} ${sizeWords(x)} over the past ${words}`;
+  if (month !== null) {
+    const weekToo = week !== null && dir(week) !== 0 && dir(week) !== dir(month) ? `, though ${dir(week) > 0 ? "up" : "down"} ${sizeWords(week)} over the past week` : "";
+    return `${who} ${verb} ${span(month, "30 days", "30 days ago")}${weekToo}.`;
+  }
+  if (week !== null) return `${who} ${verb} ${span(week, "week", "a week ago")}.`;
+  return null;
+}
+
+/** How the other tokenized versions of the same asset moved over 24 hours, 7 days and 30 days (each the median of the
+ * versions with a figure, at least two, else null), from one /coins/markets call. */
+export async function assetMove(
+  rwa: RwaDetail,
+  cg: CoinGecko,
+): Promise<{ medianPct: number; versions: number; weekPct: number | null; monthPct: number | null; callId: string } | null> {
   const ids = [...new Set(rwa.otherIssuers.map((o) => o.coinId).filter((x): x is string => typeof x === "string" && /^[a-z0-9][a-z0-9._-]{0,80}$/.test(x)))].slice(0, 20);
   if (ids.length < 2) return null;
-  const r = await cg.request<Record<string, { usd_24h_change?: number | null }>>(
-    `how other tokenized versions of ${rwa.name || "this asset"} moved in 24 hours`,
-    "/simple/price",
-    "/simple/price",
-    { ids: ids.join(","), vs_currencies: "usd", include_24hr_change: "true" },
-    PRICE_CALL,
-  );
-  const changes = ids.map((id) => r.data?.[id]?.usd_24h_change).filter((x): x is number => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);
-  if (changes.length < 2) return null;
-  const mid = Math.floor(changes.length / 2);
-  const medianPct = changes.length % 2 ? changes[mid] : (changes[mid - 1] + changes[mid]) / 2;
-  return { medianPct, versions: changes.length, callId: r.call.id };
+  const r = await marketsCall(`how other tokenized versions of ${rwa.name || "this asset"} moved over a day, a week and a month`, ids, cg);
+  const rows = (Array.isArray(r.data) ? r.data : []).filter((x) => typeof x?.id === "string" && ids.includes(x.id));
+  const pick = (f: (x: MarketRow) => number | null) => rows.map(f).filter((x): x is number => x !== null);
+  const day = pick((x) => finite(x.price_change_percentage_24h_in_currency) ?? finite(x.price_change_percentage_24h));
+  if (day.length < 2) return null;
+  const week = pick((x) => finite(x.price_change_percentage_7d_in_currency));
+  const month = pick((x) => finite(x.price_change_percentage_30d_in_currency));
+  return {
+    medianPct: median(day),
+    versions: day.length,
+    weekPct: week.length >= 2 ? median(week) : null,
+    monthPct: month.length >= 2 ? median(month) : null,
+    callId: r.call.id,
+  };
 }
 
 export async function explainHolding(
@@ -102,10 +135,10 @@ export async function explainHolding(
   // one wallet, big sells or buys, its sector, "it moved alone"). Warnings a holder should still see are not other
   // explanations of the price, so they stay under the answer, first: liquidity pulled, holders leaving (as the main
   // finding or a further one). Then the headline and plain context.
-  const WARNING = /^(liquidity was pulled|holders are leaving)/i;
-  const priceOfSomethingElse = (v: string) => {
-    const warnings = [...(!mainQuiet && WARNING.test(verdict) ? [verdict] : []), ...causes.filter((t) => WARNING.test(t))];
-    also = [...warnings, ...(news ? [news] : []), ...context.filter((t) => !/^it moved alone/i.test(t))];
+  // Under the answer: warnings first, then the longer view (the past month, or week), then the headline and context.
+  const priceOfSomethingElse = (v: string, view: string | null = null) => {
+    const warnings = [...(!mainQuiet && WHY_WARNING.test(verdict) ? [verdict] : []), ...causes.filter((t) => WHY_WARNING.test(t))];
+    also = [...warnings, ...(view ? [view] : []), ...(news ? [news] : []), ...context.filter((t) => !/^it moved alone/i.test(t))];
     verdict = v;
   };
   // Not the asset's or coin's price: the chain's own findings explain this token's own market, so they follow.
@@ -122,7 +155,10 @@ export async function explainHolding(
       const same = Math.sign(a.medianPct) === Math.sign(own) && Math.abs(a.medianPct) >= ASSET_MIN_PCT && Math.abs(a.medianPct) >= Math.abs(own) / 2;
       callIds.push(a.callId);
       if (same) {
-        priceOfSomethingElse(`${name} itself moved: its other tokenized versions moved ${pctWords(a.medianPct)} over the day too (the middle of ${a.versions}), so this is the price of ${name}, not this token's own market.`);
+        priceOfSomethingElse(
+          `${name} itself moved: its other tokenized versions moved ${pctWords(a.medianPct)} over the day too (the middle of ${a.versions}), so this is the price of ${name}, not this token's own market.`,
+          longerView("Its tokenized versions", "are", a.medianPct, a.weekPct, a.monthPct),
+        );
       } else if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - a.medianPct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) {
         ownMarket(`Not ${name}'s price: ${otherMoveWords("its other tokenized versions", a.medianPct, own, a.versions)}, so this ${pctWords(own)} is this token's own market.`);
       }
@@ -136,12 +172,17 @@ export async function explainHolding(
     if (k) {
       const own = move.changePct;
       const name = tracks.name;
-      const standsFor = `This token stands for ${name}${tracks.coinId === "solana" ? "" : " on Solana"}`;
       callIds.push(k.callId);
-      if (Math.sign(k.pct) === Math.sign(own) && Math.abs(k.pct) >= ASSET_MIN_PCT && Math.abs(k.pct) >= Math.abs(own) / 2) {
-        priceOfSomethingElse(`${standsFor}, and ${name} itself ${k.pct < 0 ? "fell" : "rose"} ${sizeWords(k.pct)} over the day, so this is ${name}'s price, not this token's own market.`);
-      } else if (Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - k.pct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2)) {
-        ownMarket(`Not ${name}'s price: ${standsFor.replace(/^This/, "this")}, but ${otherMoveWords(`${name} itself`, k.pct, own)}, so this ${pctWords(own)} is this token's own market.`);
+      const same = Math.sign(k.pct) === Math.sign(own) && Math.abs(k.pct) >= ASSET_MIN_PCT && Math.abs(k.pct) >= Math.abs(own) / 2;
+      const apart = !same && Math.abs(own) >= ASSET_MIN_PCT && Math.abs(own - k.pct) >= Math.max(ASSET_MIN_PCT, Math.abs(own) / 2);
+      // "ZEC here is Zcash on Solana". What the coin is (a privacy coin...) would need its own CoinGecko call per coin
+      // (/coins/{id}): left out, by the standard the owner agreed on Dec 8.
+      const here = `${c.subject.symbol ? `${c.subject.symbol} here` : "This token"} is ${name}${tracks.coinId === "solana" ? "" : " on Solana"}`;
+      const coin = `${name} itself`;
+      if (same) {
+        priceOfSomethingElse(`${here}, so it follows ${name}'s price: ${coin} ${k.pct < 0 ? "fell" : "rose"} ${sizeWords(k.pct)} over the day.`, longerView(name, "is", k.pct, k.weekPct, k.monthPct));
+      } else if (apart) {
+        ownMarket(`Not ${name}'s price: ${here.replace(/^This/, "this")}, but ${otherMoveWords(coin, k.pct, own)}, so this ${pctWords(own)} is this token's own market.`);
       }
     }
   }

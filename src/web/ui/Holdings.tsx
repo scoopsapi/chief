@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
-import { whyFits, whyIsCurrent, whyIsSaved } from "../../core/whyFresh";
+import { whyFits, whyIsCurrent, whyIsSaved, whyWarning } from "../../core/whyFresh";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, money, pct, shortAddr, tokenAmount, toneOf } from "./format";
@@ -193,6 +193,8 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
               <p className="h-line">
                 {recent && (
                   <span className="h-why-peek">
+                    {/* A warning under the answer is never hidden by a closed row: its short form comes first. */}
+                    {whyWarning(w) && <strong className="h-why-warn">{whyWarning(w)}. </strong>}
                     {tidyMints(w!.verdict, [...listed, ...spam])} <span className="h-why-age">· {ago(w!.at)}</span>
                   </span>
                 )}

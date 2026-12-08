@@ -287,7 +287,7 @@ describe("the whys", () => {
   // The Dec 8 sentences, before: "ZEC moved −8.6%, costing this wallet −$352.98. No trades, holders or sector data explain
   // it, though the news shows: Nothing in its trades, holders or sector explains it, but it is in the news: ..." and
   // "SOL is also in the news: It is in the news: ...". The whys below are what the code now writes (investigate tests).
-  const ZEC_WHY = "This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market.";
+  const ZEC_WHY = "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.";
   const NEWS = 'It is in the news: "Solana Perps Faced $306M in Weekly Liquidations" (SolanaFloor)';
   it("one clean sentence per holding on someone else's wallet, a headline after the answer, no doubled words", () => {
     const i = input({
@@ -314,13 +314,13 @@ describe("the whys", () => {
     // The review's case: WIF −50% since the last look, a why about a day when it rose (Zcash +22%): no why on the line.
     const i = input({ since: YESTERDAY });
     const down = thenSnap(i.now, { [WIF.mint]: 2 });
-    const rose = { ...why(WIF.mint, "This token stands for Zcash on Solana, and Zcash itself rose 22% over the day, so this is Zcash's price, not this token's own market."), changePct: 22 };
+    const rose = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself rose 22% over the day."), changePct: 22 };
     expect(templateLines({ ...i, then: down, whys: { [WIF.mint]: rose } })).toContain("WIF fell 50% since you last looked, costing you $200.00.");
     // The same way: the day's move now (the row's +25%, as the page shows it) is named first, so the reason is plainly
     // about that day.
     const up = thenSnap(i.now, { [WIF.mint]: 0.5 });
     expect(templateLines({ ...i, then: up, whys: { [WIF.mint]: rose } })).toContain(
-      "WIF rose 100% since you last looked, adding $100.00 to your wallet. Over the last day it rose 25%. This token stands for Zcash on Solana, and Zcash itself rose 22% over the day, so this is Zcash's price, not this token's own market.",
+      "WIF rose 100% since you last looked, adding $100.00 to your wallet. Over the last day it rose 25%. ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself rose 22% over the day.",
     );
     // "+12% since", a look that called the day a small move: never both in one line.
     const small = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2 };
@@ -365,6 +365,16 @@ describe("the whys", () => {
     const unversioned = { ...old } as { v?: number };
     delete unversioned.v;
     expect(templateLines(input({ whys: { [WSOL]: unversioned as never } })).join(" ")).not.toMatch(/wider market/);
+  });
+
+  it("the coin's longer view stays on the holdings list: the brief's line quotes the answer and a headline, and is no longer than before", () => {
+    const head = 'It is in the news: "Zcash price falls below $800 after 50% rally against Bitcoin despite $42.8M in ETF inflows" (Crypto.news)';
+    const before = { ...why(WIF.mint, "This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market."), also: [head] };
+    const after = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day."), also: ["Zcash is still up 41% over the past 30 days, though down 12% over the past week.", head] };
+    const line = (w: typeof before) => templateLines(input({ whys: { [WIF.mint]: w } })).find((l) => l.startsWith("WIF"))!;
+    expect(line(after)).toContain(head);
+    expect(line(after)).not.toMatch(/30 days|past week/);
+    expect(line(after).length).toBeLessThanOrEqual(line(before).length);
   });
 
   it("code refuses any wording of Claude's around a finished line, so a reason is never pasted into its own sentence", async () => {

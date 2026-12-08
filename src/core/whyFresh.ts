@@ -2,9 +2,21 @@
 import type { HoldingWhy } from "./types";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 5;
+export const WHY_VERSION = 6;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
+
+/** A line that warns a holder rather than explains the price: liquidity pulled, holders leaving. One test, shared by
+ * the why (which keeps these under an asset's or coin's answer, first) and the holdings row (which shows one ahead of
+ * the answer when the row is closed). */
+export const WHY_WARNING = /^(liquidity was pulled|holders are leaving)/i;
+/** The warning a closed holdings row shows ahead of the answer, in its short form ("Liquidity was pulled"): the first
+ * warning line under the answer, unless the answer is itself one. */
+export function whyWarning(w: HoldingWhy | undefined): string | null {
+  if (!w || WHY_WARNING.test(w.verdict)) return null;
+  const line = w.also.find((a) => WHY_WARNING.test(a));
+  return line ? line.split(":")[0].trim() : null;
+}
 
 /** A look made with today's rules. An older one is never shown or quoted: its words follow older rules. */
 export const whyIsCurrent = (w: HoldingWhy | undefined): w is HoldingWhy => !!w && w.v === WHY_VERSION;

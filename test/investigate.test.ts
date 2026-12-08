@@ -20,7 +20,11 @@ const SOL = "So11111111111111111111111111111111111111112";
 const BASE58 = /[1-9A-HJ-NP-Za-km-z]{32,44}/;
 
 type Reply = { status: number; body: unknown } | unknown;
-type Routes = Partial<Record<"info" | "pool" | "topPools" | "holders" | "trades" | "news" | "insights" | "sector" | "liquidity" | "search" | "price", Reply>>;
+type Routes = Partial<Record<"info" | "pool" | "topPools" | "holders" | "trades" | "news" | "insights" | "sector" | "liquidity" | "search" | "markets" | "coin", Reply>>;
+
+/** CoinGecko /coins/markets rows: id → [day, week?, month?] percent changes (undefined: CoinGecko gives none). */
+const rowsOf = (m: Record<string, [number, (number | null)?, (number | null)?]>) =>
+  Object.entries(m).map(([id, [d, w, mo]]) => ({ id, price_change_percentage_24h_in_currency: d, price_change_percentage_7d_in_currency: w ?? null, price_change_percentage_30d_in_currency: mo ?? null }));
 
 /** A fetch that answers by endpoint and remembers every URL it was asked for. */
 function mockFetch(routes: Routes) {
@@ -49,11 +53,14 @@ function mockFetch(routes: Routes) {
                       ? "sector"
                       : p === "/search"
                         ? "search"
-                        : p === "/simple/price"
-                          ? "price"
-                          : null;
+                        : p === "/coins/markets"
+                          ? "markets"
+                          : /^\/coins\/[^/]+$/.test(p)
+                            ? "coin"
+                            : null;
     const r = key ? routes[key] : undefined;
     if (r === undefined) return new Response(JSON.stringify({ error: "no route" }), { status: 404 });
+    if (r === "TIMEOUT") throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
     const isReply = typeof r === "object" && r !== null && "status" in r && "body" in r && Object.keys(r).length === 2;
     const { status, body } = isReply ? (r as { status: number; body: unknown }) : { status: 200, body: r };
     return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -608,14 +615,14 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   });
   const wallet = (n: number) => `Wa11et${String.fromCharCode(65 + n)}xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrp`;
   const HEADLINE = "Zcash price falls below $800 after 50% rally against Bitcoin despite $42.8M in ETF inflows";
-  const zecRoutes = (coinPct: number): Routes => ({
+  const zecRoutes = (coinPct: number, week: number | null = null, month: number | null = null): Routes => ({
     info: info(ZEC, "ZEC", "omnibridge-bridged-zcash-solana", []),
     pool: pool(ZEC_POOL, ZEC, "-8.6", "3000000", "11383000"),
     trades: { data: [trade("sell", 150_000, wallet(0), 2), trade("sell", 104_278.18, wallet(1), 5), trade("buy", 100_000, wallet(2), 3), trade("buy", 42_611.86, wallet(3), 9)] },
     news: [{ title: HEADLINE, url: "https://example.com/zec", posted_at: "2026-12-03T05:00:00Z", source_name: "Crypto.news", type: "news" }],
     insights: [],
     search: { coins: [{ id: "omnibridge-bridged-zcash-solana", name: "Omnibridge Bridged Zcash", symbol: "ZEC", market_cap_rank: 900 }, { id: "zcash", name: "Zcash", symbol: "ZEC", market_cap_rank: 20 }] },
-    price: { zcash: { usd: 790, usd_24h_change: coinPct } },
+    markets: rowsOf({ zcash: [coinPct, week, month] }),
   });
   async function why(mint: string, changePct: number, routes: Routes, solChangePct = -2.1, rwa?: RwaDetail) {
     const log = new CallLog(5);
@@ -628,26 +635,28 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
 
   it("ZEC, a bridged copy of Zcash: Zcash itself fell about as far, so that is the answer, and the headline keeps its dollar signs", async () => {
     const { w, urls, log } = await why(ZEC, -8.6, zecRoutes(-8.4));
-    expect(w.verdict).toBe("This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market.");
+    expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
     expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
     expect(w.checked.find((c) => c.title === "News")!.finding).toContain("below $800");
     expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/\$254,278\.18 sold, \$142,611\.86 bought \(net selling \$111,666\.32\)/);
-    // Cost: the coin's own move is one /simple/price call, on top of the /search the news lookup already made.
-    expect(urls.filter((u) => u.includes("/simple/price"))).toHaveLength(1);
+    // Cost: the coin's day, week and month are one /coins/markets call (it replaced /simple/price, same credit), on top
+    // of the /search the news lookup already made; no other call.
+    expect(urls.filter((u) => u.includes("/coins/markets"))).toHaveLength(1);
+    expect(urls.filter((u) => /\/coins\/(?!markets)/.test(u))).toHaveLength(0);
     expect(urls.filter((u) => u.includes("/search"))).toHaveLength(1);
-    expect(urls.find((u) => u.includes("/simple/price"))).toContain("ids=zcash");
-    const priceCall = log.records.find((r) => r.path === "/simple/price")!;
+    expect(urls.find((u) => u.includes("/coins/markets"))).toContain("ids=zcash");
+    const priceCall = log.records.find((r) => r.path === "/coins/markets")!;
     expect(w.callIds).toContain(priceCall.id);
   });
 
   it("ZEC when Zcash itself barely moved: this token's own market, said plainly", async () => {
     const { w } = await why(ZEC, -8.6, zecRoutes(-0.4));
-    expect(w.verdict).toBe("Not Zcash's price: this token stands for Zcash on Solana, but Zcash itself moved only −0.4% over the day, so this −8.6% is this token's own market.");
+    expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only −0.4% over the day, so this −8.6% is this token's own market.");
     expect(w.also[0]).toBe(`It is in the news: "${HEADLINE}" (Crypto.news)`);
   });
 
   it("ZEC when CoinGecko does not answer for Zcash: the case file's own answer, headline intact", async () => {
-    const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), price: { status: 500, body: {} } });
+    const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), markets: { status: 500, body: {} } });
     expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
   });
 
@@ -687,9 +696,9 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
       pool: flatPool(DOGE1_POOL, BSOL, "-6.2", "44528.53", "696.96"),
       trades: { data: buys },
       search: { coins: [{ id: "solana", name: "Solana", symbol: "SOL", market_cap_rank: 6 }] },
-      price: { solana: { usd: 130, usd_24h_change: -6.0 } },
+      markets: rowsOf({ solana: [-6.0] }),
     }, -0.5);
-    expect(w.verdict).toBe("This token stands for Solana, and Solana itself fell 6.0% over the day, so this is Solana's price, not this token's own market.");
+    expect(w.verdict).toBe("SOL here is Solana, so it follows Solana's price: Solana itself fell 6.0% over the day.");
     expect(w.also).toEqual([]);
   });
   it("a thin tokenized stock whose asset moved as far: the asset is the answer, and \"barely traded\" is not under it", async () => {
@@ -699,44 +708,36 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
       info: info(STOCK, "TSLAx", null, []),
       pool: flatPool(DOGE1_POOL, STOCK, "-6.2", "44528.53", "696.96"),
       trades: { data: [trade("sell", 197.05, wallet(0), 1)] },
-      price: { "tesla-a": { usd: 1, usd_24h_change: -6.1 }, "tesla-b": { usd: 1, usd_24h_change: -5.9 }, "tesla-c": { usd: 1, usd_24h_change: -6.4 } },
+      markets: rowsOf({ "tesla-a": [-6.1], "tesla-b": [-5.9], "tesla-c": [-6.4] }),
     };
     const { w } = await why(STOCK, -6.2, routes, -0.5, rwa);
     expect(w.verdict).toBe("Tesla itself moved: its other tokenized versions moved −6.1% over the day too (the middle of 3), so this is the price of Tesla, not this token's own market.");
     expect(JSON.stringify(w.also)).not.toMatch(/barely traded/);
     // The other versions going the other way, and further: "went the other way", never "only".
-    const up = { ...routes, price: { "tesla-a": { usd: 1, usd_24h_change: 19 }, "tesla-b": { usd: 1, usd_24h_change: 20 }, "tesla-c": { usd: 1, usd_24h_change: 21 } } };
+    const up = { ...routes, markets: rowsOf({ "tesla-a": [19], "tesla-b": [20], "tesla-c": [21] }) };
     const { w: other } = await why(STOCK, -12, up, -0.5, rwa);
     expect(other.verdict).toBe("Not Tesla's price: its other tokenized versions went the other way (+20% over the day, the middle of 3), so this −12% is this token's own market.");
   });
   it("Zcash going the other way, further: said as such, never \"only\"", async () => {
     const { w } = await why(ZEC, -12, zecRoutes(20));
-    expect(w.verdict).toBe("Not Zcash's price: this token stands for Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this −12% is this token's own market.");
+    expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself went the other way (+20% over the day), so this −12% is this token's own market.");
   });
   it("a symbol shared by another coin: no \"stands for\" answer, the case file's own answer stays", async () => {
-    const clash = { ...zecRoutes(-8.4), search: { coins: [{ id: "zcash-classic-token", name: "ZClassic Token", symbol: "ZEC", market_cap_rank: 400 }] }, price: { "zcash-classic-token": { usd: 1, usd_24h_change: -8.4 } } };
+    const clash = { ...zecRoutes(-8.4), search: { coins: [{ id: "zcash-classic-token", name: "ZClassic Token", symbol: "ZEC", market_cap_rank: 400 }] }, markets: rowsOf({ "zcash-classic-token": [-8.4] }) };
     const { w, urls } = await why(ZEC, -8.6, clash);
     expect(w.verdict).not.toMatch(/stands for/);
-    expect(urls.some((u) => u.includes("/simple/price"))).toBe(false);
+    expect(urls.some((u) => u.includes("/coins/markets") || /\/coins\/zcash/.test(u))).toBe(false);
   });
   it("the coin's price call failing on a 429: tried twice (2 credits), then the case file's own answer", async () => {
-    const { w, urls, log } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), price: { status: 429, body: {} } });
-    expect(urls.filter((u) => u.includes("/simple/price"))).toHaveLength(2);
-    const call = log.records.find((r) => r.path === "/simple/price")!;
+    const { w, urls, log } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), markets: { status: 429, body: {} } });
+    expect(urls.filter((u) => u.includes("/coins/markets"))).toHaveLength(2);
+    const call = log.records.find((r) => r.path === "/coins/markets")!;
     expect(call).toMatchObject({ status: 429, credits: 2 });
     expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
   });
-  // Warnings a holder should see stay under an asset or coin answer; other explanations of the same move do not.
-  const pulled = (address: string, mint: string, h24: string, reserve: number) => {
-    const p = flatPool(address, mint, h24, String(reserve), "11383000");
-    p.data.relationships.dex.data.id = "pumpswap";
-    return p;
-  };
-  const removed = (usd: number) => ({ data: [{ attributes: { block_timestamp: new Date(NOW.getTime() - 3 * 3_600_000).toISOString(), kind: "remove", volume_in_usd: String(usd) } }], meta: { next_cursor: null } });
-  const leaving = { data: { attributes: { token_holders_list: [[new Date(NOW.getTime() - 30 * 3_600_000).toISOString(), 1000], [new Date(NOW.getTime() - 25 * 3_600_000).toISOString(), 1000], [NOW.toISOString(), 900]] } } };
   it("a coin answer keeps the warnings under it: liquidity pulled (the case file's main finding) and holders leaving", async () => {
     const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), pool: pulled(ZEC_POOL, ZEC, "-8.6", 3_000_000), liquidity: removed(4_500_000), holders: leaving });
-    expect(w.verdict).toBe("This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market.");
+    expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
     // Warnings first, then plain context (the news count); the coin's own answer has no headline here.
     expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Holders are leaving: -10% holders in 24 hours", "CoinGecko has 1 news item about it from the last 48 hours"]);
   });
@@ -749,10 +750,51 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
       pool: pulled(DOGE1_POOL, STOCK, "-6.2", 3_000_000),
       liquidity: removed(4_500_000),
       trades: sells,
-      price: { "tesla-a": { usd: 1, usd_24h_change: -6.1 }, "tesla-b": { usd: 1, usd_24h_change: -5.9 }, "tesla-c": { usd: 1, usd_24h_change: -6.4 } },
+      markets: rowsOf({ "tesla-a": [-6.1], "tesla-b": [-5.9], "tesla-c": [-6.4] }),
     }, -0.5, rwa);
     expect(log.records.some((r) => r.path === "/onchain/networks/solana/pools/{pool}/trades")).toBe(true);
     expect(w.verdict).toMatch(/^Tesla itself moved:/);
     expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours"]); // no one wallet, no big sells
+  });
+  // The coin's context (Dec 8, the owner: "a little flat"): its past month (or week) under the answer, from the same call.
+  it("ZEC: its month (with the week when that went the other way) as the first line under the answer, from the same one call", async () => {
+    const { w, log, urls } = await why(ZEC, -8.6, zecRoutes(-8.4, -12, 41));
+    expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
+    expect(w.also).toEqual(["Zcash is still up 41% over the past 30 days, though down 12% over the past week.", `It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(urls.filter((u) => u.includes("/coins/"))).toHaveLength(1);
+    expect(w.callIds).toContain(log.records.find((r) => r.path === "/coins/markets")!.id);
+  });
+  // Warnings a holder should see stay under an asset or coin answer; other explanations of the same move do not.
+  const pulled = (address: string, mint: string, h24: string, reserve: number) => {
+    const p = flatPool(address, mint, h24, String(reserve), "11383000");
+    p.data.relationships.dex.data.id = "pumpswap";
+    return p;
+  };
+  const removed = (usd: number) => ({ data: [{ attributes: { block_timestamp: new Date(NOW.getTime() - 3 * 3_600_000).toISOString(), kind: "remove", volume_in_usd: String(usd) } }], meta: { next_cursor: null } });
+  const leaving = { data: { attributes: { token_holders_list: [[new Date(NOW.getTime() - 30 * 3_600_000).toISOString(), 1000], [new Date(NOW.getTime() - 25 * 3_600_000).toISOString(), 1000], [NOW.toISOString(), 900]] } } };
+  it("under a coin answer: the warning first, then the month, then the headline", async () => {
+    const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4, -12, 41), pool: pulled(ZEC_POOL, ZEC, "-8.6", 3_000_000), liquidity: removed(4_500_000) });
+    expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
+    expect(w.also.slice(0, 2)).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Zcash is still up 41% over the past 30 days, though down 12% over the past week."]);
+  });
+  it("the call timing out: the case file's own answer, nothing broken; no week or month from CoinGecko: no line", async () => {
+    const timedOut = await why(ZEC, -8.6, { ...zecRoutes(-8.4, -12, 41), markets: "TIMEOUT" });
+    expect(timedOut.w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(timedOut.log.records.find((r) => r.path === "/coins/markets")).toMatchObject({ status: "timeout", credits: 0 });
+    const young = await why(ZEC, -8.6, zecRoutes(-8.4));
+    expect(young.w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
+    expect(young.w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
+  });
+  it("a tokenized stock: its versions' month and week (each the middle of at least two), as the first line under the answer", async () => {
+    const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
+    const rwa = { mint: STOCK, rwaId: "tesla", name: "Tesla", issuer: "xStocks", otherIssuers: ["a", "b", "c"].map((x) => ({ issuer: x, network: "solana", priceUsd: 300, coinId: `tesla-${x}` })), priceUsd: 300, referenceUsd: 300, callIds: [] } as unknown as RwaDetail;
+    const base: Routes = { info: info(STOCK, "TSLAx", null, []), pool: flatPool(DOGE1_POOL, STOCK, "-6.2", "3000000", "11383000"), trades: { data: [] } };
+    const { w, urls } = await why(STOCK, -6.2, { ...base, markets: rowsOf({ "tesla-a": [-6.1, -10, 3], "tesla-b": [-5.9, -10.8, 3.4], "tesla-c": [-6.4, null, null] }) }, -0.5, rwa);
+    expect(w.verdict).toMatch(/^Tesla itself moved: its other tokenized versions moved −6\.1% over the day too \(the middle of 3\)/);
+    expect(w.also[0]).toBe("Its tokenized versions are still up 3.2% over the past 30 days, though down 10% over the past week.");
+    expect(urls.filter((u) => u.includes("/coins/markets"))).toHaveLength(1); // the same one call as before, no new one
+    // Young versions: one with a month, none with a week: nothing said about the longer view.
+    const { w: young } = await why(STOCK, -6.2, { ...base, markets: rowsOf({ "tesla-a": [-6.1, null, 3], "tesla-b": [-5.9], "tesla-c": [-6.4] }) }, -0.5, rwa);
+    expect(young.also).toEqual([]);
   });
 });

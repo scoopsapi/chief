@@ -361,6 +361,9 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     const older = { ...held.find((h) => h.symbol && h.symbol !== "JUP" && h.symbol !== "SOL")!, change24hPct: 5 };
     const oldRules = { ...look(older, 5, "TESTOLDRULES rose with the wider market (+5.0% over the day)."), v: WHY_VERSION - 1 };
     expect(whyFits(oldRules, older.change24hPct)).toBe(true); // the version alone keeps it off the page
+    // A fourth: a coin answer with a warning under it. Closed, its row shows the warning's short form first.
+    const warned = { ...held.find((h) => h.symbol && ![fits.mint, gone.mint, older.mint].includes(h.mint))!, change24hPct: -6 };
+    const withWarning = { ...look(warned, -6, "TESTWARN here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 6.0% over the day."), also: ["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Zcash is down 38% over the past 30 days."] };
     const stale = look(gone, 8.3, "TESTSTALE rose with the wider market (+8.3% over the day).");
     expect(whyFits(good, fits.change24hPct)).toBe(true);
     expect(whyFits(stale, gone.change24hPct)).toBe(false);
@@ -374,8 +377,8 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
       try {
         await chief.patchState(k.address, (s) => ({
           ...s,
-          portfolio: s.portfolio && { ...s.portfolio, holdings: s.portfolio.holdings.map((h) => (h.mint === fits.mint ? fits : h.mint === gone.mint ? gone : h.mint === older.mint ? older : h)) },
-          whys: { ...(s.whys ?? {}), [fits.mint]: good, [gone.mint]: stale, [older.mint]: oldRules },
+          portfolio: s.portfolio && { ...s.portfolio, holdings: s.portfolio.holdings.map((h) => (h.mint === fits.mint ? fits : h.mint === gone.mint ? gone : h.mint === older.mint ? older : h.mint === warned.mint ? warned : h)) },
+          whys: { ...(s.whys ?? {}), [fits.mint]: good, [gone.mint]: stale, [older.mint]: oldRules, [warned.mint]: withWarning },
         }));
         break;
       } catch (e) {
@@ -389,7 +392,11 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     // The fitting look: its sentence, then when it was written.
     const peek = row(fits).locator(".h-why-peek");
     await peek.waitFor({ timeout: 20_000 });
-    expect(await peek.innerText()).toMatch(/^TESTFITS .*· 2 h ago$/s);
+    expect(await peek.innerText()).toMatch(/^TESTFITS .*· 2 h ago$/s); // no warning: as before, the answer first
+    expect(await peek.locator(".h-why-warn").count()).toBe(0);
+    const warnPeek = row(warned).locator(".h-why-peek");
+    await warnPeek.waitFor({ timeout: 20_000 });
+    expect(await warnPeek.innerText()).toMatch(/^Liquidity was pulled\. TESTWARN here is Zcash .*· 2 h ago$/s);
     // WHY_SHOTS=<dir> saves the list at phone width, for a look by eye.
     const shots = process.env.WHY_SHOTS;
     if (shots) await page.locator(".holdings-list").screenshot({ path: `${shots}/why-peek-390.png` });
