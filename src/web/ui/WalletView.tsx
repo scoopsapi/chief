@@ -13,7 +13,7 @@ import { Holdings } from "./Holdings";
 import { BriefPanel } from "./BriefPanel";
 import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
 import { AlertForm, AlertList } from "./Orders";
-import { TradingPanel } from "./TradingPanel";
+import { TRADING_WORDS, TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
 import { ago, clockDated, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
@@ -197,16 +197,20 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   // Open from the start only when one of its habits is also in the headline: a quiet headline ("Nothing stands out")
   // never sits beside an open "2 found"; otherwise it stays closed with its count and its first line.
   const habitsOpen = example && !!reading && reading.findings.some(inHeadline);
-  const tradingFold = showTrading && (
+  // A reading with nothing in it: no fold on someone else's wallet (never "0 found"); the owner's says so in a plain line.
+  const noHabits = !!reading && reading.findings.length === 0;
+  const tradingFold = showTrading && !(noHabits && !own) && (
     <Details
       key={habitsOpen ? "habits-open" : "habits"}
       defaultOpen={habitsOpen}
       card
       className="works-trading"
       summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />}
-      sum={reading ? `${reading.findings.length} found` : undefined}
+      sum={reading && !noHabits ? `${reading.findings.length} found` : undefined}
       peek={
-        // Not when the headline under the total already says it.
+        noHabits ? (
+          TRADING_WORDS.own.none
+        ) : // Not when the headline under the total already says it.
         firstFinding && reading && !inHeadline(reading.findings[0]!) ? (
           <>
             {firstFinding} <span className="fold-peek-more">{reading.findings.length > 1 ? `See all ${reading.findings.length}` : "See more"}</span>

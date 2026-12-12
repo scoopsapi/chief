@@ -180,6 +180,24 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     expect(status).toBe(needs ? `${needs} thing${needs > 1 ? "s" : ""} need${needs > 1 ? "" : "s"} you` : "Nothing needs you right now");
     if (await page.locator(".brief-panel").count()) expect(await page.locator(".brief-panel").innerText()).not.toMatch(/\bcards?\b|decision/i);
     for (const b of [s.brief!.lines.join(" "), ...s.brief!.facts.map((f) => f.label)]) expect(b).not.toMatch(/\bcards?\b|decision/i);
+
+    // A reading with nothing in it: the owner's fold stays, with a plain line and no "0 found" (Dec 12, polish).
+    const mine = page.url();
+    await patch(k.address, (x) => ({ ...x, trading: { ...x.trading!, findings: [] } }));
+    await page.goto(mine);
+    await fold().waitFor({ timeout: 30_000 });
+    await expect.poll(() => peek().innerText().catch(() => ""), { timeout: 20_000 }).toBe("Nothing stands out in your trades right now.");
+    expect(await fold().locator("summary .fold-sum").count()).toBe(0);
+  });
+
+  it("someone else's wallet whose reading has nothing in it: no habits fold at all, never \"0 found\"", async () => {
+    await patch(DEMO_WALLET, (x) => ({ ...x, trading: { ...x.trading!, findings: [] } }));
+    await fresh(1440, 900);
+    await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    expect(await fold().count()).toBe(0);
+    expect(await page.getByText("0 found", { exact: false }).count()).toBe(0);
   });
 
   it("raised no page errors", () => {
