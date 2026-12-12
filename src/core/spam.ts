@@ -1,7 +1,8 @@
 // Tokens that look like spam: the airdrops that put a web address or "claim your reward" in their symbol, and fakes
 // that borrow a famous ticker on another mint. Their names are never shown; the page lists them only as short mints,
 // as "N hidden tokens". Deliberately conservative: a real token is never caught by a strange name alone, only by an
-// address, a bait word, or a famous ticker on the wrong mint.
+// address, a bait word, or a famous ticker on the wrong mint. At the end, the other kind of holding Chief does not
+// count: one priced by a market with almost no money in it (its name is not the problem, so it is not spam).
 
 /** The real mints behind the tickers fakes most often copy. */
 export const KNOWN_TICKERS: Record<string, readonly string[]> = {
@@ -32,3 +33,34 @@ export function spamReason(t: { mint: string; symbol?: string | null; name?: str
 }
 
 export const isSpam = (t: { mint: string; symbol?: string | null; name?: string | null }) => spamReason(t) !== null;
+
+// ------------------------------------------------------------------------------------- priced by an empty market
+
+/**
+ * A holding whose price is set by a market with almost no money in it. Its "value" is the amount times a price nobody
+ * could sell even a small part of it near, so it is not real money (Dec 12: 7.7M DacityCoin shown at $11,448, with
+ * $2.48 in all its pools together, no trades in 24 hours). Such a holding is not counted, like spam: out of the total,
+ * the day change, the list and the summary, and shown apart with the hidden tokens. The rule, ours: CoinGecko's
+ * reserve for the token is known, and the holding is worth at least THIN_MARKET_MIN_USD and more than
+ * THIN_MARKET_MULTIPLE times that reserve. The reserve is the token's total across all its pools
+ * (total_reserve_in_usd on tokens/multi, TokenMarket.reserveUsd), never one pool's own claim (that token's top pool
+ * claimed $5.8M). Deliberately conservative: an unknown reserve never catches a holding, and SOL, USDC and USDT (by
+ * mint) never are. A real thin market still counts: $801,000 of a token with $292,000 in its pools is under 3 times.
+ */
+export const THIN_MARKET_MULTIPLE = 50;
+/** Holdings worth less than this are never caught: a few cents against an empty pool tell nothing. */
+export const THIN_MARKET_MIN_USD = 1;
+const NEVER_THIN = new Set([...KNOWN_TICKERS.SOL, ...KNOWN_TICKERS.USDC, ...KNOWN_TICKERS.USDT]);
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+
+/** Why a holding's price is not real money ("its market holds about $2, ..."), or null when it counts. */
+export function thinMarketReason(t: { mint: string; valueUsd?: number | null; reserveUsd?: number | null }): string | null {
+  if (NEVER_THIN.has(t.mint) || !finite(t.valueUsd) || !finite(t.reserveUsd) || t.reserveUsd < 0) return null;
+  if (t.valueUsd < THIN_MARKET_MIN_USD || !(t.valueUsd > THIN_MARKET_MULTIPLE * t.reserveUsd)) return null;
+  const holds = t.reserveUsd < 1 ? "less than $1" : `about $${Math.round(t.reserveUsd).toLocaleString("en-US")}`;
+  return `its market holds ${holds}, so its price is not real money`;
+}
+
+/** Why Chief does not count a holding (a name that looks like spam, or a market with almost no money), or null. */
+export const hiddenReason = (t: { mint: string; symbol?: string | null; name?: string | null; valueUsd?: number | null; reserveUsd?: number | null }) => spamReason(t) ?? thinMarketReason(t);
+export const isHidden = (t: { mint: string; symbol?: string | null; name?: string | null; valueUsd?: number | null; reserveUsd?: number | null }) => hiddenReason(t) !== null;

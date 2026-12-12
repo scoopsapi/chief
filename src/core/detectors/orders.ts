@@ -9,6 +9,7 @@ import { USDC_MINT } from "../jupiter";
 import { WSOL_MINT } from "../cg";
 import { DEFAULT_THRESHOLDS, type Candidate, type CandidateAction, type OrderRule, type OrderScope, type StandingOrder, type WalletSnapshot } from "../types";
 import { FactList, LAMPORTS_PER_SOL, formatSol, formatUi, formatUsd, formatUsdRule, ids, toBigInt } from "./format";
+import { thinMarketMints } from "../portfolio";
 
 // ------------------------------------------------------------------------------------------- categories
 
@@ -103,7 +104,8 @@ export type WalletValue = { usd: number; solUsd: number; unpricedTokens: number;
 
 /**
  * What the wallet is worth: SOL at CoinGecko's SOL price plus every token CoinGecko prices. Tokens without a price are
- * left out (and counted). Null when the wallet holds SOL and there is no SOL price, so a share is never overstated.
+ * left out (and counted); a holding priced by a market with almost no money in it is left out too, as on the page.
+ * Null when the wallet holds SOL and there is no SOL price, so a share is never overstated.
  */
 export function walletValue(snapshot: WalletSnapshot): WalletValue | null {
   const solUsd = snapshot.solLamports > 0 ? (finite(snapshot.solUsd) ? (snapshot.solLamports / LAMPORTS_PER_SOL) * snapshot.solUsd : null) : 0;
@@ -112,8 +114,10 @@ export function walletValue(snapshot: WalletSnapshot): WalletValue | null {
   let unpriced = 0;
   const marketCalls: string[] = [];
   const seen = new Set<string>();
+  // A holding priced by a market with almost no money in it is not counted (core/spam.ts), here as on the page.
+  const thin = thinMarketMints(snapshot);
   for (const a of snapshot.accounts) {
-    if (a.owner !== snapshot.wallet || toBigInt(a.amountRaw) === 0n) continue;
+    if (a.owner !== snapshot.wallet || toBigInt(a.amountRaw) === 0n || thin.has(a.mint)) continue;
     const v = holdingValueUsd(a, snapshot);
     if (v === null) {
       if (!seen.has(a.mint)) unpriced++;
@@ -147,7 +151,10 @@ const SKIP_WIDE = new Set([USDC_MINT, WSOL_MINT]);
 /** The held tokens an order's scope covers. A named token is covered even when it can't be sold (the card says why). */
 function scopeMints(scope: OrderScope, snapshot: WalletSnapshot, held: Map<string, TokenAccount>): string[] {
   if (scope.kind === "token") return held.has(scope.mint) ? [scope.mint] : [];
-  const all = [...held.keys()].filter((m) => !SKIP_WIDE.has(m)).sort();
+  // A wide scope leaves out what Chief does not count (a market with almost no money in it); a named token stays
+  // covered.
+  const thin = thinMarketMints(snapshot);
+  const all = [...held.keys()].filter((m) => !SKIP_WIDE.has(m) && !thin.has(m)).sort();
   if (scope.kind === "any_token") return all;
   return all.filter((m) => inCategory(scope.id, snapshot.categories?.[m]));
 }

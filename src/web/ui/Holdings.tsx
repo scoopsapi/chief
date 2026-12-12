@@ -13,7 +13,7 @@ import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
 import { solscanToken } from "../config";
 import { tidyMints } from "./labels";
-import { splitHoldings } from "./spam";
+import { hiddenLine, splitHoldings } from "./spam";
 
 const SHOW_FIRST = 8;
 
@@ -143,7 +143,8 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
         return [];
       }),
   );
-  // Tokens that look like spam are never listed by name: they wait in "hidden tokens", as short mints.
+  // Tokens Chief does not count (a name that looks like spam, or a market with almost no money in it) are never listed by
+  // name: they wait in "hidden tokens", as short mints, each with the reason it is not counted.
   const { shown: listed, hidden: spam } = splitHoldings(p);
   const rows = all ? listed : listed.slice(0, SHOW_FIRST);
   // Two different tokens can share a symbol: show their addresses so they can be told apart.
@@ -215,13 +216,14 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
         })}
         {spam.length > 0 && (
           <li className="holdings-spam">
-            <Details summary={`${spam.length} hidden token${spam.length === 1 ? "" : "s"}`} sum="look like spam">
-              <p className="muted spam-why">Their names look like spam (a web address, a come-on, or a famous ticker copied on another mint), so Chief doesn't show them. Never open links from a token's name.</p>
+            <Details summary={`${spam.length} hidden token${spam.length === 1 ? "" : "s"}`} sum="not counted">
+              <p className="muted spam-why">Chief leaves these out of the total, and doesn't show a name that looks like spam. Never open links from a token's name.</p>
               <ul className="spam-list">
                 {spam.map((h) => (
                   <li key={h.mint}>
                     <span className="mono">{shortAddr(h.mint)}</span>
                     <span className="muted">{money(h.valueUsd)}</span>
+                    {hiddenLine(h) && <small className="spam-reason">{hiddenLine(h)}</small>}
                     {showHidden && (
                       <span className="spam-acts">
                         <a href={solscanToken(h.mint)} target="_blank" rel="noreferrer noopener">

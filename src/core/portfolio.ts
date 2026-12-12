@@ -3,7 +3,7 @@
 import { heldUi, uiScale } from "./policy";
 import { cleanSymbol } from "./sanitize";
 import type { HoldingRow, Portfolio, WalletSnapshot } from "./types";
-import { isSpam } from "./spam";
+import { hiddenReason, isSpam, thinMarketReason } from "./spam";
 
 export const WSOL = "So11111111111111111111111111111111111111112";
 /** The page lists at most this many holdings; the rest are summed in "more". */
@@ -87,6 +87,7 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
       decimals: a.decimals,
       maxSellRaw: String(a.amountRaw),
       ...(m?.imageUrl ? { imageUrl: m.imageUrl } : {}),
+      ...(finite(m?.reserveUsd) ? { reserveUsd: m.reserveUsd } : {}),
     });
     setScale(rows.get(a.mint)!, a);
   }
@@ -98,9 +99,10 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
 export function buildPortfolio(s: WalletSnapshot): Portfolio {
   const rows = holdingRows(s);
   const all = rows.filter((r) => finite(r.valueUsd)).sort((a, b) => (b.valueUsd as number) - (a.valueUsd as number));
-  // Tokens that look like spam leave the total, its 24-hour change and the list; the page shows them apart, hidden.
-  const hidden = all.filter((r) => isSpam(r));
-  const priced = all.filter((r) => !isSpam(r));
+  // Tokens Chief does not count (a name that looks like spam, or a market with almost no money in it: core/spam.ts) leave
+  // the total, its 24-hour change and the list; the page shows them apart, hidden.
+  const hidden = all.filter((r) => hiddenReason(r) !== null);
+  const priced = all.filter((r) => hiddenReason(r) === null);
   const listed = priced.filter((r) => (r.valueUsd as number) >= LIST_MIN_USD).slice(0, PORTFOLIO_ROWS);
   const rest = priced.filter((r) => !listed.includes(r));
   const total = priced.reduce((n, r) => n + (r.valueUsd as number), 0);
@@ -130,8 +132,20 @@ export function buildPortfolio(s: WalletSnapshot): Portfolio {
   };
 }
 
-/** What one run stores for later comparisons: the total and the larger holdings' amounts and prices. */
-export type StoredSnapshot = { at: string; valueUsd: number | null; rows: { mint: string; symbol: string | null; amount: number; priceUsd: number | null; valueUsd: number | null }[] };
+/**
+ * The holdings a snapshot prices by a market with almost no money in it (core/spam.ts thinMarketReason), by mint. The
+ * page does not count them, and no card is raised on what they are "worth": the exit and tokenized-stock cards skip
+ * them, and a standing order's wallet value and its wide scopes (any token, a category) leave them out.
+ */
+export function thinMarketMints(s: WalletSnapshot): Set<string> {
+  return new Set(holdingRows(s).filter((r) => thinMarketReason(r) !== null).map((r) => r.mint));
+}
+
+/**
+ * What one run stores for later comparisons: the total and the larger holdings' amounts and prices. `hidden` lists the
+ * stored rows' mints the total left out (core/spam.ts hiddenReason); absent in snapshots stored before Dec 12.
+ */
+export type StoredSnapshot = { at: string; valueUsd: number | null; rows: { mint: string; symbol: string | null; amount: number; priceUsd: number | null; valueUsd: number | null }[]; hidden?: string[] };
 
 export const STORED_ROWS = 60;
 
@@ -141,5 +155,27 @@ export function toStored(p: Portfolio, all: HoldingRow[]): StoredSnapshot {
     .sort((a, b) => (b.valueUsd as number) - (a.valueUsd as number))
     .slice(0, STORED_ROWS)
     .map((r) => ({ mint: r.mint, symbol: r.symbol, amount: r.amount, priceUsd: r.priceUsd, valueUsd: r.valueUsd }));
-  return { at: p.asOf, valueUsd: p.valueUsd, rows };
+  const hidden = new Set((p.hidden ?? []).map((r) => r.mint));
+  return { at: p.asOf, valueUsd: p.valueUsd, rows, hidden: rows.filter((r) => hidden.has(r.mint)).map((r) => r.mint) };
+}
+
+/**
+ * A stored snapshot's total, counted the way the wallet is counted now: a holding Chief has stopped counting since then
+ * (Dec 12: a token priced by a market with $2.48 in it, "worth" $11,448) comes off the earlier total, and one it counts
+ * again goes back on. So "since you last looked" and the check-in line compare the same holdings, and a change in what
+ * Chief counts never reads as an $11,000 loss or gain. A snapshot stored before `hidden` existed is taken to have left
+ * out the spam by name among its rows (the rule since Dec 5; before that spam was counted, and for those few older
+ * snapshots spam is not adjusted, as before). Null when the stored total is unknown.
+ */
+export function comparableThenUsd(then: StoredSnapshot, now: Pick<Portfolio, "hidden">): number | null {
+  if (!finite(then.valueUsd)) return null;
+  const nowHidden = new Set((now.hidden ?? []).map((r) => r.mint));
+  const thenHidden = new Set(then.hidden ?? then.rows.filter((r) => isSpam(r)).map((r) => r.mint));
+  let v = then.valueUsd;
+  for (const r of then.rows) {
+    if (!finite(r.valueUsd)) continue;
+    if (!thenHidden.has(r.mint) && nowHidden.has(r.mint)) v -= r.valueUsd;
+    else if (thenHidden.has(r.mint) && !nowHidden.has(r.mint)) v += r.valueUsd;
+  }
+  return round2(v);
 }

@@ -187,6 +187,7 @@ export type HoldingRow = {
   maxSellRaw?: string; // the largest single account's raw balance (a sale comes from one account)
   uiScale?: number; // that account's raw-to-shown multiplier, only when above 1 (scaled or interest-bearing Token-2022)
   imageUrl?: string; // the token's logo (CoinGecko's or GeckoTerminal's own host), for the page only
+  reserveUsd?: number; // CoinGecko's total reserve across the token's pools, when known (core/spam.ts thinMarketReason)
 };
 
 /** The wallet at the end of a run: what it holds and what that is worth. */
@@ -197,7 +198,8 @@ export type Portfolio = {
   holdings: HoldingRow[]; // priced holdings, largest first (at most PORTFOLIO_ROWS)
   more: { count: number; valueUsd: number }; // priced holdings past the list
   unpriced: number; // tokens held that CoinGecko has no price for
-  /** Priced tokens that look like spam (core/spam.ts): never in the total, its change, the list or "more". */
+  /** Priced tokens Chief does not count (core/spam.ts hiddenReason: a name that looks like spam, or a market with almost
+   * no money in it): never in the total, its change, the list or "more". */
   hidden?: HoldingRow[];
   callIds: string[];
 };

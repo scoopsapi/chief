@@ -323,6 +323,7 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await item.count()).toBe(1);
     expect(await item.innerText()).toContain(`${fake.slice(0, 4)}…${fake.slice(-4)}`);
     expect(await item.innerText()).not.toMatch(/USDC/);
+    expect(await item.innerText()).toContain("its name looks like spam"); // why it is not counted, without the name
     expect(await fold.locator("a").count()).toBe(0);
     // One "Show anyway" tap: Solscan and Trade for it, still under its short mint.
     await fold.getByRole("button", { name: "Show anyway" }).click();

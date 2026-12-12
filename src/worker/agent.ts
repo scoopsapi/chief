@@ -26,8 +26,9 @@ import { readDesk, type DeskNote } from "../core/bumpwise";
 import { readYourTrading } from "../core/yourTrading";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
-import { buildPortfolio, holdingRows, solChange24h, toStored, type StoredSnapshot } from "../core/portfolio";
+import { buildPortfolio, comparableThenUsd, holdingRows, solChange24h, toStored, type StoredSnapshot } from "../core/portfolio";
 import { withSales } from "../core/cardSale";
+import { thinMarketReason } from "../core/spam";
 import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
@@ -502,8 +503,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
   /** After a run of an enrolled wallet: tell the watcher the largest holdings worth watching between runs. */
   private async reportHoldings(rows: HoldingRow[]) {
     if (this.name.startsWith("peek-") || !this.state.nextRunAt) return;
-    // SOL itself is watched too (by the wrapped SOL mint's price), usually the largest holding.
+    // SOL itself is watched too (by the wrapped SOL mint's price), usually the largest holding. A holding priced by a
+    // market with almost no money in it is not watched: Chief does not count it, so its moves are not the wallet's.
     const tokens = rows
+      .filter((r) => thinMarketReason(r) === null)
       .map((r) => ({ mint: r.mint, symbol: r.native ? "SOL" : (r.symbol ?? undefined), usd: r.valueUsd ?? 0 }))
       .filter((t) => t.usd >= WATCH_MIN_USD && !STABLE_SYMBOLS.has((t.symbol ?? "").toUpperCase()))
       .sort((x, y) => y.usd - x.usd)
@@ -913,7 +916,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       run.credits = { coingecko: log.credits("coingecko"), helius: log.credits("helius") };
       run.headline = checkInLine({
         portfolio,
-        previousValueUsd: previous?.valueUsd ?? null,
+        // The last check's total counted the way this one is (comparableThenUsd): what Chief stopped counting is no loss.
+        previousValueUsd: previous ? comparableThenUsd(previous, portfolio) : null,
         needsYou: needsYouCount(cards),
         event: event ? { mint: event.mint, symbol: event.symbol, changePct: event.changePct, windowMinutes: event.windowMinutes } : undefined,
         ordersTripped: this.pendingOrderUpdates.map((u) => (this.state.orders ?? []).find((o) => o.id === u.id)?.text ?? "").filter(Boolean),

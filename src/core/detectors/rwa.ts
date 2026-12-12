@@ -10,6 +10,7 @@ import { symbolOf, tokenLabel, heldUi } from "../policy";
 import { premiumPct, type RwaDetail, type RwaVersion } from "../rwa";
 import type { Candidate, Detector, WalletSnapshot } from "../types";
 import { FactList, formatUsd, formatUsdRule, ids } from "./format";
+import { thinMarketMints } from "../portfolio";
 
 /** Our bar for these cards: holdings worth at least this many dollars. */
 export const RWA_MIN_POSITION_USD = 5;
@@ -78,7 +79,10 @@ const clean = (s: string | undefined, max = 60) => (s ?? "").normalize("NFKC").r
 export const rwa: Detector = (snapshot) => {
   const candidates: Candidate[] = [];
   const all = snapshot.rwa ?? {};
+  // A holding priced by a market with almost no money in it is not counted (core/spam.ts): no card on its "worth".
+  const thin = thinMarketMints(snapshot);
   for (const mint of Object.keys(all).sort()) {
+    if (thin.has(mint)) continue;
     const info = all[mint] as RwaDetail; // a plain RwaInfo works too: the extras are all optional
     if (!info || info.mint !== mint) continue;
     const c = cardFor(mint, info, snapshot);

@@ -6,6 +6,7 @@ import { clampExitThresholds, exitSignals, heldUi, holdingValueUsd, swapSlippage
 import type { Candidate, Detector, GuardrailBlock } from "../types";
 import type { TokenAccount } from "../helius";
 import { FactList, formatUi, formatUsd, formatUsdRule, ids, toBigInt } from "./format";
+import { thinMarketMints } from "../portfolio";
 
 /** Exposure at or above this many dollars, with two signs, makes the card high severity (three signs always do). */
 const HIGH_VALUE_USD = 100;
@@ -23,7 +24,11 @@ export const exit: Detector = (snapshot, thresholds) => {
     if (!cur || toBigInt(a.amountRaw) > toBigInt(cur.amountRaw)) byMint.set(a.mint, a);
   }
 
+  // A holding priced by a market with almost no money in it is not counted (core/spam.ts): its "worth" is no reason
+  // for a card.
+  const thin = thinMarketMints(snapshot);
   for (const [mint, a] of [...byMint].sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) {
+    if (thin.has(mint)) continue;
     const value = holdingValueUsd(a, snapshot);
     if (value === null || value < t.exitMinPositionUsd) continue; // not worth an exit card, or no price to value it
     const signals = exitSignals(mint, snapshot, t);

@@ -7,7 +7,7 @@ import { cleanText } from "./sanitize";
 import { checkText, fill, type AnthropicLike } from "./decide";
 import { DECIDE_MODEL, estimateTokens, RunSpend, usageUsd, worstCaseUsd, type ClaudeBudget } from "./costs";
 import { formatSol, formatUsd, ids } from "./detectors/format";
-import type { StoredSnapshot } from "./portfolio";
+import { comparableThenUsd, type StoredSnapshot } from "./portfolio";
 import type { Brief, Fact, HoldingRow, HoldingWhy, MarketMood, Portfolio } from "./types";
 import type { DeskNote } from "./bumpwise";
 import { whyHoldsNow, whyIsCurrent } from "./whyFresh";
@@ -146,13 +146,15 @@ export function heldChanges(input: Pick<BriefInput, "rows" | "then">): { added: 
 }
 
 /** The facts the brief may cite, b1.., each formatted by code. */
-export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; movers: Mover[]; changes: { added: string[]; gone: string[] }; changePct: number | null } {
+export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; movers: Mover[]; changes: { added: string[]; gone: string[] }; changePct: number | null; thenUsd: number | null } {
   const facts: Fact[] = [];
   const v = voice(input);
   const asOf = input.now.asOf;
   const add = (f: Omit<Fact, "id" | "asOf" | "callIds"> & { callIds?: string[] }) => facts.push({ ...f, id: `b${facts.length + 1}`, asOf, callIds: f.callIds ?? input.now.callIds });
   const nowV = input.now.valueUsd;
-  const thenV = input.then?.valueUsd ?? null;
+  // The earlier total counted the way the wallet is counted now (comparableThenUsd): a holding Chief stopped counting
+  // since then is not a loss, and one it counts again is not a gain.
+  const thenV = input.then ? comparableThenUsd(input.then, input.now) : null;
   const changePct = nowV != null && thenV != null && thenV > 0 ? ((nowV - thenV) / thenV) * 100 : null;
 
   if (nowV != null) add({ label: `what ${v.wallet} is worth now (everything CoinGecko can price, SOL included)`, value: nowV, unit: "usd", display: formatUsd(nowV) });
@@ -188,7 +190,7 @@ export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; 
 
   const soon = input.since !== null && Date.parse(input.at) - Date.parse(input.since) < QUIET_GAP_MS;
   const calm = (changePct === null || Math.abs(changePct) < QUIET_PCT) && ms.length === 0 && !changes.added.length && !changes.gone.length && !input.ordersTripped.length;
-  return { facts, quiet: soon || (input.then !== null && calm && input.needsYou === 0), movers: ms, changes, changePct };
+  return { facts, quiet: soon || (input.then !== null && calm && input.needsYou === 0), movers: ms, changes, changePct, thenUsd: thenV };
 }
 
 /** Plain lines from the facts, used when little changed or Claude is unavailable. */
@@ -198,7 +200,7 @@ export function templateLines(input: BriefInput, b = briefFacts(input)): string[
   const lines: string[] = [];
   if (nowV == null) return [`I couldn't price ${v.its} holdings this time; I'll try again at the next check.`];
   if (b.changePct !== null) {
-    const thenV = input.then!.valueUsd!;
+    const thenV = b.thenUsd!;
     lines.push(
       Math.abs(b.changePct) < QUIET_PCT
         ? `Little has changed: ${v.wallet} is ${formatUsd(nowV)}, ${b.changePct >= 0 ? "up" : "down"} ${Math.abs(b.changePct).toFixed(1)}%.`

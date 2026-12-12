@@ -2303,6 +2303,11 @@
 .spam-list li .muted {
   margin-left: auto;
 }
+.spam-reason {
+  flex-basis: 100%;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
 .spam-acts {
   display: inline-flex;
   gap: 14px;

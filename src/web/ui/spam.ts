@@ -1,6 +1,7 @@
 // Spam tokens on the page (rules in core/spam.ts): their names never show. Holdings list them only as short mints in a
-// "hidden tokens" fold, and any text that names one (a card, the brief) says "a hidden token" instead.
-import { isSpam, KNOWN_TICKERS } from "../../core/spam";
+// "hidden tokens" fold, and any text that names one (a card, the brief) says "a hidden token" instead. The fold also
+// holds tokens priced by a market with almost no money in it (not counted, but their names are not masked in text).
+import { isHidden, isSpam, KNOWN_TICKERS, thinMarketReason } from "../../core/spam";
 import type { ChiefState, HoldingRow, Portfolio } from "../../core/types";
 
 const ticker = (s: string) => s.replace(/^\$+/, "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
@@ -39,13 +40,14 @@ export function maskSpam(text: string, symbols: Set<string>): string {
 
 /**
  * The holdings to show and the hidden ones, and the total and today's change of the shown ones. The agent leaves
- * hidden tokens out of the total and its change (Portfolio.hidden); a look stored before it did is split here.
+ * hidden tokens out of the total and its change (Portfolio.hidden); a look stored before it did is split here, by the
+ * same rule (core/spam.ts isHidden: such a look's rows carry no reserve, so only spam by name is split off).
  */
 export function splitHoldings(p: Portfolio): { shown: HoldingRow[]; hidden: HoldingRow[]; totalUsd: number | null; changePct: number | null } {
   if (p.hidden) return { shown: p.holdings, hidden: p.hidden, totalUsd: p.valueUsd, changePct: p.change24hPct };
-  const hidden = p.holdings.filter((h) => isSpam(h));
+  const hidden = p.holdings.filter((h) => isHidden(h));
   if (!hidden.length) return { shown: p.holdings, hidden, totalUsd: p.valueUsd, changePct: p.change24hPct };
-  const shown = p.holdings.filter((h) => !isSpam(h));
+  const shown = p.holdings.filter((h) => !isHidden(h));
   const spamUsd = hidden.reduce((n, h) => n + (h.valueUsd ?? 0), 0);
   let now = 0;
   let then = 0;
@@ -59,3 +61,9 @@ export function splitHoldings(p: Portfolio): { shown: HoldingRow[]; hidden: Hold
 
 /** A hidden token as the page may name it: its short mint, never its own symbol. */
 export const hiddenName = (mint: string) => `${mint.slice(0, 4)}…${mint.slice(-4)}`;
+
+/**
+ * Why a hidden token is not counted, as its line in the hidden list says it: never the spam reason itself, which can
+ * name the ticker it copies ("it copies the USDC ticker on another mint"), only that its name looks like spam.
+ */
+export const hiddenLine = (h: HoldingRow): string | null => (isSpam(h) ? "its name looks like spam" : thinMarketReason(h));

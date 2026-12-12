@@ -128,16 +128,17 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const cleanupUsd = solPrice ? (cleanupLamports / 1e9) * solPrice : null;
   const fresh = state && !state.lastRun && !state.currentRun;
   const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
-  // Hidden (spam) tokens never count toward the total: a fake priced by its own thin pool would only mislead.
-  // The total and today's change both leave hidden (spam) tokens out, so a pumped fake moves neither.
+  // Hidden tokens never count toward the total: a fake (spam by name) or a token priced by a market with almost no money
+  // in it would only mislead. The total and today's change both leave them out, so a pumped fake moves neither.
   const split = p ? splitHoldings(p) : null;
   const spamRows = split?.hidden ?? [];
   const totalUsd = split?.totalUsd ?? null;
   const changePct = split?.changePct ?? null;
   const todayUsd = totalUsd != null && changePct != null ? totalUsd - totalUsd / (1 + changePct / 100) : null;
-  // A hidden token can be traded too (after "Show anyway"), under its short mint, never its own name.
+  // A hidden token can be traded too (after "Show anyway"), under its short mint, never its own name (spam or not, as the
+  // hidden list shows it).
   const tradeRow = sheet?.kind === "trade" && sheet.mint ? [...(p?.holdings ?? []), ...spamRows].find((h) => h.mint === sheet.mint) : undefined;
-  const tradeH = tradeRow && isSpam(tradeRow) ? { ...tradeRow, symbol: hiddenName(tradeRow.mint), imageUrl: undefined } : tradeRow;
+  const tradeH = tradeRow && (isSpam(tradeRow) || spamRows.some((h) => h.mint === tradeRow.mint)) ? { ...tradeRow, symbol: hiddenName(tradeRow.mint), imageUrl: undefined } : tradeRow;
   const tradable = (p?.holdings ?? []).filter((h) => !h.native && h.symbol !== "USDC" && h.priceUsd != null && !isSpam(h));
   const close = () => {
     setSheet(null);
@@ -223,7 +224,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
             <p className="hero-chg">{p && changePct !== null ? <Change usd={todayUsd} pct={changePct} suffix="today" /> : <span className="muted">{p ? "No change to show today" : " "}</span>}</p>
             {spamRows.length > 0 && (
               <p className="hero-note">
-                Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"} that look{spamRows.length === 1 ? "s" : ""} like spam
+                Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"}
               </p>
             )}
             <p className={`hero-status brief-h ${needs.length ? "has-needs" : ""}`}>{status}</p>
