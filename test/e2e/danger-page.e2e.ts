@@ -160,9 +160,12 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     // The old line, and its variants, are caught.
     for (const bad of ["What it can't do: take money out.", "It can never withdraw your money.", "Chief cannot move your funds anywhere else.", "Your money is safe."]) expect(bad).toMatch(SAFE_CLAIM);
     // The full warning, word for word, one fold away.
+    // The full list's own headings, in order. ("Not financial advice." also ends a line of the short list above it, so
+    // a page-wide getByText found that one before the fold opened and both after: strict mode failed under load.)
     await gate.getByText("Read the full warning").click();
-    for (const t of ["Not financial advice.", "You can lose everything you put in.", "Chief trades without asking you each time.", "It follows one AI trader with a short record.", "Parts of this are unaudited.", "One Chief key can make swaps from the account.", "You can stop at any time."])
-      await gate.getByText(t).waitFor();
+    const heads = gate.locator("ol.dz-warn > li > strong");
+    await heads.first().waitFor();
+    expect(await heads.allTextContents()).toEqual(["Not financial advice.", "You can lose everything you put in.", "Chief trades without asking you each time.", "It follows one AI trader with a short record.", "Parts of this are unaudited.", "One Chief key can make swaps from the account.", "You can stop at any time."]);
     expect(await gate.textContent()).toContain(ACCEPT_PHRASE);
     // Nothing past the warning is on the page yet.
     expect(await page.getByText("Set up your follow account").count()).toBe(0);

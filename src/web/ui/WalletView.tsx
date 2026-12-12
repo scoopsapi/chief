@@ -18,7 +18,7 @@ import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
 import { ago, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
 import { isDemoWallet, isExampleWallet, sampleFor, solscanAccount } from "../config";
-import { localTime, madeAt, refreshLimits } from "../limits";
+import { localTime, madeAt, refreshLimits, useLimits } from "../limits";
 import { errorText, plainError } from "../wallet";
 import { ExampleFreeNote, LimitNote } from "./Limits";
 import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
@@ -123,6 +123,13 @@ function useTwoColumns(): boolean {
   return two;
 }
 
+/** This page's address with ?mock=1 added: the same wallet, on sample data. */
+function withMock(): string {
+  const u = new URL(location.href);
+  u.searchParams.set("mock", "1");
+  return `${u.pathname}${u.search}`;
+}
+
 type SheetKind = { kind: "trade"; mint: string | null } | { kind: "alerts" } | { kind: "cleanup" } | null;
 
 export function WalletView({ me, onConnect, onMine }: { me: string | null; onConnect: () => void; onMine: () => void }) {
@@ -161,6 +168,9 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
     setBusy(false);
   };
   const twoColumns = useTwoColumns();
+  // A fresh local copy with no CoinGecko or Helius key (the server says so, GET /api/limits): say why nothing loads.
+  const limitsView = useLimits();
+  const noDataKeys = source === "live" && limitsView?.noDataKeys === true;
   // The owner's own trading, or (read-only) an example wallet's; under ?mock=1 only when the sample carries one.
   const showTrading = !!state && (own || ((kind === "demo" || kind === "sample") && (source !== "mock" || !!state.trading)));
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
@@ -212,6 +222,15 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           <a href="/" className="banner-leave">
             Leave sample data
           </a>
+        </p>
+      )}
+      {noDataKeys && (
+        <p className="banner mock-banner nokeys-banner" role="note">
+          No CoinGecko or Helius key is set here, so Chief can't read real wallets. Add ?mock=1 to the address to{" "}
+          <a href={withMock()} className="banner-leave">
+            see sample data
+          </a>
+          .
         </p>
       )}
       {!own && (

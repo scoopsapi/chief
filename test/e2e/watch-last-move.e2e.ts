@@ -55,7 +55,7 @@ describe("the last sharp move, per wallet", () => {
       await new Promise((r) => setTimeout(r, 2_000));
       expect((await chief.state(key.address)).watch?.lastEvent).toBeUndefined();
     } finally {
-      sock.close();
+      await sock.close(); // its closing handshake ends before afterAll stops the Worker (else: read ECONNRESET)
     }
   });
 });

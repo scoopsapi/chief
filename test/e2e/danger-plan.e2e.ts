@@ -111,9 +111,12 @@ describe.skipIf(!chrome.available)("the Danger Zone home and Set your plan", () 
     await d().openPlan("gate");
     await d().startSetup("plan");
     const gate = page.locator(".dz-gate");
+    // The full list's own headings, in order. ("Not financial advice." also ends a line of the short list above it, so
+    // a page-wide getByText found that one before the fold opened and both after: strict mode failed under load.)
     await gate.getByText("Read the full warning").click();
-    for (const t of ["Not financial advice.", "You can lose everything you put in.", "Chief carries out your rules without asking each time.", "This is a beta.", "Parts of this are unaudited.", "The plan has its own trading key.", "You can stop at any time."])
-      await gate.getByText(t).waitFor();
+    const heads = gate.locator("ol.dz-warn > li > strong");
+    await heads.first().waitFor();
+    expect(await heads.allTextContents()).toEqual(["Not financial advice.", "You can lose everything you put in.", "Chief carries out your rules without asking each time.", "This is a beta.", "Parts of this are unaudited.", "The plan has its own trading key.", "You can stop at any time."]);
     const text = (await gate.textContent()) ?? "";
     expect(text).toContain("at most $100");
     expect(text).toContain("about 0.02 SOL");

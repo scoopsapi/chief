@@ -10,7 +10,13 @@ export type BudgetView = {
   /** Looks at wallets other than your own share one part of each daily cap. */
   lookOthers: { usedShare: number; share: number; open: boolean };
 };
-export type LimitsView = { who: "wallet" | "visitor"; limits: LimitStatus[]; budget: BudgetView };
+export type LimitsView = {
+  who: "wallet" | "visitor";
+  limits: LimitStatus[];
+  budget: BudgetView;
+  /** The server has neither a CoinGecko nor a Helius key set (a fresh local copy): no real wallet can be read. */
+  noDataKeys?: boolean;
+};
 
 let current: LimitsView | null = null;
 let fetchedAt = 0;

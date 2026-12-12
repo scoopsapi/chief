@@ -41,3 +41,7 @@ export function heliusRpcUrl(env: AppEnv): string {
   if (!env.HELIUS_API_KEY) return "https://api.mainnet-beta.solana.com";
   return `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
 }
+
+/** Neither a CoinGecko nor a Helius key is set: no real wallet can be read here (a fresh copy with an empty .dev.vars).
+ * Whether they are set, and nothing else about them. */
+export const noDataKeys = (env: Pick<AppEnv, "COINGECKO_API_KEY" | "HELIUS_API_KEY">): boolean => !env.COINGECKO_API_KEY?.trim() && !env.HELIUS_API_KEY?.trim();

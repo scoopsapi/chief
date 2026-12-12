@@ -65,6 +65,8 @@ export async function startChief(world = new World(), opts: { secrets?: Partial<
 }
 
 export class Chief {
+  /** The agent sockets this harness opened, closed (if still open) before the Worker stops. */
+  private sockets: AgentSocket[] = [];
   constructor(
     readonly mf: Miniflare,
     readonly url: URL,
@@ -138,6 +140,7 @@ export class Chief {
     const all = cookie ? { ...headers, cookie } : headers;
     const ws = Object.keys(all).length ? new WebSocket(url, { headers: all } as unknown as string[]) : new WebSocket(url);
     const s = new AgentSocket(ws);
+    this.sockets.push(s);
     await new Promise<void>((resolve, reject) => {
       ws.addEventListener("open", () => resolve(), { once: true });
       ws.addEventListener("error", () => reject(new Error("agent socket failed to open")), { once: true });
@@ -275,6 +278,8 @@ export class Chief {
 
   /** Stops the runtime. Fails the suite if the Worker tried to reach any host the fake world does not stand in for. */
   async close() {
+    // Every agent socket a test left open closes first: one still closing when Miniflare goes is reset (read ECONNRESET).
+    await Promise.all(this.sockets.map((s) => s.close()));
     await this.mf.dispose();
     const stray = this.world.requests.filter((r) => r.service === "unexpected");
     if (stray.length) throw new Error(`the Worker reached hosts outside the fake world: ${[...new Set(stray.map((r) => new URL(r.url).host))].join(", ")}`);
@@ -364,8 +369,26 @@ export class AgentSocket {
     const f = await this.waitFrame((x) => x.type === "cf_agent_state" && !!x.state && pred(x.state), timeoutMs);
     return f.state!;
   }
-  close() {
+  /**
+   * Closes the socket and resolves once its closing handshake is over (the socket's own "close" event; at most 5 s).
+   * Await it before the Worker is stopped: a socket still closing when Miniflare is disposed has its connection reset,
+   * and Node reports that read ECONNRESET as an uncaught exception that no test can catch.
+   */
+  close(): Promise<void> {
+    if (this.ws.readyState === WebSocket.CLOSED) return Promise.resolve();
+    const done = new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 5_000);
+      this.ws.addEventListener(
+        "close",
+        () => {
+          clearTimeout(t);
+          resolve();
+        },
+        { once: true },
+      );
+    });
     this.ws.close();
+    return done;
   }
 }
 

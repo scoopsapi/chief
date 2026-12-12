@@ -5,7 +5,7 @@ import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersR
 import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
-import { heliusRpcUrl, type AppEnv } from "./env";
+import { heliusRpcUrl, noDataKeys, type AppEnv } from "./env";
 import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
 import { MEMO_PROGRAM } from "../core/solana";
 import { clearSessionCookie, issueNonce, sessionCookie, verifySignIn, type ClaimNonce } from "./session";
@@ -193,11 +193,13 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       return json({ ok: true, everywhere: who !== null }, 200, { "set-cookie": clearSessionCookie(url.protocol === "https:") });
     }
 
-    // What this person may still use, and the shared budget's state (the page shows both).
+    // What this person may still use, and the shared budget's state (the page shows both). noDataKeys: this server has
+    // neither a CoinGecko nor a Helius key set (a fresh local copy), so the page can say why no real wallet loads. Only
+    // whether they are set, never anything about them; a key that is set but refused or over budget reads false.
     if (path === "/api/limits" && request.method === "GET") {
       const person = await personFor(env, request);
       const [limits, budget] = await Promise.all([statusFor(env, person), budgetView(env)]);
-      return json({ who: person.who, limits, budget });
+      return json({ who: person.who, limits, budget, noDataKeys: noDataKeys(env) });
     }
 
     // The receipt page reads a signed card's memo through our connection (Solana's public endpoint refuses browsers).
