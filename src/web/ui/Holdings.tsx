@@ -14,6 +14,7 @@ import { Details, Skeleton, TokenLogo } from "./kit";
 import { solscanToken } from "../config";
 import { moreHoldingsLine, tidyMints } from "./labels";
 import { hiddenLine, splitHoldings } from "./spam";
+import { firstSentence, whyHasCause } from "../findings";
 
 const SHOW_FIRST = 8;
 
@@ -41,6 +42,8 @@ function WhyAnswer({ why, h, all, own }: { why: HoldingWhy; h: HoldingRow; all: 
   // A saved look whose words no longer fit the move today is shown as what it is: an earlier look, dated, with the
   // move it explained beside the move now. (A second ask the same day returns this same saved look, at no cost.)
   const stale = !whyHoldsNow(why, h.change24hPct);
+  // The reason first, in one sentence; anything after it sits with the other lines.
+  const { lead, rest } = firstSentence(why.verdict);
   return (
     <div className="h-why">
       {stale && (
@@ -49,9 +52,10 @@ function WhyAnswer({ why, h, all, own }: { why: HoldingWhy; h: HoldingRow; all: 
           {why.changePct !== null && h.change24hPct !== null ? `, when it was ${pct(why.changePct)} over the day; it is ${pct(h.change24hPct)} now` : ""}. Prices have moved since.
         </p>
       )}
-      <p className="h-why-main">{tidy(why.verdict)}</p>
-      {why.also.length > 0 && (
+      <p className="h-why-main">{tidy(lead)}</p>
+      {(rest || why.also.length > 0) && (
         <ul className="h-why-also">
+          {rest && <li>{tidy(rest)}</li>}
           {why.also.map((a, i) => (
             <li key={i}>{tidy(a)}</li>
           ))}
@@ -168,7 +172,8 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
           const stored = state.whys?.[h.mint];
           const w = whyIsCurrent(stored) ? stored : undefined;
           // The one-line why shows only while it still fits the 24h change beside it, and always says when it was written.
-          const recent = !open[h.mint] && whyHoldsNow(w, h.change24hPct);
+          // A quiet answer ("no clear cause", a small move, only the market) shows no line: the row stays clean.
+          const recent = !open[h.mint] && whyHoldsNow(w, h.change24hPct) && whyHasCause(w);
           const sym = h.symbol ?? shortAddr(h.mint);
           return (
             <li key={h.mint} className="holding">
@@ -201,7 +206,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                 )}
                 <span className="h-links">
                   <button type="button" className="linklike h-why-btn" onClick={() => void why(h.mint)} aria-expanded={!!open[h.mint]}>
-                    {open[h.mint] ? "Hide" : w ? "Why it moved" : "Why?"}
+                    {open[h.mint] ? "Hide" : "Why it moved"}
                   </button>
                   {canAct && !h.native && h.symbol !== "USDC" && h.priceUsd != null && (
                     <button type="button" className="linklike h-trade-btn" onClick={() => onTrade(h.mint)}>

@@ -374,7 +374,8 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     const gone = { ...held.find((h) => h.symbol === "SOL")!, change24hPct: -0.8 };
     const at = new Date(Date.now() - 2 * 3600_000).toISOString();
     const look = (h: typeof fits, changePct: number, verdict: string): HoldingWhy => ({ v: WHY_VERSION, mint: h.mint, symbol: h.symbol ?? undefined, at, windowMinutes: 1440, changePct, verdict, also: [], checked: [], callIds: [] });
-    const good = look(fits, 4.2, "TESTFITS moved with the wider market (+4.2% over the day).");
+    // A row shows its line only when the look found a cause (findings.ts whyHasCause): one wallet's buying is one.
+    const good = look(fits, 4.2, "TESTFITS rose because one wallet (EkQu…ma5S) bought $1,648, 58% of the pool's trading.");
     // A third holding whose look fits its move but was made with the previous rules: never shown, its button asks again.
     const older = { ...held.find((h) => h.symbol && h.symbol !== "JUP" && h.symbol !== "SOL")!, change24hPct: 5 };
     const oldRules = { ...look(older, 5, "TESTOLDRULES rose with the wider market (+5.0% over the day)."), v: WHY_VERSION - 1 };
@@ -423,7 +424,9 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await page.locator("main").innerText()).not.toContain("TESTSTALE");
     expect(await row(older).locator(".h-why-peek").count()).toBe(0);
     expect(await page.locator("main").innerText()).not.toContain("TESTOLDRULES");
-    expect(await row(older).getByRole("button", { name: "Why?" }).count()).toBe(1);
+    // One label on every row, with a look or without.
+    expect(await row(older).getByRole("button", { name: "Why it moved" }).count()).toBe(1);
+    expect(await page.getByRole("button", { name: "Why?" }).count()).toBe(0);
     await row(gone).getByRole("button", { name: "Why it moved" }).click();
     // Opened, it is the earlier look, said as such before its sentence, with the move it explained and the move now.
     const note = row(gone).locator(".h-why-stale");
