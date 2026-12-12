@@ -73,7 +73,11 @@ export function receiptRunId(card: Card, lastRun: { id: string; cardIds: string[
   return own ?? signedFrom ?? lastRun?.id ?? null;
 }
 
-export function CardView({ card, canAct, index }: { card: Card; canAct: boolean; index: number }) {
+/** Whether a card's kicker says what the section heading over it already says ("For information" twice). */
+export const sameAsHeading = (kicker: string, heading: string | undefined) => !!heading && kicker.toLowerCase().replace(/\byour /, "") === heading.toLowerCase().replace(/\byour /, "");
+
+/** heading: the section's own heading, when it has one; a kicker that only repeats it is left out. */
+export function CardView({ card, canAct, index, heading }: { card: Card; canAct: boolean; index: number; heading?: string }) {
   const { actions, state, agentName } = useChief();
   const [signedFrom, setSignedFrom] = useState<string | null>(null);
   const [why, setWhy] = useState(false);
@@ -228,11 +232,14 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
   const caseFile = card.kind === "insight" || card.caseFile ? card.caseFile : undefined;
   const m = cardMoney(card, holdings, solPrice, canAct ? "owner" : "other");
   const signText = pickable ? "Review and pick" : (m?.sign ?? "Sign");
+  const kicker = (canAct ? (info ? SEVERITY_INFO : SEVERITY) : info ? SEVERITY_INFO_OTHER : SEVERITY_OTHER)[card.severity];
   return (
     <article className={`card card-open sev-${card.severity}`} style={{ animationDelay: `${index * 70}ms` }} aria-labelledby={`${ids}-t`}>
-      <p className="kicker card-sev">
-        <span className="sev-dot" aria-hidden="true" /> {(canAct ? (info ? SEVERITY_INFO : SEVERITY) : info ? SEVERITY_INFO_OTHER : SEVERITY_OTHER)[card.severity]}
-      </p>
+      {!sameAsHeading(kicker, heading) && (
+        <p className="kicker card-sev">
+          <span className="sev-dot" aria-hidden="true" /> {kicker}
+        </p>
+      )}
       <h3 className="card-title" id={`${ids}-t`}>
         {maskSpam(card.title, spam)}
       </h3>

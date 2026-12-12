@@ -147,6 +147,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const needs = open.filter((c) => NEEDS_YOU.has(c.kind));
   const recentDone = (state?.cards ?? []).filter((c) => c.status !== "open" && NEEDS_YOU.has(c.kind) && now - Date.parse(c.updatedAt) < 48 * 3600_000).slice(0, 4);
   const notes = open.filter((c) => HOLDING_NOTES.has(c.kind));
+  const notesHeading = own ? "For your information" : "For information";
   const chores = (state?.cards ?? []).filter((c) => c.kind === "reclaim").slice(0, 6);
   const openChores = chores.filter((c) => c.status === "open");
   const p = state?.portfolio;
@@ -390,11 +391,11 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               {notes.length > 0 && (
                 <section className="inbox notes" aria-labelledby="notes-h">
                   <div className="sec-h">
-                    <h2 id="notes-h">{own ? "For your information" : "For information"}</h2>
+                    <h2 id="notes-h">{notesHeading}</h2>
                   </div>
                   <div className="cards">
                     {notes.map((c, i) => (
-                      <CardView key={c.id} card={c} canAct={canAct} index={i} />
+                      <CardView key={c.id} card={c} canAct={canAct} index={i} heading={notesHeading} />
                     ))}
                   </div>
                 </section>

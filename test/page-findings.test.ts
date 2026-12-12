@@ -155,3 +155,14 @@ describe("SOL sitting in empty accounts (Get SOL back, Clean up)", () => {
     expect(cleanupLamportsOf([])).toBe(0);
   });
 });
+
+describe("an information card under the \"For information\" heading (Dec 12: crcl-4 said it twice)", () => {
+  it("leaves out a kicker that only repeats the section's heading, and keeps one that says more", async () => {
+    const { sameAsHeading } = await import("../src/web/ui/CardView");
+    expect(sameAsHeading("For information", "For information")).toBe(true);
+    expect(sameAsHeading("For your information", "For your information")).toBe(true);
+    expect(sameAsHeading("For information", "For your information")).toBe(true); // the owner's own wallet, read-only
+    expect(sameAsHeading("Worth a look", "For information")).toBe(false);
+    expect(sameAsHeading("For information", undefined)).toBe(false); // a card with no heading over it keeps its kicker
+  });
+});
