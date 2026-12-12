@@ -116,7 +116,9 @@ function Loading({ id, title, error, retry }: { id: string; title: string; error
     <section id={id} className="dz-chapter" aria-label={title} aria-busy={!error}>
       <h2 className="dz-ch-h">{title}</h2>
       {!error ? (
-        <div className="skeleton dz-skel" aria-hidden="true" />
+        <div className="skeleton dz-skel dz-skel-said" role="status">
+          Loading…
+        </div>
       ) : (
         <p className="dz-na" role="alert">
           This couldn't be loaded right now ({error}).{" "}
@@ -425,7 +427,9 @@ export function DangerZone({
       ) : fState === undefined || pState === undefined ? (
         <section className="dz-overview" aria-busy="true">
           <h1 className="dz-h">Danger Zone</h1>
-          <div className="skeleton dz-skel" aria-hidden="true" />
+          <div className="skeleton dz-skel dz-skel-said" role="status">
+            Loading…
+          </div>
         </section>
       ) : (
         <Overview follow={fState ?? null} plan={pState ?? null} onOpen={onOpen} />

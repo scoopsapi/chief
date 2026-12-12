@@ -1465,3 +1465,11 @@
   color: var(--faint);
   font-size: 0.8rem;
 }
+
+/* A placeholder that says it is loading, so a slow read never looks like a broken chart. */
+.dz-skel-said {
+  display: grid;
+  place-items: center;
+  font-size: 0.9rem;
+  color: var(--muted);
+}

@@ -414,7 +414,9 @@ export function PublicBreakout({ load, signedIn }: { load: PublicRecordLoader; s
                 {error}
               </Notice>
             ) : !rec ? (
-              <div className="skeleton dz-skel" aria-hidden="true" />
+              <div className="skeleton dz-skel dz-skel-said" role="status">
+                Loading Breakout's record…
+              </div>
             ) : (
               <>
                 {rec.builder && <BuilderCard b={rec.builder} />}
