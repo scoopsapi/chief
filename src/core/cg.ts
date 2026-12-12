@@ -166,6 +166,8 @@ export function parseBalances(body: JsonApi): { totalValueUsd: Num; totalHolding
 
 /** The wallet profit and loss asked for per call (one page). */
 export const PNL_PER_PAGE = 300;
+/** Orders of the profit and loss page other than the default (best realized first). */
+export type PnlSort = "unrealized_pnl_usd_desc";
 
 /**
  * CoinGecko's wallet profit and loss. Its `token_stats` come sorted by realized profit, best first, one page at a time,
@@ -361,8 +363,14 @@ export class CoinGecko {
     return { ...parseBalances(r.data), call: r.call };
   }
 
-  async walletPnl(wallet: string) {
-    const r = await this.get<JsonApi>("your profit and loss per token", `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", { networks: "solana", per_page: PNL_PER_PAGE }, { timeoutMs: 20_000 });
+  /**
+   * One page of the wallet's profit and loss: best realized first by default; `sort` "unrealized_pnl_usd_desc" puts the
+   * tokens still held first (the second call a look makes on a busy wallet, look.ts).
+   */
+  async walletPnl(wallet: string, sort?: PnlSort) {
+    const params: Record<string, string | number> = { networks: "solana", per_page: PNL_PER_PAGE, ...(sort ? { sort } : {}) };
+    const label = sort ? "your profit and loss per token, the ones still held first" : "your profit and loss per token";
+    const r = await this.get<JsonApi>(label, `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", params, { timeoutMs: 20_000 });
     return { ...parsePnl(r.data), call: r.call };
   }
 

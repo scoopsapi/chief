@@ -5,12 +5,35 @@ import { CallError } from "./calls";
 import type { CoinGecko, PnlEntry, PoolStats, TokenInfo, TokenMarket } from "./cg";
 import type { Helius } from "./helius";
 import type { WalletSnapshot } from "./types";
+import { QUOTE_MINTS, STABLE_MINTS } from "./behavior";
 
 const SMALL_HOLDING_USD = 5; // fetch pool stats for holdings under this, so dust can be judged on evidence
 const MAX_POOL_CALLS = 4;
 const WSOL_MINT = "So11111111111111111111111111111111111111112";
 
 export type LookResult = { snapshot: WalletSnapshot; problems: string[] };
+
+/** Held tokens (any amount) with no profit and loss entry, other than SOL and the stablecoins (no buy price is wanted). */
+export function heldWithoutPnl(s: Pick<WalletSnapshot, "accounts" | "pnl">): string[] {
+  const held = new Set(s.accounts.filter((a) => a.amountRaw > 0n && !a.isNative).map((a) => a.mint));
+  return [...held].filter((m) => m !== WSOL_MINT && !QUOTE_MINTS.has(m) && !STABLE_MINTS.has(m) && !s.pnl[m]);
+}
+
+/**
+ * The first page's entries, plus the second page's tokens the first did not have. One entry per token, never two: a
+ * token on both pages keeps the first page's (the same token's same figures, whichever order they came in), so no
+ * total counts it twice. `byMint` names the call behind each entry.
+ */
+export function mergePnl(first: Record<string, PnlEntry>, firstCall: string, more: readonly PnlEntry[], moreCall: string): { pnl: Record<string, PnlEntry>; byMint: Record<string, string> } {
+  const pnl: Record<string, PnlEntry> = { ...first };
+  const byMint: Record<string, string> = Object.fromEntries(Object.keys(first).map((m) => [m, firstCall]));
+  for (const t of more) {
+    if (pnl[t.mint]) continue;
+    pnl[t.mint] = t;
+    byMint[t.mint] = moreCall;
+  }
+  return { pnl, byMint };
+}
 
 const errText = (e: unknown) => (e instanceof CallError ? `${e.record.label}: ${e.record.status}` : (e as Error).message);
 
@@ -63,6 +86,22 @@ export async function look(
   if (pnl.status === "fulfilled") {
     for (const t of pnl.value.tokens) snapshot.pnl[t.mint] = t as PnlEntry;
     snapshot.callIds.pnl = pnl.value.call.id;
+    snapshot.pnlCoverage = { totalTokens: pnl.value.totalTokens, read: pnl.value.tokens.length, partial: pnl.value.partial };
+    // 1b. A busy wallet's first page holds its best realized tokens, so tokens it still holds can fall off it: one more
+    // page with the held tokens first (1 credit), only when the first was partial and left a held token out.
+    const missing = pnl.value.partial && heldWithoutPnl(snapshot).length > 0;
+    if (missing) {
+      try {
+        const more = await deps.cg.walletPnl(wallet, "unrealized_pnl_usd_desc");
+        const merged = mergePnl(snapshot.pnl, pnl.value.call.id, more.tokens, more.call.id);
+        snapshot.pnl = merged.pnl;
+        snapshot.callIds.pnlHeld = more.call.id;
+        snapshot.callIds.pnlByMint = merged.byMint;
+        snapshot.pnlCoverage = { totalTokens: pnl.value.totalTokens ?? more.totalTokens, read: Object.keys(merged.pnl).length, partial: true };
+      } catch (e) {
+        problems.push(`profit and loss, held tokens first: ${errText(e)}`);
+      }
+    }
   } else problems.push(`profit and loss: ${errText(pnl.reason)}`);
 
   // 2. Market data for every token the wallet still holds an amount of.

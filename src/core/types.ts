@@ -352,10 +352,18 @@ export type WalletSnapshot = {
     solUsd: string | null;
     markets: Record<string, string>; // mint -> call id
     pnl: string | null;
+    /** The second profit and loss call (held tokens first), made only when the first page was partial and left held
+     * tokens out (look.ts); absent when not made. */
+    pnlHeld?: string | null;
+    /** mint -> the profit and loss call its entry came from, when a second call was made (else every entry is `pnl`'s). */
+    pnlByMint?: Record<string, string>;
     info: Record<string, string>; // mint -> call id
     pools: Record<string, string>; // pool -> call id
   };
   unpriced: string[]; // mints CoinGecko had no market for
+  /** What the profit and loss covered: tokens CoinGecko counts for the wallet, tokens read (both calls, each once), and
+   * whether some were left unread. Absent in snapshots made before Dec 12. */
+  pnlCoverage?: { totalTokens: number | null; read: number; partial: boolean };
   rwa?: Record<string, RwaInfo>; // by mint, holdings CoinGecko knows as real-world assets
   categories?: Record<string, string[]>; // by mint, CoinGecko's category ids for the token (from token info)
   prices?: Record<string, TokenPrice>; // by mint: price and 24-hour change from the batched onchain call (never SOL's change: solChange24hPct)
