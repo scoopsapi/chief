@@ -54,12 +54,12 @@ From the live site, signed out, Dec 12, 2026 (wallet addresses blurred).
 ![The home page: "Know what's happening in your wallet, and why", the buttons to connect on a phone or see an example wallet, the sample wallets by what Chief finds in them, and beside the headline a card "From a real wallet Chief watches" with that wallet's finding: it put $4,626 into tokens after they had dropped well below its earlier buy, and those buys are worth $1,308 now](docs/screenshots/2-home.png)
 
 <p>
-<img src="docs/screenshots/1-phone-example.png" alt="The default example on a phone: an active memecoin trader's wallet, read-only, $586.11, down $239.98 (29.1%) today, then its strongest finding in large type: in the last 30 days it put $4,626 into tokens after they had dropped well below its earlier buy, and those buys are worth $1,308 now" width="320" />
+<img src="docs/screenshots/1-phone-example.png" alt="The default example on a phone: an active trader's wallet, read-only, then its strongest finding in large type: in the last 30 days it put $4,626 into tokens after they had dropped well below its earlier buy, and those buys are worth $1,308 now; then a token's move with its cause, a costly habit in dollars, and Chief caught this: two sharp moves caught within 15 minutes, each with its cause" width="320" />
 &nbsp;
 <img src="docs/screenshots/4-run-console.png" alt="The run console with ?inside=1: the look's five stages, then each call with its source (Helius, CoinGecko, Bumpwise), endpoint, status, time and age" width="300" />
 </p>
 
-![Why a holding moved: Punch, down 25.7% over the day. "It is trading in a frenzy: $3,709,482 changed hands on its main pool in 24 hours, 11 times the $352,161 in the pool", what this wallet paid on average, and What Chief checked: recent trades, holders, news, its sector and liquidity](docs/screenshots/3-why.png)
+![Why a holding moved: RAGEPROMPT, up 237% over the day. "Its market is brand new: its main trading pool opened about 2 hours ago, and prices in a market that new swing hard", then "It is trading very heavily: $808,797 changed hands in 24 hours, 22 times the $37,346 in its main trading pool", and What Chief checked: recent trades, holders, news, tokens like it and the money in its market](docs/screenshots/3-why.png)
 
 ## What it does
 
