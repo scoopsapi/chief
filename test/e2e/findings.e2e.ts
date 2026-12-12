@@ -78,4 +78,21 @@ describe("findings in state", () => {
     expect(again.findings!.items[0].line).toBe("70% of your wallet is one token: TOK ($500).");
     expect(checks(again).map((c) => c.runId)).toEqual([again.lastRun!.id, first.lastRun!.id]);
   });
+
+  it("the brief's housekeeping figure is the reclaim card's first SOL figure", async () => {
+    await chief.purgeCache();
+    const key = await newKey();
+    const tok = addr(`mint:findings-rent-${key.address}`);
+    world.setWallet(key.address, [
+      { label: "tok", mint: tok, amount: 1_000_000_000n, decimals: 6 },
+      ...Array.from({ length: 6 }, (_, i) => ({ label: `empty-${i}`, mint: addr(`mint:findings-empty-${i}-${key.address}`), amount: 0n, decimals: 6 })),
+    ]);
+    world.addMarket({ mint: tok, symbol: "TOK", priceUsd: 0.5, reserveUsd: 800_000, change24hPct: 2 });
+    const { state } = await chief.signInAndFirstRun(key);
+    const card = state.cards.find((c) => c.status === "open" && c.kind === "reclaim")!;
+    const sol = card.facts.find((f) => f.unit === "sol")!;
+    const fact = state.brief!.facts.find((f) => f.label.startsWith("SOL you can get back by closing empty token accounts"))!;
+    expect(fact.value).toBeCloseTo(sol.value as number, 9);
+    expect(fact.display).toBe(sol.display);
+  });
 });

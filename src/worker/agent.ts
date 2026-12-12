@@ -832,6 +832,15 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       push({ stage: "detect" });
       // Whose wallet the cards talk about: the owner's ("your"), or for an example or a read-only look, "this wallet".
       const viewer = this.isOwnAgent() ? "owner" : "other";
+      // Tokenized stocks and other real-world assets among the holdings, read before the detectors so they know which
+      // holdings are tokenized stocks (policy.ts: a live mint authority is normal for one, never an exit sign). The
+      // same calls as before, only earlier; a failure leaves snapshot.rwa unset and nothing is treated as a stock.
+      try {
+        const held = [...new Set(snapshot.accounts.filter((a) => a.amountRaw > 0n).map((a) => a.mint))];
+        if (held.length) snapshot.rwa = (await rwaFor(held, snapshot, cg)).rwa;
+      } catch (e) {
+        run.skipped.push({ reason: `real-world assets: ${(e as Error).message}`, count: 1 });
+      }
       const detected = runDetectors(snapshot, thresholdsNow, viewer);
       // Woken by a move: open a case file on that token (at most 8 CoinGecko calls).
       let eventCaseFile: Candidate | undefined;
@@ -856,18 +865,15 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         detected.candidates.push(...ev.candidates);
         orderUpdates = ev.updates;
       }
-      // Tokenized stocks and other real-world assets among the holdings.
-      try {
-        const held = [...new Set(snapshot.accounts.filter((a) => a.amountRaw > 0n).map((a) => a.mint))];
-        if (held.length) {
-          const r = await rwaFor(held, snapshot, cg);
-          snapshot.rwa = r.rwa;
+      // The tokenized-stock cards, from the real-world assets read above (none when that read failed).
+      if (snapshot.rwa) {
+        try {
           const found = rwaDetector(snapshot, thresholdsNow, viewer);
           detected.candidates.push(...found.candidates);
           detected.blocks.push(...found.blocks);
+        } catch (e) {
+          run.skipped.push({ reason: `real-world assets: ${(e as Error).message}`, count: 1 });
         }
-      } catch (e) {
-        run.skipped.push({ reason: `real-world assets: ${(e as Error).message}`, count: 1 });
       }
       this.kvSet("holdings", JSON.stringify(holdingsOf(snapshot)));
       this.pendingOrderUpdates = orderUpdates;
@@ -1225,7 +1231,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const cleanupCard = ownAgent ? open.find((c) => c.kind === "reclaim") : undefined;
     let cleanup: BriefInput["cleanup"] = null;
     if (cleanupCard && cleanupCard.action.type === "close_accounts") {
-      const lamports = cleanupCard.action.accounts.reduce((n, a) => n + a.lamports, 0);
+      // What sits in the empty accounts: the card's first SOL fact (the reclaim detector's total of every account that
+      // can be closed; until that lands, the same as this transaction's batch), else the batch's own accounts.
+      const solFact = cleanupCard.facts.find((f) => f.unit === "sol" && typeof f.value === "number" && Number.isFinite(f.value));
+      const lamports = solFact ? Math.round((solFact.value as number) * 1e9) : cleanupCard.action.accounts.reduce((n, a) => n + a.lamports, 0);
       const solPrice = portfolio.holdings.find((h) => h.native)?.priceUsd ?? null;
       const usd = solPrice !== null ? (lamports / 1e9) * solPrice : null;
       const lastMention = this.kvGet("cleanupMentioned");
