@@ -239,6 +239,11 @@ export async function explainHolding(
     } else if (answer === "small") {
       // A small day's move with nothing behind it is just that: say so rather than "no clear cause".
       verdict = "A small move for one day: nothing in its trades, holders, news or sector stands out.";
+    } else if (answer === "small_news") {
+      // A small day's move whose only line is a headline: the move is small, and the headline goes under it as context,
+      // never as the reason.
+      verdict = "A small move for one day.";
+      if (news) also = [news, ...also];
     }
   }
   return {

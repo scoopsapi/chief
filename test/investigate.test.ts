@@ -787,6 +787,9 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     ["thin trading", DOGE1, doge("6.2"), -0.5, [6.2, 3]],
     ["market", DOGE1, big(), -5, [-2.6, -4]],
     ["small move", DOGE1, big(), -0.5, [1.5, -2]],
+    // Dec 12: a headline at a small move is context under "A small move for one day.", never the reason.
+    ["a headline at a small move", DOGE1, { ...allRead(), news: [{ title: HEADLINE, url: "https://example.com/zec", posted_at: "2026-12-03T05:00:00Z", source_name: "Crypto.news", type: "news" }] }, -0.5, [0.1, -2.9, 4.1, -8.1]],
+    ["a headline at a small move, the coin flat", ZEC, zecRoutes(0.5), -0.5, [0.1, 2.9, -0.9]],
   ];
   const Ys = [-40, -19, -12, -11, -10, -8.6, -8.1, -6, -5.1, -4, -3.1, -2.6, -2, -0.9, -0.5, 0.4, 1.5, 3, 4.1, 6.2, 8, 12.6, 20];
   for (const [name, mint, routes, sol, Xs] of kinds) {
@@ -807,6 +810,30 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
       }
     });
   }
+  it("Dec 12: a headline is never the reason for a small move; it goes under \"A small move for one day.\"", async () => {
+    const news = (title: string) => [{ title, url: "https://example.com/n", posted_at: "2026-12-03T05:00:00Z", source_name: "Wire", type: "news" }];
+    // ZEC +0.1% while Zcash moved +0.5% (no comparison answer), a headline about Zcash.
+    const zec = (await why(ZEC, 0.1, zecRoutes(0.5), -0.5)).w;
+    expect(zec.verdict).toBe("A small move for one day.");
+    expect(zec.also[0]).toBe(`It is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(zec.basis!.answer).toBe("small_news");
+    // SOL +0.3% with a headline: the same.
+    const sol = (await why(SOL, 0.3, { info: info(SOL, "SOL", "wrapped-solana", []), news: news("Hylo suffers an attack") }, 0.3)).w;
+    expect(sol.verdict).toBe("A small move for one day.");
+    expect(sol.also[0]).toBe('It is in the news: "Hylo suffers an attack" (Wire)');
+    expect(sol.basis!.answer).toBe("small_news");
+    // Shown only while today's move is small: at +2.9% yes, at +3.1% or −3.5% no (there the headline line leads again).
+    for (const [y, shown] of [[0.1, true], [2.9, true], [-0.8, true], [3.1, false], [-3.5, false]] as const) expect(whyHoldsNow(zec, y, NOW.getTime()), String(y)).toBe(shown);
+    // At 3% or more the headline line leads, as before.
+    const at4 = (await why(DOGE1, 4.1, { ...allRead(), news: news("DOGE-1 lists on a new exchange") }, -0.5)).w;
+    expect(at4.verdict).toBe('Nothing in its trades, holders or sector explains it, but it is in the news: "DOGE-1 lists on a new exchange" (Wire)');
+    expect(at4.basis!.answer).toBe("in_the_news");
+    expect(whyHoldsNow(at4, 2, NOW.getTime())).toBe(false);
+    // A cause or warning leads at a small move, with the headline still under it, as before.
+    const leaving = (await why(DOGE1, -2, { ...aloneButLeaving(), news: news("DOGE-1 team quits") }, -0.5)).w;
+    expect(leaving.verdict).toBe("Holders are leaving: -10% holders in 24 hours");
+    expect(leaving.basis!.answer).toBe("holders_falling");
+  });
   it("fifth review, pinned: a coin that moved 3% or more always gives a comparison answer, never the small move or the market", async () => {
     // ZEC +0.3% while Zcash fell 40%: before, "A small move for one day: nothing ... stands out."
     const flat = (await why(ZEC, 0.3, zecRoutes(-40), -0.5)).w;
@@ -856,9 +883,12 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   });
   it("sixth review, pinned: a coin or stock whose figure could not be read never gets \"nothing token-specific stands out\"", async () => {
     const down = { ...zecRoutes(-8.4), markets: { status: 500, body: {} } };
+    // At +2.9% the move is small, and a headline is not its reason (Dec 12): the small-move answer, the headline under it.
     const up = (await why(ZEC, 2.9, down, 4)).w;
-    expect(up.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
-    expect(up.basis!.answer).toBe("in_the_news");
+    expect(up.verdict).toBe("A small move for one day.");
+    expect(up.also[0]).toBe(`It is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(up.basis!.answer).toBe("small_news");
+    expect(JSON.stringify(up)).not.toMatch(/moved with the market|token-specific/);
     expect(up.basis!.evidence.unread).toContain("comparison");
     const fell = (await why(ZEC, -4, down, -4)).w;
     expect(fell.verdict).not.toMatch(/moved with the market|token-specific/);
