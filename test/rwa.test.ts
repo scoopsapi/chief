@@ -296,6 +296,8 @@ describe("rwa detector", () => {
     return r.candidates[0];
   };
   const fact = (c: Candidate, re: RegExp) => c.facts.find((f) => re.test(f.label));
+  const GAP = /^this token's price against /;
+  const LOWER = /^a lower-priced token for /;
 
   it("makes an information card with every fact tied to its calls", () => {
     const c = one(snap(103, { amount: 10_000_000n }));
@@ -307,15 +309,17 @@ describe("rwa detector", () => {
     expect(fact(c, /worth now/)).toMatchObject({ value: 1030, display: "$1,030.00", callIds: ["hel-1", "hel-2", "cg-2"] });
     expect(fact(c, /who issues/)).toMatchObject({ value: "xStocks", callIds: ["cg-10", "cg-12"] });
     expect(fact(c, /stands for/)).toMatchObject({ display: "Tesla, a stock", callIds: ["cg-10", "cg-12", "cg-20"] });
-    expect(fact(c, /^CoinGecko's price for Tesla/)).toMatchObject({ value: 100, callIds: ["cg-20"], asOf: "2026-12-02T14:58:00Z" });
-    expect(fact(c, /against CoinGecko's price/)).toMatchObject({ value: 3, unit: "pct", display: "3.0% above", ours: true, callIds: ["cg-2", "cg-20"] });
-    expect(fact(c, /cheapest version/)).toMatchObject({ value: "Ondo Finance on Solana", display: "Ondo Finance on Solana at $99.50", callIds: ["cg-20", "cg-21"] });
-    expect(fact(c, /that version's price/)?.display).toBe("3.4% cheaper");
-    expect(fact(c, /other issuers that CoinGecko lists/)?.value).toBe(6);
-    expect(fact(c, /cheapest version/)?.label).toBe("the cheapest version from another issuer that traded at least $10,000 in 24 hours");
-    expect(fact(c, /US stock market/)).toMatchObject({ value: "open", display: "open (10:00 New York time)", ours: true, callIds: [] });
-    expect(fact(c, /top pool/)).toMatchObject({ value: 180_000, callIds: ["cg-3", "cg-2"] });
-    expect(fact(c, /our bar/)).toMatchObject({ value: 5, display: "$5", ours: true });
+    expect(fact(c, /^Tesla's price on CoinGecko/)).toMatchObject({ value: 100, callIds: ["cg-20"], asOf: "2026-12-02T14:58:00Z" });
+    expect(fact(c, /^Tesla's price on CoinGecko/)?.label).toBe("Tesla's price on CoinGecko, from its tokens on chain (not the stock exchange price)");
+    expect(fact(c, GAP)).toMatchObject({ label: "this token's price against Tesla's price on CoinGecko", value: 3, unit: "pct", display: "3.0% above", ours: true, callIds: ["cg-2", "cg-20"] });
+    expect(fact(c, LOWER)).toMatchObject({ value: "Ondo Finance on Solana", display: "Ondo Finance on Solana at $99.50", callIds: ["cg-20", "cg-21"] });
+    expect(fact(c, LOWER)?.label).toBe("a lower-priced token for Tesla from another company, among those that traded at least $10,000 in 24 hours");
+    expect(c.facts.filter((f) => f.unit === "pct")).toHaveLength(1); // one gap figure on the card
+    expect(fact(c, /other companies that CoinGecko lists/)).toMatchObject({ label: "tokens for Tesla from other companies that CoinGecko lists", value: 6 });
+    expect(fact(c, /US stock market/)).toMatchObject({ label: "the US stock market right now", value: "open", display: "open (10:00 New York time)", ours: true, callIds: [] });
+    expect(fact(c, /^our US market hours/)).toMatchObject({ display: "9:30 am to 4 pm New York time", ours: true, callIds: [] });
+    expect(fact(c, /biggest trading pool/)).toMatchObject({ value: 180_000, callIds: ["cg-3", "cg-2"] });
+    expect(fact(c, /^our minimum for this card/)).toMatchObject({ value: 5, display: "$5", ours: true });
     expect(c.severity).toBe("medium");
     expect(c.reasonCodes).toEqual(["rwa_held", "rwa_premium_over_2pct"]);
     expect(checkProposal(c, snap(103), T).ok).toBe(true);
@@ -324,16 +328,15 @@ describe("rwa detector", () => {
   it("never calls another version cheaper when this token trades in a different unit (SanDisk, Dec 3)", () => {
     // Live: SNDKx at $735 while CoinGecko's SanDisk price and the other versions sat near $91.
     const c = one(snap(735, { info: { referenceUsd: 91, otherIssuers: [{ issuer: "Reality", network: "arbitrum-one", priceUsd: 91.11, volume24hUsd: 50_000 }] } }));
-    expect(fact(c, /cheapest version/)).toBeUndefined();
-    expect(fact(c, /that version's price/)).toBeUndefined();
-    expect(fact(c, /against CoinGecko's price/)).toMatchObject({ value: "not comparable", unit: "text", ours: true });
+    expect(fact(c, LOWER)).toBeUndefined();
+    expect(fact(c, GAP)).toMatchObject({ value: "not comparable", unit: "text", ours: true });
     expect(c.reasonCodes).toContain("rwa_unit_differs");
     expect(c.severity).toBe("low");
   });
 
   it("is low for a small gap while the market is open, and says discount below", () => {
     const c = one(snap(99.5));
-    expect(fact(c, /against CoinGecko's price/)?.display).toBe("0.5% below");
+    expect(fact(c, GAP)?.display).toBe("0.5% below");
     expect(c.severity).toBe("low");
     expect(one(snap(97.9)).severity).toBe("medium");
     expect(one(snap(97.9)).reasonCodes).toContain("rwa_discount_over_2pct");
@@ -342,7 +345,7 @@ describe("rwa detector", () => {
 
   it("is medium when the market is closed and the gap is over 1%", () => {
     const closed = one(snap(101.5, { asOf: CLOSED }));
-    expect(fact(closed, /US stock market/)?.display).toBe("closed: weekend (12:00 New York time)");
+    expect(fact(closed, /US stock market/)?.display).toBe("closed (weekend, 12:00 New York time)");
     expect(closed.severity).toBe("medium");
     expect(closed.reasonCodes).toEqual(["rwa_held", "market_closed", "market_closed_gap_over_1pct"]);
     expect(one(snap(101.5)).severity).toBe("low"); // the same gap while open
@@ -351,26 +354,70 @@ describe("rwa detector", () => {
 
   it("never makes missing data a signal", () => {
     const noRef = one(snap(110, { asOf: CLOSED, info: { referenceUsd: null } }));
-    expect(fact(noRef, /against CoinGecko's price/)).toBeUndefined();
-    expect(fact(noRef, /^CoinGecko's price for/)).toBeUndefined();
+    expect(fact(noRef, GAP)).toBeUndefined();
+    expect(fact(noRef, /price on CoinGecko, from its tokens/)).toBeUndefined();
     expect(noRef.severity).toBe("low");
     const otherUnit = one(snap(10, { info: { referenceUsd: 100, otherIssuers: [] } })); // 90% "below": a unit mismatch
-    expect(fact(otherUnit, /against CoinGecko's price/)).toMatchObject({ value: "not comparable", unit: "text" }); // said, never a premium
-    expect(fact(otherUnit, /cheapest version/)).toBeUndefined();
+    expect(fact(otherUnit, GAP)).toMatchObject({ value: "not comparable", unit: "text" }); // said, never a premium
+    expect(fact(otherUnit, LOWER)).toBeUndefined();
     expect(otherUnit.severity).toBe("low");
     const noOthers = one(snap(100, { info: { otherIssuers: [{ issuer: "X", priceUsd: null }] } }));
-    expect(fact(noOthers, /cheapest version/)).toBeUndefined();
+    expect(fact(noOthers, LOWER)).toBeUndefined();
     const nonUs = one(snap(101.5, { asOf: CLOSED, info: { listing: "non_us" } }));
-    expect(fact(nonUs, /US stock market/)).toBeUndefined();
+    expect(fact(nonUs, /US stock market|US market hours/)).toBeUndefined();
     expect(nonUs.severity).toBe("low");
     const unknownListing = one(snap(101.5, { asOf: CLOSED, info: { listing: undefined } }));
     expect(fact(unknownListing, /US stock market/)).toBeUndefined();
     const noPool = one(snap(100, { pools: false }));
-    expect(fact(noPool, /top pool/)).toBeUndefined();
-    expect(fact(noPool, /across this token's pools/)?.value).toBe(300_000);
+    expect(fact(noPool, /biggest trading pool/)).toBeUndefined();
+    expect(fact(noPool, /across this token's trading pools/)?.value).toBe(300_000);
     // No price at all: no value, no card.
     expect(rwa(snap(null), T).candidates).toEqual([]);
     expect(rwa({ ...snap(100), rwa: undefined }, T).candidates).toEqual([]);
+  });
+
+  it("states one gap figure, above or below, and shows another company's token only when it is lower-priced (SPCXx, Dec 12)", () => {
+    // Live: SPCXx 1.2% below its reference, every other company's token dearer than it; the card said "1.2% below" in
+    // its headline and "1.0% dearer" in its table.
+    const spcx = one(snap(98.8, { info: { otherIssuers: [{ issuer: "Reality", network: "arbitrum-one", priceUsd: 99.79, volume24hUsd: 50_000 }] } }));
+    expect(fact(spcx, GAP)?.display).toBe("1.2% below");
+    expect(fact(spcx, LOWER)).toBeUndefined();
+    expect(spcx.facts.filter((f) => f.unit === "pct").map((f) => f.display)).toEqual(["1.2% below"]);
+    for (const f of spcx.facts) expect(f.display, f.label).not.toMatch(/dearer|cheaper/);
+    // Within 0.05% is the same price: not "lower-priced".
+    const same = one(snap(99.52, { info: { referenceUsd: 99.52, otherIssuers: [{ issuer: "Reality", network: "arbitrum-one", priceUsd: 99.5, volume24hUsd: 50_000 }] } }));
+    expect(fact(same, LOWER)).toBeUndefined();
+    expect(fact(same, GAP)?.display).toBe("the same, within 0.1%");
+    // Just over: shown, as a price only.
+    const lower = one(snap(99.6, { info: { otherIssuers: [{ issuer: "Reality", network: "arbitrum-one", priceUsd: 99.5, volume24hUsd: 50_000 }] } }));
+    expect(fact(lower, LOWER)?.display).toBe("Reality on Arbitrum One at $99.50");
+    expect(lower.facts.filter((f) => f.unit === "pct")).toHaveLength(1);
+  });
+
+  it("labels read whole, never cut, and our own rules are marked as ours with a label that starts with our", () => {
+    const cards = [one(snap(103)), one(snap(101.5, { asOf: CLOSED })), one(snap(735, { info: { referenceUsd: 91 } })), one(snap(100, { pools: false }))];
+    // The page used to cut labels at these words ("s that CoinGecko lists 12"); none of ours carries them now.
+    const CUT = /other issuer|also issued|other version|elsewhere/i;
+    for (const c of cards) {
+      for (const f of c.facts) {
+        expect(f.label, f.label).not.toMatch(CUT);
+        expect(f.label, f.label).not.toMatch(/our bar|by our own rule|\bdearer\b/);
+        if (/^our\s/i.test(f.label)) expect(f.ours, f.label).toBe(true);
+        expect(f.label.length, f.label).toBeLessThanOrEqual(120);
+      }
+    }
+    const rules = (c: Candidate) => c.facts.filter((f) => f.ours && /^our\s/i.test(f.label)).map((f) => f.label);
+    expect(rules(cards[0])).toEqual(["our US market hours: weekdays except 2026 market holidays", "our minimum for this card: a holding worth at least this"]);
+    // The reader's facts: everything else, the market's state among them.
+    expect(cards[0].facts.filter((f) => !(f.ours && /^our\s/i.test(f.label))).map((f) => f.label)).toContain("the US stock market right now");
+  });
+
+  it("states the early close on 2026's early-close days", () => {
+    const c = one(snap(100, { asOf: "2026-12-24T15:00:00.000Z" })); // Christmas Eve, 10:00 New York
+    expect(fact(c, /^our US market hours/)?.display).toBe("9:30 am to 1 pm New York time today (Christmas Eve)");
+    expect(fact(c, /US stock market right now/)?.display).toBe("open (10:00 New York time)");
+    const after = one(snap(100, { asOf: "2026-12-24T19:00:00.000Z" })); // 14:00 New York
+    expect(fact(after, /US stock market right now/)?.display).toBe("closed (after the 1 pm early close (Christmas Eve), 14:00 New York time)");
   });
 
   it("skips holdings under $5", () => {

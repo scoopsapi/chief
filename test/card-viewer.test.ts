@@ -72,7 +72,7 @@ describe("the detectors' fact labels follow whose wallet it is", () => {
     has(/^what your JUP\b.* is worth now, at CoinGecko's price$/);
     has(/^amount of JUP\b.* you hold$/);
     has(/^what your TSLAx\b.* is worth now, at CoinGecko's price$/);
-    expect(labels).toContain("that version's price against yours");
+    expect(labels).toContain("a lower-priced token for Tesla from another company, among those that traded at least $10,000 in 24 hours");
     expect(labels.some((l) => /^SOL returned to you by closing 3 token accounts$/.test(l))).toBe(true);
     expect(labels.some((l) => /can move this much of your WIF\b/.test(l))).toBe(true);
   });
@@ -87,7 +87,7 @@ describe("the detectors' fact labels follow whose wallet it is", () => {
     has(/^what this wallet's JUP\b.* is worth now, at CoinGecko's price$/);
     has(/^amount of JUP\b.* this wallet holds$/);
     has(/^what this wallet's TSLAx\b.* is worth now, at CoinGecko's price$/);
-    expect(labels).toContain("that version's price against this wallet's");
+    expect(labels).toContain("a lower-priced token for Tesla from another company, among those that traded at least $10,000 in 24 hours");
     expect(labels).toContain("SOL returned to this wallet by closing 3 token accounts");
     expect(labels.some((l) => /can move this much of this wallet's WIF\b/.test(l))).toBe(true);
     // The material key (what decides a new card or a re-decide) never reads a label: the same for both.
@@ -140,7 +140,7 @@ describe("the decide step for someone else's wallet", () => {
   const stock = () => rwa(stockWallet(), T, "other").candidates[0]!;
   const ctxFor = (viewer?: "owner" | "other") =>
     buildCtx({ candidates: [stock()], memory: [], portfolio: { valueUsd: 101.5, tokens: 1, skipped: 0, callIds: [], asOf: AS_OF }, viewer, deps: {} as DecideInput["deps"] }, new Date(AS_OF));
-  const gapFact = () => stock().facts.find((f) => /this token's price against CoinGecko's price/.test(f.label))!.id;
+  const gapFact = () => stock().facts.find((f) => /^this token's price against /.test(f.label))!.id;
 
   it("refuses the live SPYx wording on someone else's wallet (you, and advice), and takes it on the owner's", () => {
     const live = { headline: "One card", cards: [{ candidate_id: "c1", title: "{token} is priced above CoinGecko", body: `Your {token} is priced {${gapFact()}} CoinGecko's price while the US market is closed; consider whether to switch.` }], left_out: [] };
