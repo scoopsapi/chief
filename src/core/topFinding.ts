@@ -574,6 +574,32 @@ export function lookInput(s: WalletSnapshot, rows: HoldingRow[], portfolio: Port
   };
 }
 
+/** What the agent keeps of a look for working the findings out again later: the largest holdings and hidden ones. */
+export const KEPT_ROWS = 300;
+export const KEPT_HIDDEN = 50;
+
+/**
+ * A look's parts, small enough to keep on any wallet: the KEPT_ROWS largest holdings, the KEPT_HIDDEN largest hidden
+ * ones, and the bought amounts and market call ids of those only. The total stays the look's own (portfolio.valueUsd).
+ */
+export function compactLook<T extends Pick<FindingInput, "portfolio" | "rows" | "callIds" | "bought">>(look: T): T {
+  const byValue = <R extends { valueUsd: number | null }>(xs: readonly R[]) => [...xs].sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0));
+  const hidden = byValue(look.portfolio.hidden ?? []).slice(0, KEPT_HIDDEN);
+  const hiddenMints = new Set(hidden.map((r) => r.mint));
+  const rows = byValue(look.rows.filter((r) => !hiddenMints.has(r.mint)))
+    .slice(0, KEPT_ROWS)
+    .concat(look.rows.filter((r) => hiddenMints.has(r.mint)));
+  const kept = new Set(rows.map((r) => r.mint));
+  const only = <V>(m: Record<string, V> | undefined) => (m ? Object.fromEntries(Object.entries(m).filter(([k]) => kept.has(k))) : m);
+  return {
+    ...look,
+    portfolio: { ...look.portfolio, ...(look.portfolio.hidden ? { hidden } : {}) },
+    rows,
+    callIds: { ...look.callIds, markets: only(look.callIds.markets) ?? {}, ...(look.callIds.pnlByMint ? { pnlByMint: only(look.callIds.pnlByMint) } : {}) },
+    ...(look.bought ? { bought: only(look.bought) } : {}),
+  };
+}
+
 /** The case file's lines that are context or nothing found, never a cause (verdict.ts judge, cause: false)... */
 const NOT_CAUSES = new Set(["no_clear_cause", "in_the_news", "news_recent", "moved_alone", "sector_moved_more"]);
 /** ...and the same lines by their words, for a saved card that kept its facts but not its codes. */

@@ -29,7 +29,7 @@ import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
 import { buildPortfolio, comparableThenUsd, holdingRows, solChange24h, toStored, type StoredSnapshot } from "../core/portfolio";
 import { withSales } from "../core/cardSale";
 import { thinMarketReason } from "../core/spam";
-import { caughtCheckOf, caughtMoveOf, keepCaught, lookInput, topFindings, type FindingInput } from "../core/topFinding";
+import { caughtCheckOf, caughtMoveOf, compactLook, keepCaught, lookInput, topFindings, type FindingInput } from "../core/topFinding";
 import type { Candidate, Card, CaughtItem, ChiefState, Findings, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import { isListedExample, RETIRED_EXAMPLES } from "./retired";
@@ -1003,8 +1003,13 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       ].filter((c): c is CaughtItem => c !== null);
       const caught = keepCaught(this.state.caught ?? this.caughtFromRuns(), caughtNow, Date.now());
       const lookParts: Omit<FindingInput, "trading" | "whys" | "caught"> = { ...lookInput(snapshot, rows, portfolio), at: snapshot.asOf, viewer };
-      // Kept for refreshFindings (a trading reading or a "Why?" after this look): the 300 largest holdings are enough.
-      this.kvSet("findingsLook", JSON.stringify({ ...lookParts, rows: [...lookParts.rows].sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0)).slice(0, 300) }));
+      // Kept for refreshFindings (a trading reading or a "Why?" after this look), cut to the largest holdings and hidden
+      // ones. Never fails the run: without it, the findings simply wait for the next look.
+      try {
+        this.kvSet("findingsLook", JSON.stringify(compactLook(lookParts)));
+      } catch {
+        run.skipped.push({ reason: "the findings could not keep this look's holdings for later", count: 1 });
+      }
       const findings = this.findingsFrom(lookParts, caught);
       run.finishedAt = new Date().toISOString();
       run.stage = "done";
