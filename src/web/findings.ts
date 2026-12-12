@@ -106,12 +106,34 @@ export function caughtOf(state: ChiefState | null | undefined, mine: boolean, ma
   return out.sort(byNewest).slice(0, max);
 }
 
-/** How many times Chief has checked this wallet, and since when (the earliest check-in it keeps). */
-export function checkedOf(state: ChiefState | null | undefined): { count: number; since: string } | null {
+/**
+ * How many times Chief has checked this wallet, and since when (the earliest check-in it keeps): every check-in it
+ * keeps, split by what started it. The side line, the caught strip and the check-in list all count from this, so they
+ * always agree (Dec 12, live: "checked 4 times… woke 2 times" beside "1 regular check and 2 wake-ups").
+ */
+export function checkedOf(state: ChiefState | null | undefined): { count: number; since: string; regular: number; woke: number; other: number } | null {
   const runs = state?.timeline ?? [];
   if (!runs.length) return null;
   const since = runs.reduce((t, r) => (Date.parse(r.at) < Date.parse(t) ? r.at : t), runs[0]!.at);
-  return { count: runs.length, since };
+  const regular = runs.filter((r) => r.trigger === "schedule").length;
+  const woke = runs.filter((r) => r.trigger === "event").length;
+  return { count: runs.length, since, regular, woke, other: runs.length - regular - woke };
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * What the check-ins were, when they were not all one kind: "1 regular check, 2 wake-ups on a sharp move and 1 other
+ * look". Adds up to the count; null when every check-in was the same kind.
+ */
+export function checkKinds(c: { count: number; regular: number; woke: number; other: number }): string | null {
+  const parts = [
+    c.regular ? plural(c.regular, "regular check", "regular checks") : "",
+    c.woke ? plural(c.woke, "wake-up on a sharp move", "wake-ups on a sharp move") : "",
+    c.other ? plural(c.other, "other look", "other looks") : "",
+  ].filter(Boolean);
+  if (parts.length < 2) return null;
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
 /** The first sentence of a why's answer, and the rest: the opened answer leads with the reason, in one sentence. */

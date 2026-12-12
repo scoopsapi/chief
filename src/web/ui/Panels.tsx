@@ -6,6 +6,7 @@ import { useChief } from "../live/ChiefProvider";
 import { INSIDE, useNow, useView } from "./shared";
 import { ago, clock, clockDated, eventText, LAMPORTS, money, until } from "./format";
 import { checkInLineForOther } from "../../core/checkin";
+import { checkedOf, checkKinds } from "../findings";
 import { solPriceOf } from "./cardMoney";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
@@ -218,8 +219,9 @@ export function Timeline({ mine = true, chart = true }: { mine?: boolean; chart?
   // Newest first, whatever order the runs were stored in.
   const list = [...runs].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const shown = all ? list : list.slice(0, 5);
-  const scheduled = runs.filter((r) => r.trigger === "schedule").length;
-  const woke = runs.filter((r) => r.trigger === "event").length;
+  // Counted the same way as the side line and the caught strip (checkedOf): every check-in, since the earliest one.
+  const checked = checkedOf(state)!;
+  const kinds = checkKinds(checked);
   // Timeline entries carry no event detail; the runs the page holds in full do.
   const eventOf = (runId: string) => [state?.currentRun, state?.lastRun].find((x) => x?.id === runId && x.event)?.event;
   const said = (headline: string) => (mine ? headline : checkInLineForOther(headline));
@@ -229,8 +231,8 @@ export function Timeline({ mine = true, chart = true }: { mine?: boolean; chart?
         Check-ins
       </h3>
       <p className="panel-sub">
-        {scheduled > 0 ? `${scheduled} regular check${scheduled > 1 ? "s" : ""}` : `${runs.length} check-in${runs.length > 1 ? "s" : ""}`}
-        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a sharp move` : ""} since {clockDated(new Date(t0).toISOString(), now)}. Each one looks at every holding.
+        {`${checked.count} check-in${checked.count > 1 ? "s" : ""} since ${clockDated(checked.since, now)}`}
+        {kinds ? `: ${kinds}` : ""}. Each one looks at every holding.
       </p>
       {chart && (
       <>

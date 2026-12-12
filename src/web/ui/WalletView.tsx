@@ -536,7 +536,7 @@ function ActivityProof() {
   const runs = state?.timeline ?? [];
   if (!runs.length) return null;
   const checked = checkedOf(state)!;
-  const woke = runs.filter((r) => r.trigger === "event").length;
+  const woke = checked.woke;
   return (
     <section className="c-card activity-proof" aria-label="Activity">
       <p className="activity-line">

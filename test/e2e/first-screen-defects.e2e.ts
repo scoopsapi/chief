@@ -157,6 +157,29 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     }
   });
 
+  it("the side line and the check-in list count the same check-ins the same way", async () => {
+    const ago = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+    // The live demo's four check-ins of Dec 12: two wake-ups, a regular check and a look when the page was opened.
+    const timeline = [
+      { runId: "t1", at: ago(10), headline: "BEAT −14.6% in 15 min, so I looked into why · Watched 11 holdings", cards: 1, trigger: "event" as const },
+      { runId: "t2", at: ago(32), headline: "RAGEPROMPT +12.7% in 15 min, so I looked into why · Watched 11 holdings", cards: 1, trigger: "event" as const },
+      { runId: "t3", at: ago(34), headline: "Watched 11 holdings · nothing needs this wallet's owner", cards: 0, trigger: "schedule" as const },
+      { runId: "t4", at: ago(4 * 60 + 34), headline: "Watched 10 holdings · nothing needs this wallet's owner", cards: 0, trigger: "peek" as const },
+    ];
+    await patch((x) => ({ ...x, timeline }));
+    await open(1440, 900);
+    const proof = page.locator(".activity-proof");
+    await proof.waitFor({ timeout: 20_000 });
+    const line = await proof.locator(".activity-line").innerText();
+    const m = /^Chief checked this wallet (\d+) times since (.+), and woke (\d+) times on a sharp move\.$/.exec(line.trim());
+    expect(m, line).not.toBeNull();
+    expect([m![1], m![3]]).toEqual(["4", "2"]);
+    await proof.locator("summary").click();
+    const sub = (await proof.locator(".panel-sub").innerText()).trim();
+    expect(sub).toBe(`4 check-ins since ${m![2]}: 1 regular check, 2 wake-ups on a sharp move and 1 other look. Each one looks at every holding.`);
+    expect(await proof.locator(".runs li").count()).toBe(4);
+  });
+
   it("raised no page errors", () => {
     expect(errors).toEqual([]);
   });

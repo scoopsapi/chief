@@ -2,7 +2,7 @@
 // over time, and which holding rows may show a why line.
 import { describe, expect, it } from "vitest";
 import type { ChiefState, HoldingWhy, RunSummary } from "../src/core/types";
-import { briefLinesBeyond, caughtOf, checkedOf, firstSentence, headlineOf, whyHasCause, type CaughtItem, type Finding } from "../src/web/findings";
+import { briefLinesBeyond, caughtOf, checkedOf, checkKinds, firstSentence, headlineOf, whyHasCause, type CaughtItem, type Finding } from "../src/web/findings";
 import type { Fact } from "../src/core/types";
 import { TRADING_VERSION } from "../src/core/tradingFresh";
 
@@ -90,8 +90,20 @@ describe("what Chief caught", () => {
 
   it("counts the check-ins and the earliest one", () => {
     const s = { ...base, timeline: [3, 9, 1].map((h, i) => ({ runId: `r${i}`, at: iso(h), headline: "", cards: 0, trigger: "schedule" as const })) };
-    expect(checkedOf(s)).toEqual({ count: 3, since: s.timeline[1]!.at });
+    expect(checkedOf(s)).toEqual({ count: 3, since: s.timeline[1]!.at, regular: 3, woke: 0, other: 0 });
     expect(checkedOf(base)).toBeNull();
+    expect(checkKinds(checkedOf(s)!)).toBeNull();
+  });
+
+  it("splits the check-ins by what started them, adding up to the count (Dec 12, live: \"checked 4 times… woke 2 times\" beside \"1 regular check and 2 wake-ups\")", () => {
+    const runs = (["event", "event", "schedule", "peek"] as const).map((trigger, i) => ({ runId: `r${i}`, at: iso(i + 1), headline: "", cards: 0, trigger }));
+    const c = checkedOf({ ...base, timeline: runs })!;
+    expect(c).toEqual({ count: 4, since: runs[3]!.at, regular: 1, woke: 2, other: 1 });
+    expect(c.regular + c.woke + c.other).toBe(c.count);
+    expect(checkKinds(c)).toBe("1 regular check, 2 wake-ups on a sharp move and 1 other look");
+    expect(checkKinds({ count: 3, regular: 2, woke: 1, other: 0 })).toBe("2 regular checks and 1 wake-up on a sharp move");
+    expect(checkKinds({ count: 2, regular: 0, woke: 1, other: 1 })).toBe("1 wake-up on a sharp move and 1 other look");
+    expect(checkKinds({ count: 2, regular: 0, woke: 2, other: 0 })).toBeNull();
   });
 });
 
