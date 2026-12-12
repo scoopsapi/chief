@@ -2,16 +2,105 @@
 
 **What's happening in your Solana wallet, and why.**
 
-Your own AI agent checks your holdings every 4 hours, and right away when one moves sharply. When you open it, it tells you what changed since you last looked,
-and why: one wallet dumped the token, the whole market sold off, or the tokenized stock moved because the share itself
-did. Nothing leaves your wallet without your signature; in the opt-in Danger Zone you sign once to set up a separate
-account and Chief trades inside limits the blockchain enforces.
+A balance going up or down doesn't tell you why. Chief is for anyone who holds tokens on Solana: it checks your wallet
+every 4 hours, and at once when a holding moves sharply, and tells you in plain words what changed and why. Nothing
+leaves your wallet without your signature. Chief is a beta, built for the CoinGecko API × Superteam "Long Tail"
+hackathon (Consumer Apps).
 
-Live: **https://chief.bumpwise.trade** · Built for the CoinGecko API × Superteam "Long Tail" hackathon (Consumer Apps).
+**Live:** https://chief.bumpwise.trade · **Demo video (2:33):** https://youtu.be/R8Xa3Zh64KQ  
+**No wallet?** Open the live site and choose **See an example wallet**.
 
-Demo video (2:33): **https://youtu.be/R8Xa3Zh64KQ**
+- **Why a holding moved.** Chief reads the token's recent trades, holders, news, sector and pool, and says whether one
+  wallet was behind the move, the whole market moved, or, for a tokenized stock, the stock itself moved rather than
+  this token's own market. From the live tokenized-stocks example on Dec 12: "Nvidia itself moved: its other tokenized
+  versions moved +3.2% over the day too (the middle of 11), so this is the price of Nvidia, not this token's own market."
+- **Your trading habits, with dollar figures.** Once a day Chief reads your last 30 days of trades and points out
+  habits, with SOL's own move alongside. From the live memecoin-trader example on Dec 12: "49 of its 183 losing sales
+  were followed by a buy of the same token within 24 hours, putting $16,296.81 back in." Never advice to buy or sell.
+- **Every number has its source.** Add `?inside=1` and a run console lists every CoinGecko, Helius and Claude call
+  behind a look, with its status, time and cost.
+- **Woken by sharp moves.** Between checks, a watcher reads prices every minute and wakes your agent when something you
+  hold moves 12% within 15 minutes.
+- **Act in your own wallet.** Removing an old token approval, exiting a position, selling part of a holding: Chief
+  builds the transaction, simulates and checks it, and you sign it.
 
-![Chief's home page on the live site: "Know what's happening in your wallet, and why", "Nothing moves without your signature, unless you opt in to the Danger Zone.", a field to paste any Solana wallet, "See an example wallet", and the page's own illustration, labelled as made-up numbers](docs/screenshots/1-home.png)
+Opt-in, real money, a beta: in the [Danger Zone](#the-danger-zone), Chief trades for you inside limits enforced on chain.
+
+## Judges: 2 minutes
+
+No wallet and no key needed. Walked on the live site on Dec 12, 2026. The example wallets are real public wallets, so
+what they hold and why it moved changes from day to day.
+
+1. **The example wallet.** Open https://chief.bumpwise.trade and tap **See an example wallet**. In a few seconds you
+   see a real wallet, read-only: its value and today's change, an "Over the last 24 hours" brief with Bumpwise
+   Traders' market read, and its holdings. Tap **Why it moved** on a holding that moved: one line saying why, then
+   **What Chief checked** (recent trades, holders, news, its sector, liquidity). Examples are free and count toward no
+   limit.
+2. **Tokenized stocks.** Back on the home page, open **More examples**, then **Tokenized stocks**. Under a stock token
+   that moved, a line says whether the stock itself moved (its other tokenized versions moved too) or only this
+   token's own market did.
+3. **Trading habits.** **More examples**, then **A memecoin trader**. In the side column, open **This wallet's trading
+   habits**: each habit with its count and dollar figures, and SOL's move over the same days. A wallet that trades like
+   a bot gets a line saying so instead.
+4. **Every call behind a look.** Open https://chief.bumpwise.trade/how and follow **Watch a look, call by call** at the
+   bottom (it opens the example with `?inside=1`, which works on any address). Under **Inside Chief: the run console**,
+   each call of the last look is listed with its source (CG for CoinGecko, HEL for Helius, BW for Bumpwise Traders, AI
+   for Claude), endpoint, status, time or cache age, and the run's total at the foot (on Dec 12: "57 calls ·
+   CoinGecko 9 cr · Helius 3 cr · Claude $0.009"). The **Sources** switch in the header links each number on the page
+   to the call it came from.
+5. **The Danger Zone, signed out.** https://chief.bumpwise.trade/danger shows Breakout's public record on paper, the
+   builder's own real-money follow account with a link to its trades on chain, and the plans beta's facts.
+
+**On your machine** (Node 22.12 or later; times measured on a laptop on Dec 12):
+
+```bash
+npm install                 # about 9 s
+npm test                    # about 14 s: 947 unit tests, no network
+cp .env.example .dev.vars   # no keys needed for this
+npm run dev                 # ready in about 4 s at http://localhost:5173
+```
+
+Then open http://localhost:5173/?mock=1 and tap **See an example wallet**: a sample wallet with made-up holdings, its
+cards (a sharp move explained, a standing order tripped, an exit, a revoke, a tokenized stock) and the why, every
+signature simulated and nothing sent. http://localhost:5173/danger?mock=1 shows the Danger Zone with a switch for each
+of its states.
+
+Without `?mock=1` and without keys, the real example wallets stay empty: the look runs, CoinGecko and Helius answer
+`401`, and the page says Chief hasn't looked at the wallet yet. That is expected; real data needs the keys listed under
+[Run it yourself](#run-it-yourself). Add `?inside=1` to see the refused calls.
+
+`npm run test:e2e` runs the real Worker and agents against a fake outside world: about 9 minutes, and it can stay
+silent until the end.
+
+## Beyond the starter recipe
+
+Beyond the organisers' wallet-interface starter recipe, Chief:
+- says **why** each holding moved, and shows what it checked;
+- reads your **trading habits** back to you with dollar figures, and offers a matching standing order;
+- **wakes** on a 12% move within 15 minutes, between its regular checks every 4 hours;
+- watches **standing orders** you write in plain words and brings a card when one trips; exit, revoke and trade
+  transactions are built and simulated before you sign;
+- in the Danger Zone, holds every automatic swap to limits checked by Squads and its own **swap guard program**, deployed
+  on mainnet with its upgrade authority removed.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Screenshots](#screenshots)
+- [Use it with your own wallet](#use-it-with-your-own-wallet)
+- [How the CoinGecko API is used](#how-the-coingecko-api-is-used)
+- [How Solana is used](#how-solana-is-used)
+- [The Danger Zone](#the-danger-zone)
+- [If Chief shuts down](#if-chief-shuts-down)
+- [Other services](#other-services)
+- [Run it yourself](#run-it-yourself) (setup, keys, tests)
+- [Limits](#limits)
+- [How it's built](#how-its-built)
+- [What's new](#whats-new) (built from Dec 1, and what was reused)
+- [Licence](#licence)
+- More in `docs/`: [limits in full](docs/limits.md), [HTTPS and browser protections](docs/security-headers.md),
+  [deploying your own copy](docs/deploy.md), [receipts and the run fingerprint](docs/receipts.md),
+  [the full shutdown plan](docs/shutdown.md)
 
 ## What it does
 
@@ -53,17 +142,12 @@ Demo video (2:33): **https://youtu.be/R8Xa3Zh64KQ**
 - **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
 - **Get SOL back, out of the way.** Rent sitting in empty token accounts waits behind the "Clean up" button (with its
   dollar amount) until you want it; you pick exactly which accounts go.
-- **The Danger Zone (opt-in, real money, a beta).** Chief trades for you, without asking each time, from a separate
-  account your wallet owns: a Squads smart account whose only owner is your wallet. Two ways to use it:
-  - **Follow Breakout:** copy each new trade of Breakout, one of Bumpwise Traders' AI traders (allowlisted wallets
-    only).
-  - **Set your plan:** your own rules (stop-losses, take-profits, dip buys, weekly buys), written in a form or in your
-    own words; during the beta a plan holds at most $100 of your money, and at most 25 plan accounts exist.
+- **The Danger Zone (opt-in, real money, a beta).** Chief trades for you from a separate account your wallet owns:
+  [its own section](#the-danger-zone).
 
-  Your wallet signs the setup and every withdrawal, stop, limit change and key removal. The trades inside run without a
-  signature each: the account's trading key holds two narrow permissions (buy and sell through Jupiter), the swap guard program
-  checks every swap, and the per-swap and daily limits and a stop flag live on chain. Only your wallet can take money
-  out. Chief charges no fee. Not audited: you can lose what you put in.
+## Screenshots
+
+![Chief's home page on the live site: "Know what's happening in your wallet, and why", "Nothing moves without your signature, unless you opt in to the Danger Zone.", a field to paste any Solana wallet, "See an example wallet", and the page's own illustration, labelled as made-up numbers](docs/screenshots/1-home.png)
 
 Screenshots from the live site, signed out (Dec 6 and 7, 2026; wallet addresses hidden):
 
@@ -73,7 +157,7 @@ Screenshots from the live site, signed out (Dec 6 and 7, 2026; wallet addresses 
 
 <img src="docs/screenshots/4-phone-why-it-moved.png" alt="The Tokenized stocks example on a phone: NVDAx and TSLAx each with a one-line reason for the day's move and when Chief wrote it" width="300" />
 
-## Try it in a minute
+## Use it with your own wallet
 
 From the home page:
 1. **Connect your wallet:** one signature to sign in (it costs nothing and can't move funds), and Chief's home becomes
@@ -82,20 +166,16 @@ From the home page:
 3. **See an example wallet:** the live demo wallet, read-only; "More examples" has three real public wallets
    (tokenized stocks, a memecoin trader, one big bet).
 
-### Chief's internals, for judges
-
 The app keeps internals out of a normal user's way. Add `?inside=1` to any address (or follow "Watch a look, call by
 call" on the How Chief works page, `/how`) to see them: the run console with every API call of a look (source,
-endpoint, status, time, credits and Claude's cost), each number's call under "Show the sources", call ids in each
+endpoint, status, time, credits and Claude's cost), each number's call under the **Sources** switch, call ids in each
 card's Why?, and the raw wallet or Solana error under a plain one. Receipts (`/r/<agent>/<run>?tx=<signature>`) lead
-with what was signed; "How this is verified" shows the fingerprints. The fingerprint is sha256 of
-`JSON.stringify({ id, wallet, startedAt, calls: calls.map(c => [c.id, c.path, c.status, c.at]), blocks, cardIds, headline })`,
-and the signed transaction's memo carries `chief:v1 run=<run id> h=<first 16 hex>`.
+with what was signed; "How this is verified" shows the fingerprints ([how the fingerprint is made](docs/receipts.md)).
 
 ## How the CoinGecko API is used
 
 CoinGecko is the agent's main data source. Every page's footer carries "Powered by CoinGecko API" with CoinGecko's
-logo. With `?inside=1`, every number on the page links back to the call it came from (turn on "Show the sources"),
+logo. With `?inside=1`, every number on the page links back to the call it came from (turn on the **Sources** switch),
 and the run console lists each call under "Data by CoinGecko API".
 
 | Endpoint | What for |
@@ -171,26 +251,28 @@ look about 8; a wallet with many tokens costs more.
   the two permissions, and for a plan, the return of its leftover fee SOL to your wallet (only to your wallet). Not
   audited.
 
-### If Chief shuts down
+## The Danger Zone
 
-The money stays in your account. Each Danger Zone account is your own Squads smart account, your wallet is its only
-signer, and the trading key can only swap through Jupiter back into the account. Squads, the swap guard (which can no
-longer change) and Jupiter all run without Chief.
+Opt-in, real money, a beta. Chief trades for you, without asking each time, from a separate account your wallet owns:
+a Squads smart account whose only owner is your wallet. Two ways to use it:
+- **Follow Breakout:** copy each new trade of Breakout, one of Bumpwise Traders' AI traders (allowlisted wallets
+  only).
+- **Set your plan:** your own rules (stop-losses, take-profits, dip buys, weekly buys), written in a form or in your
+  own words; during the beta a plan holds at most $100 of your money, and at most 25 plan accounts exist.
 
-What stops is trading, sales included. The trading keys exist only inside Chief's Worker (Chief's key as a Worker
-secret, each plan's key encrypted in that plan's own storage), so with Chief's servers off an open holding has no
-stop-loss and no exit. Withdrawing and removing the key are transactions Chief's server builds and your wallet signs:
-with Chief gone you keep the right to both, but there is no button for them. There is no way yet to withdraw with
-Chief completely gone; no page or script for it is built. Whether Squads' own app shows these accounts hasn't been
-checked. A plan's trading key also holds a little fee SOL (0.02 SOL at setup, plus any top-ups) that only Chief can
-send back to your wallet.
+Your wallet signs the setup and every withdrawal, stop, limit change and key removal. The trades inside run without a
+signature each: the account's trading key holds two narrow permissions (buy and sell through Jupiter), the swap guard
+program checks every swap, and the per-swap and daily limits and a stop flag live on chain (details under
+[How Solana is used](#how-solana-is-used)). Only your wallet can take money out. Chief charges no fee. Not audited: you
+can lose what you put in.
 
-So a shutdown would go in this order:
-1. Close new follows and new plans, and stop new buys: an empty `FOLLOW_WALLETS` stops new Breakout copies, an unset
-   `PLAN_OPEN` closes new plans, and `PLAN_BUYS_STOPPED=1` stops every plan's buys. Sales and withdrawals go on.
-2. Keep the site up for a stated period so owners can take their money out, and tell them.
-3. Owners withdraw what their accounts hold (USDC or tokens) and remove the key; each plan sends its fee SOL back.
-4. Only then turn off the servers and destroy the keys.
+## If Chief shuts down
+
+The money stays in your account: each Danger Zone account is your own Squads smart account and your wallet is its only
+signer. What stops is trading, sales included, since the trading keys exist only inside Chief's Worker. With Chief gone
+you keep the right to withdraw and to remove the key, but there is no button for them: there is no way yet to withdraw
+with Chief completely gone; no page or script for it is built. The full plan, and the order a shutdown would go in:
+[docs/shutdown.md](docs/shutdown.md).
 
 ## Other services
 
@@ -228,8 +310,8 @@ page and simulates every signature; nothing is sent.
 For real data, each feature needs its key in `.dev.vars`:
 - `COINGECKO_API_KEY` (a paid plan with the onchain wallet, holders, trades and tokenized-stock endpoints): every look
   at a wallet, the why, prices and the watcher.
-- `HELIUS_API_KEY`: reading wallets and sending transactions (without it, reads fall back to Solana's public RPC,
-  which is rate-limited).
+- `HELIUS_API_KEY`: reading wallets and sending transactions (without it, reading a wallet fails; building and
+  sending transactions and the Danger Zone's reads fall back to Solana's public RPC, which is rate-limited).
 - `ANTHROPIC_API_KEY`: Claude's wording, card choices and reading plain-word orders and rules (without it, the
   cards and the brief fall back to plain template wording).
 - `SESSION_SECRET`: signing in.
@@ -245,131 +327,16 @@ npx tsc --noEmit     # type check
 npm run test:chain   # the Danger Zone on a local copy of mainnet (needs Docker: starts Surfpool, builds the guard)
 ```
 
-The link preview card (`public/og.png`, named by the Open Graph and X tags in `index.html`) is made from
-`scripts/og-card.html` with the real logo files: after changing its wording or look, run `node scripts/make-og.mjs`.
-
-HTTPS doesn't depend on a Cloudflare rule: the page and its files (`public/_headers`) and every Worker answer
-(`src/worker/hsts.ts`) send `Strict-Transport-Security: max-age=2592000`, and a page that loads over plain http on a
-real host moves itself to https before anything else runs (the first script in `index.html`; never on localhost,
-`*.localhost`, `*.test` or a bare IP address). From an http page the agent's socket and every POST are refused as
-cross-site.
-
-The same places send the other browser protections: `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, and a `Content-Security-Policy` that only
-stops framing, `<base>`, plugins and forms posting elsewhere. The full policy (scripts, styles, images, connections)
-is sent as `Content-Security-Policy-Report-Only` for now: it blocks nothing, and a browser's console lists anything it
-would block. It allows the two inline scripts in `index.html` by hash, so after changing either one, put its new hash
-in `src/worker/hsts.ts` and `public/_headers` (`npm test` fails until you do and says which).
-
-To deploy your own copy (a Cloudflare account with Workers and Durable Objects):
-1. Pick your own Worker name and put it everywhere `chief` names the Worker, or the deploy refuses or still deploys as
-   `chief`: `name` in `wrangler.jsonc`; `ALLOWED` and the build path `dist/chief/wrangler.json` in
-   `scripts/check-target.mjs` (the deploy guard); and `--name chief` in the `deploy` script in `package.json`.
-2. Set each secret with `npx wrangler secret put <NAME>`.
-3. Run `npm run deploy`.
-4. For the Danger Zone, deploy the swap guard too (`programs/swap-guard/README.md`: `scripts/guard-build.sh`, then
-   `scripts/guard-deploy.mjs`), or point `FOLLOW_GUARD_PROGRAM` at the deployed one, and set its variables
-   (`src/worker/env.ts`). Without the guard's address the desks say the on-chain part is not configured; without
-   `FOLLOW_WALLETS` nobody is allowed into Follow Breakout; without `PLAN_KEY_WRAP` there are no plans. With
-   `PLAN_BUYS_STOPPED` set to `1`, no plan buys anything (rules that sell, and every money control, go on): set it with
-   `wrangler secret put PLAN_BUYS_STOPPED` (value 1) and remove it with `wrangler secret delete PLAN_BUYS_STOPPED`, as
-   a plain dashboard variable would be dropped by the next deploy.
+More for developers: [deploying your own copy](docs/deploy.md) (and the link preview card),
+[HTTPS and browser protections](docs/security-headers.md).
 
 ## Limits
 
-Chief is free, so the expensive work happens about once a day per person, and its result is **saved**: opening it
-again that day shows the saved result, free and uncounted. Only new expensive work counts. A person is your signed-in
-wallet; if you aren't signed in, it's your network (your IP address, or your IPv6 /64; sign-ins, new wallets and plan token checks per network count a
-whole IPv6 /48). Days are UTC days (they end at
-00:00 UTC); the page shows each count next to its button ("1 left today", "Used today, resets at 7:00 PM", in your own
-time), all of them under **Your limits** at the bottom of every page, and when each saved result was made ("Chief's look
-from 2:14 PM"). A refused request, or one that started no new work, is given back.
-
-| | Signed in | Not signed in |
-|---|---|---|
-| Chief's automatic check of your own wallet (every 4 hours) | not counted | — |
-| Run now on your own wallet | 1 a day | — |
-| Look at another wallet you paste | 1 a day per wallet, at most 5 different wallets a day | the same, at most 3 different wallets a day per network |
-| Open an example wallet (the demo or a sample) | free, not counted | free, not counted |
-| Why? on a holding | 1 a day per holding (the answer is saved for the day); at most 30 different holdings a day | the same, at most 10 a day |
-| Claude reading a standing order | 1 a day per order text (Confirm uses that reading); at most 20 different orders a day | — |
-| Looks from one network, everyone on it together | 75 a day | 75 a day |
-| Trade quotes (not runs, so a trade never gets stuck) | 30 an hour | — |
-| Cards built to sign | 30 an hour | — |
-| Receipt checks | 60 an hour | 30 an hour |
-| Sign-ins | 10 a day per wallet; 20 an hour per network | 20 an hour per network |
-
-Signing in or opening the page starts a fresh look only when the last one is older than the wallet's check interval
-(`CHECK_INTERVAL_S` in `src/worker/schedule.ts`, now every 4 hours); otherwise you see the saved look.
-
-- **Example wallets are free to open.** The demo and sample wallets on the home page take none of your looks and none
-  of your network's, and work when you have none left. Everyone sees the same saved look: a visit starts a fresh one
-  only when the example's last look began 4 hours ago or more (`PUBLIC_LOOK_GAP_MS`, the same check interval as every
-  wallet's own), however many people open it. While an example is awake its own check every 4 hours keeps it fresh, so
-  visits only fill a gap or wake one that slept a week without visits (that first visit looks at once); at most 6 visit
-  looks a day per example, besides its own checks and the price watcher's wake-ups. What they spend counts against the
-  looks-at-others share below. A visit also reads the example's trading ("This wallet's trading habits") once a day,
-  a few seconds after the visit and never slowing it, from the same share; when that share is used up, the panel says so.
-
-- **New wallets:** at most 25 new wallets a day sign in from one network. Chief starts up to 50 new agents a day
-  in all; past that a new wallet still signs in, and its scheduled checks start at the next 00:00 UTC (the page says
-  when), taking from that day's 50; if that day is full too, it waits for the next. Until then it looks when you open
-  the page or tap Run now. A wallet that signed in before is never held back.
-- **The shared daily budget** (Claude $25, CoinGecko 15,000 credits, Helius 7,000 credits a day) is spent by everyone
-  together. Looks at wallets other than your own (signed in or not, the demo and sample wallets too, and Why? on them)
-  may use at most 40% of each, so your own wallet's runs, the regular checks, cards and trades always keep the rest. Receipt checks don't draw on that share. When CoinGecko or Helius is used up, looks, regular checks,
-  Why? and trade quotes pause until 00:00 UTC, and the page says when they start again in your time. When Claude is used
-  up, Chief writes in plain wording until then.
-- A refused request answers `429` (or `503` when the shared budget is used up) with `Retry-After`. `GET /api/limits`
-  returns your own counts: for each limit `used`, `limit`, `window` and `resetsAt`.
-- **The Danger Zone's own allowances.** The follow desks (Breakout and plans) have their own 3,000 Helius credits a day
-  (the shared Helius plan is 10,000 in all: 7,000 above, 3,000 here), so desks and wallet agents can't use up each
-  other's. Every Solana request a desk makes is counted as it is made. When the desks' allowance is used up, there are
-  no new buys and no scheduled account reads until 00:00 UTC, and the desk's page says so; what protects money is never
-  held back by any cap: sales, stop-losses and backstops (with the reads they need), and the owner's controls
-  (withdraw, stop, revoke, putting the stop flag back). The shared price watcher keeps 2,000 of the day's CoinGecko
-  credits that only it may spend, so stop-losses and rules always have prices. Jupiter calls are counted too.
-- **A Breakout copy's buy rules** (what each copied buy must clear; sales are never held back by any of them): Breakout's
-  own pick is trusted, so there are no market tests of our own (liquidity, age, holders, top ten, category) and missing
-  market facts never refuse a copy. The mint's mint and freeze authority must be off, except for the issuers Bumpwise's
-  engine allows (the same list, in `src/core/follow/rules.ts`): wrapped and bridged majors (cbBTC, Wormhole's WETH,
-  WAVAX, WBTC and SPX, ZEC, wNEAR, HYPE) whose every authority set is one of their issuer's keys, and program minters
-  (ORE, ORCA) whose mint authority is exactly their minter's key and which have no freeze authority. Token-2022 tokens are refused for a transfer hook, a permanent delegate, pausable,
-  non-transferable, new accounts starting frozen, or a transfer fee over 1%; other features pass. Buying and selling
-  back at our size may lose at most 1% on Jupiter's quotes (with the test sale simulated through the sell permission),
-  a buy asks for at most 1% slippage, our price may be at most 1.5% over Breakout's fill and must stay above
-  Breakout's stop, and a ticket older than 5 minutes is never chased. Plans keep their own, fuller token rules.
-- **The on-chain limits** (the most one buy may spend and the most all buys may spend a day) are chosen at setup and
-  can be changed later by the owner ("Change limits" in the account's Manage sheet, both Breakout and plans): the
-  owner's wallet signs the old buy permission's removal and a new one with the new numbers (one transaction, or two
-  when they don't fit; nothing is bought in between, sales go on). The sell permission, the money, the stop flag and
-  who controls the account are untouched. Bounds: at least $1 a swap and never more than the day; Breakout up to $1,000
-  a day and $250 a swap (as at setup); a plan up to $100 a day, its beta limit, even above what it holds (at setup a
-  plan's daily cap can't exceed its deposit). The new permission starts a fresh day on chain; Chief's
-  own daily setting keeps counting the last 24 hours, and the owner's settings are lowered to fit new lower limits but
-  never raised by a change.
-- **Remove the key** (revoke) removes every live permission of the account, found from the smart account's own
-  numbering, not only the two on record; about fourteen fit one transaction, and any more go in a second. After a revoke
-  is sent, no change of the buy permission is sent or recorded, and the page shows a problem (never "revoked") while any
-  permission is still live.
-- **Plan token checks** (naming tokens, setting up a plan, changing its tokens): 300 a day for everyone together, at
-  most 60 of them from one network and 30 from one wallet; they need plans open to the wallet (`PLAN_OPEN`) and the
-  plan's warning accepted. A wallet may ask for 20 token checks an hour.
-- **Plans' public facts** (`GET /api/public/plans`, no sign-in): whether new plans are open to everyone (`PLAN_OPEN`
-  exactly `1` and plans configured), the plan account cap (`PLAN_ACCOUNT_CAP`, 25 unless set) and how many are taken,
-  nothing else; read once a minute for everyone, 120 asks an hour from one network. The Danger Zone shows them before
-  anyone signs in, with the beta's other facts: a plan holds at most $100, no fee from Chief, not audited.
-- **Pushes from Bumpwise:** at most 120 a minute from one address, cut before any signature is checked; only verified
-  pushes count toward the 60 a minute Bumpwise may send, and refused ones have their own limit of 30 a minute.
-- **Price alerts:** the watcher's 100 shared slots go first to the owners who last visited signed in; the demo and
-  sample wallets share 10 slots below every owner.
-
-Known and accepted: the 40% share is checked before a look, so looks already under way can take it a little past 40%;
-a look's Claude spend is measured as the change in that wallet's agent's day spend over the look, so anything else that
-agent spends on Claude in those seconds (for the demo and sample wallets, their own regular check) is counted in it; and two first sign-ins of one wallet at the same
-moment both take a new-wallet count.
-
-The numbers live in one table, `src/worker/limits.ts`.
+Chief is free, so the expensive work happens about once a day per person, and its result is saved: opening it again
+that day shows the saved result, free and uncounted. Chief's own checks of your wallet every 4 hours are never
+counted, and the example wallets are free to open. Everything else (looks at other wallets, Why?, standing orders,
+trade quotes, sign-ins, the shared daily budget, the Danger Zone's own allowances and buy rules, and the races known
+and accepted) is in [docs/limits.md](docs/limits.md). The numbers live in one table, `src/worker/limits.ts`.
 
 ## How it's built
 
@@ -419,4 +386,4 @@ the Apache License 2.0, and `src/web/qr.ts` keeps its MIT notice from Project Na
 
 ---
 
-Built by [Bumpwise Traders](https://bumpwise.dev) · Powered by [CoinGecko API](https://www.coingecko.com/en/api)
+Built by [Bumpwise Traders](https://bumpwise.dev) · Powered by [CoinGecko API](https://www.coingecko.com/en/api) · Data by CoinGecko API
