@@ -1,50 +1,16 @@
 // The page's one adapter to the agent's findings, what it caught over time, and whether a holding's why found a cause.
 //
-// The types below mirror, field for field, what the `findings` branch saves in ChiefState (core/types.ts `Findings`,
-// `Finding`, `CaughtItem`; chief-eval/finding-shape.md) and what the `whys-p5p6` branch exports as `whyHasCause`
-// (core/whyFresh.ts; chief-eval/why-shape.md). Neither is merged into this branch yet. Once they are, the swap is this
-// file alone: import those types and `whyHasCause` from core and delete the copies here.
-//
 // Until the agent saves findings, each reader falls back to what the state already carries: the trading reading's
 // habits for the headline, and the check-ins that woke on a sharp move for what Chief caught.
-import type { ChiefState, Fact, HoldingWhy } from "../core/types";
+import type { ChiefState } from "../core/types";
 import { tradingIsCurrent } from "../core/tradingFresh";
 import { checkInLineForOther } from "../core/checkin";
 import { eventText } from "./ui/format";
 
-// ------------------------------------------------------------------------------- the agent's shape (finding-shape.md)
-
-export type FindingKind =
-  | "not_counted"
-  | "thin_market"
-  | "paid_vs_now"
-  | "move_cause"
-  | "caught_move"
-  | "added_to_fallers"
-  | "rebuy_after_loss"
-  | "hold_losers"
-  | "one_token"
-  | "stock_moved"
-  | "housekeeping"
-  | "quiet";
-
-/** One finding about the wallet: finished text written by code (shown as it is), with every number in it a figure. */
-export type Finding = {
-  kind: FindingKind;
-  rule: 0 | 1 | 2 | 3 | 4 | 5 | 6;
-  line: string;
-  figures: Fact[];
-  mint?: string;
-  at: string;
-  usd?: number;
-};
-/** 1 to 3 items, strongest first; "nothing stands out" is exactly one item of kind "quiet". */
-export type Findings = { at: string; items: Finding[] };
-
-/** What the agent saves of its history: sharp moves the watcher caught (newest first) and its latest checks. */
-export type CaughtItem =
-  | { kind: "move"; at: string; runId: string; mint: string; symbol: string | null; changePct: number; windowMinutes: number; usd: number | null; why: string | null; cause: boolean }
-  | { kind: "check"; at: string; runId: string; headline: string; cards: number };
+// The agent's shape (core/types.ts) and the why rule (core/whyFresh.ts), re-exported for the page.
+import type { CaughtItem, FindingKind, Finding, Findings } from "../core/types";
+export type { CaughtItem, FindingKind, Finding, Findings };
+export { whyHasCause, WHY_CAUSE_ANSWERS, WHY_COMPARISON_ANSWERS } from "../core/whyFresh";
 
 type WithFindings = ChiefState & { findings?: Findings | null; caught?: CaughtItem[] };
 
@@ -125,36 +91,6 @@ export function checkedOf(state: ChiefState | null | undefined): { count: number
   if (!runs.length) return null;
   const since = runs.reduce((t, r) => (Date.parse(r.at) < Date.parse(t) ? r.at : t), runs[0]!.at);
   return { count: runs.length, since };
-}
-
-// ------------------------------------------------------------------------- whyHasCause (why-shape.md, a copy for now)
-
-/** The case file's causes: an answer with one of these names what moved the price. */
-export const WHY_CAUSE_ANSWERS: ReadonlySet<string> = new Set([
-  "liquidity_pulled",
-  "thin_trading",
-  "one_wallet_sold",
-  "one_wallet_bought",
-  "sector_move",
-  "big_sells_dominate",
-  "big_buys_dominate",
-  "holders_falling",
-  "young_pool",
-  "holders_growing",
-  "heavy_trading",
-]);
-/** A comparison with the bigger price it stands for: a coin, or a tokenized stock's other versions. */
-export const WHY_COMPARISON_ANSWERS: ReadonlySet<string> = new Set(["same", "apart", "beyond", "unmoved"]);
-const NAMES_NOTHING = /^(no clear cause|nothing (in its|stood out|in what)|a small move for one day|it moved with the (wider )?market)/i;
-
-/**
- * Whether a holding's why names a cause or a comparison, so its row may show the line. A quiet answer ("nothing stood
- * out", a small move, only the market or the news) shows none. A why saved without its basis is judged by its sentence.
- */
-export function whyHasCause(why: HoldingWhy | null | undefined): boolean {
-  if (!why) return false;
-  if (why.basis) return WHY_CAUSE_ANSWERS.has(why.basis.answer) || WHY_COMPARISON_ANSWERS.has(why.basis.answer);
-  return !!why.verdict && !NAMES_NOTHING.test(why.verdict.trim());
 }
 
 /** The first sentence of a why's answer, and the rest: the opened answer leads with the reason, in one sentence. */

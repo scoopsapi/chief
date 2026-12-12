@@ -20,7 +20,7 @@ import { cleanText } from "./sanitize";
 import { spamReason, thinMarketReason } from "./spam";
 import { tradingIsCurrent } from "./tradingFresh";
 import { judge } from "./verdict";
-import { whyHoldsNow, whyIsCurrent } from "./whyFresh";
+import { whyHasCause, whyHoldsNow, whyIsCurrent } from "./whyFresh";
 import type { CaughtItem, Fact, Finding, FindingKind, HoldingRow, HoldingWhy, Portfolio, RwaInfo, TradingAnalysis, TradingFinding, WalletSnapshot } from "./types";
 
 // ------------------------------------------------------------------------------------------- our thresholds
@@ -91,7 +91,7 @@ export type FindingInput = {
   emptyAccounts?: { count: number; lamports: number } | null;
   /** The sharp moves the watcher caught (state.caught), newest first. */
   caught?: CaughtItem[];
-  /** Whether a why names a real cause: the why rules' own test when one is given (why.ts whyHasCause), else whyHasCauseHere. */
+  /** Whether a why names a real cause: the why rules' own test (whyFresh.ts whyHasCause) unless one is given. */
   hasCause?: (w: HoldingWhy) => boolean;
 };
 
@@ -281,7 +281,7 @@ const moveFloor = (input: FindingInput) => Math.max(MOVE_MIN_USD, MOVE_MIN_SHARE
 
 /** Rule 2b: a holding's move over the last day, with a real cause found. */
 function moveCause(input: FindingInput): Draft | null {
-  const hasCause = input.hasCause ?? whyHasCauseHere;
+  const hasCause = input.hasCause ?? whyHasCause;
   const at = Date.parse(input.at);
   const best = counted(input)
     .filter((r) => finite(r.change24hPct))
