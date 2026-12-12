@@ -104,12 +104,14 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     expect(tops[2]).toBeLessThan(tops[3]);
     expect(await page.locator(".holdings .holding").count()).toBeGreaterThan(1);
     expect(await page.locator(".holdings .holding").first().innerText()).toMatch(/\$/);
-    // The brief arrives from the first run, written by "Claude" with code's figures in it; the page shows its lines
-    // after the first, which only restates the total the page already leads with.
-    await expect.poll(async () => (await chief.state(A.address)).brief?.lines[0] ?? "", { timeout: 15_000 }).toMatch(/^Your wallet is \$[\d,]+\.\d\d\.$/);
+    // The brief arrives from the first run. Since Dec 12 it never restates the total the page already leads with (this
+    // world's Claude tries, "Your wallet is {b1}.", and code refuses it), and no mover here has a reason found: what is
+    // left is the housekeeping line, and the page shows just that.
+    await expect.poll(async () => (await chief.state(A.address)).brief?.lines.length ?? 0, { timeout: 15_000 }).toBe(1);
     const lines = (await chief.state(A.address)).brief!.lines;
-    await expect.poll(() => page.locator(".brief-lines li").first().textContent(), { timeout: 15_000 }).toBe(lines[1]);
-    expect(await page.locator(".brief-lines li", { hasText: lines[0]! }).count()).toBe(0);
+    expect(lines[0]).toMatch(/^Housekeeping: /);
+    await expect.poll(() => page.locator(".brief-lines li").allTextContents(), { timeout: 15_000 }).toEqual(lines);
+    expect(await page.locator(".brief-panel").innerText()).not.toMatch(/Your wallet is/);
     // No "SOL recovered" hero and no clean-up card on the page: they wait in the Clean up sheet (and the folded
     // "Get SOL back" block), with the dollars to get back on the button.
     expect(await page.locator(".qa", { hasText: "Clean up" }).innerText()).toMatch(/\+\$\d/);

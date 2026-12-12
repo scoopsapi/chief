@@ -6,7 +6,7 @@ import { CallLog, noCache } from "../src/core/calls";
 import { CoinGecko } from "../src/core/cg";
 import { formatPct, formatPrice, investigate, judge, MAX_CALLS, roundTo15, windowFor, type Evidence } from "../src/core/investigate";
 import { explainHolding } from "../src/core/why";
-import { whyFits, whyHoldsNow } from "../src/core/whyFresh";
+import { whyFits, whyHasCause, whyHoldsNow } from "../src/core/whyFresh";
 import type { Candidate, CaseFile, WalletSnapshot } from "../src/core/types";
 import type { RwaDetail } from "../src/core/rwa";
 
@@ -255,7 +255,8 @@ describe("investigate: a fresh pump.fun token on PumpSwap", () => {
     expect(section(c, "liquidity").finding).toMatch(/net \$8,000\.00 of liquidity removed in 24 hours, about 57% of the pool/);
     const t = section(c, "trades");
     expect(t.finding).toMatch(/^3 trades over \$10\.00 .* from 2 wallets: \$4,800\.00 sold, \$200\.00 bought \(net selling \$4,600\.00\)\. Biggest sell \$4,500\.00 by 9xQe…VFin\./);
-    expect(c.reasonCodes).toEqual(["moved_down_55pct_60m", "liquidity_pulled", "one_wallet_sold", "big_sells_dominate"]);
+    // The pool opened under 6 hours ago (Dec 12, P5): a brand-new pool is a cause too, after the named actors.
+    expect(c.reasonCodes).toEqual(["moved_down_55pct_60m", "liquidity_pulled", "one_wallet_sold", "big_sells_dominate", "young_pool"]);
     expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("liquidity was pulled: about 57% of its main pool removed in 24 hours");
     expect(c.facts.find((f) => f.label === "also behind the move (our rules)")!.display).toBe("one wallet (9xQe…VFin) sold $4,800.00 net, 48% of the pool's trading in 1 hour");
     expect(c.severity).toBe("high");
@@ -637,7 +638,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   it("ZEC, a bridged copy of Zcash: Zcash itself fell about as far, so that is the answer, and the headline keeps its dollar signs", async () => {
     const { w, urls, log } = await why(ZEC, -8.6, zecRoutes(-8.4));
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
-    expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.also).toEqual([`In the news: "${HEADLINE}" (Crypto.news)`]);
     expect(w.basis).toMatchObject({ other: { kind: "coin", pct: -8.4 }, answer: "same", isSol: false }); // saved, so it shows only while today's figure agrees
     expect(w.checked.find((c) => c.title === "News")!.finding).toContain("below $800");
     expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/\$254,278\.18 sold, \$142,611\.86 bought \(net selling \$111,666\.32\)/);
@@ -654,12 +655,15 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   it("ZEC when Zcash itself barely moved: this token's own market, said plainly", async () => {
     const { w } = await why(ZEC, -8.6, zecRoutes(-0.4));
     expect(w.verdict).toBe("Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only −0.4% over the day, so this move is this token's own market.");
-    expect(w.also[0]).toBe(`It is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(w.also[0]).toBe(`In the news: "${HEADLINE}" (Crypto.news)`);
   });
 
   it("ZEC when CoinGecko does not answer for Zcash: the case file's own answer, headline intact", async () => {
     const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), markets: { status: 500, body: {} } });
-    expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+    // Dec 12 (P6): nothing found is one line; the headline is context under it, never the reason.
+    expect(w.verdict).toBe("Nothing stood out in its trades, holders or sector today.");
+    expect(w.also).toEqual([`In the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.basis!.answer).toBe("in_the_news");
   });
 
   it("DOGE-1, +6.2% on $696.96 of trading: it barely traded, said as one answer with its sector after it", async () => {
@@ -679,7 +683,8 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   });
   it("$4,000 of trading on a $2,000,000 pool cannot have moved it 9%: not \"barely traded\"", async () => {
     const { w } = await why(DOGE1, -9, { info: info(DOGE1, "DOGE-1", null, []), pool: flatPool(DOGE1_POOL, DOGE1, "-9", "2000000", "4000"), trades: { data: [trade("sell", 900, wallet(0), 3), trade("buy", 400, wallet(1), 5)] } });
-    expect(w.verdict).toBe("No clear cause found");
+    expect(w.verdict).toBe("Nothing stood out in its trades, holders, news or sector today.");
+    expect(w.also).toEqual([]);
   });
   it("a thin token that simply moved with SOL gets the market answer, with no \"barely traded\" beside it", async () => {
     const sells = [trade("sell", 197.05, wallet(0), 1), trade("sell", 120, wallet(1), 4), trade("sell", 80, wallet(2), 6)];
@@ -857,8 +862,11 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   it("sixth review, pinned: a coin or stock whose figure could not be read never gets \"nothing token-specific stands out\"", async () => {
     const down = { ...zecRoutes(-8.4), markets: { status: 500, body: {} } };
     const up = (await why(ZEC, 2.9, down, 4)).w;
-    expect(up.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
-    expect(up.basis!.answer).toBe("in_the_news");
+    // Dec 12 (P6): under 3% a headline is not shown at all, so this is the small move's one line (it names only its
+    // trades, holders, news and sector, all read), with nothing under it.
+    expect(up.verdict).toBe("Nothing stood out in its trades, holders, news or sector today.");
+    expect(up.also).toEqual([]);
+    expect(up.basis!.answer).toBe("small");
     expect(up.basis!.evidence.unread).toContain("comparison");
     const fell = (await why(ZEC, -4, down, -4)).w;
     expect(fell.verdict).not.toMatch(/moved with the market|token-specific/);
@@ -878,37 +886,42 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   it("seventh review: each sentence that says nothing stood out, with each part it names failing in turn", async () => {
     const answer = async (pct: number, routes: Routes, sol: number) => (await why(DOGE1, pct, routes, sol)).w;
     // Everything read: the small move and the market answers, as before.
-    expect((await answer(1.5, allRead(), -0.5)).verdict).toBe("A small move for one day: nothing in its trades, holders, news or sector stands out.");
+    expect((await answer(1.5, allRead(), -0.5)).verdict).toBe("Nothing stood out in its trades, holders, news or sector today.");
     expect((await answer(-4, allRead(), -4)).verdict).toBe("It moved with the market: SOL itself moved −4.0% over the day, and nothing token-specific stands out.");
     expect((await answer(-4, allRead("pumpswap"), -4)).verdict).toMatch(/^It moved with the market/);
     // The small move names trades, holders, news and sector; info failing leaves news and sector unknown too.
     for (const part of ["trades", "pool", "holders", "news", "insights", "sector", "info"] as const) {
       const w = await answer(1.5, { ...allRead(), [part]: failing }, -0.5);
-      expect(w.verdict, part).toBe("No clear cause found");
+      expect(w.verdict, part).toBe("No clear cause found; some checks could not be read this time.");
     }
     // The market sentence also names the token's identity and, on a pool CoinGecko tracks them for, liquidity events.
     for (const part of ["trades", "pool", "holders", "news", "insights", "sector", "info"] as const) {
       const w = await answer(-4, { ...allRead(), [part]: failing }, -4);
-      expect(w.verdict, part).toBe("No clear cause found");
+      expect(w.verdict, part).toBe("No clear cause found; some checks could not be read this time.");
       expect(w.basis!.answer, part).toBe("no_clear_cause");
     }
-    expect((await answer(-4, { ...allRead("pumpswap"), liquidity: failing }, -4)).verdict).toBe("No clear cause found");
+    // Liquidity events failing: no market answer (it names them), but the quiet line names only what was read.
+    const liq = await answer(-4, { ...allRead("pumpswap"), liquidity: failing }, -4);
+    expect(liq.verdict).toBe("Nothing stood out in its trades, holders, news or sector today.");
+    expect(liq.basis!.answer).toBe("no_clear_cause");
     // SOL's own sentence names its trades.
     const sol = (routes: Routes) => why(SOL, -5, routes, -5).then((r) => r.w.verdict);
     expect(await sol({})).toBe("It moved with the wider market; nothing in its own trades stands out.");
-    expect(await sol({ pool: failing })).toBe("No clear cause found"); // its main pool, so its trades, never read
+    expect(await sol({ pool: failing })).toBe("No clear cause found; some checks could not be read this time."); // its main pool, so its trades, never read
   });
   it("seventh review, pinned: the coin behind a wrapped token never identified, and a token whose every read failed", async () => {
     // ZEC with CoinGecko's /search failing (the coin never identified), own −4, SOL −4: before, "It moved with the market".
     const zec = (await why(ZEC, -4, { ...zecRoutes(-40), search: { status: 500, body: {} } }, -4)).w;
-    expect(zec.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+    // Dec 12 (P6): its news counts as not read (the headline may be about another coin), so no headline at all.
+    expect(zec.verdict).toBe("No clear cause found; some checks could not be read this time.");
+    expect(zec.also).toEqual([]);
     expect(zec.basis!.evidence.unread).toEqual(expect.arrayContaining(["coin", "news"]));
     // A plain token with every read failing: before, "A small move for one day" at −2% and "It moved with the market" at −6%.
     const down = Object.fromEntries((["info", "pool", "topPools", "holders", "trades", "news", "insights", "sector", "liquidity"] as const).map((k) => [k, { status: 500, body: {} }])) as Routes;
     const at2 = (await why(DOGE1, -2, down, -0.5)).w;
     const at6 = (await why(DOGE1, -6, down, -5)).w;
-    expect(at2.verdict).toBe("No clear cause found");
-    expect(at6.verdict).toBe("No clear cause found");
+    expect(at2.verdict).toBe("No clear cause found; some checks could not be read this time.");
+    expect(at6.verdict).toBe("No clear cause found; some checks could not be read this time.");
     expect(at6.basis!.evidence.unread).toEqual(expect.arrayContaining(["info", "trades", "holders", "news", "sector"]));
   }, 30_000);
   it("fourth review, pinned: the sector answer at −10% (Meme −19%) is shown at −10%, not at −5.1% or −0.5%", async () => {
@@ -925,14 +938,14 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     expect(whyHoldsNow(thin, 6.2, NOW.getTime())).toBe(true);
     expect(whyHoldsNow(thin, 12.6, NOW.getTime())).toBe(false); // too far for $696.96 of trading on $44,528.53 to move it
     const small = (await why(DOGE1, 1.5, big(), -0.5)).w;
-    expect(small.verdict).toBe("A small move for one day: nothing in its trades, holders, news or sector stands out.");
+    expect(small.verdict).toBe("Nothing stood out in its trades, holders, news or sector today.");
     expect(whyHoldsNow(small, 2.4, NOW.getTime())).toBe(true);
     expect(whyHoldsNow(small, 4.1, NOW.getTime())).toBe(false);
   });
   it("fourth review: ZEC −3.1% while Zcash fell 40% and SOL −3.0%: the coin's much bigger move is the answer, never the market's", async () => {
     const { w } = await why(ZEC, -3.1, zecRoutes(-40), -3.0);
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, but Zcash itself fell 40% over the day, further than this token, so this token did not simply follow Zcash's price.");
-    expect(w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.also).toEqual([`In the news: "${HEADLINE}" (Crypto.news)`]);
     expect(w.basis).toMatchObject({ other: { kind: "coin", pct: -40 }, answer: "beyond" });
     expect(JSON.stringify(w)).not.toMatch(/follows Zcash's price:|moved only|moved with the market/);
   });
@@ -951,13 +964,13 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     expect(urls.filter((u) => u.includes("/coins/markets"))).toHaveLength(2);
     const call = log.records.find((r) => r.path === "/coins/markets")!;
     expect(call).toMatchObject({ status: 429, credits: 2 });
-    expect(w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(w.verdict).toBe("Nothing stood out in its trades, holders or sector today.");
   });
   it("a coin answer keeps the warnings under it: liquidity pulled (the case file's main finding) and holders leaving", async () => {
     const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), pool: pulled(ZEC_POOL, ZEC, "-8.6", 3_000_000), liquidity: removed(4_500_000), holders: leaving });
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
-    // Warnings first, then plain context (the news count); the coin's own answer has no headline here.
-    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Holders are leaving: -10% holders in 24 hours", "CoinGecko has 1 news item about it from the last 48 hours"]);
+    // Warnings first, then the headline as context (Dec 12: never a bare count of news items).
+    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Holders are leaving: -10% holders in 24 hours", `In the news: "${HEADLINE}" (Crypto.news)`]);
   });
   it("a tokenized-stock answer keeps liquidity pulled under it and drops the competing explanations", async () => {
     const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
@@ -978,7 +991,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   it("ZEC: its month (with the week when that went the other way) as the first line under the answer, from the same one call", async () => {
     const { w, log, urls } = await why(ZEC, -8.6, zecRoutes(-8.4, -12, 41));
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
-    expect(w.also).toEqual(["Zcash is still up 41% over the past 30 days, though down 12% over the past week.", `It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.also).toEqual(["Zcash is still up 41% over the past 30 days, though down 12% over the past week.", `In the news: "${HEADLINE}" (Crypto.news)`]);
     expect(urls.filter((u) => u.includes("/coins/"))).toHaveLength(1);
     expect(w.callIds).toContain(log.records.find((r) => r.path === "/coins/markets")!.id);
   });
@@ -997,11 +1010,11 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   });
   it("the call timing out: the case file's own answer, nothing broken; no week or month from CoinGecko: no line", async () => {
     const timedOut = await why(ZEC, -8.6, { ...zecRoutes(-8.4, -12, 41), markets: "TIMEOUT" });
-    expect(timedOut.w.verdict).toBe(`Nothing in its trades, holders or sector explains it, but it is in the news: "${HEADLINE}" (Crypto.news)`);
+    expect(timedOut.w.verdict).toBe("Nothing stood out in its trades, holders or sector today.");
     expect(timedOut.log.records.find((r) => r.path === "/coins/markets")).toMatchObject({ status: "timeout", credits: 0 });
     const young = await why(ZEC, -8.6, zecRoutes(-8.4));
     expect(young.w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
-    expect(young.w.also).toEqual([`It is in the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(young.w.also).toEqual([`In the news: "${HEADLINE}" (Crypto.news)`]);
   });
   it("a tokenized stock: its versions' month and week (each the middle of at least two), as the first line under the answer", async () => {
     const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
@@ -1014,6 +1027,54 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     // Young versions: one with a month, none with a week: nothing said about the longer view.
     const { w: young } = await why(STOCK, -6.2, { ...base, markets: rowsOf({ "tesla-a": [-6.1, null, 3], "tesla-b": [-5.9], "tesla-c": [-6.4] }) }, -0.5, rwa);
     expect(young.also).toEqual([]);
+  });
+
+  // Dec 12 (P6): one rule for every surface. A why counts as found only when it names a cause or a comparison; a quiet
+  // answer is one line; a headline is context under a move of 3% or more, never the reason.
+  const lines = (w: { verdict: string; also: string[] }) => [w.verdict, ...w.also];
+  it("P6: no line is a headline under a move below 3%, whatever the answer", async () => {
+    for (const pct of [-2.99, -2, -0.5, 0, 0.5, 2, 2.99])
+      for (const coin of [rowsOf({ zcash: [-8.4] }), rowsOf({ zcash: [-0.4] }), rowsOf({ zcash: [20] }), rowsOf({})])
+        for (const sol of [-0.5, -4]) {
+          const { w } = await why(ZEC, pct, { ...zecRoutes(-8.4), markets: coin }, sol);
+          const all = lines(w).join(" | ");
+          expect(all, `${pct} ${JSON.stringify(coin)} ${sol}`).not.toContain("Zcash price falls");
+          expect(all).not.toMatch(/in the news/i);
+        }
+  });
+  it("P6: from 3%, the headline is context under the answer, never its reason", async () => {
+    for (const pct of [-3, 3, -8.6]) {
+      const { w } = await why(ZEC, pct, { ...zecRoutes(-8.4), markets: rowsOf({}) }, -0.5);
+      expect(w.verdict).not.toContain("Zcash price falls");
+      expect(w.also.filter((a) => a.includes("Zcash price falls"))).toEqual([`In the news: "${HEADLINE}" (Crypto.news)`]);
+    }
+  });
+  it("P6: a quiet answer is one line, with at most the headline under it", async () => {
+    const quiet = [
+      (await why(DOGE1, 1.5, allRead(), -0.5)).w,
+      (await why(DOGE1, -7, allRead(), -0.5)).w,
+      (await why(DOGE1, 12, { ...allRead(), sector: { data: [60, 61, 62, 63, 64].map((h24, i) => ({ id: `solana_P${i}`, attributes: { price_change_percentage: { h24: String(h24) } }, relationships: { base_token: { data: { id: `solana_T${i}` } } } })) } }, -0.5)).w,
+      (await why(ZEC, -8.6, { ...zecRoutes(-8.4), markets: rowsOf({}) }, -0.5)).w,
+    ];
+    for (const w of quiet) {
+      expect(whyHasCause(w), w.verdict).toBe(false);
+      expect(w.verdict).toMatch(/^Nothing stood out in its trades, holders(, news)? or sector today\.$/);
+      expect(w.also.every((a) => a.startsWith("In the news: "))).toBe(true);
+    }
+    // Its sector rose 62% while it rose 12%: context only, so not a second line under the quiet answer (the sector
+    // check behind the fold still says it).
+    expect(quiet[2].also).toEqual([]);
+    expect(quiet[2].checked.find((c) => c.title === "Its sector")!.finding).toMatch(/\+62%/);
+    expect(quiet[3].also).toEqual([`In the news: "${HEADLINE}" (Crypto.news)`]);
+  });
+  it("P6: whyHasCause on whys the case file really makes: causes and comparisons yes, quiet and market answers no", async () => {
+    expect(whyHasCause((await why(ZEC, -8.6, zecRoutes(-8.4))).w)).toBe(true); // follows Zcash
+    expect(whyHasCause((await why(ZEC, -8.6, zecRoutes(-0.4))).w)).toBe(true); // not Zcash's price
+    expect(whyHasCause((await why(DOGE1, 6.2, doge("6.2"), -0.5)).w)).toBe(true); // barely traded
+    expect(whyHasCause((await why(DOGE1, -10, big(-19), -2.1)).w)).toBe(true); // its sector
+    expect(whyHasCause((await why(DOGE1, 1.5, big(), -0.5)).w)).toBe(false); // a small move
+    expect(whyHasCause((await why(DOGE1, -4, allRead(), -4)).w)).toBe(false); // moved with the market
+    expect(whyHasCause((await why(SOL, -5, {}, -5)).w)).toBe(false); // SOL with the wider market
   });
 });
 

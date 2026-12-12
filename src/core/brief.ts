@@ -1,6 +1,9 @@
 // "Since you last looked": what changed in the wallet between the owner's previous visit and now. Code works out the
-// changes and turns them into facts; Claude writes two to four short lines citing those facts as {bN}; code fills in
+// changes and turns them into facts; Claude writes one to four short lines citing those facts as {bN}; code fills in
 // every number. Little changed, or Claude unavailable: plain lines from a template.
+// Only real lines (Dec 12): never the wallet's total or its change, which the page shows right above the brief; a mover
+// only with a reason that names something (whyHasCause). With nothing real left, the brief has no lines at all, and the
+// page says so ("Nothing else stands out").
 // What waits for a decision is never in the brief: a brief is kept for hours, while cards come and go with each check and
 // each signature. The page's own status line above it counts the open cards live (NEEDS_YOU), so the two never disagree.
 import type Anthropic from "@anthropic-ai/sdk";
@@ -13,7 +16,7 @@ import { comparableThenUsd, type StoredSnapshot } from "./portfolio";
 import { isSpam } from "./spam";
 import type { Brief, Fact, HoldingRow, HoldingWhy, MarketMood, Portfolio } from "./types";
 import type { DeskNote } from "./bumpwise";
-import { whyHoldsNow, whyIsCurrent } from "./whyFresh";
+import { whyHasCause, whyHoldsNow, whyIsCurrent } from "./whyFresh";
 
 /** Our rules for what counts as a move worth a line: at least this much in price... */
 export const MOVER_MIN_PCT = 3;
@@ -65,9 +68,12 @@ const endSentence = (t: string) => (/[.!?…]$/.test(t.trim()) ? t.trim() : `${t
 
 /**
  * One mover as one finished line: what it did, what that did to the wallet, and why (code's verdict, then a headline
- * when the verdict is another answer and the look found one). Code joins it, so the reason is never pasted into a
- * sentence of Claude's that already says the same thing ("though the news shows: It is in the news: ...").
- * A why explains the last day's move, so it is used only when it cannot contradict the line. What decides:
+ * as context when the look found one). `why` is null when there is no reason to give: then the brief leaves the mover
+ * out (the holdings list shows its move), and `line` is only what it did. Code joins it, so the reason is never pasted into a
+ * sentence of Claude's that already says the same thing ("though the news shows: In the news: ...").
+ * A why explains the last day's move, so it is used only when it names something and cannot contradict the line. What
+ * decides:
+ * - the answer: a cause or a comparison (whyHasCause), never "nothing stood out" or "moved with the market";
  * - the look: made with today's rules (whyIsCurrent), still fitting the holding's 24-hour move now (whyHoldsNow: under
  *   12 hours old, not flipped, not drifted far, and the same rule giving the same answer at today's move as at the
  *   look's), and its own move the same way as the day's move now, so a reason about a
@@ -90,6 +96,7 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
   const looked = w?.changePct ?? null; // the move the look explained (up to 12 hours old)
   const why =
     whyIsCurrent(w) &&
+    whyHasCause(w) &&
     whyHoldsNow(w, day, Date.parse(input.at)) &&
     day !== null &&
     looked !== null &&
@@ -100,7 +107,7 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
       : null;
   if (!why || day === null) return { line: move, why: null };
   const dayWords = m.basis === "since" ? [`Over the last day it ${day < 0 ? "fell" : "rose"} ${pctText(Math.abs(day)).replace(/^\+/, "")}.`] : [];
-  const headline = !why.verdict.includes('"') ? why.also.find((a) => /^It is in the news: "/.test(a)) : undefined;
+  const headline = !why.verdict.includes('"') ? why.also.find((a) => /^In the news: "/.test(a)) : undefined;
   return { line: [move, ...dayWords, endSentence(why.verdict), ...(headline ? [endSentence(headline)] : [])].join(" "), why };
 }
 
@@ -109,7 +116,6 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
 type Mover = { mint: string; symbol: string; pct: number; usd: number; basis: "since" | "24h" };
 
 const pctText = (n: number) => (Math.abs(n) < 0.05 ? "unchanged" : `${n > 0 ? "+" : "−"}${Math.abs(n).toFixed(Math.abs(n) >= 10 ? 0 : 1)}%`);
-const usdSigned = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${formatUsd(Math.abs(n))}`;
 const label = (r: { symbol: string | null; mint: string }) => cleanText(r.symbol ?? "", 16) || `${r.mint.slice(0, 4)}…`;
 
 /**
@@ -176,19 +182,14 @@ export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; 
   const thenV = input.then ? comparableThenUsd(input.then, input.now) : null;
   const changePct = nowV != null && thenV != null && thenV > 0 ? ((nowV - thenV) / thenV) * 100 : null;
 
-  if (nowV != null) add({ label: `what ${v.wallet} is worth now (everything CoinGecko can price, SOL included)`, value: nowV, unit: "usd", display: formatUsd(nowV) });
-  if (thenV != null && nowV != null && changePct != null) {
-    add({ label: `what it was worth ${v.whenLooked}`, value: thenV, unit: "usd", display: formatUsd(thenV) });
-    add({ label: `the change ${v.sinceLooked}, in dollars`, value: nowV - thenV, unit: "usd", display: usdSigned(nowV - thenV) });
-    add({ label: `the change ${v.sinceLooked}, in percent`, value: changePct, unit: "pct", display: pctText(changePct) });
-  } else if (input.now.change24hPct != null) {
-    add({ label: `the change in ${v.its} holdings' value over 24 hours, from each one's 24-hour price change`, value: input.now.change24hPct, unit: "pct", display: pctText(input.now.change24hPct) });
-  }
+  // No fact for the wallet's total or its change (since the last look, or over 24 hours): the page shows both right
+  // above the brief, so a line restating them is filler. The change still decides whether little changed (`quiet`).
   const ms = movers(input);
   for (const m of ms) {
     const { line, why } = moverLine(m, input);
     const callIds = why ? ids(input.now.callIds, why.callIds) : input.now.callIds;
-    add({ label: `what ${m.symbol} did, what that did to ${v.its} holding, and why (our rules, from CoinGecko's trades, holders, news and sector data): ${FINISHED}`, value: line, unit: "text", display: line, callIds, ours: true });
+    // A mover with no reason that names something is not a line: its move is on the holdings list already.
+    if (why) add({ label: `what ${m.symbol} did, what that did to ${v.its} holding, and why (our rules, from CoinGecko's trades, holders, news and sector data): ${FINISHED}`, value: line, unit: "text", display: line, callIds, ours: true });
     const note = input.deskNotes?.[m.mint];
     if (note && input.market) {
       const said = `Bumpwise Traders' ${note.trader} trader on ${m.symbol} (${note.outcome}): "${endSentence(note.note)}"`;
@@ -211,24 +212,17 @@ export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; 
   return { facts, quiet: soon || (input.then !== null && calm), movers: ms, changes, changePct, thenUsd: thenV };
 }
 
-/** Plain lines from the facts, used when little changed or Claude is unavailable. */
+/** Plain lines from the facts, used when little changed or Claude is unavailable. Never the total or its change; none
+ * at all when nothing real is left (the page says so). */
 export function templateLines(input: BriefInput, b = briefFacts(input)): string[] {
   const nowV = input.now.valueUsd;
   const v = voice(input);
   const lines: string[] = [];
   if (nowV == null) return [`I couldn't price ${v.its} holdings this time; I'll try again at the next check.`];
-  if (b.changePct !== null) {
-    const thenV = b.thenUsd!;
-    lines.push(
-      Math.abs(b.changePct) < QUIET_PCT
-        ? `Little has changed: ${v.wallet} is ${formatUsd(nowV)}, ${b.changePct >= 0 ? "up" : "down"} ${Math.abs(b.changePct).toFixed(1)}%.`
-        : `${v.Wallet} is ${formatUsd(nowV)}, ${usdSigned(nowV - thenV)} (${pctText(b.changePct)}) ${v.sinceLooked}.`,
-    );
-  } else {
-    const d = input.now.change24hPct;
-    lines.push(d != null ? `${v.Wallet} is ${formatUsd(nowV)}, ${pctText(d)} over 24 hours.` : `${v.Wallet} is ${formatUsd(nowV)}.`);
+  for (const m of b.movers) {
+    const { line, why } = moverLine(m, input);
+    if (why) lines.push(line);
   }
-  for (const m of b.movers) lines.push(moverLine(m, input).line);
   if (b.changes.added.length) lines.push(`New in ${v.wallet}: ${b.changes.added.join(", ")}.`);
   if (b.changes.gone.length) lines.push(`No longer in ${v.wallet}: ${b.changes.gone.join(", ")}.`);
   if (input.ordersTripped.length) lines.push(`${input.ordersTripped.length === 1 ? "A standing order" : `${input.ordersTripped.length} standing orders`} tripped.`);
@@ -237,7 +231,8 @@ export function templateLines(input: BriefInput, b = briefFacts(input)): string[
 }
 
 export const BRIEF_PROMPT = `You write a short brief for one person about their own Solana wallet: what changed since they last looked, and why. The data lists facts, each with an id like b1, a label and a formatted value.
-- Write two to four short lines, most important first; your own lines about twenty-five words each at most.
+- Write one to four short lines, most important first; your own lines about twenty-five words each at most. Fewer lines are better than filler.
+- Never say what the wallet is worth or how it changed as a whole (up, down, gained, lost, overall): the page shows both right above the brief.
 - A fact whose label ends "a finished line, written by code" is a whole line already: use it as a line of its own, the placeholder alone, such as {b4}, with no words before or after it, at most once.
 - Other text facts are whole phrases: put the placeholder where the phrase goes and don't repeat its words around it. Calm, plain and specific; no greeting, no sign-off. Never talk about visits, first looks or what you can't compare; just say what happened and why.
 - Never write a number yourself: no digits, prices, percentages, dates or counts, and no numbers in words. Cite a fact by its placeholder exactly as given, such as {b1}; code puts the exact figure in its place.
@@ -264,6 +259,13 @@ function finishedAlone(line: unknown, finished: Set<string>): string | null {
   return m && finished.has(m[1]) ? `{${m[1]}}` : null;
 }
 
+/** A line of Claude's own about the wallet as a whole (its worth, or that it rose or fell): the page already shows it. */
+const WHOLE_WALLET =
+  /\b(your|this|the) (wallet|portfolio|holdings)('s)?\b[^.{}]{0,40}\b(worth|rose|fell|up|down|gained|lost|grew|dropped|climbed|slipped|changed)\b|\b(your|this|the) (wallet|portfolio)('s)? (is|was|stands|sits|now|holds|total)\b|\b(overall|in total|total value|net worth)\b/i;
+export function wholeWalletReasons(lines: unknown[], finished: Set<string>): string[] {
+  return lines.flatMap((l, i) => (typeof l === "string" && !finishedAlone(l, finished) && WHOLE_WALLET.test(l) ? [`line ${i + 1}: says what the wallet is worth or how it changed as a whole; the page shows that already, so leave it out`] : []));
+}
+
 /** Code's check, so no wording of Claude's can wrap a finished line: each one stands alone, at most once. */
 export function finishedLineReasons(lines: unknown[], finished: Set<string>): string[] {
   const out: string[] = [];
@@ -285,7 +287,8 @@ export async function writeBrief<T>(input: BriefInput, deps: { anthropic: Anthro
   const b = briefFacts(input);
   const base = { at: input.at, since: input.since, facts: b.facts, quiet: b.quiet };
   const template = (): Brief => ({ ...base, lines: templateLines(input, b), wording: "template" });
-  if (b.quiet || input.now.valueUsd == null) return { brief: template(), costUsd: 0, call: null };
+  // Nothing real to say (no facts): no lines, and no call.
+  if (b.quiet || input.now.valueUsd == null || b.facts.length === 0) return { brief: template(), costUsd: 0, call: null };
 
   const allowed = new Set(b.facts.map((f) => f.id));
   const finished = new Set(b.facts.filter((f) => f.label.endsWith(FINISHED)).map((f) => f.id));
@@ -321,7 +324,7 @@ export async function writeBrief<T>(input: BriefInput, deps: { anthropic: Anthro
       } catch {
         lines = undefined;
       }
-      const reasons = !Array.isArray(lines) || lines.length === 0 ? ["no lines"] : [...(lines.length > 4 ? ["at most four lines"] : []), ...lines.flatMap((l, i) => checkText(l, allowed, `line ${i + 1}`, 200)), ...finishedLineReasons(lines, finished)];
+      const reasons = !Array.isArray(lines) || lines.length === 0 ? ["no lines"] : [...(lines.length > 4 ? ["at most four lines"] : []), ...lines.flatMap((l, i) => checkText(l, allowed, `line ${i + 1}`, 200)), ...finishedLineReasons(lines, finished), ...wholeWalletReasons(lines, finished)];
       if (Array.isArray(lines) && lines.length >= 1 && !reasons.length) {
         return { brief: { ...base, lines: (lines as string[]).slice(0, 4).map((l) => fill(finishedAlone(l, finished) ?? l, values)), wording: "claude" }, costUsd: cost, call };
       }

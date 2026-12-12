@@ -6,8 +6,8 @@ import type { CoinGecko } from "./cg";
 import type { RwaDetail } from "./rwa";
 import type { HoldingWhy, WalletSnapshot, WhyBasis } from "./types";
 
-import { answerAt, ASSET_MIN_PCT, WHY_VERSION, WHY_WARNING, whyLead } from "./whyFresh";
-export { WHY_FRESH_MS, WHY_VERSION, whyIsFresh } from "./whyFresh";
+import { answerAt, ASSET_MIN_PCT, WHY_NEWS_MIN_PCT, WHY_QUIET, WHY_QUIET_UNREAD, WHY_QUIET_WITH_NEWS, WHY_VERSION, WHY_WARNING, whyLead } from "./whyFresh";
+export { WHY_FRESH_MS, WHY_VERSION, whyHasCause, whyIsFresh } from "./whyFresh";
 /** The most holdings one run looks into on its own: the day's biggest movers, as many as the brief lists. */
 export const WHYS_PER_RUN = 3;
 /** The state keeps at most this many looks, the newest. */
@@ -30,14 +30,14 @@ const pctWords = (n: number) => {
 const sizeWords = (n: number) => `${shown(n).text}%`;
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,80}$/;
-/** The case file's "nothing explains it" verdicts, with or without a headline. */
-const QUIET = /^(no clear cause|nothing in its trades, holders or sector explains it)/i;
-/** "Nothing in its trades ... but it is in the news: "…" (Source)" becomes "It is in the news: "…" (Source)", for a list
- * under another answer; null when the text has no headline. */
+/** "Nothing in its trades ... but it is in the news: "…" (Source)" becomes "In the news: "…" (Source)", the context
+ * line a headline is shown as; null when the text has no headline. */
 export function newsOnly(text: string): string | null {
   const m = /^nothing in its trades, holders or sector explains it, but it is in the news: (.+)$/i.exec(text);
-  return m ? `It is in the news: ${m[1]}` : null;
+  return m ? `In the news: ${m[1]}` : null;
 }
+/** The case file's news lines: a headline is never a why's reason, and a bare count of news items says nothing. */
+const NEWS_CODES = new Set(["in_the_news", "news_recent"]);
 
 /** One price call's limits, the investigation's own: a 15-second timeout and one retry on a 429, a 5xx or a network
  * error. A call that fails twice costs 2 credits (every attempt that reaches CoinGecko counts) and at most about 31
@@ -140,36 +140,42 @@ export async function explainHolding(
     { cg: deps.cg, now: deps.now },
   );
   // The case file's verdicts, in judge's order (the case file and its cards keep it). The why leads with the first
-  // cause when there is one (whyLead, the rule answerAt uses too); the line that led the case file, if a context line,
-  // goes under it with the other context, in judge's order.
+  // cause when there is one (whyLead, the rule answerAt uses too); the other causes and the context go under it, in
+  // judge's order. News is never a reason: a headline is shown only as context, "In the news: …", and only under a
+  // day's move of WHY_NEWS_MIN_PCT or more (Dec 12).
   const sentence = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t);
   const { lead, rest } = whyLead(judge(evidence).verdicts);
+  const own = move.changePct;
+  const leadCause = lead.cause ? sentence(lead.text) : null;
   const causes = rest.filter((x) => x.cause).map((x) => sentence(x.text));
-  const context = rest.filter((x) => !x.cause).map((x) => sentence(x.text));
-  let also = [...causes, ...context];
-  let verdict = lead ? sentence(lead.text) : "No clear cause found in what CoinGecko shows.";
+  const context = rest.filter((x) => !x.cause && !NEWS_CODES.has(x.code)).map((x) => sentence(x.text));
+  // News counted as not read (a wrapped token whose coin was never identified: the headline may be another coin's) shows
+  // no headline either.
+  const unreadParts = new Set(evidence.unread ?? []);
+  const headline = own !== null && Math.abs(own) >= WHY_NEWS_MIN_PCT && evidence.newsTop && !unreadParts.has("news") ? `In the news: "${evidence.newsTop.title}" (${evidence.newsTop.source})` : null;
+  // Nothing found: one line, and only the headline under it. "Nothing stood out" only when its trades, holders, news
+  // and sector were all read; otherwise a line that claims nothing about them. The checks stay in `checked`.
+  const quietLine = () => (["trades", "holders", "news", "sector"].some((p) => unreadParts.has(p as never)) ? WHY_QUIET_UNREAD : headline ? WHY_QUIET_WITH_NEWS : WHY_QUIET);
+  let verdict = leadCause ?? quietLine();
+  let also = leadCause ? [...causes, ...(headline ? [headline] : []), ...context] : headline ? [headline] : [];
   const callIds = [...new Set(c.facts.flatMap((f) => f.callIds))];
-  const mainQuiet = QUIET.test(verdict);
-  const news = newsOnly(verdict);
   // The asset or coin itself is the answer: nothing else may explain the same move another way ("it barely traded",
   // one wallet, big sells or buys, its sector, "it moved alone"). Warnings a holder should still see are not other
   // explanations of the price, so they stay under the answer, first: liquidity pulled, holders leaving (as the main
-  // finding or a further one). Then the headline and plain context.
-  // Under the answer: warnings first, then the longer view (the past month, or week), then the headline and context.
+  // finding or a further one). Then the longer view (the past month, or week), then the headline and plain context.
   const priceOfSomethingElse = (v: string, view: string | null = null) => {
-    const warnings = [...(!mainQuiet && WHY_WARNING.test(verdict) ? [verdict] : []), ...causes.filter((t) => WHY_WARNING.test(t))];
-    also = [...warnings, ...(view ? [view] : []), ...(news ? [news] : []), ...context.filter((t) => !/^it moved alone/i.test(t))];
+    const warnings = [...(leadCause && WHY_WARNING.test(leadCause) ? [leadCause] : []), ...causes.filter((t) => WHY_WARNING.test(t))];
+    also = [...warnings, ...(view ? [view] : []), ...(headline ? [headline] : []), ...context.filter((t) => !/^it moved alone/i.test(t))];
     verdict = v;
   };
   // Not the asset's or coin's price: the chain's own findings explain this token's own market, so they follow.
   const ownMarket = (v: string) => {
-    also = [...(mainQuiet ? [] : [verdict]), ...(news ? [news] : []), ...also];
+    also = [...(leadCause ? [leadCause] : []), ...causes, ...(headline ? [headline] : []), ...context];
     verdict = v;
   };
   // The bigger price to compare with, when there is one: a tokenized stock's other versions, or the coin a wrapped
   // token stands for (each one CoinGecko call). Then one rule (answerAt, whyFresh.ts) gives the answer; the same rule
   // decides later whether the saved sentence still holds beside the move then (whyHoldsNow).
-  const own = move.changePct;
   let other: WhyBasis["other"];
   const stock = rwa && own !== null ? await assetMove(rwa, deps.cg).catch(() => null) : null;
   if (stock) {
@@ -228,17 +234,13 @@ export async function explainHolding(
     } else if (answer === "sol_market" || answer === "market") {
       // Nothing token-specific behind it: SOL moves with the whole market; another token moved with SOL. Its own part
       // only: the desk's read of the market shows once on the page, always current, never saved here.
-      const before = verdict;
       verdict =
         answer === "sol_market"
           ? "It moved with the wider market; nothing in its own trades stands out."
           : `It moved with the market: SOL itself moved ${pctWords(sol!)} over the day, and nothing token-specific stands out.`;
-      // Keep any headline next to the market reading.
-      const headline = newsOnly(before);
-      if (headline) also.unshift(headline);
-    } else if (answer === "small") {
-      // A small day's move with nothing behind it is just that: say so rather than "no clear cause".
-      verdict = "A small move for one day: nothing in its trades, holders, news or sector stands out.";
+      // Only a headline under the market reading (a move this size is WHY_NEWS_MIN_PCT or more for SOL; maybe not for
+      // a token that moved with it).
+      also = headline ? [headline] : [];
     }
   }
   return {

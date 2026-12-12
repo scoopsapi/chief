@@ -3,7 +3,7 @@ import type { HoldingWhy, WhyBasis } from "./types";
 import { judge, type UnreadPart } from "./verdict";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 11;
+export const WHY_VERSION = 12;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
@@ -37,6 +37,46 @@ export function movedWithMarket(own: number, sol: number): boolean {
 }
 
 const QUIET_CODES = new Set(["no_clear_cause", "in_the_news"]);
+
+/** The case file's causes (verdict.ts judge, cause: true): an answer with one of these names what moved the price. */
+export const WHY_CAUSE_ANSWERS: ReadonlySet<string> = new Set([
+  "liquidity_pulled",
+  "thin_trading",
+  "one_wallet_sold",
+  "one_wallet_bought",
+  "sector_move",
+  "big_sells_dominate",
+  "big_buys_dominate",
+  "holders_falling",
+  "young_pool",
+  "holders_growing",
+  "heavy_trading",
+]);
+/** A comparison with the bigger price it stands for: a coin, or a tokenized stock's other versions (judgeAgainst). */
+export const WHY_COMPARISON_ANSWERS: ReadonlySet<string> = new Set(["same", "apart", "beyond", "unmoved"]);
+/** Answers that name nothing (and saved whys with no basis whose sentence is one of them). */
+const NAMES_NOTHING = /^(no clear cause|nothing (in its|stood out|in what)|a small move for one day|it moved with the (wider )?market)/i;
+
+/**
+ * Whether a why names something: a cause the case file found, or a comparison with the coin or stock it stands for.
+ * The one test for every surface (the holdings row, the brief, the findings engine): only such a why is shown as a
+ * reason; a quiet one ("nothing stood out", "a small move", "moved with the market") is not. A why saved without its
+ * basis (no 24-hour move at the look) is judged by its sentence.
+ */
+export function whyHasCause(why: HoldingWhy | null | undefined): boolean {
+  if (!why) return false;
+  if (why.basis) return WHY_CAUSE_ANSWERS.has(why.basis.answer) || WHY_COMPARISON_ANSWERS.has(why.basis.answer);
+  return !!why.verdict && !NAMES_NOTHING.test(why.verdict.trim());
+}
+
+/** The quiet answer, one line, when nothing was found and its trades, holders, news and sector were all read. */
+export const WHY_QUIET = "Nothing stood out in its trades, holders, news or sector today.";
+/** The same, when a headline sits under it as context (so the line does not say nothing stood out in its news). */
+export const WHY_QUIET_WITH_NEWS = "Nothing stood out in its trades, holders or sector today.";
+/** The quiet answer when one of those could not be read: it claims nothing about them. */
+export const WHY_QUIET_UNREAD = "No clear cause found; some checks could not be read this time.";
+/** A news headline is shown under a why only for a day's move at least this large, and only as context. */
+export const WHY_NEWS_MIN_PCT = 3;
 /**
  * The answer a holding's why leads with: the case file's first cause when it found any, else its first line (which is
  * then "no clear cause" or a headline). The case file and its cards keep judge's own order; only the why leads this way,

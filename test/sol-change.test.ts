@@ -7,6 +7,7 @@ import { CallLog, noCache } from "../src/core/calls";
 import { CoinGecko, parseSolMarket } from "../src/core/cg";
 import type { Helius } from "../src/core/helius";
 import { briefFacts, templateLines, type BriefInput } from "../src/core/brief";
+import { WHY_VERSION } from "../src/core/whyFresh";
 import { look } from "../src/core/look";
 import { buildPortfolio, holdingRows, solChange24h, WSOL } from "../src/core/portfolio";
 import type { WalletSnapshot } from "../src/core/types";
@@ -166,9 +167,12 @@ describe("the day change with SOL's change unknown, and a snapshot without the f
       ["JUP", 50, 40],
     ]);
     expect(p.change24hPct).toBeNull();
-    // The summary: the value with no day figure, and JUP's own line (true: JUP's known gain), nothing about SOL.
+    // The summary: nothing about SOL, never a day figure. Dec 12: no total line (the page shows it), and JUP's line only
+    // with a reason found; with one, it is JUP's own (true: JUP's known gain).
     const input: BriefInput = { now: p, rows: holdingRows(s), then: null, since: null, ordersTripped: [], cleanup: null, at: s.asOf, viewer: "other" };
-    expect(templateLines(input)).toEqual(["This wallet is $1,000.00.", "JUP rose 40% over the last day, adding $14.29 to this wallet."]);
+    expect(templateLines(input)).toEqual([]);
+    const jupWhy = { v: WHY_VERSION, mint: JUP.mint, at: s.asOf, windowMinutes: 1440, changePct: 40, verdict: "Big buys outweighed big sells.", also: [], checked: [], callIds: [] };
+    expect(templateLines({ ...input, whys: { [JUP.mint]: jupWhy } })).toEqual(["JUP rose 40% over the last day, adding $14.29 to this wallet. Big buys outweighed big sells."]);
     const facts = briefFacts(input).facts.map((f) => f.label);
     expect(facts.some((l) => /over 24 hours, from each one's 24-hour price change/.test(l))).toBe(false);
     // The same wallet with SOL's change known (-2.9): the day change is back, SOL weighed in.

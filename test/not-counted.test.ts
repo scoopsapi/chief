@@ -120,8 +120,10 @@ describe("the wallet without it", () => {
     const b = briefFacts(input);
     expect(b.thenUsd).toBe(6900);
     expect(b.changePct).toBeCloseTo((100 / 6900) * 100, 6);
-    expect(templateLines(input)[0]).toBe("This wallet is $7,000.00, +$100.00 (+1.4%) since it was last looked at.");
-    expect(b.facts.find((f) => f.label === "what it was worth when it was last looked at")?.display).toBe("$6,900.00");
+    // Dec 12: the brief no longer restates the total or its change (the page shows both right above it); the change,
+    // counted the same way, still decides whether little changed.
+    expect(templateLines(input)).toEqual([]);
+    expect(b.quiet).toBe(false);
     // The check-in line compares the same way.
     expect(checkInLine({ portfolio: p, previousValueUsd: comparableThenUsd(then, p), needsYou: 0 })).toBe("Watched 2 holdings · $7,000.00, +1.4% since the last check · nothing needs you");
   });

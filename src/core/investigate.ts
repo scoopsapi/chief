@@ -413,6 +413,8 @@ export async function investigateWithEvidence(input: InvestigateInput, deps: Inv
     poolUsd: pool?.reserveUsd ?? null,
     dayVolumeUsd: pool?.volume.h24 ?? null,
     poolCallIds: ids(poolCall),
+    poolAgeHours: poolAge !== null && Number.isFinite(poolAge) && poolAge >= 0 ? poolAge : null,
+    holderCount: info?.holderCount ?? null,
   };
   // What was not read, for a holding's why ("nothing stood out" only about what was read). A call that answered, even
   // with nothing (404), is read; one that failed, timed out or was skipped by the call budget is not. A call that does
@@ -557,6 +559,7 @@ export async function investigateWithEvidence(input: InvestigateInput, deps: Inv
       const first = chart[0];
       facts.push(...fact({ label: `holders of ${label} (${timeWords(last.at)})`, value: last.count, unit: "count", display: last.count.toLocaleString("en-US"), callIds: c, asOf: new Date(last.at).toISOString() }));
       parts.push(`${last.count.toLocaleString("en-US")} holders`);
+      ev.holderCount = last.count;
       if (dayAgo && dayAgo.count > 0) {
         const ch = (last.count / dayAgo.count - 1) * 100;
         facts.push(...fact({ label: "change in holder count over 24 hours", value: ch, unit: "pct", display: formatPct(ch), callIds: c }));
