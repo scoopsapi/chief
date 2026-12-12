@@ -5,7 +5,7 @@
 // only with a reason that names something (whyHasCause). With nothing real left, the brief has no lines at all, and the
 // page says so ("Nothing else stands out").
 // What waits for a decision is never in the brief: a brief is kept for hours, while cards come and go with each check and
-// each signature. The page's own status line above it counts the open cards live (NEEDS_YOU), so the two never disagree.
+// each signature. The page's own status line above it counts the open cards live (needsOwner), so the two never disagree.
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CallLog, CallRecord } from "./calls";
 import { cleanText } from "./sanitize";

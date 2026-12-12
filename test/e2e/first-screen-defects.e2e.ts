@@ -4,6 +4,8 @@
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET } from "../../src/web/config";
+import type { Card, ChiefState } from "../../src/core/types";
+import { needsOwner } from "../../src/core/checkin";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { ordinaryTrader } from "./support/trading";
@@ -30,6 +32,20 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     await chrome.close();
   });
 
+  /** Writes `f` into the demo's state with the page away (its live socket keeps the agent from restarting). */
+  async function patch(f: (s: ChiefState) => ChiefState) {
+    await page?.goto("about:blank");
+    await chief.waitForState(DEMO_WALLET, (s) => s.status === "idle");
+    for (let tries = 1; ; tries++) {
+      try {
+        return await chief.patchState(DEMO_WALLET, f);
+      } catch (e) {
+        if (tries >= 3 || !/active references/.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  }
+
   async function open(width = 1440, height = 900) {
     await context?.close();
     const phone = width < 600;
@@ -49,6 +65,55 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     expect(chips.length).toBeGreaterThan(0);
     for (const c of chips) expect(c).toBe("Needs its owner");
     expect(await page.getByText("Needs you", { exact: false }).count()).toBe(0);
+  });
+
+  it("a why-it-moved card is information: filed under \"For information\", never counted as something its owner needs", async () => {
+    const s0 = await chief.state(DEMO_WALLET);
+    const jup = s0.portfolio!.holdings.find((h) => h.symbol === "JUP")!;
+    const at = new Date(Date.now() - 10 * 60_000).toISOString();
+    // The live demo's card of Dec 12, cut down: Claude's body with code's figures in it, nothing to sign.
+    const insight: Card = {
+      id: "card-insight-jup",
+      candidateId: `insight:${jup.mint}`,
+      kind: "insight",
+      title: "JUP fell sharply in a brand new market",
+      body: "JUP moved −15% in the short window. Its main pool is young and trades $9,713,580.47 a day against $98,542.98 of liquidity, so prices swing hard.",
+      facts: [
+        { id: "f1", label: "traded on its main pool in 24 hours", value: 9713580.47, unit: "usd", display: "$9,713,580.47", callIds: [], asOf: at },
+        { id: "f2", label: "liquidity in its main pool now", value: 98542.98, unit: "usd", display: "$98,542.98", callIds: [], asOf: at },
+      ],
+      action: { type: "none" },
+      severity: "low",
+      status: "open",
+      wording: "claude",
+      caseFile: { subject: { mint: jup.mint, symbol: "JUP" }, trigger: { kind: "move", changePct: -15, windowMinutes: 15, fromUsd: 1, toUsd: 0.85, at }, sections: [] },
+      createdAt: at,
+      updatedAt: at,
+    };
+    await patch((s) => ({ ...s, cards: [insight, ...s.cards.filter((c) => c.id !== insight.id)] }));
+    await open();
+    const s = await chief.state(DEMO_WALLET);
+    const needs = s.cards.filter((c) => c.status === "open" && needsOwner(c)).length;
+    expect(needs).toBeGreaterThan(0);
+    // The status line and the heading count the cards with something to sign, the heading's count apart from its words.
+    expect(await page.locator(".hero-status").innerText()).toBe(`${needs} thing${needs > 1 ? "s" : ""} need${needs > 1 ? "" : "s"} its owner`);
+    expect((await page.locator("#inbox-h").innerText()).replace(/\s+/g, " ")).toBe(`Needs its owner ${needs}`);
+    expect(await page.locator("#needs article.card").count()).toBe(needs);
+    // The why-it-moved card sits under "For information", and its holding carries a note's dot, not "Needs its owner".
+    await page.locator("#notes-h").waitFor();
+    expect(await page.locator("#notes-h").innerText()).toBe("For information");
+    const notes = page.locator("section.notes article.card");
+    expect(await notes.filter({ hasText: "JUP fell sharply" }).count()).toBe(1);
+    expect(await page.locator("#needs").getByText("JUP fell sharply").count()).toBe(0);
+
+    // With only the information card open: nothing needs its owner, and no "Needs its owner" section at all.
+    await patch((x) => ({ ...x, cards: x.cards.map((c) => (c.id === insight.id || !needsOwner(c) ? c : { ...c, status: "rejected" as const, updatedAt: new Date(Date.now() - 72 * 3600_000).toISOString() })) }));
+    await open(375, 812);
+    await page.locator(".hero-status").filter({ hasText: "Nothing" }).waitFor({ timeout: 20_000 });
+    expect(await page.locator(".hero-status").innerText()).toBe("Nothing needs its owner right now");
+    expect(await page.locator("#inbox-h").count()).toBe(0);
+    expect(await page.locator("section.notes").getByText("JUP fell sharply").count()).toBe(1);
+    expect(await page.locator(".holding .tag-amber").count()).toBe(0);
   });
 
   it("raised no page errors", () => {

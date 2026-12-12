@@ -9,7 +9,7 @@ import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
 import type { ChiefState, Finding } from "../../src/core/types";
-import { NEEDS_YOU } from "../../src/core/checkin";
+import { needsOwner } from "../../src/core/checkin";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
@@ -49,7 +49,7 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
   const before = (a: string, b: string) => page.evaluate(([x, y]) => !!(document.querySelector(x)!.compareDocumentPosition(document.querySelector(y)!) & Node.DOCUMENT_POSITION_FOLLOWING), [a, b] as const);
 
   const headline = () => page.locator(".hero .headline");
-  const needsOf = (s: ChiefState) => s.cards.filter((c) => c.status === "open" && NEEDS_YOU.has(c.kind)).length;
+  const needsOf = (s: ChiefState) => s.cards.filter((c) => c.status === "open" && needsOwner(c)).length;
   /**
    * The headline is the agent's own saved finding, as it saved it. A quiet one ("Nothing stands out ...") gives way to
    * the status line while cards need the owner.

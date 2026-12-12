@@ -11,7 +11,7 @@ import { Console } from "./Console";
 import { Counter, Memory, Timeline, WatchStatus } from "./Panels";
 import { Holdings } from "./Holdings";
 import { BriefPanel } from "./BriefPanel";
-import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
+import { isInformation, needsOwner } from "../../core/checkin";
 import { AlertForm, AlertList } from "./Orders";
 import { TRADING_WORDS, TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
@@ -144,9 +144,10 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   // One of the example wallets (the demo or a sample), seen by anyone but its owner.
   const example = !own && (kind === "demo" || kind === "sample");
   const open = state?.cards.filter((c) => c.status === "open") ?? [];
-  const needs = open.filter((c) => NEEDS_YOU.has(c.kind));
-  const recentDone = (state?.cards ?? []).filter((c) => c.status !== "open" && NEEDS_YOU.has(c.kind) && now - Date.parse(c.updatedAt) < 48 * 3600_000).slice(0, 4);
-  const notes = open.filter((c) => HOLDING_NOTES.has(c.kind));
+  // What needs its owner: cards with something to sign. Information only (why it moved, a stock note) never "needs" anyone.
+  const needs = open.filter(needsOwner);
+  const recentDone = (state?.cards ?? []).filter((c) => c.status !== "open" && needsOwner(c) && now - Date.parse(c.updatedAt) < 48 * 3600_000).slice(0, 4);
+  const notes = open.filter(isInformation);
   const notesHeading = own ? "For your information" : "For information";
   const chores = (state?.cards ?? []).filter((c) => c.kind === "reclaim").slice(0, 6);
   const openChores = chores.filter((c) => c.status === "open");
@@ -372,11 +373,16 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 <section className="inbox" aria-labelledby="inbox-h" id="needs">
                   <div className="sec-h">
                     <h2 id="inbox-h">
-                      {own ? "Needs you" : "Would need its owner"}
-                      {needs.length > 0 && <span className="count">{needs.length}</span>}
+                      {own ? "Needs you" : "Needs its owner"}
+                      {needs.length > 0 && (
+                        <>
+                          {" "}
+                          <span className="count">{needs.length}</span>
+                        </>
+                      )}
                     </h2>
                   </div>
-                  {!state && <Skeleton kind="rows" count={2} label="Loading what needs you" />}
+                  {!state && <Skeleton kind="rows" count={2} label={own ? "Loading what needs you" : "Loading what needs its owner"} />}
                   {state && needs.length === 0 && recentDone.length === 0 && <p className="empty">Anything that needs a decision will land here when this look finishes.</p>}
                   <div className="cards">
                     {needs.map((c, i) => (

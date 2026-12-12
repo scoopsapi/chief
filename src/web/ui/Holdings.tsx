@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
 import { whyHoldsNow, whyIsCurrent, whyIsSaved, whyWarning } from "../../core/whyFresh";
-import { HOLDING_NOTES, NEEDS_YOU } from "../../core/checkin";
+import { isInformation, needsOwner } from "../../core/checkin";
 import { useChief } from "../live/ChiefProvider";
 import { ago, money, pct, shortAddr, tokenAmount, toneOf } from "./format";
 import { madeAt, refreshLimits } from "../limits";
@@ -138,8 +138,8 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
     if (c.status !== "open") continue;
     const m = mintOf(c);
     if (!m) continue;
-    if (NEEDS_YOU.has(c.kind)) marks.set(m, "needs");
-    else if (HOLDING_NOTES.has(c.kind) && !marks.has(m)) marks.set(m, "note");
+    if (needsOwner(c)) marks.set(m, "needs");
+    else if (isInformation(c) && !marks.has(m)) marks.set(m, "note");
   }
   // Holdings an alert names, plus SOL for "keep at least N SOL".
   const watched = new Set(

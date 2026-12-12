@@ -4,12 +4,18 @@ import { formatUsd } from "./detectors/format";
 import { cleanText } from "./sanitize";
 import type { Card, CardKind, Fact, Portfolio } from "./types";
 
-/** Cards that ask for a decision. Cleanup is housekeeping, and stock notes sit with the holdings: never "needs you". */
-export const NEEDS_YOU: ReadonlySet<CardKind> = new Set(["revoke", "exit", "trim", "insight", "order"]);
-/** Information about a holding (tokenized stocks): shown with your holdings, not as a decision. */
-export const HOLDING_NOTES: ReadonlySet<CardKind> = new Set(["rwa"]);
+/**
+ * Kinds of card that can ask for a decision. Cleanup is housekeeping, and "why it moved" and stock notes are information:
+ * never "needs you". A card of these kinds still needs nothing when it has nothing to sign (an alert that only reports).
+ */
+export const NEEDS_YOU: ReadonlySet<CardKind> = new Set(["revoke", "exit", "trim", "order"]);
 
-export const needsYouCount = (cards: Pick<Card, "kind" | "status">[]) => cards.filter((c) => c.status === "open" && NEEDS_YOU.has(c.kind)).length;
+/** A card that needs its owner: one that asks for a decision, with a transaction to sign. Information never does. */
+export const needsOwner = (c: Pick<Card, "kind" | "action">) => NEEDS_YOU.has(c.kind) && c.action.type !== "none";
+/** A card that is information only (why it moved, a stock note, an alert that only reports): "For information". */
+export const isInformation = (c: Pick<Card, "kind" | "action">) => c.kind !== "reclaim" && !needsOwner(c);
+
+export const needsYouCount = (cards: Pick<Card, "kind" | "status" | "action">[]) => cards.filter((c) => c.status === "open" && needsOwner(c)).length;
 
 const pct = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(1)}%`;
 

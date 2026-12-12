@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { CallLog } from "../src/core/calls";
 import { BRIEF_PROMPT, BRIEF_PROMPT_OTHER, briefFacts, FINISHED, finishedLineReasons, movers, templateLines, wholeWalletReasons, writeBrief, type BriefInput } from "../src/core/brief";
-import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
+import { checkInLine, isInformation, materialKey, needsOwner, needsYouCount } from "../src/core/checkin";
 import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
 import { checkText, type AnthropicLike } from "../src/core/decide";
@@ -313,7 +313,24 @@ describe("the hourly check-in line", () => {
     expect(line).toBe("WIF −18.0% in 15 min, so I looked into why · Watched 3 holdings · $900.00 · your order “keep 1 SOL” tripped · 1 thing needs you");
   });
   it("never counts housekeeping or stock notes as needing you", () => {
-    expect(needsYouCount([{ kind: "reclaim", status: "open" }, { kind: "rwa", status: "open" }, { kind: "exit", status: "open" }, { kind: "revoke", status: "signed" }])).toBe(1);
+    const close = { type: "close_accounts" as const, accounts: [] };
+    const none = { type: "none" as const };
+    const sell = { type: "swap_to_usdc" as const, mint: "m", amountRaw: "1", decimals: 6, maxSlippageBps: 300 };
+    const revoke = { type: "revoke" as const, accounts: [] };
+    expect(needsYouCount([{ kind: "reclaim", status: "open", action: close }, { kind: "rwa", status: "open", action: none }, { kind: "exit", status: "open", action: sell }, { kind: "revoke", status: "signed", action: revoke }])).toBe(1);
+  });
+  it("never counts a card with nothing to sign: why it moved, or an alert that only reports (Dec 12, live: \"1 thing needs this wallet's owner\" over a why-it-moved card)", () => {
+    const none = { type: "none" as const };
+    const sell = { type: "swap_to_usdc" as const, mint: "m", amountRaw: "1", decimals: 6, maxSlippageBps: 300 };
+    expect(needsYouCount([{ kind: "insight", status: "open", action: none }])).toBe(0);
+    expect(needsYouCount([{ kind: "order", status: "open", action: none }, { kind: "order", status: "open", action: sell }])).toBe(1);
+    for (const kind of ["insight", "rwa", "order", "exit"] as const) {
+      expect(needsOwner({ kind, action: none })).toBe(false);
+      expect(isInformation({ kind, action: none })).toBe(true);
+    }
+    expect(needsOwner({ kind: "trim", action: sell })).toBe(true);
+    expect(isInformation({ kind: "trim", action: sell })).toBe(false);
+    expect(isInformation({ kind: "reclaim", action: { type: "close_accounts", accounts: [] } })).toBe(false);
   });
 });
 
