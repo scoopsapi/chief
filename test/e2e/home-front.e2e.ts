@@ -6,6 +6,7 @@
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
+import { PLAN_MAX_DEPOSIT_USD } from "../../src/core/follow/contract";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
@@ -120,12 +121,15 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     await exampleBesideConnect("Connect Test Wallet");
   });
 
-  it("the Danger Zone's one card lower down says what it is: optional, a beta, real money, and opens /danger", async () => {
+  it("the Danger Zone's one card lower down says what it is: advanced, for experienced users, apart from the rest, real money, a beta, not audited, and opens /danger", async () => {
     await open(1440, 900);
     const card = page.locator("a.dz-invite");
     expect(await card.count()).toBe(1);
+    expect(await card.locator(".dz-invite-k").innerText()).toMatch(/^Advanced · for experienced users only$/i);
     expect(await card.locator(".dz-invite-t").innerText()).toBe("Danger Zone: Chief trades for you, with real money");
-    expect(await card.locator(".dz-invite-s").innerText()).toBe("Optional, and a beta. Chief carries out your own rules, or Breakout's trades (invite-only for now), inside limits the blockchain enforces.");
+    expect(await card.locator(".dz-invite-s").innerText()).toBe(
+      `Separate from everything above, and nothing above needs it. From an account you fund, Chief carries out your own rules (open to anyone signed in, at most $${PLAN_MAX_DEPOSIT_USD} a plan) or Breakout's trades (invite-only), inside limits the blockchain enforces. A beta, not audited.`,
+    );
     expect(await card.getAttribute("href")).toBe("/danger");
   });
 

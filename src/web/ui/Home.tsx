@@ -1,6 +1,7 @@
 // The signed-out home: connect (one button per wallet found, or "Open in Phantom / Solflare") and "See an example
 // wallet" as equal buttons, the three named examples under them, "look first" (paste any wallet), and a real finding
-// from the default example wallet (with when, and "See this wallet"). The Danger Zone has one opt-in card at the foot, never above the fold.
+// from the default example wallet (with when, and "See this wallet"). The Danger Zone has one opt-in card at the foot, never above the fold,
+// marked as an advanced extra for experienced users: real money, a beta, not part of what a newcomer is offered.
 import { useEffect, useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
@@ -172,8 +173,10 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
             <Icon name="warning" />
           </span>
           <span>
+            <span className="dz-invite-k">Advanced · for experienced users only</span>
             <span className="dz-invite-t">Danger Zone: Chief trades for you, with real money</span>
-            <span className="dz-invite-s">Optional, and a beta. Chief carries out your own rules, or Breakout's trades (invite-only for now), inside limits the blockchain enforces.</span>
+            {/* The $100 is PLAN_MAX_DEPOSIT_USD (core/follow/contract.ts); home-front.e2e.ts checks the two agree. */}
+            <span className="dz-invite-s">Separate from everything above, and nothing above needs it. From an account you fund, Chief carries out your own rules (open to anyone signed in, at most $100 a plan) or Breakout's trades (invite-only), inside limits the blockchain enforces. A beta, not audited.</span>
           </span>
           <Icon name="chevron" className="dz-invite-chev" />
         </a>

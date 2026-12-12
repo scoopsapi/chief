@@ -1457,6 +1457,13 @@
   display: grid;
   gap: 2px;
 }
+.dz-invite-k {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
 .dz-invite-t {
   font-weight: 700;
 }
