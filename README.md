@@ -8,7 +8,7 @@ Connect your own (one free sign-in signature that can't move funds) and Chief ke
 once when something in it moves sharply. A beta, built for the CoinGecko API × Superteam "Long Tail" hackathon
 (Consumer Apps).
 
-**Live:** https://chief.bumpwise.trade · **Demo video:** VIDEO_URL_TBD  
+**Live:** https://chief.bumpwise.trade · **Demo video:** https://youtu.be/R8Xa3Zh64KQ  
 **No wallet?** [See an example](https://chief.bumpwise.trade/?w=2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15): a real,
 active memecoin trader's wallet, read-only. On Dec 12 it opened with: *"In the last 30 days this wallet put $4,626 into
 tokens after they had dropped well below its earlier buy. Those buys are worth $1,308 now."*
