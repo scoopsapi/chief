@@ -68,7 +68,7 @@ export function thinMarketReason(t: Priced): string | null {
   if (NEVER_THIN.has(t.mint) || t.coinListed !== false || !finite(t.valueUsd) || !finite(t.reserveUsd) || t.reserveUsd < 0) return null;
   if (t.valueUsd < THIN_MARKET_MIN_USD || !(t.valueUsd > THIN_MARKET_MULTIPLE * t.reserveUsd)) return null;
   const holds = t.reserveUsd < 1 ? "less than $1" : `about $${Math.round(t.reserveUsd).toLocaleString("en-US")}`;
-  return `its pools hold ${holds} in all, so it can't be sold near this price, and it has no CoinGecko coin page`;
+  return `its pools hold ${holds} in all, far less than it is shown at, and it has no CoinGecko coin page`;
 }
 
 type Named = Priced & { symbol?: string | null; name?: string | null };

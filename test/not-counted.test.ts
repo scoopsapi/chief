@@ -41,7 +41,7 @@ function dec12(): WalletSnapshot {
 
 describe("the rule", () => {
   it("the Dec 12 case: $11,448 against a $2.48 reserve is not counted, with the reason in plain words", () => {
-    expect(thinMarketReason({ mint: DAC, valueUsd: 11_448, reserveUsd: 2.48, coinListed: false })).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
+    expect(thinMarketReason({ mint: DAC, valueUsd: 11_448, reserveUsd: 2.48, coinListed: false })).toBe("its pools hold about $2 in all, far less than it is shown at, and it has no CoinGecko coin page");
     expect(isHidden({ mint: DAC, symbol: "DacityCoin", valueUsd: 11_448, reserveUsd: 2.48, coinListed: false })).toBe(true);
   });
 
@@ -50,13 +50,13 @@ describe("the rule", () => {
     expect(THIN_MARKET_MIN_USD).toBe(1);
     const m = addr("mint:thin");
     expect(thinMarketReason({ mint: m, valueUsd: 100, reserveUsd: 2, coinListed: false })).toBeNull(); // exactly 50 times: counted
-    expect(thinMarketReason({ mint: m, valueUsd: 100.01, reserveUsd: 2, coinListed: false })).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page"); // just over
+    expect(thinMarketReason({ mint: m, valueUsd: 100.01, reserveUsd: 2, coinListed: false })).toBe("its pools hold about $2 in all, far less than it is shown at, and it has no CoinGecko coin page"); // just over
     expect(thinMarketReason({ mint: m, valueUsd: 0.99, reserveUsd: 0, coinListed: false })).toBeNull(); // under $1: never caught
-    expect(thinMarketReason({ mint: m, valueUsd: 1, reserveUsd: 0, coinListed: false })).toBe("its pools hold less than $1 in all, so it can't be sold near this price, and it has no CoinGecko coin page"); // a known $0 reserve
+    expect(thinMarketReason({ mint: m, valueUsd: 1, reserveUsd: 0, coinListed: false })).toBe("its pools hold less than $1 in all, far less than it is shown at, and it has no CoinGecko coin page"); // a known $0 reserve
     expect(thinMarketReason({ mint: m, valueUsd: 1_000_000, reserveUsd: null, coinListed: false })).toBeNull(); // unknown: never caught
     expect(thinMarketReason({ mint: m, valueUsd: 1_000_000, coinListed: false })).toBeNull(); // absent (a row from before the field): unknown
     expect(thinMarketReason({ mint: m, valueUsd: null, reserveUsd: 0, coinListed: false })).toBeNull(); // no value: nothing to count anyway
-    expect(thinMarketReason({ mint: m, valueUsd: 5_000_000, reserveUsd: 12_345.6, coinListed: false })).toBe("its pools hold about $12,346 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
+    expect(thinMarketReason({ mint: m, valueUsd: 5_000_000, reserveUsd: 12_345.6, coinListed: false })).toBe("its pools hold about $12,346 in all, far less than it is shown at, and it has no CoinGecko coin page");
   });
 
   it("SOL, USDC and USDT are never caught, by mint", () => {
@@ -83,7 +83,7 @@ describe("the wallet without it", () => {
     expect(p.holdings.map((h) => h.symbol)).toEqual(["JUP", "SOL"]);
     expect(p.more).toEqual({ count: 0, valueUsd: 0 });
     expect(p.hidden!.map((h) => [h.mint, h.valueUsd])).toEqual([[DAC, 11_448]]);
-    expect(hiddenReason(p.hidden![0])).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
+    expect(hiddenReason(p.hidden![0])).toBe("its pools hold about $2 in all, far less than it is shown at, and it has no CoinGecko coin page");
     // 24 hours ago: SOL 210 / 1.01 and JUP 6,790 / 1.02; DacityCoin's +900% is in neither side.
     expect(p.change24hPct).toBe(Math.round(((7000 / (210 / 1.01 + 6790 / 1.02) - 1) * 100) * 100) / 100);
     // The page's own split agrees.
@@ -237,7 +237,7 @@ describe("only a token CoinGecko does not list", () => {
     for (const t of DEC12.slice(0, 8)) expect(t.valueUsd > THIN_MARKET_MULTIPLE * t.reserveUsd, t.symbol).toBe(true); // the old rule caught each
     const p = buildPortfolio(s);
     expect(p.hidden!.map((h) => h.mint)).toEqual([DAC]);
-    expect(hiddenLine(p.hidden![0])).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
+    expect(hiddenLine(p.hidden![0])).toBe("its pools hold about $2 in all, far less than it is shown at, and it has no CoinGecko coin page");
     const stocks = DEC12.slice(0, 8).reduce((n, t) => n + t.valueUsd, 0);
     expect(p.valueUsd).toBe(Math.round((stocks + 210) * 100) / 100);
     expect(p.holdings.map((h) => h.symbol)).toEqual(["NFLXx", "CRWDx", "VTIx", "JNJx", "LLYx", "GSx", "HONx", "OPENx", "SOL"]);
