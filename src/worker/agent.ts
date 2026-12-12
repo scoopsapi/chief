@@ -32,6 +32,7 @@ import { thinMarketReason } from "../core/spam";
 import { caughtCheckOf, caughtMoveOf, keepCaught, lookInput, topFindings, type FindingInput } from "../core/topFinding";
 import type { Candidate, Card, CaughtItem, ChiefState, Findings, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
+import { isListedExample, RETIRED_EXAMPLES } from "./retired";
 import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
 import type { Connection, ConnectionContext, Schedule } from "agents";
@@ -346,6 +347,8 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     // answer (on a visit or after the next run) gives this wallet's own, or none.
     const w = this.state?.watch;
     if (w && !w.own && (w.lastEvent || w.lastEventAt)) this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode } });
+    // A retired example nobody owns: no regular check at all (and nothing re-arms one).
+    if (this.retiredExample()) return void (await this.stopRetired().catch(() => {}));
     // An agent enrolled while checks were hourly still has that schedule (see armChecks): leave it exactly one, every
     // CHECK_INTERVAL_S. A failure here never stops the agent from waking; the next wake tries again.
     await this.tidyChecks().catch(() => {});
@@ -416,6 +419,25 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (now - Number(this.kvGet("ownerVisitAt") ?? "0") >= HOUR * 1000) this.kvSet("ownerVisitAt", String(now));
   }
 
+  /**
+   * A retired example's own agent (named by its address) that its real owner never signed in to or opened: the owner's
+   * visit (ownerVisitAt) is recorded only by sign-in, the owner's page load and their own Run now, never by a public
+   * visit, so an example's agent has none. Such an agent does nothing on its own.
+   */
+  private retiredExample(): boolean {
+    return RETIRED_EXAMPLES.has(this.name) && !isListedExample(this.name) && !this.kvGet("ownerVisitAt");
+  }
+
+  /** A retired example's agent stops: its repeating check is cancelled, it shows no next check, and its tokens are no
+   * longer watched. One-off schedules are left: each lands on a method that checks retiredExample itself. */
+  private async stopRetired() {
+    for (const s of await this.listSchedules({ type: "interval" })) {
+      if (s.callback === "tick") await this.cancelSchedule(s.id);
+    }
+    if (this.state?.nextRunAt) this.setState({ ...this.state, nextRunAt: null });
+    if (this.state?.wallet) await watcherStub(this.env).track(this.state.wallet, []).catch(() => {});
+  }
+
   /** When a new agent's hourly runs start (ms), while that is still ahead; null once they run (or always did). */
   private hourlyFromMs(now = Date.now()): number | null {
     const at = Number(this.kvGet("hourlyFrom") ?? "0");
@@ -457,6 +479,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
    * for everyone) have room. If not, it waits again until the next 00:00 UTC, and the page keeps saying when.
    */
   async startHourly() {
+    if (this.retiredExample()) return this.stopRetired();
     if (!this.state.wallet || this.hourlyFromMs()) return;
     if (!(await takeNewAgent(this.env)).ok) {
       const next = windowOf("day").end;
@@ -472,6 +495,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   /** The hourly run. A wallet nobody has visited for a week sleeps until its owner comes back. */
   async tick() {
+    if (this.retiredExample()) return this.stopRetired();
     if (!this.state.wallet) return;
     const lastVisit = this.kvGet("lastVisit");
     if (lastVisit && Date.now() - Date.parse(lastVisit) > SLEEP_AFTER_IDLE_DAYS * 86400_000) {
@@ -514,6 +538,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
   /** The watcher saw one of this wallet's tokens move sharply: look again now, with that move in hand. */
   async onMove(event: MoveEvent) {
+    if (this.retiredExample()) return this.stopRetired();
     if (!this.state.wallet || this.state.status === "sleeping") return;
     this.clearStuckRun();
     if (this.state.status === "running") return;
@@ -1112,6 +1137,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
    */
   async visitPublic(wallet: string) {
     if (this.state.wallet && this.state.wallet !== wallet) return { started: false, reason: "wrong wallet" };
+    if (this.retiredExample()) {
+      await this.stopRetired();
+      return { started: false, reason: "this example is no longer shown", runId: this.state.lastRun?.id ?? null };
+    }
     const now = Date.now();
     this.kvSet("public", "1");
     this.kvSet("lastVisit", new Date(now).toISOString());
