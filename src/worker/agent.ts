@@ -33,7 +33,7 @@ import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, ReceiptCa
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
-import type { Connection, ConnectionContext } from "agents";
+import type { Connection, ConnectionContext, Schedule } from "agents";
 import type { AppEnv } from "./env";
 import { CHECK_INTERVAL_MS, CHECK_INTERVAL_S, publicLookDue } from "./schedule";
 import { budgetView, recordLookOthers, takeNewAgent, windowOf } from "./limits";
@@ -344,6 +344,38 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     // answer (on a visit or after the next run) gives this wallet's own, or none.
     const w = this.state?.watch;
     if (w && !w.own && (w.lastEvent || w.lastEventAt)) this.setState({ ...this.state, watch: { tokens: w.tokens, mode: w.mode } });
+    // An agent enrolled while checks were hourly still has that schedule (see armChecks): leave it exactly one, every
+    // CHECK_INTERVAL_S. A failure here never stops the agent from waking; the next wake tries again.
+    await this.tidyChecks().catch(() => {});
+  }
+
+  /**
+   * The regular check: exactly one repeating "tick", every CHECK_INTERVAL_S. scheduleEvery is idempotent only for the
+   * same callback, interval and payload; a different interval adds a row (agents 0.34). So every agent enrolled while
+   * checks were hourly (before Dec 5, commit 5a2d675) kept its hourly row, alone or beside a 4-hour one, and was
+   * checked 24 to 30 times a day instead of 6. This arms the schedule, then cancels every other repeating "tick". It
+   * never touches one-off schedules (startHourly, the first tick, Check now's, analyzeTrading, refreshAfterTrade) or any
+   * other callback, and never leaves the agent without its check: the kept row is armed first.
+   */
+  private async armChecks(): Promise<Schedule> {
+    const kept = await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+    for (const s of await this.listSchedules({ type: "interval" })) {
+      if (s.callback === "tick" && s.id !== kept.id) await this.cancelSchedule(s.id);
+    }
+    return kept;
+  }
+
+  /**
+   * On every wake: an agent whose repeating "tick" is not exactly one at CHECK_INTERVAL_S gets armChecks. An agent with
+   * no repeating tick (a read-only peek, a deferred new agent, one never enrolled) is left as it is. The next check is
+   * then the kept row's own time (an existing 4-hour row keeps its time; a new one is CHECK_INTERVAL_S from now), and
+   * nextRunAt says so when the agent shows one.
+   */
+  private async tidyChecks() {
+    const ticks = (await this.listSchedules({ type: "interval" })).filter((s) => s.callback === "tick");
+    if (!ticks.length || (ticks.length === 1 && ticks[0].type === "interval" && ticks[0].intervalSeconds === CHECK_INTERVAL_S)) return;
+    const kept = await this.armChecks();
+    if (this.state?.nextRunAt) this.setState({ ...this.state, nextRunAt: new Date(kept.time * 1000).toISOString() });
   }
 
   /** The stored snapshot at or before `at` (the newest when `at` is omitted). */
@@ -407,7 +439,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         await this.schedule(new Date(deferred), "startHourly");
       }
     } else {
-      await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+      await this.armChecks();
       nextRunAt = new Date(Date.now() + CHECK_INTERVAL_MS).toISOString();
     }
     this.setState({ ...this.state, wallet, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt, hourlyFrom });
@@ -432,7 +464,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       return;
     }
     this.kvSet("hourlyFrom", "0");
-    await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+    await this.armChecks();
     this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(Date.now() + CHECK_INTERVAL_MS).toISOString(), hourlyFrom: null });
   }
 
@@ -977,7 +1009,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.kvSet("lastVisit", new Date(now).toISOString()); // keeps the agent awake
     this.noteOwnerVisit(now);
     if (this.state.status === "sleeping" && !this.hourlyFromMs(now)) {
-      await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+      await this.armChecks();
       this.setState({ ...this.state, status: "idle", nextRunAt: new Date(now + CHECK_INTERVAL_MS).toISOString() });
     }
     const since = this.kvGet("visitSince") || null;
@@ -1009,7 +1041,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.kvSet("lastVisit", new Date(now).toISOString());
     if (!this.state.wallet) this.setState({ ...this.state, wallet });
     if (!this.state.nextRunAt || this.state.status === "sleeping") {
-      await this.scheduleEvery(CHECK_INTERVAL_S, "tick");
+      await this.armChecks();
       this.setState({ ...this.state, status: this.state.status === "sleeping" ? "idle" : this.state.status, nextRunAt: new Date(now + CHECK_INTERVAL_MS).toISOString() });
     }
     this.clearStuckRun();
