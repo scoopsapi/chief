@@ -1496,6 +1496,25 @@
   color: var(--muted);
 }
 
+/* An example wallet, read-only: one slim line instead of the banner. */
+.look-slim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 0 0 12px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.look-slim svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.look-slim .linklike {
+  font-weight: 600;
+}
+
 /* ---------- the wallet page ---------- */
 .wallet-cols {
   display: grid;

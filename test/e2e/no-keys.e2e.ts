@@ -70,7 +70,7 @@ describe("no data keys on this server", () => {
     it("never with the keys set, refused or not", async () => {
       for (const c of [normal, refused]) {
         const page = await open(c, `/?w=${DEMO_WALLET}`);
-        await page.locator(".look-banner").waitFor();
+        await page.locator(".look-slim").waitFor();
         await page.waitForTimeout(2500); // the limits have arrived (the line would show by now)
         expect(await page.locator(".nokeys-banner").count()).toBe(0);
       }

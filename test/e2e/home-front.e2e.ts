@@ -123,7 +123,7 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     await open(1440, 900);
     await example().click();
     await page.waitForURL((u) => u.searchParams.get("w") === DEMO_WALLET);
-    await page.locator(".look-banner").waitFor();
+    await page.locator(".look-slim").waitFor();
     for (const s of SAMPLE_WALLETS) {
       await page.goto(chief.url.href);
       await page.locator(".sample", { hasText: s.title }).click();

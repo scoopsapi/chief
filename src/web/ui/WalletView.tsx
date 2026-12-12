@@ -17,10 +17,10 @@ import { TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
 import { ago, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
-import { isDemoWallet, isExampleWallet, sampleFor, solscanAccount } from "../config";
+import { isDemoWallet, sampleFor, solscanAccount } from "../config";
 import { localTime, madeAt, refreshLimits, useLimits } from "../limits";
 import { errorText, plainError } from "../wallet";
-import { ExampleFreeNote, LimitNote } from "./Limits";
+import { LimitNote } from "./Limits";
 import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
 import { Icon } from "./icons";
 import { solPriceOf } from "./cardMoney";
@@ -90,7 +90,7 @@ function CheckNow({ kind }: { kind: ViewKind }) {
         <Icon name="refresh" />
         {running ? "Checking…" : asking ? "Starting…" : "Check now"}
       </button>
-      {source === "live" && (kind !== "own" && isExampleWallet(wallet) ? <ExampleFreeNote /> : <LimitNote k={kind === "own" ? "run_now" : "looks"} />)}
+      {source === "live" && <LimitNote k={kind === "own" ? "run_now" : "looks"} />}
       {note && (
         <p className="check-note" role="status">
           {note}
@@ -141,6 +141,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const [busy, setBusy] = useState(false);
   const canAct = source === "mock" || (me !== null && me === wallet);
   const own = kind === "own";
+  // One of the example wallets (the demo or a sample), seen by anyone but its owner.
+  const example = !own && (kind === "demo" || kind === "sample");
   const open = state?.cards.filter((c) => c.status === "open") ?? [];
   const needs = open.filter((c) => NEEDS_YOU.has(c.kind));
   const recentDone = (state?.cards ?? []).filter((c) => c.status !== "open" && NEEDS_YOU.has(c.kind) && now - Date.parse(c.updatedAt) < 48 * 3600_000).slice(0, 4);
@@ -239,7 +241,23 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           .
         </p>
       )}
-      {!own && (
+      {example && (
+        // An example: one slim line, so the total and its findings fit a phone's first screen.
+        <p className="look-slim" role="note">
+          <Icon name="eye" />
+          <span>An example wallet, read-only.</span>
+          {me ? (
+            <button type="button" className="linklike" onClick={onMine}>
+              Back to your wallet
+            </button>
+          ) : (
+            <button type="button" className="linklike look-slim-go" onClick={onConnect}>
+              Connect yours
+            </button>
+          )}
+        </p>
+      )}
+      {!own && !example && (
         <div className="look-banner" role="note">
           <span className="ico ico-cobalt">
             <Icon name="eye" />
@@ -265,7 +283,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           <section className="hero" aria-labelledby="hero-h">
             <p className="kicker brief-kicker">
               <span>{kindLabel(kind, wallet)}</span>
-              {own ? " · " : <> · read-only · </>}
+              {own || example ? " · " : <> · read-only · </>}
               <a href={solscanAccount(wallet)} target="_blank" rel="noreferrer" className="mono" aria-label={`${shortAddr(wallet)} on Solscan`}>
                 {shortAddr(wallet)}
               </a>
@@ -297,7 +315,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               <p className="brief-sub">
                 {state.lastRun && !own && <span className="saved-look">Chief's look from {madeAt(state.lastRun.startedAt, now)}</span>}
                 {state.lastRun && own && <span>Updated {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</span>}
-                {state.lastRun && state.lastRun.trigger === "event" && state.lastRun.event && !liveEvent && <span> · Woke on {isSpam(state.lastRun.event) ? `a hidden token ${movePct(state.lastRun.event.changePct)}` : eventText(state.lastRun.event)}</span>}
+                {state.lastRun && state.lastRun.trigger === "event" && state.lastRun.event && !liveEvent && caught.length === 0 && <span> · Woke on {isSpam(state.lastRun.event) ? `a hidden token ${movePct(state.lastRun.event.changePct)}` : eventText(state.lastRun.event)}</span>}
                 {state.status === "sleeping" && <span> Chief was resting while you were away; it looks again when you sign in and open this page.</span>}
                 {own && state.hourlyFrom && Date.parse(state.hourlyFrom) > now && (
                   <span className="hourly-later">
@@ -307,10 +325,14 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 )}
               </p>
             )}
-            <div className="hero-tools">
-              {state && <CheckNow kind={kind} />}
-              {state && <WatchStatus />}
-            </div>
+            {/* On an example: no Check now (its agent checks on its own) and, when the strip above shows what it caught,
+                no second line about watching. */}
+            {state && !(example && caught.length > 0) && (
+              <div className="hero-tools">
+                {!example && <CheckNow kind={kind} />}
+                <WatchStatus />
+              </div>
+            )}
             {canAct && own && p && (
               <div className="actions">
                 <QuickAction icon="trade" label="Trade" onClick={() => setSheet({ kind: "trade", mint: null })} />
