@@ -110,9 +110,8 @@ describe.skipIf(!on || !chrome.available)("redesign screenshots", { timeout: 1_8
       await page.getByRole("button", { name: "Look", exact: true }).click();
       await page.getByText("That doesn't look like a Solana address.").waitFor();
     }, { full: false });
-    await shoot("01d-home-more-examples", async (page) => {
+    await shoot("01d-home-examples", async (page) => {
       await page.goto(chief.url.href);
-      await page.locator("details.home-more > summary").click();
       await page.locator(".samples").waitFor();
     });
     await shoot("01e-not-found", async (page) => {

@@ -1,0 +1,134 @@
+// The home page's front door, in Chrome: "See an example wallet" is a button the same size as the connect button, right
+// under it, at a desktop with no wallet (Connect on your phone), a phone (Open in Phantom / Solflare) and a desktop with a
+// wallet found; the three named examples are visible choices, each saying what it shows; the Danger Zone is nowhere above
+// the fold (only its opt-in card lower down, saying it is optional, a beta and real money); and the made-up phone picture
+// says so before its numbers, with its total lower on the screen than the example button.
+import type { BrowserContext, Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
+import { startChief, type Chief } from "./support/harness";
+import { openChrome } from "./support/chrome";
+import { installWallet } from "./support/fake-wallet";
+import { newKey } from "./support/keys";
+import { standardWallet } from "./support/wallets";
+import { World } from "./support/world";
+
+const chrome = await openChrome("home-front.e2e.ts");
+
+describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_000 }, () => {
+  let chief: Chief;
+  const world = new World();
+  let context: BrowserContext | undefined;
+  let page: Page;
+
+  beforeAll(async () => {
+    chief = await startChief(world);
+  });
+  afterAll(async () => {
+    await context?.close();
+    await chief?.close();
+    await chrome.close();
+  });
+
+  async function open(width: number, height: number, o: { wallet?: boolean } = {}) {
+    await context?.close();
+    const phone = width < 600;
+    ({ context, page } = await chrome.freshPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone }));
+    if (o.wallet) {
+      const k = await newKey();
+      await standardWallet(world, k.address);
+      await installWallet(page, [k]);
+    }
+    await page.goto(chief.url.href);
+    await page.locator(".landing").waitFor();
+  }
+
+  const example = () => page.getByRole("button", { name: "See an example wallet", exact: true });
+
+  /** The example button: as tall and as wide as the first connect button, and the next button under the connect ones. */
+  async function exampleBesideConnect(connect: string) {
+    const c = (await page.getByRole(/^Open in/.test(connect) ? "link" : "button", { name: connect, exact: true }).boundingBox())!;
+    const e = (await example().boundingBox())!;
+    expect(Math.round(e.height)).toBe(Math.round(c.height));
+    expect(Math.round(e.width)).toBe(Math.round(c.width));
+    expect(e.y).toBeGreaterThan(c.y);
+    // Nothing but the connect buttons and their one note between them.
+    const between = await page.locator(".home-connect").evaluate((el) => [...el.children].map((n) => n.className));
+    const at = between.findIndex((c) => c.includes("home-example-btn"));
+    expect(between.slice(0, at).every((c) => /wallet-btns|home-note|err/.test(c))).toBe(true);
+  }
+
+  /** Every element of the page whose own text names the Danger Zone, with its top edge. */
+  const dangerTops = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll("body *")]
+        .filter((el) => [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && /Danger Zone/.test(n.textContent ?? "")))
+        .map((el) => ({ text: (el.textContent ?? "").trim().slice(0, 60), top: el.getBoundingClientRect().top + scrollY })),
+    );
+
+  /** The three named examples: visible without opening anything, in order, each labelled by what it shows. */
+  async function samplesShown() {
+    const rows = page.locator(".home-connect .samples .sample");
+    expect(await rows.count()).toBe(3);
+    for (let i = 0; i < 3; i++) await expect.poll(() => rows.nth(i).isVisible()).toBe(true);
+    expect(await rows.locator(".sample-t").allTextContents()).toEqual(["Tokenized stocks", "A memecoin trader", "One big bet"]);
+    expect(await rows.locator(".sample-b").allTextContents()).toEqual(["Did the stock move, or only this token?", "Trading habits, in dollars", "Most of the wallet in one token"]);
+    expect(await page.locator("details.home-more").count()).toBe(0);
+  }
+
+  it("a desktop with no wallet: Connect on your phone, then See an example wallet, the same size; the examples under it", async () => {
+    await open(1440, 900);
+    await exampleBesideConnect("Connect on your phone");
+    expect(await page.locator(".home-example").innerText()).toBe("Read-only, about 25 seconds. Examples are free and don't count toward your looks.");
+    await samplesShown();
+    // The example button is on the first screen.
+    const e = (await example().boundingBox())!;
+    expect(e.y + e.height).toBeLessThanOrEqual(900);
+    // The hero sentence says nothing about the Danger Zone, and nothing above the fold does.
+    expect(await page.locator(".home-sub").innerText()).toBe("Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.");
+    for (const d of await dangerTops()) expect(d.top, `"${d.text}" is above the fold`).toBeGreaterThan(900);
+    // The made-up picture says so before its numbers, and its total sits lower than the example button.
+    const fig = await page.locator("figure.preview").evaluate((f) => [...f.children].map((c) => c.tagName));
+    expect(fig[0]).toBe("FIGCAPTION");
+    expect(await page.locator(".preview-cap").innerText()).toBe("An example of what Chief shows you. The numbers are made up.");
+    const total = (await page.locator(".pv-total").boundingBox())!;
+    expect(total.y).toBeGreaterThan(e.y);
+  });
+
+  it("a phone: Open in Phantom, Open in Solflare, then See an example wallet, the same size; no Danger Zone on the first screen", async () => {
+    await open(375, 812);
+    await exampleBesideConnect("Open in Phantom");
+    await samplesShown();
+    for (const d of await dangerTops()) expect(d.top, `"${d.text}" is above the fold`).toBeGreaterThan(812);
+    const w = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(w).toBeLessThanOrEqual(375);
+  });
+
+  it("a desktop with a wallet found: Connect Test Wallet, then See an example wallet, the same size", async () => {
+    await open(1440, 900, { wallet: true });
+    await page.getByRole("button", { name: "Connect Test Wallet" }).waitFor();
+    await exampleBesideConnect("Connect Test Wallet");
+  });
+
+  it("the Danger Zone's one card lower down says what it is: optional, a beta, real money, and opens /danger", async () => {
+    await open(1440, 900);
+    const card = page.locator("a.dz-invite");
+    expect(await card.count()).toBe(1);
+    expect(await card.locator(".dz-invite-t").innerText()).toBe("Danger Zone: Chief trades for you, with real money");
+    expect(await card.locator(".dz-invite-s").innerText()).toBe("Optional, and a beta. Chief carries out your own rules, or Breakout's trades (invite-only for now), inside limits the blockchain enforces.");
+    expect(await card.getAttribute("href")).toBe("/danger");
+  });
+
+  it("the example button opens the example wallet; each named example opens its own", async () => {
+    await open(1440, 900);
+    await example().click();
+    await page.waitForURL((u) => u.searchParams.get("w") === DEMO_WALLET);
+    await page.locator(".look-banner").waitFor();
+    for (const s of SAMPLE_WALLETS) {
+      await page.goto(chief.url.href);
+      await page.locator(".sample", { hasText: s.title }).click();
+      await page.waitForURL((u) => u.searchParams.get("w") === s.address);
+      await expect.poll(() => page.locator(".brief-kicker").innerText()).toContain(`Example: ${s.title.toLowerCase()}`);
+    }
+  });
+});

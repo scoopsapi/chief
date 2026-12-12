@@ -1222,16 +1222,11 @@
 .home .limit-note {
   max-width: 440px;
 }
-.home-example {
-  margin: 8px 0 0;
-  font-size: 0.9rem;
-  color: var(--muted);
+/* "See an example wallet": the same size as the connect button beside it, with the three named examples under it. */
+.home-example-btn {
+  margin-top: 4px;
 }
-.home-example .linklike {
-  min-height: var(--tap);
-}
-.home-more {
-  max-width: 440px;
+.home-connect .samples {
   margin-top: 4px;
 }
 .samples {
@@ -2941,6 +2936,10 @@
     gap: 56px;
     align-items: center;
     padding-top: 24px;
+  }
+  /* The made-up phone picture sits low beside the hero, so its total is never read before the buttons. */
+  .home-top .preview {
+    align-self: end;
   }
   .how-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));

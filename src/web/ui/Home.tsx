@@ -1,5 +1,6 @@
-// The signed-out home: connect first (one button per wallet found, or "Open in Phantom / Solflare"), "look first"
-// second (paste any wallet), a small "see an example", and a phone-frame picture of what Chief shows you.
+// The signed-out home: connect (one button per wallet found, or "Open in Phantom / Solflare") and "See an example
+// wallet" as equal buttons, the three named examples under them, "look first" (paste any wallet), and a phone-frame
+// picture of what Chief shows you. The Danger Zone has one opt-in card at the foot, never above the fold.
 import { useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
@@ -7,7 +8,7 @@ import { exampleWallets, WALLET_LOGO, walletLogo } from "../config";
 import { isAddress } from "./format";
 import { LimitNote } from "./Limits";
 import { Icon } from "./icons";
-import { ChiefMark, Details } from "./kit";
+import { ChiefMark } from "./kit";
 import { isTouch } from "./Chrome";
 
 type Props = {
@@ -41,7 +42,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
           <h1 className="home-h">
             Know what's happening in your wallet, and <em>why.</em>
           </h1>
-          <p className="home-sub">Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing moves without your signature, unless you opt in to the Danger Zone.</p>
+          <p className="home-sub">Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.</p>
 
           <div className="home-connect">
             {wallets.length > 0 ? (
@@ -79,6 +80,22 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
                 {signInError}
               </p>
             )}
+            <button type="button" className="btn btn-lg btn-block home-example-btn" onClick={() => onOpen(exampleWallets().demo, "demo")}>
+              <Icon name="eye" />
+              See an example wallet
+            </button>
+            <p className="home-note home-example">Read-only, about 25 seconds. Examples are free and don't count toward your looks.</p>
+            <ul className="samples" aria-label="More examples">
+              {exampleWallets().samples.map((s) => (
+                <li key={s.address}>
+                  <button type="button" className="sample" onClick={() => onOpen(s.address, "sample")}>
+                    <span className="sample-t">{s.title}</span>
+                    <span className="sample-b">{s.blurb}</span>
+                    <Icon name="chevron" />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
 
           <p className="or">or look first</p>
@@ -117,26 +134,6 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
             </p>
           )}
           <LimitNote k="looks" />
-          <p className="home-example">
-            Read-only, about 25 seconds.{" "}
-            <button type="button" className="linklike" onClick={() => onOpen(exampleWallets().demo, "demo")}>
-              See an example wallet →
-            </button>{" "}
-            Examples are free and don't count toward your looks.
-          </p>
-          <Details summary="More examples" className="home-more">
-            <ul className="samples">
-              {exampleWallets().samples.map((s) => (
-                <li key={s.address}>
-                  <button type="button" className="sample" onClick={() => onOpen(s.address, "sample")}>
-                    <span className="sample-t">{s.title}</span>
-                    <span className="sample-b">{s.blurb}</span>
-                    <Icon name="chevron" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Details>
         </div>
 
         <PhonePreview />
@@ -172,8 +169,8 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
             <Icon name="warning" />
           </span>
           <span>
-            <span className="dz-invite-t">Danger Zone: let Chief trade for you</span>
-            <span className="dz-invite-s">Follow Breakout, an AI trader by Bumpwise, or set your own rules. Real money, inside limits the blockchain enforces.</span>
+            <span className="dz-invite-t">Danger Zone: Chief trades for you, with real money</span>
+            <span className="dz-invite-s">Optional, and a beta. Chief carries out your own rules, or Breakout's trades (invite-only for now), inside limits the blockchain enforces.</span>
           </span>
           <Icon name="chevron" className="dz-invite-chev" />
         </a>
@@ -200,6 +197,7 @@ function Benefit({ icon, title, children }: { icon: "eye" | "spark" | "shield"; 
 function PhonePreview() {
   return (
     <figure className="preview">
+      <figcaption className="preview-cap">An example of what Chief shows you. The numbers are made up.</figcaption>
       <div className="phone" aria-hidden="true">
         <div className="screen">
           <div className="pv-top">
@@ -252,7 +250,6 @@ function PhonePreview() {
           </div>
         </div>
       </div>
-      <figcaption className="preview-cap">An example of what Chief shows you. The numbers are made up.</figcaption>
     </figure>
   );
 }

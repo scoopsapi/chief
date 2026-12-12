@@ -120,7 +120,7 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     const note = page.locator('.limit-note[data-limit="looks"]');
     await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
     expect(await page.locator(".home-example").innerText()).toMatch(/Examples are free and don't count toward your looks\.$/);
-    await page.getByRole("button", { name: "See an example wallet →" }).click();
+    await page.getByRole("button", { name: "See an example wallet", exact: true }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
     await openConsole();
     await expect.poll(() => page.locator('.check-now .limit-note[data-limit="example"]').textContent(), { timeout: 15_000 }).toBe("Example wallets are free to open.");

@@ -4,9 +4,9 @@ export const DEMO_WALLET = "FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT"; // an
 // Public wallets chosen on Dec 3 2026 because each tells a different story; shown read-only, by address only. The
 // scenario keys name the mock data used under ?mock=1.
 export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; scenario: "dusty" | "approval" | "decaying" }[] = [
-  { address: "7ANWqbfHRqRr4Y7KgZguXJXoPk3HFoWLqq6ET8e9HRmb", title: "Tokenized stocks", blurb: "Stocks, ETFs and gold on Solana, next to a big SOL position", scenario: "dusty" },
-  { address: "BNViKxmXDoEs4heJB2S9fC6fRaQ4dbd3fe3wtsnhfgTR", title: "A memecoin trader", blurb: "Fast movers and thin pools", scenario: "approval" },
-  { address: "DGoxevJPE6tCu9rpYt6PAjQ6ZX4gW5agBbW464oJnTRw", title: "One big bet", blurb: "Most of the wallet in a single token", scenario: "decaying" },
+  { address: "7ANWqbfHRqRr4Y7KgZguXJXoPk3HFoWLqq6ET8e9HRmb", title: "Tokenized stocks", blurb: "Did the stock move, or only this token?", scenario: "dusty" },
+  { address: "BNViKxmXDoEs4heJB2S9fC6fRaQ4dbd3fe3wtsnhfgTR", title: "A memecoin trader", blurb: "Trading habits, in dollars", scenario: "approval" },
+  { address: "DGoxevJPE6tCu9rpYt6PAjQ6ZX4gW5agBbW464oJnTRw", title: "One big bet", blurb: "Most of the wallet in one token", scenario: "decaying" },
 ];
 
 /**
