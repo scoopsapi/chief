@@ -141,6 +141,10 @@ describe("rule 1: what is real", () => {
     const p = row("P", 5, { change24hPct: -99.5 });
     expect(first(input([SOL(20), p], { whys: { [p.mint]: why(p, true) } })).line).toMatch(/^P fell 99\.5% over the last day, costing this wallet \$995\. /);
   });
+  it("several left out: 'most of it' only when the largest is more than half, else 'the largest'", () => {
+    const three = input([SOL(5000)], { hidden: [row("A", 300, { reserveUsd: 2, coinListed: false }), row("B", 200, { reserveUsd: 1.5, coinListed: false }), row("C", 150, { reserveUsd: 3, coinListed: false })] });
+    expect(first(three).line).toBe("Chief left out $650 in 3 tokens from this wallet's total, the largest A ($300): its pools hold about $2 in all, far less than it is shown at.");
+  });
   it("pools under $1, and several tokens left out: the same words", () => {
     expect(first(input([SOL(500)], { hidden: [row("Z", 1667, { reserveUsd: 0.4, coinListed: false })] })).line).toBe("Chief left out $1,667 of Z from this wallet's total: its pools hold less than $1 in all, far less than it is shown at.");
     const two = input([SOL(500)], { hidden: [dacity, row("Q", 200, { reserveUsd: 1.2, coinListed: false })] });

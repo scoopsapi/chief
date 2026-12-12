@@ -211,7 +211,9 @@ function leftOut(input: FindingInput): Draft | null {
   } else {
     const all = f.add("what CoinGecko's prices put every holding Chief left out at (our sum)", sum, "usd", money(sum), [...hidden.map((r) => marketCall(input, r.mint)), ...input.callIds.accounts], true);
     const n = f.add("holdings Chief left out", hidden.length, "count", String(hidden.length), input.callIds.accounts, true);
-    line = `Chief left out ${all} in ${n} tokens from ${v.walletS} total, most of it ${name} (${topUsd}): ${why}.`;
+    // "Most of it" only when it is more than half of what was left out; else just the largest.
+    const which = (top.valueUsd as number) > sum / 2 ? `most of it ${name}` : `the largest ${name}`;
+    line = `Chief left out ${all} in ${n} tokens from ${v.walletS} total, ${which} (${topUsd}): ${why}.`;
   }
   return { kind: "not_counted", rule: 1, line, figures: f.list, mint: top.mint, usd: sum };
 }
