@@ -2,6 +2,7 @@
 // priced by a market with almost no money in it. A reviewer's case on Dec 8: a fake "USDC" up 200% gave "USDC rose 200%
 // over the last day, adding $333.33 to this wallet." while the total left it out.
 import { describe, expect, it } from "vitest";
+import { WHY_VERSION } from "../src/core/whyFresh";
 import { briefFacts, heldChanges, movers, templateLines, type BriefInput } from "../src/core/brief";
 import { buildPortfolio, holdingRows, toStored, type StoredSnapshot } from "../src/core/portfolio";
 import type { WalletSnapshot } from "../src/core/types";
@@ -34,13 +35,17 @@ const input = (s: WalletSnapshot, then: StoredSnapshot | null): BriefInput => ({
 
 describe("the summary leaves hidden tokens out", () => {
   it("the reviewer's case: no line about the fake USDC's 200% (nor DacityCoin's 900%), over the last day", () => {
-    const i = input(wallet(), null);
+    const s0 = wallet();
+    const i = input(s0, null);
     expect(i.now.hidden!.map((h) => h.mint).sort()).toEqual([DAC, FAKE].sort());
     expect(movers(i).map((m) => m.symbol)).toEqual(["TOK"]);
     const lines = templateLines(i);
     expect(lines).not.toContain("USDC rose 200% over the last day, adding $333.33 to this wallet."); // the reviewer's line
     expect(lines.join(" ")).not.toMatch(/USDC|DacityCoin|333\.33/);
-    expect(lines).toEqual(["This wallet is $310.00, +2.3% over 24 hours.", "TOK rose 5.0% over the last day, adding $4.76 to this wallet."]);
+    // Dec 12: no line restates the total, and TOK has no reason found, so nothing real is left: no lines.
+    expect(lines).toEqual([]);
+    const tokWhy = { v: WHY_VERSION, mint: TOK, at: s0.asOf, windowMinutes: 1440, changePct: 5, verdict: "Big buys outweighed big sells.", also: [], checked: [], callIds: [] };
+    expect(templateLines({ ...i, whys: { [TOK]: tokWhy } })).toEqual(["TOK rose 5.0% over the last day, adding $4.76 to this wallet. Big buys outweighed big sells."]);
     expect(briefFacts(i).facts.map((f) => String(f.value)).join(" ")).not.toMatch(/USDC|DacityCoin/);
   });
 

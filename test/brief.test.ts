@@ -2,7 +2,7 @@
 // what makes a card "the same" (so SOL's price drifting never asks Claude again, and "Got it" sticks).
 import { describe, expect, it } from "vitest";
 import { CallLog } from "../src/core/calls";
-import { BRIEF_PROMPT, BRIEF_PROMPT_OTHER, briefFacts, FINISHED, finishedLineReasons, movers, templateLines, writeBrief, type BriefInput } from "../src/core/brief";
+import { BRIEF_PROMPT, BRIEF_PROMPT_OTHER, briefFacts, FINISHED, finishedLineReasons, movers, templateLines, wholeWalletReasons, writeBrief, type BriefInput } from "../src/core/brief";
 import { checkInLine, materialKey, needsYouCount } from "../src/core/checkin";
 import { parseTokenPrices24h } from "../src/core/cg";
 import { buildPortfolio, holdingRows, toStored, WSOL, type StoredSnapshot } from "../src/core/portfolio";
@@ -74,6 +74,11 @@ function input(over: Partial<BriefInput> = {}): BriefInput {
   return { now, rows: holdingRows(s), then: null, since: null, ordersTripped: [], cleanup: null, at: NOW, ...over };
 }
 
+/** A current look at WIF that names a cause (the brief quotes only such a why, whyHasCause). */
+const causeWhy = (verdict = "One wallet bought 41% of the day's volume.", over: Partial<HoldingWhy> = {}): HoldingWhy => ({ v: WHY_VERSION, mint: WIF.mint, at: NOW, windowMinutes: 1440, changePct: 25, verdict, also: [], checked: [], callIds: ["cg-30"], ...over });
+const WIF_LINE = "WIF rose 25% over the last day, adding $40.00 to your wallet. One wallet bought 41% of the day's volume.";
+const withWhy = (over: Partial<BriefInput> = {}) => input({ whys: { [WIF.mint]: causeWhy() }, ...over });
+
 const thenSnap = (now: Portfolio, prices: Record<string, number>, value?: number): StoredSnapshot => {
   const stored = toStored(now, now.holdings);
   const rows = stored.rows.map((r) => ({ ...r, priceUsd: prices[r.mint] ?? r.priceUsd, valueUsd: r.amount * (prices[r.mint] ?? r.priceUsd ?? 0) }));
@@ -105,10 +110,10 @@ describe("since you last looked", () => {
     then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
     const b = briefFacts({ ...i, then });
     const byLabel = (re: RegExp) => b.facts.find((f) => re.test(f.label));
-    expect(byLabel(/worth now/)?.display).toBe("$900.00");
-    expect(byLabel(/when you last looked/)?.display).toBe("$800.00");
-    expect(byLabel(/since you last looked, in dollars/)?.display).toBe("+$100.00");
-    expect(byLabel(/since you last looked, in percent/)?.display).toBe("+13%");
+    // Dec 12: no fact for the wallet's total or its change (the page shows both right above the brief).
+    expect(byLabel(/worth|in dollars|in percent|holdings' value/)).toBeUndefined();
+    expect(b.facts.map((f) => f.display)).not.toContain("$900.00");
+    expect(b.changePct).toBeCloseTo(12.5); // still worked out: it decides whether little changed
     expect(byLabel(/no longer have/)?.display).toBe("GONE");
     expect(byLabel(/standing orders that tripped/)?.display).toContain("keep 1 SOL for fees");
     // Cards waiting are not the brief's to say: the page's status line counts them live (a brief is kept for hours).
@@ -123,7 +128,8 @@ describe("since you last looked", () => {
     const flat = thenSnap(i.now, {}, 899);
     const b = briefFacts({ ...i, then: flat });
     expect(b.quiet).toBe(true);
-    expect(templateLines({ ...i, then: flat }, b)[0]).toMatch(/^Little has changed: your wallet is \$900\.00, up 0\.1%\.$/);
+    // Dec 12: nothing real to say, so no lines at all (the page says "Nothing else stands out").
+    expect(templateLines({ ...i, then: flat }, b)).toEqual([]);
   });
 
   it("never talks about cleanup as something done, and only mentions it when due", () => {
@@ -151,25 +157,31 @@ const budget = { reserve: async () => "t", settle: async () => {} };
 
 describe("Claude writes the brief, code fills the numbers", () => {
   it("fills placeholders with code's figures", async () => {
-    const claude = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the day.", "{b3}"] })]);
-    const r = await writeBrief(input(), { anthropic: claude, budget, log: new CallLog(1) });
+    const then = thenSnap(input().now, { [WIF.mint]: 0.5 }, 800);
+    then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
+    const i = withWhy({ since: YESTERDAY, then, whys: { [WIF.mint]: causeWhy("One wallet bought 41% of the day's volume.", { changePct: 25 }) } });
+    const ids = Object.fromEntries(briefFacts(i).facts.map((f) => [f.label.split(" ")[0] + (f.label.includes("no longer") ? "-gone" : ""), f.id]));
+    const claude = fakeClaude([JSON.stringify({ lines: [`{${ids.what}}`, `It no longer holds {${ids["holdings-gone"]}}.`] })]);
+    const r = await writeBrief(i, { anthropic: claude, budget, log: new CallLog(1) });
     expect(r.brief.wording).toBe("claude");
-    expect(r.brief.lines[0]).toBe("Your wallet is $900.00, +2.0% over the day.");
-    expect(r.brief.lines[1]).toBe("WIF rose 25% over the last day, adding $40.00 to your wallet.");
+    expect(r.brief.lines[0]).toBe("WIF rose 100% since you last looked, adding $100.00 to your wallet. Over the last day it rose 25%. One wallet bought 41% of the day's volume.");
+    expect(r.brief.lines[1]).toBe("It no longer holds GONE.");
     expect(r.call?.label).toBe("Claude writes your brief");
   });
 
   it("sends back an answer with digits outside placeholders, then falls back to the template", async () => {
     const claude = fakeClaude([JSON.stringify({ lines: ["Your wallet is worth $900 today.", "Up 2%."] })]);
-    const r = await writeBrief(input(), { anthropic: claude, budget, log: new CallLog(1) });
+    const r = await writeBrief(withWhy(), { anthropic: claude, budget, log: new CallLog(1) });
     expect(claude.calls).toBe(2);
     expect(r.brief.wording).toBe("template");
-    expect(r.brief.lines[0]).toMatch(/^Your wallet is \$900\.00/);
+    expect(r.brief.lines).toEqual([WIF_LINE]);
   });
 
   it("is told to name a span of time without digits, though the facts' labels say \"24 hours\"", () => {
     expect(BRIEF_PROMPT).toContain(`- Name a span of time without digits, even where a fact's label has them: "over 24 hours" or a "24-hour" change becomes "over the last day" or "over the past day". Never write "24".`);
-    expect(briefFacts(input()).facts.some((f) => /24 hours|24-hour/.test(f.label))).toBe(true); // why the rule is needed
+    // Why the rule is needed: a finished line Claude is shown can say "24 hours" (here a reason in the case file's words).
+    const i = withWhy({ whys: { [WIF.mint]: causeWhy("Big buys outweighed big sells: $9,000.00 bought against $1,000.00 sold in 24 hours.") } });
+    expect(briefFacts(i).facts.some((f) => /24 hours|24-hour/.test(`${f.label} ${f.display}`))).toBe(true);
   });
 
   it("still refuses \"24 hours\" in a line and takes \"the last day\": the digit check is unchanged", async () => {
@@ -178,14 +190,36 @@ describe("Claude writes the brief, code fills the numbers", () => {
     expect(checkText("Its value moved {b3} over the last day.", allowed, "line 1", 200)).toEqual([]);
     expect(checkText("Its value moved {b3} over the past day.", allowed, "line 1", 200)).toEqual([]);
     // In writeBrief: "24 hours" is sent back once; "the last day" is taken on the first answer.
-    const echoed = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the last 24 hours."] }), JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the last day."] })]);
-    const r1 = await writeBrief(input(), { anthropic: echoed, budget, log: new CallLog(1) });
+    const echoed = fakeClaude([JSON.stringify({ lines: ["{b1}", "That was over the last 24 hours."] }), JSON.stringify({ lines: ["{b1}", "That was over the last day."] })]);
+    const r1 = await writeBrief(withWhy(), { anthropic: echoed, budget, log: new CallLog(1) });
     expect(echoed.calls).toBe(2);
     expect(r1.brief.wording).toBe("claude");
-    const plain = fakeClaude([JSON.stringify({ lines: ["Your wallet is {b1}, {b2} over the last day."] })]);
-    const r2 = await writeBrief(input(), { anthropic: plain, budget, log: new CallLog(1) });
+    const plain = fakeClaude([JSON.stringify({ lines: ["{b1}", "That was over the last day."] })]);
+    const r2 = await writeBrief(withWhy(), { anthropic: plain, budget, log: new CallLog(1) });
     expect(plain.calls).toBe(1);
-    expect(r2.brief.lines[0]).toBe("Your wallet is $900.00, +2.0% over the last day.");
+    expect(r2.brief.lines).toEqual([WIF_LINE, "That was over the last day."]);
+  });
+
+  it("doesn't ask Claude at all when nothing real is left: no lines, which the page can tell", async () => {
+    // A first look where neither mover has a reason found: the total and the day's change are on the page already.
+    const claude = fakeClaude(["{}"]);
+    const r = await writeBrief(input(), { anthropic: claude, budget, log: new CallLog(1) });
+    expect(claude.calls).toBe(0);
+    expect(r.brief.lines).toEqual([]);
+    expect(r.brief.facts).toEqual([]);
+    expect(Object.keys(r.brief).sort()).toEqual(["at", "facts", "lines", "quiet", "since", "wording"]); // the same fields as before
+  });
+
+  it("refuses a line of Claude's own about the whole wallet's worth or change, then the template", async () => {
+    const finished = new Set(["b1"]);
+    for (const l of ["Your wallet rose over the last day.", "This wallet is worth more than before.", "Overall, a calm day.", "Your holdings are down a little.", "In total it gained.", "Your wallet is {b1}.", "This wallet now holds {b1}."])
+      expect(wholeWalletReasons([l], finished), l).toHaveLength(1);
+    for (const l of ["{b1}", "{b1}.", "It no longer holds {b2}.", "New in your wallet: {b2}.", "WIF led the moves."]) expect(wholeWalletReasons([l], finished), l).toEqual([]);
+    const claude = fakeClaude([JSON.stringify({ lines: ["{b1}", "Your wallet rose with it."] })]);
+    const r = await writeBrief(withWhy(), { anthropic: claude, budget, log: new CallLog(1) });
+    expect(claude.calls).toBe(2);
+    expect(r.brief.wording).toBe("template");
+    expect(r.brief.lines).toEqual([WIF_LINE]);
   });
 
   it("doesn't ask Claude at all when little changed", async () => {
@@ -196,15 +230,39 @@ describe("Claude writes the brief, code fills the numbers", () => {
   });
 });
 
+describe("no brief line restates the wallet's total or its change (Dec 12)", () => {
+  it("in any mix of viewer, last look, movers with and without reasons, new and gone holdings and orders", () => {
+    const base = input();
+    const totals = ["$900.00", "+2.0%", "2.0%"]; // the total and the day's change the page shows above the brief
+    const sinceFigures = ["$800.00", "+$100.00", "+13%"]; // and the change since a last look worth $800
+    let checked = 0;
+    for (const viewer of ["owner", "other"] as const)
+      for (const since of [null, YESTERDAY])
+        for (const whys of [undefined, { [WIF.mint]: causeWhy() }, { [WIF.mint]: causeWhy("It moved with the market: SOL itself moved −5.0% over the day, and nothing token-specific stands out.") }])
+          for (const ordersTripped of [[], ["keep 1 SOL for fees"]]) {
+            const then = since ? thenSnap(base.now, { [WIF.mint]: 0.5 }, 800) : null;
+            if (then) then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
+            const i = input({ viewer, since, then, whys, ordersTripped });
+            const b = briefFacts(i);
+            for (const text of [...templateLines(i, b), ...b.facts.map((f) => `${f.label} ${f.display}`)]) {
+              checked++;
+              for (const t of [...totals, ...(then ? sinceFigures : [])]) expect(text.includes(t) && !/^WIF /.test(text) ? `${text} has ${t}` : "").toBe("");
+              expect(text).not.toMatch(/^(Your|This) wallet is|Little has changed|worth now|when (you|it was) last looked/);
+            }
+          }
+    expect(checked).toBeGreaterThan(20);
+  });
+});
+
 describe("someone else's wallet (a read-only look, an example): \"this wallet\", never \"your\"", () => {
   const noYou = /\b(you|your|yours)\b/i;
   it("says \"This wallet\" in the template lines and every fact label, and the owner's own words don't change", () => {
-    const i = input({ viewer: "other" });
+    const i = withWhy({ viewer: "other" });
     const b = briefFacts(i);
-    expect(templateLines(i, b)[0]).toBe("This wallet is $900.00, +2.0% over 24 hours.");
+    expect(templateLines(i, b)).toEqual([WIF_LINE.replace("your wallet", "this wallet")]);
     for (const l of templateLines(i, b)) expect(l).not.toMatch(noYou);
     for (const f of b.facts) expect(f.label, f.label).not.toMatch(noYou);
-    expect(b.facts[0].label).toBe("what this wallet is worth now (everything CoinGecko can price, SOL included)");
+    expect(b.facts[0].label).toBe(`what WIF did, what that did to this wallet's holding, and why (our rules, from CoinGecko's trades, holders, news and sector data): ${FINISHED}`);
     // With a snapshot to compare, and new and gone holdings: still never "you".
     const then = thenSnap(i.now, { [WIF.mint]: 0.5 }, 800);
     then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
@@ -212,15 +270,14 @@ describe("someone else's wallet (a read-only look, an example): \"this wallet\",
     const bj = briefFacts(j);
     for (const f of bj.facts) expect(f.label, f.label).not.toMatch(noYou);
     const lines = templateLines(j, bj);
-    expect(lines[0]).toBe("This wallet is $900.00, +$100.00 (+13%) since it was last looked at.");
-    expect(lines).toContain("No longer in this wallet: GONE.");
+    expect(lines).toEqual(["No longer in this wallet: GONE."]); // the movers have no reason found: not lines
     expect(lines.filter((l) => /card|decision/.test(l))).toEqual([]);
     for (const l of lines) expect(l).not.toMatch(noYou);
     expect(templateLines({ ...i, now: { ...i.now, valueUsd: null } })).toEqual(["I couldn't price this wallet's holdings this time; I'll try again at the next check."]);
     // The owner's own brief, as before (no viewer, or "owner").
-    expect(templateLines(input())[0]).toBe("Your wallet is $900.00, +2.0% over 24 hours.");
-    expect(templateLines(input({ viewer: "owner" }))[0]).toBe("Your wallet is $900.00, +2.0% over 24 hours.");
-    expect(briefFacts(input()).facts[0].label).toBe("what your wallet is worth now (everything CoinGecko can price, SOL included)");
+    expect(templateLines(withWhy())).toEqual([WIF_LINE]);
+    expect(templateLines(withWhy({ viewer: "owner" }))).toEqual([WIF_LINE]);
+    expect(briefFacts(withWhy()).facts[0].label).toBe(`what WIF did, what that did to your holding, and why (our rules, from CoinGecko's trades, holders, news and sector data): ${FINISHED}`);
   });
   it("asks Claude with the other prompt, which differs only in its first sentence (so a look costs the same)", async () => {
     expect(BRIEF_PROMPT_OTHER).not.toBe(BRIEF_PROMPT);
@@ -237,9 +294,9 @@ describe("someone else's wallet (a read-only look, an example): \"this wallet\",
         },
       },
     });
-    const other = await writeBrief(input({ viewer: "other" }), { anthropic: capture(["This wallet is {b1}, {b2} over the last day."]) as unknown as AnthropicLike, budget, log: new CallLog(1) });
-    expect(other.brief.lines[0]).toBe("This wallet is $900.00, +2.0% over the last day.");
-    await writeBrief(input(), { anthropic: capture(["Your wallet is {b1}."]) as unknown as AnthropicLike, budget, log: new CallLog(1) });
+    const other = await writeBrief(withWhy({ viewer: "other" }), { anthropic: capture(["{b1}"]) as unknown as AnthropicLike, budget, log: new CallLog(1) });
+    expect(other.brief.lines[0]).toBe(WIF_LINE.replace("your wallet", "this wallet"));
+    await writeBrief(withWhy(), { anthropic: capture(["{b1}"]) as unknown as AnthropicLike, budget, log: new CallLog(1) });
     expect(systems).toEqual([BRIEF_PROMPT_OTHER, BRIEF_PROMPT]);
   });
 });
@@ -284,35 +341,38 @@ describe("the whys", () => {
     expect(b.facts.some((f) => /^more on WIF/.test(f.label))).toBe(false); // no loose "more on" text to paste around
     expect(b.facts.some((f) => f.label === "a token that moved (its symbol, quoted data)")).toBe(false);
     expect(templateLines(i, b)).toContain(line);
-    // A why that no longer fits the holding's move (it flipped since) is left out; the line says the move only.
+    // A why that no longer fits the holding's move (it flipped since) is left out, and with it the mover (Dec 12: a
+    // move with no reason is on the holdings list, not a line).
     const flipped = input({ whys: { [WIF.mint]: { ...why(WIF.mint, "Big sells outweighed big buys."), changePct: -20 } } });
-    expect(templateLines(flipped)).toContain("WIF rose 25% over the last day, adding $40.00 to your wallet.");
+    expect(templateLines(flipped)).toEqual([]);
+    expect(briefFacts(flipped).facts).toEqual([]);
   });
 
   // The Dec 8 sentences, before: "ZEC moved −8.6%, costing this wallet −$352.98. No trades, holders or sector data explain
   // it, though the news shows: Nothing in its trades, holders or sector explains it, but it is in the news: ..." and
   // "SOL is also in the news: It is in the news: ...". The whys below are what the code now writes (investigate tests).
   const ZEC_WHY = "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.";
-  const NEWS = 'It is in the news: "Solana Perps Faced $306M in Weekly Liquidations" (SolanaFloor)';
+  const NEWS = 'In the news: "Solana Perps Faced $306M in Weekly Liquidations" (SolanaFloor)';
   it("one clean sentence per holding on someone else's wallet, a headline after the answer, no doubled words", () => {
     const i = input({
       viewer: "other",
       whys: {
-        [WIF.mint]: { ...why(WIF.mint, ZEC_WHY), also: ['It is in the news: "Zcash price falls below $800" (Crypto.news)'] },
+        [WIF.mint]: { ...why(WIF.mint, ZEC_WHY), also: ['In the news: "Zcash price falls below $800" (Crypto.news)'] },
         [WSOL]: { ...why(WSOL, "It moved with the wider market; nothing in its own trades stands out."), changePct: -10, also: [NEWS] },
       },
     });
     const lines = templateLines(i);
-    expect(lines).toContain(`WIF rose 25% over the last day, adding $40.00 to this wallet. ${ZEC_WHY} It is in the news: "Zcash price falls below $800" (Crypto.news).`);
-    expect(lines).toContain(`SOL fell 10% over the last day, costing this wallet $22.22. It moved with the wider market; nothing in its own trades stands out. ${NEWS}.`);
+    expect(lines).toContain(`WIF rose 25% over the last day, adding $40.00 to this wallet. ${ZEC_WHY} In the news: "Zcash price falls below $800" (Crypto.news).`);
+    // Dec 12: "moved with the market" names nothing, so SOL is not a line (its headline goes with it).
+    expect(lines.join(" ")).not.toMatch(/^SOL|wider market|Solana Perps/m);
     for (const l of lines) {
       expect(l).not.toMatch(/in the news:.*in the news:/i);
       expect(l).not.toMatch(/\b(you|your)\b/i);
     }
-    // A verdict that already quotes the headline is not followed by it again.
+    // A headline is never the reason: a look whose answer was only a headline gives no line (Dec 12).
     const quoted = 'Nothing in its trades, holders or sector explains it, but it is in the news: "Zcash price falls below $800" (Crypto.news)';
-    const j = input({ whys: { [WIF.mint]: { ...why(WIF.mint, quoted), also: ['It is in the news: "Zcash price falls below $800" (Crypto.news)'] } } });
-    expect(templateLines(j)).toContain(`WIF rose 25% over the last day, adding $40.00 to your wallet. ${quoted}.`);
+    const j = input({ whys: { [WIF.mint]: { ...why(WIF.mint, quoted), also: ['In the news: "Zcash price falls below $800" (Crypto.news)'] } } });
+    expect(templateLines(j)).toEqual([]);
   });
 
   it("a move since the last look: the day's why only when it went the same way, and said as the day's", () => {
@@ -320,7 +380,7 @@ describe("the whys", () => {
     const i = input({ since: YESTERDAY });
     const down = thenSnap(i.now, { [WIF.mint]: 2 });
     const rose = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself rose 22% over the day."), changePct: 22 };
-    expect(templateLines({ ...i, then: down, whys: { [WIF.mint]: rose } })).toContain("WIF fell 50% since you last looked, costing you $200.00.");
+    expect(templateLines({ ...i, then: down, whys: { [WIF.mint]: rose } }).join(" ")).not.toMatch(/WIF|Zcash/); // no reason: no line
     // The same way: the day's move now (the row's +25%, as the page shows it) is named first, so the reason is plainly
     // about that day.
     const up = thenSnap(i.now, { [WIF.mint]: 0.5 });
@@ -331,8 +391,7 @@ describe("the whys", () => {
     const small = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2 };
     const rows = i.rows.map((r) => (r.mint === WIF.mint ? { ...r, change24hPct: 2 } : r));
     const lines = templateLines({ ...i, rows, then: thenSnap(i.now, { [WIF.mint]: 1 / 1.12 }), whys: { [WIF.mint]: small } });
-    expect(lines).toContain("WIF rose 12% since you last looked, adding $21.43 to your wallet.");
-    expect(lines.join(" ")).not.toMatch(/small move/);
+    expect(lines.join(" ")).not.toMatch(/WIF|small move/);
   });
 
   it("the day's figure is today's, not the look's: a look made 10 hours ago at −8%, the day now −5.2%", () => {
@@ -356,7 +415,7 @@ describe("the whys", () => {
     // look's direction check leaves it out.
     const flat = { ...why(WIF.mint, "Big sells outweighed big buys."), changePct: 0 };
     expect(whyFits(flat, 3, Date.parse(NOW))).toBe(true);
-    expect(templateLines({ ...i, rows: rowsAt(3), whys: { [WIF.mint]: flat } })).toContain("WIF rose 3.0% over the last day, adding $5.83 to your wallet.");
+    expect(templateLines({ ...i, rows: rowsAt(3), whys: { [WIF.mint]: flat } }).join(" ")).not.toMatch(/WIF|Big sells/);
     // A look that found only "a small move for one day", once the day has moved 4%: left out.
     const quiet = { ...why(WIF.mint, "A small move for one day: nothing in its trades, holders, news or sector stands out."), changePct: 2.8, basis: basisAt(2.8) };
     expect(quiet.basis.answer).toBe("small"); // by the rule, not by its words: at +4.0% the same rule says something else
@@ -378,7 +437,7 @@ describe("the whys", () => {
     const at = (c: number, w: HoldingWhy) => templateLines({ ...input(), rows: rowsAt(c), whys: { [WIF.mint]: w } }).find((l) => l.startsWith("WIF"))!;
     // The reviewer's input: at the look +8.0% and Zcash +3.5% ("apart"); now +4.1%, where +3.5% is the same move.
     const apart = { ...why(WIF.mint, "Not Zcash's price: ZEC here is Zcash on Solana, but Zcash itself moved only +3.5% over the day, so this move is this token's own market."), changePct: 8, basis: basisAt(8, { other: { kind: "coin", pct: 3.5 } }) };
-    expect(at(4.1, apart)).toBe("WIF rose 4.1% over the last day, adding $7.88 to your wallet.");
+    expect(at(4.1, apart)).toBeUndefined(); // no longer the same answer: no reason, so no line
     // Still quoted: −8.6 against Zcash −8.4 ("same"), now −8.1; −12 against Zcash +20 ("apart"), now −10.
     const same = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day."), changePct: -8.6, basis: basisAt(-8.6, { other: { kind: "coin", pct: -8.4 } }) };
     expect(at(-8.1, same)).toMatch(/fell 8\.1% over the last day, .*\. ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8\.4% over the day\.$/);
@@ -389,15 +448,14 @@ describe("the whys", () => {
   it("a why made with older rules is never quoted: the review's doubled SOL line", () => {
     const old = { ...why(WSOL, "SOL fell with the wider market (−10% over the day); nothing in its own trades stands out."), v: WHY_VERSION - 1, changePct: -10 };
     const lines = templateLines(input({ whys: { [WSOL]: old } }));
-    expect(lines).toContain("SOL fell 10% over the last day, costing you $22.22.");
-    expect(lines.join(" ")).not.toMatch(/wider market/);
+    expect(lines).toEqual([]);
     const unversioned = { ...old } as { v?: number };
     delete unversioned.v;
     expect(templateLines(input({ whys: { [WSOL]: unversioned as never } })).join(" ")).not.toMatch(/wider market/);
   });
 
   it("the coin's longer view stays on the holdings list: the brief's line quotes the answer and a headline, and is no longer than before", () => {
-    const head = 'It is in the news: "Zcash price falls below $800 after 50% rally against Bitcoin despite $42.8M in ETF inflows" (Crypto.news)';
+    const head = 'In the news: "Zcash price falls below $800 after 50% rally against Bitcoin despite $42.8M in ETF inflows" (Crypto.news)';
     const before = { ...why(WIF.mint, "This token stands for Zcash on Solana, and Zcash itself fell 8.4% over the day, so this is Zcash's price, not this token's own market."), also: [head] };
     const after = { ...why(WIF.mint, "ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day."), also: ["Zcash is still up 41% over the past 30 days, though down 12% over the past week.", head] };
     const line = (w: typeof before) => templateLines(input({ whys: { [WIF.mint]: w } })).find((l) => l.startsWith("WIF"))!;
@@ -407,22 +465,22 @@ describe("the whys", () => {
   });
 
   it("code refuses any wording of Claude's around a finished line, so a reason is never pasted into its own sentence", async () => {
-    const i = input({ viewer: "other", whys: { [WSOL]: { ...why(WSOL, "It moved with the wider market; nothing in its own trades stands out."), changePct: -10, also: [NEWS] } } });
+    const i = input({ viewer: "other", whys: { [WSOL]: { ...why(WSOL, "Big sells outweighed big buys."), changePct: -10, also: [NEWS] } } });
     const b = briefFacts(i);
     const sol = b.facts.find((f) => /^what SOL did/.test(f.label))!.id;
     const finished = new Set(b.facts.filter((f) => f.label.endsWith(FINISHED)).map((f) => f.id));
     expect(finishedLineReasons([`SOL is also in the news: {${sol}}`], finished)).toEqual([`line 1: {${sol}} is a finished line: write it alone as its own line, with no words before or after it`]);
     expect(finishedLineReasons([`{${sol}}`, `{${sol}}.`], finished)).toEqual([`line 2: {${sol}} is used twice`]);
-    expect(finishedLineReasons([`{${sol}}.`, "This wallet is {b1}."], finished)).toEqual([]);
+    expect(finishedLineReasons([`{${sol}}.`, "WIF led the day."], finished)).toEqual([]);
     // Wrapped twice: sent back, then the template; alone: taken as it is, with one full stop.
     const wraps = fakeClaude([JSON.stringify({ lines: [`The news around it: {${sol}}`] }), JSON.stringify({ lines: [`SOL dropped: {${sol}}`] })]);
     const r1 = await writeBrief(i, { anthropic: wraps, budget, log: new CallLog(1) });
     expect(wraps.calls).toBe(2);
     expect(r1.brief.wording).toBe("template");
-    const alone = fakeClaude([JSON.stringify({ lines: ["This wallet is {b1}, {b2} over the last day.", `{${sol}}.`] })]);
+    const alone = fakeClaude([JSON.stringify({ lines: ["SOL led the day.", `{${sol}}.`] })]);
     const r2 = await writeBrief(i, { anthropic: alone, budget, log: new CallLog(1) });
     expect(r2.brief.wording).toBe("claude");
-    expect(r2.brief.lines[1]).toBe(`SOL fell 10% over the last day, costing this wallet $22.22. It moved with the wider market; nothing in its own trades stands out. ${NEWS}.`);
+    expect(r2.brief.lines[1]).toBe(`SOL fell 10% over the last day, costing this wallet $22.22. Big sells outweighed big buys. ${NEWS}.`);
   });
   it("keeps the newest looks only", async () => {
     const { keepWhys, WHYS_KEEP } = await import("../src/core/why");
@@ -463,11 +521,8 @@ describe("the summary never says the market's mood (the strip under it does), wh
     expect(all).not.toMatch(/50-day/);
     for (const f of briefFacts(i).facts) expect(`${f.label} ${f.display}`).not.toMatch(/50-day|over 7 days/);
     // What the summary reads for a wallet that simply moved with the market (other voice):
-    expect(templateLines(i)).toEqual([
-      "This wallet is $900.00, +2.0% over 24 hours.",
-      "WIF rose 25% over the last day, adding $40.00 to this wallet.", // no look at WIF here, so its move only
-      "SOL fell 10% over the last day, costing this wallet $22.22. It moved with the wider market; nothing in its own trades stands out.",
-    ]);
+    // Dec 12: no total line, no WIF (no look), no SOL ("moved with the market" names nothing): no lines at all.
+    expect(templateLines(i)).toEqual([]);
   });
 });
 
@@ -476,6 +531,6 @@ describe("a quiet wallet's summary: one plain line, no market", () => {
     const market = { at: NOW, label: "bear", fearGreed: 7, fearGreedLabel: "Extreme Fear", why: "SOL below its 50-day average", callId: "bw-1" };
     const i = input({ since: YESTERDAY, market, viewer: "other" });
     const flat = thenSnap(i.now, {}, 899);
-    expect(templateLines({ ...i, then: flat })).toEqual(["Little has changed: this wallet is $900.00, up 0.1%."]);
+    expect(templateLines({ ...i, then: flat })).toEqual([]); // Dec 12: the page shows the total; nothing else to say
   });
 });

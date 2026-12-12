@@ -168,9 +168,10 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await page.locator(".qa").count()).toBe(0); // no Trade, Add alert, Clean up
     expect(await page.locator(".h-trade-btn").count()).toBe(0);
     expect(await page.locator(".ro-note").first().textContent()).toBe("Only this wallet's owner can act on this.");
-    // It is someone else's wallet in the words too: "What it holds", and the brief says "This wallet".
+    // It is someone else's wallet in the words too: "What it holds", and the brief never says "your wallet". Since Dec 12
+    // the brief has no line restating the total, and nothing else here is real, so the page says so in its place.
     expect(await page.locator("#holdings-h").textContent()).toBe("What it holds");
-    await expect.poll(() => page.locator(".brief-panel").innerText(), { timeout: 15_000 }).toMatch(/This wallet is \$/);
+    await expect.poll(() => page.locator(".brief-panel").innerText(), { timeout: 15_000 }).toMatch(/Nothing else stands out\./);
     expect(await page.locator(".brief-panel").innerText()).not.toMatch(/\b[Yy]our wallet\b/);
     // Why? and Check now still work for anyone.
     await page.locator(".card-why").first().click();
