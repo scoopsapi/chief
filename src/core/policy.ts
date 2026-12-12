@@ -287,6 +287,17 @@ export function isEstablished(mint: string, snapshot: WalletSnapshot): boolean {
   return !!m?.coinId && cap !== null && Number.isFinite(cap) && cap >= ESTABLISHED_CAP_USD;
 }
 
+/**
+ * A tokenized stock, ETF or commodity that CoinGecko's tokenized-asset directory lists for this exact address
+ * (WalletSnapshot.rwa: rwaFor keeps a token only when the asset's own token list names it). Its issuer keeps the mint
+ * and freeze authority by design (to issue and redeem shares, and to freeze for compliance), so a live authority is no
+ * warning sign there. Not listed, another kind, or not yet looked up: false. Unknown never exempts.
+ */
+export function isListedTokenizedAsset(mint: string, snapshot: WalletSnapshot): boolean {
+  const r = snapshot.rwa && Object.hasOwn(snapshot.rwa, mint) ? snapshot.rwa[mint] : undefined;
+  return !!r && r.mint === mint && (r.kind === "stock" || r.kind === "etf" || r.kind === "commodity");
+}
+
 export function exitSignals(mint: string, snapshot: WalletSnapshot, thresholds: Thresholds): ExitSignal[] {
   const t = clampExitThresholds(thresholds);
   const out: ExitSignal[] = [];
@@ -308,7 +319,7 @@ export function exitSignals(mint: string, snapshot: WalletSnapshot, thresholds: 
   }
   if (info) {
     const live = [info.mintAuthority === "yes" ? "mint" : null, info.freezeAuthority === "yes" ? "freeze" : null].filter((x): x is string => x !== null);
-    if (live.length && !established) {
+    if (live.length && !established && !isListedTokenizedAsset(mint, snapshot)) {
       out.push({
         code: "authority_live",
         label: "who can still change this token",

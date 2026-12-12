@@ -3,6 +3,7 @@ import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { reclaim, revoke, runDetectors } from "../src/core/detectors";
 import { cleanSymbol, formatSol, formatUsd, shortAddress } from "../src/core/detectors/format";
 import { checkProposal } from "../src/core/policy";
+import { templateCard } from "../src/core/templates";
 import { fitsOneTransaction, MAX_PER_TX, programFor } from "../src/core/tx";
 import { DEFAULT_THRESHOLDS as T, type Candidate } from "../src/core/types";
 import { addr, JUP, market, OWNER, poolOf, POOLS_RECORDED, RENT, RENT_2022, snapshot, WIF, WSOL, type AccountSpec } from "./support/wallet";
@@ -311,6 +312,95 @@ describe("reclaim: more accounts than one transaction holds", () => {
     expect(mixed.action.accounts.slice(0, 5).every((a) => a.amountRaw === "0")).toBe(true);
     expect(fitsOneTransaction(mixed.action, OWNER)).toBe(true);
     expect(mixed.action.accounts.length + (mixed.remainder ?? 0)).toBe(20);
+  });
+});
+
+describe("reclaim: the total, when one transaction can't hold every account", () => {
+  // The eval's case: about 0.73 SOL in 359 empty accounts, of which one transaction closes the first 17.
+  const many = () => snapshot(empties(359), { solUsd: 140 });
+
+  it("leads with the total SOL in every closable account, then says which batch this transaction closes", () => {
+    const c = only(reclaim(many(), T));
+    if (c.action.type !== "close_accounts") throw new Error();
+    const total = 359 * RENT;
+    const batch = MAX_PER_TX.closes * RENT;
+    expect(c.facts[0]).toMatchObject({ id: "f1", unit: "sol", label: "SOL sitting in all 359 of your token accounts that can be closed, in total", display: formatSol(total), callIds: ["hel-1", "hel-2"] });
+    expect(c.facts[0].value).toBeCloseTo(total / 1e9, 9);
+    expect(formatSol(total)).toBe("0.7321 SOL");
+    expect(fact(c, /^what that total is worth now$/)).toMatchObject({ display: formatUsd((total / 1e9) * 140), callIds: ["hel-1", "hel-2", "cg-1"] });
+    const tx = fact(c, /by this transaction/)!;
+    expect(tx).toMatchObject({ unit: "sol", label: `SOL returned to you by this transaction, which closes the first ${MAX_PER_TX.closes} of them`, display: formatSol(batch) });
+    expect(tx.value).toBeCloseTo(batch / 1e9, 9);
+    expect(fact(c, /^what this transaction's SOL is worth now$/)?.display).toBe(formatUsd((batch / 1e9) * 140));
+    expect(fact(c, /later run/)).toMatchObject({ value: 359 - MAX_PER_TX.closes, ours: true });
+    expect(c.facts.map((f) => f.id)).toEqual(c.facts.map((_, i) => `f${i + 1}`));
+    // What the transaction does is unchanged: the first batch in address order, and the card's severity is by that batch.
+    expect(c.action.accounts).toHaveLength(MAX_PER_TX.closes);
+    const sorted = c.action.accounts.map((a) => a.account);
+    expect(sorted).toEqual([...sorted].sort());
+    expect(c.action.accounts.reduce((n, a) => n + a.lamports, 0)).toBe(batch);
+    expect(c.severity).toBe(batch / 1e9 >= 0.05 ? "medium" : "low");
+    expect(c.remainder).toBe(359 - MAX_PER_TX.closes);
+  });
+
+  it("speaks about this wallet on someone else's wallet", () => {
+    const c = only(reclaim(many(), T, "other"));
+    expect(c.facts[0].label).toBe("SOL sitting in all 359 of this wallet's token accounts that can be closed, in total");
+    expect(fact(c, /by this transaction/)?.label).toBe(`SOL returned to this wallet by this transaction, which closes the first ${MAX_PER_TX.closes} of them`);
+  });
+
+  it("counts dust burns and wrapped SOL in the total, and leaves out accounts it keeps", () => {
+    const dust: AccountSpec[] = Array.from({ length: 10 }, (_, i) => ({ label: `dust-${i}`, mint: addr(`dust-mint-${i}`), amount: 1000n + BigInt(i) }));
+    const markets = [...dust.map((d, i) => market(d.mint, `D${i}`, 0.0001, 100)), WIF];
+    const wsol: AccountSpec = { label: "wsol", mint: WSOL, native: true, amount: 5_000_000n, decimals: 9 };
+    const kept: AccountSpec = { label: "wif-kept", mint: WIF.mint, amount: 1_000_000_000n }; // ≈ $135: never burned
+    const s = snapshot([wsol, ...dust, ...empties(20), kept], { markets, solUsd: 70 });
+    const c = only(reclaim(s, T));
+    const total = RENT + 5_000_000 + 10 * RENT + 20 * RENT;
+    expect(c.facts[0].label).toBe("SOL sitting in all 31 of your token accounts that can be closed, in total");
+    expect(c.facts[0].value).toBeCloseTo(total / 1e9, 9);
+    if (c.action.type !== "close_accounts") throw new Error();
+    expect(c.action.accounts.map((a) => a.mint)).not.toContain(WIF.mint);
+    expect(c.action.accounts.length + (c.remainder ?? 0)).toBe(31);
+  });
+
+  it("keeps the single figure when everything fits in one transaction, exactly at the cap too", () => {
+    for (const n of [3, MAX_PER_TX.closes]) {
+      const c = only(reclaim(snapshot(empties(n)), T));
+      expect(c.facts[0].label, String(n)).toBe(`SOL returned to you by closing ${n} token accounts`);
+      expect(c.facts.filter((f) => f.unit === "sol")).toHaveLength(1);
+      expect(fact(c, /in total|that total|this transaction/)).toBeUndefined();
+      expect(c.remainder).toBeUndefined();
+    }
+    const one = only(reclaim(snapshot(empties(MAX_PER_TX.closes + 1)), T));
+    expect(one.facts[0].label).toBe(`SOL sitting in all ${MAX_PER_TX.closes + 1} of your token accounts that can be closed, in total`);
+    expect(one.remainder).toBe(1);
+  });
+
+  it("still proposes nothing when this transaction's batch is under reclaimMinSol, whatever the total", () => {
+    expect(reclaim(snapshot(empties(359)), { ...T, reclaimMinSol: 0.5 }).candidates).toEqual([]); // batch ≈ 0.035 SOL
+  });
+
+  it("the plain titles: the owner's names this transaction's SOL and the total, someone else's names the total", () => {
+    const c = only(reclaim(many(), T));
+    const total = formatSol(359 * RENT);
+    const batch = formatSol(MAX_PER_TX.closes * RENT);
+    expect(templateCard(c).title).toBe(`Reclaim ${batch} of ${total}`);
+    expect(templateCard(c).title).toBe("Reclaim 0.0347 SOL of 0.7321 SOL");
+    expect(templateCard(only(reclaim(many(), T, "other")), "other").title).toBe(`${total} sits in unused accounts`);
+    expect(templateCard(c).body).toContain(`${359 - MAX_PER_TX.closes} more next run.`);
+    // Everything in one transaction: one figure, as before.
+    const all = only(reclaim(snapshot(empties(3)), T));
+    expect(templateCard(all).title).toBe(`Reclaim ${formatSol(3 * RENT)}`);
+    expect(templateCard(only(reclaim(snapshot(empties(3)), T, "other")), "other").title).toBe(`${formatSol(3 * RENT)} sits in unused accounts`);
+    // A remainder with only one SOL figure (an older card) keeps the plain title.
+    expect(templateCard({ ...all, remainder: 5 }).title).toBe(`Reclaim ${formatSol(3 * RENT)}`);
+  });
+
+  it("leaves no total without a SOL price", () => {
+    const c = only(reclaim(snapshot(empties(40), { solUsd: null }), T));
+    expect(fact(c, /worth now/)).toBeUndefined();
+    expect(c.facts[0].label).toMatch(/in total$/);
   });
 });
 

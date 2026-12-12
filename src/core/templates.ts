@@ -13,7 +13,10 @@ const firstOf = (facts: Fact[], unit: Fact["unit"]) => facts.find((f) => f.unit 
 
 const TITLES: Record<CardKind, (c: Candidate, token: string) => string> = {
   reclaim: (c) => {
-    const sol = firstOf(c.facts, "sol");
+    // With a remainder the first SOL fact is the total in every closable account, the second what this transaction
+    // returns (detectors/reclaim.ts): the title names both, so it never promises the total from one signature.
+    const [sol, batch] = c.facts.filter((f) => f.unit === "sol");
+    if (sol && batch && c.remainder && c.remainder > 0) return `Reclaim ${batch.display} of ${sol.display}`;
     return sol ? `Reclaim ${sol.display}` : "Reclaim SOL from unused accounts";
   },
   revoke: (_c, t) => (t ? `Revoke a forgotten approval on ${t}` : "Revoke a forgotten approval"),
@@ -27,7 +30,7 @@ const TITLES: Record<CardKind, (c: Candidate, token: string) => string> = {
 /** The same titles for someone else's wallet: what is true of it, never an instruction. */
 const TITLES_OTHER: Record<CardKind, (c: Candidate, token: string) => string> = {
   reclaim: (c) => {
-    const sol = firstOf(c.facts, "sol");
+    const sol = firstOf(c.facts, "sol"); // the total in every closable account, also when one transaction can't hold them all
     return sol ? `${sol.display} sits in unused accounts` : "SOL sits in unused accounts";
   },
   revoke: (_c, t) => (t ? `A forgotten approval on ${t}` : "A forgotten approval"),

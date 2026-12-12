@@ -1,7 +1,11 @@
 // Tokenized stocks, ETFs and commodities. One information card per held real-world asset worth at least $5: who issues
-// the token, what it stands for, its price against CoinGecko's price for the asset (a premium or a discount), the
-// cheapest version from another issuer, whether the US stock market is closed now (our own rule), and how much money
-// sits in its top pool. Nothing is signed: the action is "none".
+// the token, what it stands for, its price against CoinGecko's price for the asset (above or below: the card's one gap
+// figure), a lower-priced token for the same asset from another company when one trades, whether the US stock market
+// is open now (our own rule), and how much money sits in its biggest pool. Nothing is signed: the action is "none".
+//
+// Labels read whole: the page shows each one as it is. Our own rules (the $5 minimum, the market hours) are facts
+// with ours: true and a label that starts with "our ", the page's sign for a rule it lists apart from the reader's
+// table.
 //
 // Severity is medium when the token is more than 2% above or below CoinGecko's price for the asset, or when the US
 // market is closed and the gap is over 1% (the token keeps trading on chain while the shares can't); low otherwise.
@@ -35,6 +39,9 @@ export const US_MARKET_HOLIDAYS_2026: Record<string, string> = {
   "2026-11-26": "Thanksgiving Day",
   "2026-12-25": "Christmas Day",
 };
+/** Regular hours, as the card states our rule (early-close days end at 1 pm). */
+export const US_MARKET_HOURS = "9:30 am to 4 pm New York time";
+export const US_MARKET_HOURS_EARLY = "9:30 am to 1 pm New York time";
 /** Days the market closes early, at 1 pm New York time, in 2026. */
 export const US_MARKET_EARLY_CLOSE_2026: Record<string, string> = {
   "2026-11-27": "the day after Thanksgiving",
@@ -122,39 +129,31 @@ function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot, viewer
   const ref = info.referenceUsd;
   const gap = premiumPct(price, ref);
   if (ref !== null && Number.isFinite(ref)) {
-    f.add({ label: `CoinGecko's price for ${name} across its tokens on chain (not the stock exchange price)`, value: ref, unit: "usd", display: formatUsd(ref), callIds: c.asset, asOf: info.referenceAt ?? undefined });
+    f.add({ label: `${name}'s price on CoinGecko, from its tokens on chain (not the stock exchange price)`, value: ref, unit: "usd", display: formatUsd(ref), callIds: c.asset, asOf: info.referenceAt ?? undefined });
   }
   if (gap !== null) {
     const word = gap >= 0 ? "above" : "below";
-    f.add({ label: `this token's price against CoinGecko's price for ${name}`, value: Number(gap.toFixed(4)), unit: "pct", display: Math.abs(gap) < 0.05 ? "the same, within 0.1%" : `${pct(gap)} ${word}`, callIds: ids(c.market, c.asset), ours: true });
+    f.add({ label: `this token's price against ${name}'s price on CoinGecko`, value: Number(gap.toFixed(4)), unit: "pct", display: Math.abs(gap) < 0.05 ? "the same, within 0.1%" : `${pct(gap)} ${word}`, callIds: ids(c.market, c.asset), ours: true });
     if (Math.abs(gap) > RWA_GAP_PCT) reasons.push(gap > 0 ? "rwa_premium_over_2pct" : "rwa_discount_over_2pct");
   } else if (ref !== null && Number.isFinite(ref) && ref > 0) {
     // More than our comparable ratio apart: almost always a different unit or share ratio, never a premium.
-    f.add({ label: `this token's price against CoinGecko's price for ${name}`, value: "not comparable", unit: "text", display: "not comparable: too far apart to be the same unit (likely a different share ratio)", callIds: ids(c.market, c.asset), ours: true });
+    f.add({ label: `this token's price against ${name}'s price on CoinGecko`, value: "not comparable", unit: "text", display: "not comparable: too far apart to be the same unit (likely a different share ratio)", callIds: ids(c.market, c.asset), ours: true });
     reasons.push("rwa_unit_differs");
   }
 
-  // The cheapest other issuer's version that is priced, comparable (same unit) with this one, and actually trades: at
-  // least our volume bar in 24 hours when its volume is known (a plain RwaInfo without volumes is taken as given).
+  // The cheapest other issuer's token that is priced, comparable (same unit) with this one, and actually trades: at
+  // least our volume bar in 24 hours when its volume is known (a plain RwaInfo without volumes is taken as given). Shown
+  // only when it is lower-priced than this token, and as its price: the card keeps one gap figure, the one above.
   const trades = (o: RwaVersion) => o.volume24hUsd === undefined || (o.volume24hUsd !== null && o.volume24hUsd >= RWA_MIN_VERSION_VOLUME_USD);
   // Compared with this token's own price: a version in another unit (a different share ratio) is not "cheaper".
   const comparable = (info.otherIssuers as RwaVersion[]).filter((o) => premiumPct(o.priceUsd, price) !== null && trades(o)) as (RwaVersion & { priceUsd: number })[];
   if (info.otherIssuers.length) {
-    f.add({ label: `versions of ${name} from other issuers that CoinGecko lists`, value: info.otherIssuers.length, unit: "count", display: String(info.otherIssuers.length), callIds: c.asset });
+    f.add({ label: `tokens for ${name} from other companies that CoinGecko lists`, value: info.otherIssuers.length, unit: "count", display: String(info.otherIssuers.length), callIds: c.asset });
   }
   const cheapest = comparable.sort((a, b) => a.priceUsd - b.priceUsd)[0];
-  if (cheapest) {
-    const who = `${clean(cheapest.issuer, 40) || "another issuer"} on ${network(cheapest.network)}`;
-    f.add({ label: `the cheapest version from another issuer that traded at least ${formatUsdRule(RWA_MIN_VERSION_VOLUME_USD)} in 24 hours`, value: who, unit: "text", display: `${who} at ${formatUsd(cheapest.priceUsd)}`, callIds: ids(c.asset, c.others) });
-    const otherGap = (cheapest.priceUsd / price - 1) * 100;
-    f.add({
-      label: `that version's price against ${w.yours}`,
-      value: Number(otherGap.toFixed(4)),
-      unit: "pct",
-      display: Math.abs(otherGap) < 0.05 ? "the same" : `${pct(otherGap)} ${otherGap < 0 ? "cheaper" : "dearer"}`,
-      callIds: ids(c.market, c.asset, c.others),
-      ours: true,
-    });
+  if (cheapest && (cheapest.priceUsd / price - 1) * 100 <= -0.05) {
+    const who = `${clean(cheapest.issuer, 40) || "another company"} on ${network(cheapest.network)}`;
+    f.add({ label: `a lower-priced token for ${name} from another company, among those that traded at least ${formatUsdRule(RWA_MIN_VERSION_VOLUME_USD)} in 24 hours`, value: who, unit: "text", display: `${who} at ${formatUsd(cheapest.priceUsd)}`, callIds: ids(c.asset, c.others) });
   }
 
   // The market the asset itself trades on. Only US-listed stocks and ETFs are judged; others leave the fact out.
@@ -162,15 +161,10 @@ function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot, viewer
   if (info.listing === "us") {
     const state = usMarketState(new Date(snapshot.asOf));
     if (state) {
-      const display = state.open ? `open (${state.nyTime} New York time)` : `closed: ${state.detail} (${state.nyTime} New York time)`;
-      f.add({
-        label: "the US stock market right now, by our own rule (9:30 am to 4 pm New York time, closed weekends and 2026 market holidays)",
-        value: state.open ? "open" : "closed",
-        unit: "text",
-        display,
-        callIds: [],
-        ours: true,
-      });
+      const display = state.open ? `open (${state.nyTime} New York time)` : `closed (${state.detail}, ${state.nyTime} New York time)`;
+      f.add({ label: "the US stock market right now", value: state.open ? "open" : "closed", unit: "text", display, callIds: [], ours: true });
+      const hours = US_MARKET_EARLY_CLOSE_2026[state.nyDate] ? `${US_MARKET_HOURS_EARLY} today (${US_MARKET_EARLY_CLOSE_2026[state.nyDate]})` : US_MARKET_HOURS;
+      f.add({ label: "our US market hours: weekdays except 2026 market holidays", value: hours, unit: "text", display: hours, callIds: [], ours: true });
       if (!state.open) {
         reasons.push("market_closed");
         if (gap !== null && Math.abs(gap) > RWA_CLOSED_GAP_PCT) {
@@ -185,11 +179,11 @@ function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot, viewer
   const m = snapshot.markets[mint];
   const pool = m?.topPool && Object.hasOwn(snapshot.pools, m.topPool) ? snapshot.pools[m.topPool] : undefined;
   if (pool && pool.reserveUsd !== null && Number.isFinite(pool.reserveUsd)) {
-    f.add({ label: "money in this token's top pool", value: pool.reserveUsd, unit: "usd", display: formatUsd(pool.reserveUsd), callIds: ids(snapshot.callIds.pools[pool.pool], c.market) });
+    f.add({ label: "money in this token's biggest trading pool", value: pool.reserveUsd, unit: "usd", display: formatUsd(pool.reserveUsd), callIds: ids(snapshot.callIds.pools[pool.pool], c.market) });
   } else if (m && m.reserveUsd !== null && Number.isFinite(m.reserveUsd)) {
-    f.add({ label: "money across this token's pools", value: m.reserveUsd, unit: "usd", display: formatUsd(m.reserveUsd), callIds: c.market });
+    f.add({ label: "money across this token's trading pools", value: m.reserveUsd, unit: "usd", display: formatUsd(m.reserveUsd), callIds: c.market });
   }
-  f.add({ label: "our bar for these cards: holdings worth at least this", value: RWA_MIN_POSITION_USD, unit: "usd", display: formatUsdRule(RWA_MIN_POSITION_USD), callIds: [], ours: true });
+  f.add({ label: "our minimum for this card: a holding worth at least this", value: RWA_MIN_POSITION_USD, unit: "usd", display: formatUsdRule(RWA_MIN_POSITION_USD), callIds: [], ours: true });
 
   const bigGap = gap !== null && Math.abs(gap) > RWA_GAP_PCT;
   return {
