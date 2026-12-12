@@ -17,7 +17,7 @@ import { TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
 import { ago, clockDated, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
-import { isDemoWallet, sampleFor, solscanAccount } from "../config";
+import { DEMO_TITLE, isDemoWallet, sampleFor, solscanAccount } from "../config";
 import { localTime, madeAt, refreshLimits, useLimits } from "../limits";
 import { errorText, plainError } from "../wallet";
 import { LimitNote } from "./Limits";
@@ -37,7 +37,7 @@ const startsPhrase = (iso: string, now: number) => {
 };
 
 function kindLabel(kind: ViewKind, wallet: string): string {
-  if (kind === "demo" || isDemoWallet(wallet)) return "Example wallet";
+  if (kind === "demo" || isDemoWallet(wallet)) return `Example: ${DEMO_TITLE.toLowerCase()}`;
   if (kind === "sample") return `Example: ${sampleFor(wallet)?.title.toLowerCase() ?? "a sample wallet"}`;
   if (kind === "pasted") return "Looked up";
   return "Your wallet";

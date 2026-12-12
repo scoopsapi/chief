@@ -71,8 +71,10 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     const rows = page.locator(".home-connect .samples .sample");
     expect(await rows.count()).toBe(3);
     for (let i = 0; i < 3; i++) await expect.poll(() => rows.nth(i).isVisible()).toBe(true);
-    expect(await rows.locator(".sample-t").allTextContents()).toEqual(["Tokenized stocks", "A memecoin trader", "One big bet"]);
-    expect(await rows.locator(".sample-b").allTextContents()).toEqual(["Did the stock move, or only this token?", "Trading habits, in dollars", "Most of the wallet in one token"]);
+    expect(await rows.locator(".sample-t").allTextContents()).toEqual(["A tokenized stock", "One big bet", "Dusty and thin"]);
+    expect(await rows.locator(".sample-b").allTextContents()).toEqual(["What it paid, against what it's worth now", "Most of the wallet in one token, and what that cost", "SOL stuck in empty accounts, and a token that's hard to sell"]);
+    // Each names a kind of finding, never a figure that goes stale.
+    for (const t of await rows.allTextContents()) expect(t).not.toMatch(/\d/);
     expect(await page.locator("details.home-more").count()).toBe(0);
   }
 

@@ -1,12 +1,20 @@
-// Addresses the landing page offers: the demo wallet (its agent checks it every 4 hours while people visit) and three samples.
-export const DEMO_WALLET = "FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT"; // an active public trader's wallet, read-only
+// Addresses the landing page offers: the demo wallet (its agent checks it every 4 hours while people visit) and three
+// samples. Chosen on Dec 12 2026 from the findings evaluation (chief-eval/findings.md, "Recommended examples"): public,
+// ordinary-sized wallets found from public trades, each showing a different kind of finding; shown read-only, by
+// address only. Titles and blurbs name the kind of finding, never a figure that goes stale.
+//
+// The previous examples (FHpc…7wCT, 7ANW…HRmb, BNVi…fgTR, DGox…nTRw) are no longer listed. Their agents stay as they
+// are: no longer public (only that wallet's own signed-in owner could open one), never started again by a visit, and
+// asleep after a week without visits like any agent.
+export const DEMO_WALLET = "2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15"; // an active memecoin trader, read-only
+/** What the demo shows, in the page's label for it ("Example: an active memecoin trader"). */
+export const DEMO_TITLE = "An active memecoin trader";
 
-// Public wallets chosen on Dec 3 2026 because each tells a different story; shown read-only, by address only. The
-// scenario keys name the mock data used under ?mock=1.
+// The scenario keys name the mock data used under ?mock=1.
 export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; scenario: "dusty" | "approval" | "decaying" }[] = [
-  { address: "7ANWqbfHRqRr4Y7KgZguXJXoPk3HFoWLqq6ET8e9HRmb", title: "Tokenized stocks", blurb: "Did the stock move, or only this token?", scenario: "dusty" },
-  { address: "BNViKxmXDoEs4heJB2S9fC6fRaQ4dbd3fe3wtsnhfgTR", title: "A memecoin trader", blurb: "Trading habits, in dollars", scenario: "approval" },
-  { address: "DGoxevJPE6tCu9rpYt6PAjQ6ZX4gW5agBbW464oJnTRw", title: "One big bet", blurb: "Most of the wallet in one token", scenario: "decaying" },
+  { address: "845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv", title: "A tokenized stock", blurb: "What it paid, against what it's worth now", scenario: "decaying" },
+  { address: "9K2hYKANAxrFUWcGvqjd1vwdreVAJC7rCB2whzBsmKoX", title: "One big bet", blurb: "Most of the wallet in one token, and what that cost", scenario: "approval" },
+  { address: "D7MimX4E2NxPftz53TqjFfQ5c751FZQ3wEGszkRsYNH6", title: "Dusty and thin", blurb: "SOL stuck in empty accounts, and a token that's hard to sell", scenario: "dusty" },
 ];
 
 /**
