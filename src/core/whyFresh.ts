@@ -3,7 +3,7 @@ import type { HoldingWhy, WhyBasis } from "./types";
 import { judge, type UnreadPart } from "./verdict";
 
 /** The version of the rules in why.ts; a look made with older rules is not reused. */
-export const WHY_VERSION = 12;
+export const WHY_VERSION = 11;
 /** A look into the same holding is reused for this long before it is done again. */
 export const WHY_FRESH_MS = 3 * 3600_000;
 
@@ -50,8 +50,7 @@ export function whyLead<V extends { cause: boolean }>(verdicts: V[]): { lead: V;
  * The answer a holding's why gives for a move of `own` (its 24-hour change), from what it was decided on. The one rule:
  * why.ts decides each look with it, and whyHoldsNow re-applies it to today's move. In order: a comparison with the
  * bigger price ("same", "apart", "beyond"); with nothing token-specific found, SOL's own move for SOL ("sol_market") or
- * moving with SOL ("market"); a small move with no cause ("small"), or with only a headline ("small_news"); otherwise
- * the case file's own verdict (its code).
+ * moving with SOL ("market"); a small move with no cause ("small"); otherwise the case file's own verdict (its code).
  */
 export function answerAt(own: number, b: Omit<WhyBasis, "answer">): string {
   const v = judge({ ...b.evidence, movePct: own }).verdicts;
@@ -80,10 +79,6 @@ export function answerAt(own: number, b: Omit<WhyBasis, "answer">): string {
   }
   // "A small move for one day: nothing in its trades, holders, news or sector stands out."
   if (Math.abs(own) < ASSET_MIN_PCT && main === "no_clear_cause" && read("trades", "holders", "news", "sector")) return "small";
-  // A small move whose case file leads with only a headline (no cause, so no warning, and no comparison or market
-  // answer above): a headline is not the reason for a move of a fraction of a percent. "A small move for one day.",
-  // with the headline under it as context. It claims nothing about what was read, so it needs no read gate.
-  if (Math.abs(own) < ASSET_MIN_PCT && main === "in_the_news") return "small_news";
   return main;
 }
 
