@@ -14,7 +14,7 @@ import { Details, Skeleton, TokenLogo } from "./kit";
 import { solscanToken } from "../config";
 import { moreHoldingsLine, tidyMints } from "./labels";
 import { hiddenLine, splitHoldings } from "./spam";
-import { firstSentence, whyHasCause } from "../findings";
+import { firstSentence, headlineOf, whyHasCause } from "../findings";
 
 const SHOW_FIRST = 8;
 
@@ -109,6 +109,8 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
     setAsking((a) => ({ ...a, [mint]: r.ok ? "" : `Chief couldn't look right now${r.reason ? ` (${r.reason})` : ""}. Nothing changed; try again later.` }));
   }
   const p = state?.portfolio;
+  // When the headline says nothing stands out, no row says otherwise: no why lines under the holdings.
+  const quiet = headlineOf(state)?.quiet === true;
 
   if (!state)
     return (
@@ -175,7 +177,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
           const w = whyIsCurrent(stored) ? stored : undefined;
           // The one-line why shows only while it still fits the 24h change beside it, and always says when it was written.
           // A quiet answer ("no clear cause", a small move, only the market) shows no line: the row stays clean.
-          const recent = !open[h.mint] && whyHoldsNow(w, h.change24hPct) && whyHasCause(w);
+          const recent = !quiet && !open[h.mint] && whyHoldsNow(w, h.change24hPct) && whyHasCause(w);
           const sym = h.symbol ?? shortAddr(h.mint);
           return (
             <li key={h.mint} className="holding">

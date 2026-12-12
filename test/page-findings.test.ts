@@ -2,7 +2,7 @@
 // over time, and which holding rows may show a why line.
 import { describe, expect, it } from "vitest";
 import type { ChiefState, HoldingWhy, RunSummary } from "../src/core/types";
-import { caughtOf, checkedOf, firstSentence, headlineOf, whyHasCause } from "../src/web/findings";
+import { caughtOf, checkedOf, firstSentence, headlineOf, whyHasCause, type CaughtItem, type Finding } from "../src/web/findings";
 import { TRADING_VERSION } from "../src/core/tradingFresh";
 
 const base: ChiefState = { wallet: "W", status: "idle", currentRun: null, lastRun: null, cards: [], memory: [], timeline: [], reclaimedLamports: 0, nextRunAt: null };
@@ -10,18 +10,20 @@ const iso = (hAgo: number) => new Date(Date.now() - hAgo * 3600_000).toISOString
 const why = (verdict: string, answer?: string): HoldingWhy => ({ mint: "M", at: iso(1), windowMinutes: 1440, changePct: 5, verdict, also: [], checked: [], callIds: [], ...(answer ? { basis: { evidence: {} as never, sol: null, isSol: false, answer } } : {}) });
 
 describe("the headline findings", () => {
-  it("leads with the agent's saved findings, strongest first, and says so once when there are none", () => {
-    const items = [
-      { id: "a", kind: "paid_vs_now", line: "It paid $15,350 for its CRCLx. It is worth $11,289 now (−26%).", usd: -4061 },
-      { id: "b", kind: "habit", line: "It held losing tokens 15 hours, winners 3.3 hours.", usd: null },
-    ];
+  const f = (kind: Finding["kind"], line: string, rule: Finding["rule"] = 2): Finding => ({ kind, rule, line, figures: [], at: iso(1) });
+
+  it("leads with the agent's saved findings, strongest first; one quiet item says nothing stands out, once", () => {
+    const items = [f("paid_vs_now", "This wallet paid $15,351 for its CRCLx. It is worth $11,289 now (−26%)."), f("hold_losers", "It held losing tokens 15 hours, winners 3.3 hours.", 3)];
     expect(headlineOf({ ...base, findings: { at: iso(1), items } } as ChiefState)).toEqual({ items, quiet: false, at: expect.any(String) });
-    expect(headlineOf({ ...base, findings: { at: iso(1), items: [] } } as ChiefState)?.quiet).toBe(true);
+    const quiet = headlineOf({ ...base, findings: { at: iso(1), items: [f("quiet", "Nothing stands out in this wallet today. It holds $5,844, all in SOL.", 0)] } } as ChiefState);
+    expect(quiet?.quiet).toBe(true);
+    expect(quiet?.items[0]!.line).toBe("Nothing stands out in this wallet today. It holds $5,844, all in SOL.");
+    expect(headlineOf({ ...base, findings: { at: iso(1), items: [] } } as ChiefState)).toBeNull();
   });
 
   it("falls back to the trading reading's habits, current wording only, and shows nothing when there is neither", () => {
     const trading = { v: TRADING_VERSION, at: iso(2), status: "ok" as const, window: null, trades: 10, tradesPerDay: 1, sol: null, findings: [{ id: "rebuy_after_loss" as const, line: "It bought back after 32 of its 37 losing sales.", facts: [] }], wording: "template" as const, calls: [] };
-    expect(headlineOf({ ...base, trading })?.items.map((f) => f.line)).toEqual(["It bought back after 32 of its 37 losing sales."]);
+    expect(headlineOf({ ...base, trading })?.items.map((x) => [x.kind, x.line])).toEqual([["rebuy_after_loss", "It bought back after 32 of its 37 losing sales."]]);
     expect(headlineOf({ ...base, trading: { ...trading, v: TRADING_VERSION - 1 } })).toBeNull();
     expect(headlineOf({ ...base, trading: { ...trading, findings: [] } })).toBeNull(); // habits alone never claim "nothing stands out"
     expect(headlineOf(base)).toBeNull();
@@ -29,9 +31,21 @@ describe("the headline findings", () => {
 });
 
 describe("what Chief caught", () => {
-  it("uses the agent's own list, newest first, at most three", () => {
-    const caught = [1, 30, 5, 2].map((h) => ({ at: iso(h), line: `move ${h}` }));
-    expect(caughtOf({ ...base, caught } as ChiefState, false).map((c) => c.line)).toEqual(["move 1", "move 2", "move 5"]);
+  it("shows the agent's caught moves, newest first, at most three, with a cause only when it found one; checks are not catches", () => {
+    const move = (h: number, symbol: string, why: string | null, cause: boolean): CaughtItem => ({ kind: "move", at: iso(h), runId: `r${h}`, mint: "M", symbol, changePct: 14.2, windowMinutes: 15, usd: 80, why, cause });
+    const caught: CaughtItem[] = [
+      { kind: "check", at: iso(0.5), runId: "c1", headline: "Watched 11 holdings", cards: 0 },
+      move(30, "WIF", null, false),
+      move(1, "BONK", "big buys outweighed big sells: $40,000 bought against $9,000 sold in 15 minutes", true),
+      move(5, "JUP", "no clear cause found", false),
+      move(2, "POPCAT", null, false),
+    ];
+    expect(caughtOf({ ...base, caught } as ChiefState, false).map((c) => c.line)).toEqual([
+      "BONK +14% in 15 min: Big buys outweighed big sells: $40,000 bought against $9,000 sold in 15 minutes",
+      "POPCAT +14% in 15 min",
+      "JUP +14% in 15 min",
+    ]);
+    expect(caughtOf({ ...base, caught: [caught[0]] } as ChiefState, false)).toEqual([]); // only checks: nothing caught
   });
 
   it("falls back to the check-ins that woke on a sharp move, worded for someone else's wallet", () => {
@@ -56,13 +70,12 @@ describe("what Chief caught", () => {
 });
 
 describe("a holding's why line", () => {
-  it("shows only when the look found a cause or a comparison", () => {
-    expect(whyHasCause(why("One wallet sold $40,000, 61% of the pool's trading.", "one_wallet_sold"))).toBe(true);
-    expect(whyHasCause(why("SpaceX itself moved: its other tokenized versions moved +5.9% too.", "same"))).toBe(true);
-    expect(whyHasCause(why("It barely traded: only $1,978 changed hands.", "thin_trading"))).toBe(true);
-    for (const code of ["no_clear_cause", "small", "market", "sol_market", "in_the_news", "moved_alone"]) expect(whyHasCause(why("Some words.", code))).toBe(false);
+  it("shows only when the look found a cause or a comparison (the answer sets why-shape.md publishes)", () => {
+    for (const code of ["one_wallet_sold", "thin_trading", "young_pool", "holders_growing", "heavy_trading", "same", "apart", "beyond", "unmoved"]) expect(whyHasCause(why("Some words.", code)), code).toBe(true);
+    for (const code of ["no_clear_cause", "small", "market", "sol_market", "in_the_news", "moved_alone", "sector_moved_more"]) expect(whyHasCause(why("Some words.", code)), code).toBe(false);
     // Without its basis, by its words.
     expect(whyHasCause(why("No clear cause found in what CoinGecko shows."))).toBe(false);
+    expect(whyHasCause(why("Nothing stood out in its trades, holders, news or sector today."))).toBe(false);
     expect(whyHasCause(why("A small move for one day: nothing in its trades, holders, news or sector stands out."))).toBe(false);
     expect(whyHasCause(why("Big sells outweighed big buys: $9,000 sold against $2,000 bought."))).toBe(true);
     expect(whyHasCause(undefined)).toBe(false);

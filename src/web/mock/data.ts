@@ -4,6 +4,7 @@
 import type { Card, Fact, GuardrailBlock, MemoryRule, RunStage, RunSummary } from "../../core/types";
 import type { CallRecord } from "../../core/calls";
 import type { LiveState } from "../live/types";
+import type { CaughtItem, Finding, FindingKind } from "../findings";
 import { isDemoWallet, sampleFor } from "../config";
 import { money } from "../ui/format";
 import { decayingFeatureCalls, demoEvent, demoFeatureCalls, demoOrders, insightCard, KELPY_MINT, kelpyInsightCard, MOSSY, orderCard, PIXL_MINT, rwaCard, TSLAX_MINT } from "./features";
@@ -400,23 +401,23 @@ export function initialState(wallet: string, now = Date.now()): LiveState {
  */
 function mockFindings(s: Scenario, now: number): LiveState["findings"] {
   const at = iso(now - 20 * 60_000);
-  const items: Record<Scenario, [string, string, number | null][]> = {
+  const items: Record<Scenario, [FindingKind, string, number | null][]> = {
     // The demo: an active memecoin trader whose habits cost it.
     demo: [
-      ["habit_fallers", "In the last 30 days it put $2,174 into tokens after they had dropped. Those buys are worth $219 now.", -1955],
-      ["habit_rebuy", "49 times this wallet bought a token back within a day of selling it at a loss, putting $1,630 back in.", 1630],
+      ["added_to_fallers", "In the last 30 days it put $2,174 into tokens after they had dropped. Those buys are worth $219 now.", -1955],
+      ["rebuy_after_loss", "49 times this wallet bought a token back within a day of selling it at a loss, putting $1,630 back in.", 1630],
       ["move_cause", "MOSSY is up 23% today (+$69). One wallet bought $1,648, 58% of its pool's trading.", 69.4],
-      ["habit_hold", "It held losing tokens 12 hours on average, and winners 2.6 hours.", null],
+      ["hold_losers", "It held losing tokens 12 hours on average, and winners 2.6 hours.", null],
     ],
     // Dusty and thin.
     dusty: [
       ["housekeeping", "About 0.0632 SOL ($9.63) sits in 31 empty token accounts. Closing them gives it back.", 9.63],
-      ["thin", "WIF is 4% of this wallet ($126), but all its pools hold $2,163: selling it would move its price a lot.", 126],
+      ["thin_market", "WIF is 4% of this wallet ($126), but all its pools hold $2,163: selling it would move its price a lot.", 126],
     ],
     // One big bet.
     approval: [
       ["paid_vs_now", "It paid $720 for its JUP. It is worth $629 now (−13%).", -91],
-      ["concentration", "One token took 64% of its buys in the last 30 days: JUP.", null],
+      ["one_token", "40% of what it holds outside SOL is one token: JUP ($629).", 629],
     ],
     // Bought higher than it's worth now.
     decaying: [
@@ -425,26 +426,27 @@ function mockFindings(s: Scenario, now: number): LiveState["findings"] {
     ],
     pasted: [],
   };
-  return { at, items: items[s].map(([kind, line, usd], i) => ({ id: `${kind}-${i}`, kind, line, usd })) };
+  const rule: Record<string, Finding["rule"]> = { thin_market: 1, paid_vs_now: 2, move_cause: 2, added_to_fallers: 2, rebuy_after_loss: 3, hold_losers: 3, one_token: 4, housekeeping: 6 };
+  return { at, items: items[s].map(([kind, line, usd]) => ({ kind, rule: rule[kind] ?? 3, line, figures: [], at, ...(usd !== null ? { usd } : {}) })) };
 }
 
-/** What Chief caught on each example over the last days, newest first (the shape core saves). The stocks example has
- * none, so its strip stays hidden. */
+/** What Chief caught on each example over the last days, newest first, in the shape the agent saves (sharp moves, then
+ * its latest checks). The dusty example caught no move, so its strip stays hidden. */
 function mockCaught(s: Scenario, now: number, movedAt: number): LiveState["caught"] {
   const h = 3600_000;
+  const move = (at: number, symbol: string, mint: string, changePct: number, windowMinutes: number, usd: number | null, why: string | null, cause: boolean): CaughtItem => ({ kind: "move", at: iso(at), runId: `run-caught-${Math.floor(at / 1000) % 100000}`, mint, symbol, changePct, windowMinutes, usd, why, cause });
+  const check = (at: number): CaughtItem => ({ kind: "check", at: iso(at), runId: `run-check-${Math.floor(at / 1000) % 100000}`, headline: "Watched 11 holdings", cards: 0 });
+  const checks = [check(now - 2 * h), check(now - 6 * h), check(now - 10 * h)];
   if (s === "demo")
     return [
-      { at: iso(movedAt), line: "MOSSY +23% in 15 min: one wallet bought $1,648, 58% of the pool's trading" },
-      { at: iso(now - 9 * h), line: "KELPY −18% in 1 h: its main pool lost 40% of its money" },
-      { at: iso(now - 26 * h), line: "BONK +9% in 30 min: the whole meme sector rose with it" },
+      move(movedAt, "MOSSY", MOSSY.mint, 23, 15, 69.4, "one wallet (EkQu…ma5S) bought $1,648, 58% of the pool's trading in 15 minutes", true),
+      move(now - 9 * h, "KELPY", KELPY_MINT, -18, 60, -24, "liquidity was pulled: about 40% of its main pool removed in an hour", true),
+      move(now - 26 * h, "BONK", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", 9, 30, 19.5, null, false),
+      ...checks,
     ];
-  if (s === "decaying") return [{ at: iso(movedAt), line: "KELPY −31% in 1 h: its pool is draining" }];
-  if (s === "approval")
-    return [
-      { at: iso(now - 5 * h), line: "BONK −12% in 1 h: two large holders sold" },
-      { at: iso(now - 30 * h), line: "WIF +11% in 30 min: it moved with its sector" },
-    ];
-  return null;
+  if (s === "decaying") return [move(movedAt, "KELPY", KELPY_MINT, -31, 60, -49, "liquidity was pulled: about 60% of its main pool removed in an hour", true), ...checks];
+  if (s === "approval") return [move(now - 5 * h, "JUP", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", -12, 60, -86, "big sells outweighed big buys: $41,200 sold against $9,800 bought in an hour", true), ...checks];
+  return checks;
 }
 
 /** A pasted wallet starts with no run at all: the page shows the first run arriving live. */

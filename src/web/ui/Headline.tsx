@@ -13,13 +13,18 @@ export function withDollars(line: string): ReactNode {
   return parts.map((p, i) => (i % 2 === 1 ? <strong key={i} className="hl-usd">{p}</strong> : <Fragment key={i}>{p}</Fragment>));
 }
 
-export function HeadlineFindings({ headline }: { headline: Headline }) {
+/**
+ * onAll: when given, "See all findings" opens where the rest are (the trading habits fold) instead of growing this
+ * list; the page passes it when the habits hold findings the headline doesn't show.
+ */
+export function HeadlineFindings({ headline, onAll }: { headline: Headline; onAll?: () => void }) {
   const [all, setAll] = useState(false);
+  // "Nothing stands out", said once: the agent's own one line.
   if (headline.quiet)
     return (
-      <div className="headline headline-quiet" aria-label="What Chief found">
-        <p className="hl-top">Nothing stands out in this wallet today.</p>
-      </div>
+      <section className="headline headline-quiet" aria-label="What Chief found">
+        <p className="hl-top">{withDollars(headline.items[0]!.line)}</p>
+      </section>
     );
   const [top, ...rest] = headline.items;
   if (!top) return null;
@@ -30,16 +35,20 @@ export function HeadlineFindings({ headline }: { headline: Headline }) {
       <p className="hl-top">{withDollars(top.line)}</p>
       {more.length > 0 && (
         <ul className="hl-more">
-          {more.map((f) => (
-            <li key={f.id}>{withDollars(f.line)}</li>
+          {more.map((f, i) => (
+            <li key={`${f.kind}-${i}`}>{withDollars(f.line)}</li>
           ))}
         </ul>
       )}
-      {(hidden > 0 || all) && rest.length > HEADLINE_SHOWN - 1 && (
+      {(hidden > 0 || all) && rest.length > HEADLINE_SHOWN - 1 ? (
         <button type="button" className="linklike hl-all" onClick={() => setAll((a) => !a)} aria-expanded={all}>
           {all ? "Show fewer" : "See all findings"}
         </button>
-      )}
+      ) : onAll ? (
+        <button type="button" className="linklike hl-all" onClick={onAll}>
+          See all findings
+        </button>
+      ) : null}
     </section>
   );
 }
@@ -65,11 +74,7 @@ export function CaughtStrip({ caught, checked, now }: { caught: Caught[]; checke
           </li>
         ))}
       </ol>
-      {checked && checked.count > 1 && (
-        <p className="caught-proof">
-          Checked {checked.count} times since {clockDated(checked.since, now)}
-        </p>
-      )}
+      {checked && <p className="caught-proof">{checked.count > 1 ? `Checked ${checked.count} times since ${clockDated(checked.since, now)}` : `First checked ${clockDated(checked.since, now)}`}</p>}
     </section>
   );
 }

@@ -483,9 +483,11 @@ async function exampleFinding(env: AppEnv): Promise<Response> {
       for (const wallet of [DEMO_WALLET, ...SAMPLE_WALLETS.map((s) => s.address)]) {
         const saved = (await (await agentFor(env, wallet)).state) as ChiefState | undefined;
         if (!saved || saved.wallet !== wallet) continue; // never opened: nothing saved yet
-        const top = headlineOf(saved)?.items[0];
+        // A wallet where nothing stands out has no finding to lead with: try the next example.
+        const h = headlineOf(saved);
+        const top = h && !h.quiet ? h.items[0] : undefined;
         if (top) {
-          finding = { wallet, line: top.line, at: headlineOf(saved)?.at ?? saved.lastRun?.startedAt ?? null };
+          finding = { wallet, line: top.line, at: top.at ?? h?.at ?? null };
           break;
         }
       }

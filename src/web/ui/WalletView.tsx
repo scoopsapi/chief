@@ -182,6 +182,14 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const caught = p ? caughtOf(state, own) : [];
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
   const firstFinding = reading?.findings[0]?.line ?? null;
+  // Habits the headline doesn't show: "See all findings" opens the habits fold, where they are.
+  const habitsBeyond = !!headline && !headline.quiet && !!reading && reading.findings.some((f) => !headline.items.some((i) => i.line === f.line));
+  const openHabits = () => {
+    const d = document.querySelector<HTMLDetailsElement>("details.works-trading");
+    if (!d) return;
+    d.open = true;
+    d.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  };
   // On an example, its habits are open from the start when it has some: they are what the example is for.
   const habitsOpen = example && !!reading && reading.findings.length > 0;
   const tradingFold = showTrading && (
@@ -312,7 +320,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"}
               </p>
             )}
-            {headline && <HeadlineFindings headline={headline} />}
+            {headline && <HeadlineFindings headline={headline} onAll={habitsBeyond ? openHabits : undefined} />}
             {caught.length > 0 && <CaughtStrip caught={caught} checked={checkedOf(state)} now={now} />}
             <p className={`hero-status brief-h ${needs.length ? "has-needs" : headline ? "hero-status-quiet" : ""}`}>{status}</p>
             {state && (

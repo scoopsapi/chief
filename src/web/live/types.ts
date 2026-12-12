@@ -2,7 +2,7 @@
 // extra the agent may add later: calls still waiting for an answer, so a slow call visibly waits in the console.
 import type { ChiefState, Card, OrderRule, StandingOrder } from "../../core/types";
 import type { CallRecord, Source } from "../../core/calls";
-import type { Caught, Findings } from "../findings";
+import type { CaughtItem, Findings } from "../findings";
 import type { BreakoutPublic, ChainLimits, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState, RuleAction, RuleScope, RuleTrigger } from "../../core/follow/contract";
 
 export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
@@ -11,7 +11,7 @@ export type { ChiefState, Card, CallRecord, Source, OrderRule, StandingOrder };
 export type InFlightCall = { id: string; source: Source; label: string; path: string; startedAt: string; note?: string };
 
 /** findings and caught: what the agent will save (core/topFinding.ts); read only through ../findings.ts. */
-export type LiveState = ChiefState & { inFlight?: InFlightCall[]; findings?: Findings | null; caught?: Caught[] | null };
+export type LiveState = ChiefState & { inFlight?: InFlightCall[]; findings?: Findings | null; caught?: CaughtItem[] };
 
 export type SignStep = "connect" | "build" | "wallet" | "send" | "confirm";
 /** confirmed: false means sent but not confirmed yet (HTTP 202); ok: false means it landed with an error; unknown: we
