@@ -114,3 +114,18 @@ describe("the market line, in plain words", () => {
     expect(solLevel("40 of 61 tracked tokens up over 24h")).toBeNull();
   });
 });
+
+describe("SOL sitting in empty accounts (Get SOL back, Clean up)", () => {
+  it("reads each open clean-up card's first SOL figure (the total on newer cards), never a sum of cards", async () => {
+    const { cleanupLamportsOf } = await import("../src/web/ui/cardMoney");
+    const acct = (lamports: number) => ({ account: "A", mint: "M", program: "token" as const, amountRaw: "0", lamports });
+    const card = (facts: { unit: string; value: number }[], accounts: number[]) => ({ facts, action: { type: "close_accounts", accounts: accounts.map(acct) } }) as never;
+    // Newer cards: the total in every closable account first, then this transaction's batch.
+    expect(cleanupLamportsOf([card([{ unit: "sol", value: 0.73 }, { unit: "sol", value: 0.0408 }], [2_039_280, 2_039_280])])).toBe(730_000_000);
+    // Cards from before: the batch, as its accounts add up.
+    expect(cleanupLamportsOf([card([{ unit: "sol", value: 0.0408 }], [2_039_280])])).toBe(40_800_000);
+    // No SOL figure: its own accounts.
+    expect(cleanupLamportsOf([card([], [2_039_280, 2_039_280])])).toBe(4_078_560);
+    expect(cleanupLamportsOf([])).toBe(0);
+  });
+});

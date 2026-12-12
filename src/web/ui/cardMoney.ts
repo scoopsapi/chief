@@ -79,3 +79,17 @@ export const solPriceOf = (holdings: HoldingRow[] | undefined) => holdings?.find
 
 /** Dollars for an amount of SOL in lamports. */
 export const lamportsUsd = (lamports: number, solPrice: number | null) => (solPrice ? (lamports / LAMPORTS) * solPrice : null);
+
+/**
+ * The SOL sitting in empty or dust accounts, in lamports, from the open clean-up cards: each card's first SOL figure,
+ * which is the total in every closable account (one transaction's batch is only part of it when they don't all fit),
+ * or that batch on cards made before the total was added. One card per look holds them all, so the largest is taken,
+ * never a sum of cards that count the same accounts. A card with no SOL figure counts its own accounts.
+ */
+export function cleanupLamportsOf(chores: Card[]): number {
+  return chores.reduce((most, c) => {
+    const f = c.facts.find((x) => x.unit === "sol" && typeof x.value === "number");
+    const lamports = f ? Math.round((f.value as number) * LAMPORTS) : c.action.type === "close_accounts" ? c.action.accounts.reduce((m, a) => m + a.lamports, 0) : 0;
+    return Math.max(most, lamports);
+  }, 0);
+}

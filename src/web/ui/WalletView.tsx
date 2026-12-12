@@ -23,7 +23,7 @@ import { errorText, plainError } from "../wallet";
 import { LimitNote } from "./Limits";
 import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
 import { Icon } from "./icons";
-import { solPriceOf } from "./cardMoney";
+import { cleanupLamportsOf, solPriceOf } from "./cardMoney";
 import { isSpam } from "../../core/spam";
 import { hiddenName, splitHoldings } from "./spam";
 import { tradingIsCurrent } from "../../core/tradingFresh";
@@ -151,7 +151,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const openChores = chores.filter((c) => c.status === "open");
   const p = state?.portfolio;
   const solPrice = solPriceOf(p?.holdings);
-  const cleanupLamports = openChores.reduce((n, c) => n + (c.action.type === "close_accounts" ? c.action.accounts.reduce((m, a) => m + a.lamports, 0) : 0), 0);
+  const cleanupLamports = cleanupLamportsOf(openChores);
   const cleanupUsd = solPrice ? (cleanupLamports / 1e9) * solPrice : null;
   const fresh = state && !state.lastRun && !state.currentRun;
   const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
@@ -531,7 +531,7 @@ function ActivityProof() {
           <Icon name="pulse" />
         </span>
         <span>
-          Chief checked this wallet {checked.count === 1 ? "once" : `${checked.count} times`} since {clockDated(checked.since, now)}
+          {checked.count === 1 ? `Chief first checked this wallet at ${clockDated(checked.since, now)}` : `Chief checked this wallet ${checked.count} times since ${clockDated(checked.since, now)}`}
           {woke > 0 ? `, and woke ${woke === 1 ? "once" : `${woke} times`} on a sharp move` : ""}.
         </span>
       </p>

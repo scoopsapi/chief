@@ -181,7 +181,10 @@ type RwaRole = "issuer" | "represents" | "premium" | "other" | "market" | "rest"
 function rwaRole(f: Fact): RwaRole {
   const l = f.label.toLowerCase();
   if (/market/.test(l) && typeof f.value === "string" && /open|closed/i.test(f.value)) return "market";
-  if (/other issuer|also issued|other version|elsewhere/.test(l)) return "other";
+  // Other companies' tokens for the same asset, in either wording core has used: "versions of X from other issuers" and
+  // "the cheapest version from another issuer" (main), "tokens for X from other companies" and "a lower-priced token for
+  // X from another company" (since the rwa labels were made whole).
+  if (/\bother (issuers?|companies|versions?)\b|\banother (issuer|company)\b|also issued|elsewhere/.test(l)) return "other";
   if (/premium|discount/.test(l) && f.unit === "pct") return "premium";
   if (/^issuer|issued by|issuer of/.test(l)) return "issuer";
   if (/represents|tracks|underlying|what it is/.test(l)) return "represents";
@@ -245,7 +248,7 @@ export function RwaSheet({ facts, unplaced }: { facts: Fact[]; unplaced: Fact[] 
       </dl>
       {others.length > 0 && (
         <div className="rwa-others">
-          <p className="case-k">Other issuers of the same asset</p>
+          <p className="case-k">Other companies' tokens for the same asset</p>
           <ul>
             {others.map((f) => (
               <li key={f.id}>

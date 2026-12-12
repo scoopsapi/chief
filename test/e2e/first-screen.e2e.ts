@@ -139,7 +139,7 @@ describe.skipIf(!chrome.available)("a wallet's first screen", { timeout: 180_000
     expect(b.y + b.height).toBeLessThanOrEqual(900);
     expect(await page.locator("details.works-alerts").count()).toBe(0);
     await page.locator(".activity-proof .activity-line").waitFor();
-    expect(await page.locator(".activity-proof .activity-line").innerText()).toMatch(/^Chief checked this wallet (once|\d+ times) since .+\.$/);
+    expect(await page.locator(".activity-proof .activity-line").innerText()).toMatch(/^Chief (first checked this wallet at .+|checked this wallet \d+ times since .+)\.$/);
     expect(await page.locator(".activity-proof .strip").count()).toBe(0);
     if (process.env.CAPTURE) await page.screenshot({ path: `${process.env.CAPTURE}/first-screen-1440.png` });
   });
