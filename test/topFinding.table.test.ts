@@ -180,8 +180,8 @@ describe("the evaluation's 30 live wallets", () => {
 
   it("the lines on the report's examples", () => {
     // The record kept six holdings: the rest of the wallet has no buy price here, so the line says how many had one.
-    expect(headline("bonk-3").line).toMatch(/^This wallet paid \$148,21\d for 6 of the tokens it holds now \(the ones CoinGecko has a buy price for\)\. They are worth \$37,72\d \(−75%\)\.$/);
-    expect(headline("crcl-4").line).toMatch(/^This wallet paid \$15,35\d for its CRCLx\. It is worth \$11,28\d now \(−26%\)\.$/);
+    expect(headline("bonk-3").line).toMatch(/^This wallet paid about \$148,21\d for 6 of the tokens it holds now \(the ones CoinGecko has a buy price for\), at its average buy prices\. They are worth \$37,72\d \(−75%\)\.$/);
+    expect(headline("crcl-4").line).toMatch(/^This wallet paid about \$15,35\d for its CRCLx, at its average buy price\. It is worth \$11,28\d now \(−26%\)\.$/);
     expect(headline("tsla-4").line).toBe("STONKS is 24% of this wallet ($958), but all its pools together hold only $2,163: selling it would move its price a lot.");
     expect(headline("spy-2").line).toBe("Nothing stands out in this wallet today. It holds $5,844, all in SOL.");
     expect(headline("punch-1").kind).toBe("added_to_fallers");

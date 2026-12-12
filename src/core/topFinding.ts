@@ -255,7 +255,7 @@ function paidVsNow(input: FindingInput): Draft | null {
     const p = f.add(`what ${v.you} paid for the ${sym} ${v.you} ${v.hold}: ${v.your} average buy price (CoinGecko's profit and loss) times the amount held (our math)`, x.paid, "usd", money(x.paid), [pnlCall(input, x.r.mint), ...input.callIds.accounts], true);
     const n = f.add(`what it is worth now, at CoinGecko's price`, x.now, "usd", money(x.now), [marketCall(input, x.r.mint), ...input.callIds.accounts]);
     const c = f.add("the change since (our math)", (x.now / x.paid - 1) * 100, "pct", signedPct((x.now / x.paid - 1) * 100), [pnlCall(input, x.r.mint), marketCall(input, x.r.mint)], true);
-    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid ${p} for ${v.your} ${sym}. It is worth ${n} now (${c}).`, figures: f.list, mint: x.r.mint, usd: Math.abs(x.now - x.paid) };
+    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for ${v.your} ${sym}, at ${v.your} average buy price. It is worth ${n} now (${c}).`, figures: f.list, mint: x.r.mint, usd: Math.abs(x.now - x.paid) };
   };
   if (atLeast(Math.abs(now - paid), PAID_MIN_USD) && atLeast(Math.abs(pct), PAID_MIN_PCT)) {
     if (withBuy.length === 1) return one(withBuy[0]);
@@ -267,7 +267,7 @@ function paidVsNow(input: FindingInput): Draft | null {
     // Every token it holds (of a dollar or more, SOL and stablecoins aside) has a buy price: "the tokens"; else how many.
     const all = rows.filter((r) => (r.valueUsd as number) >= 1).every((r) => withBuy.some((x) => x.r.mint === r.mint));
     const which = all ? `the tokens ${v.it} ${v.hold} now` : `${f.add("tokens held that CoinGecko has a buy price for", withBuy.length, "count", String(withBuy.length), calls)} of the tokens ${v.it} ${v.hold} now (the ones CoinGecko has a buy price for)`;
-    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid ${p} for ${which}. They are worth ${n} (${c}).`, figures: f.list, usd: Math.abs(now - paid) };
+    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for ${which}, at ${v.your} average buy prices. They are worth ${n} (${c}).`, figures: f.list, usd: Math.abs(now - paid) };
   }
   const single = withBuy
     .filter((x) => x.now >= PAID_ONE_MIN_VALUE_USD && atLeast(Math.abs((x.now / x.paid - 1) * 100), PAID_ONE_MIN_PCT) && atLeast(Math.abs(x.now - x.paid), PAID_ONE_MIN_USD))

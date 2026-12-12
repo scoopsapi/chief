@@ -173,15 +173,15 @@ describe("rule 1: what is real", () => {
 describe("rule 2a: paid against now", () => {
   it("every held token with a buy price: both voices, and one token in its own words", () => {
     const i = input([SOL(36), row("WEN", 34650, { paid: 140000 }), row("PUMP", 3482, { paid: 12938 })]);
-    expect(first(i).line).toBe("This wallet paid $152,938 for the tokens it holds now. They are worth $38,132 (−75%).");
-    expect(first({ ...i, viewer: "owner" }).line).toBe("You paid $152,938 for the tokens you hold now. They are worth $38,132 (−75%).");
+    expect(first(i).line).toBe("This wallet paid about $152,938 for the tokens it holds now, at its average buy prices. They are worth $38,132 (−75%).");
+    expect(first({ ...i, viewer: "owner" }).line).toBe("You paid about $152,938 for the tokens you hold now, at your average buy prices. They are worth $38,132 (−75%).");
     const one = input([row("CRCLx", 11289, { paid: 15350 })]);
-    expect(first(one).line).toBe("This wallet paid $15,350 for its CRCLx. It is worth $11,289 now (−26%).");
-    expect(first({ ...one, viewer: "owner" }).line).toBe("You paid $15,350 for your CRCLx. It is worth $11,289 now (−26%).");
+    expect(first(one).line).toBe("This wallet paid about $15,350 for its CRCLx, at its average buy price. It is worth $11,289 now (−26%).");
+    expect(first({ ...one, viewer: "owner" }).line).toBe("You paid about $15,350 for your CRCLx, at your average buy price. It is worth $11,289 now (−26%).");
   });
   it("says how many when some held tokens have no buy price", () => {
     const i = input([row("A", 500, { paid: 1000 }), row("B", 500, { paid: 1000 }), row("C", 300)]);
-    expect(first(i).line).toBe("This wallet paid $2,000 for 2 of the tokens it holds now (the ones CoinGecko has a buy price for). They are worth $1,000 (−50%).");
+    expect(first(i).line).toBe("This wallet paid about $2,000 for 2 of the tokens it holds now (the ones CoinGecko has a buy price for), at its average buy prices. They are worth $1,000 (−50%).");
   });
   it("threshold: $100 and 10% apart; else one holding ≥$100 worth, ≥15% and ≥$50 from its buy price", () => {
     const fires = (rows: HoldingRow[]) => kinds(input(rows)).includes("paid_vs_now");
