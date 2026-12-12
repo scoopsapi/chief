@@ -62,7 +62,8 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     await page.goto(chief.url.href);
     const note = page.locator('.limit-note[data-limit="looks"]');
     const dayEnd = new Date(windowOf("day").end).toISOString();
-    await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
+    // Before any is used, the paste box says the limit in plain words, not as a counter.
+    await expect.poll(() => note.textContent()).toBe("You can look at up to 3 wallets a day.");
 
     // Paste a wallet: the page starts one of the day's three looks, and the count under Run now says two are left.
     await page.locator("#paste").fill(w);
@@ -118,7 +119,7 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     await page.goto(chief.url.href);
     const dayEnd = new Date(windowOf("day").end).toISOString();
     const note = page.locator('.limit-note[data-limit="looks"]');
-    await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
+    await expect.poll(() => note.textContent()).toBe("You can look at up to 3 wallets a day.");
     expect(await page.locator(".home-example").innerText()).toMatch(/Examples are free and don't count toward your daily limit\.$/);
     await page.getByRole("button", { name: "See an example wallet", exact: true }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
@@ -129,11 +130,25 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     expect(await page.locator(".wallet-view").getByText("Example wallets are free to open.").count()).toBe(0);
     expect((await myNetwork()).filter((l) => l.key === "looks" || l.key === "network_looks").map((l) => l.used)).toEqual([0, 0]);
     await page.locator(".hero").screenshot({ path: join(SHOTS, "7-example-free.png") });
-    // Back home: still all three.
+    // Back home: still all three, said plainly.
     await page.goto(chief.url.href);
-    await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
+    await expect.poll(() => note.textContent()).toBe("You can look at up to 3 wallets a day.");
     await page.locator("details.your-limits > summary").click();
     expect(await page.locator("details.your-limits").innerText()).toMatch(/Example wallets are free to open\. Signing in gives you more\./);
+
+    // Why? running low (6 of 10 used): no counter on an example's page, though the limit is the same; a pasted wallet's
+    // page shows it.
+    const { start, end } = windowOf("day");
+    await chief.useUp(shardName(net), counterKey("why", net, start), LIMITS.visitor.why!.limit, end, 6);
+    await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
+    await page.locator(".holdings-sec").waitFor({ timeout: 30_000 });
+    await page.waitForTimeout(1500);
+    expect(await page.locator('.limit-note[data-limit="why"]').count()).toBe(0);
+    expect((await myNetwork()).find((l) => l.key === "why")?.used).toBe(6);
+    const w = (await newKey()).address;
+    await standardWallet(world, w);
+    await page.goto(`${chief.url.origin}/?w=${w}`);
+    await expect.poll(() => page.locator('.limit-note[data-limit="why"]').textContent(), { timeout: 30_000 }).toBe(`4 of 10 left today, ${resetsNy(dayEnd)}`);
     expect(errors).toEqual([]);
   });
 

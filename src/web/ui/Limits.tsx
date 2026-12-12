@@ -18,14 +18,17 @@ export function ExampleFreeNote() {
  * "4 of 10 left this hour, resets at 3:00 PM" beside one limited action, when it matters (limitWorthShowing): a
  * once-a-day action, a low count, or used up. Nothing when the allowance is comfortable or there is no such limit.
  */
-export function LimitNote({ k, className = "" }: { k: LimitKey; className?: string }) {
+export function LimitNote({ k, className = "", unused }: { k: LimitKey; className?: string; unused?: (limit: number) => string }) {
   const v = useLimits();
   const now = useNow(30_000);
   const l = v?.limits.find((x) => x.key === k);
   if (!l || !limitWorthShowing(l, now)) return null;
+  // Before any of it is used, `unused` says the limit in plain words ("You can look at up to 3 wallets a day.") in place
+  // of a counter ("3 of 3 left today").
+  const fresh = !!unused && (l.used === 0 || Date.parse(l.resetsAt) <= now);
   return (
     <p className={`limit-note ${l.used >= l.limit ? "limit-out" : ""} ${className}`} data-limit={k}>
-      {limitLine(l, now)}
+      {fresh ? unused!(l.limit) : limitLine(l, now)}
     </p>
   );
 }

@@ -136,7 +136,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
               {pasteErr}
             </p>
           )}
-          <LimitNote k="looks" />
+          <LimitNote k="looks" unused={(n) => `You can look at up to ${n} wallet${n === 1 ? "" : "s"} a day.`} />
         </div>
 
         <RealFinding onOpen={onOpen} />

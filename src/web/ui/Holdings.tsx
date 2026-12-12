@@ -11,7 +11,7 @@ import { ago, money, pct, shortAddr, tokenAmount, toneOf } from "./format";
 import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
-import { solscanToken } from "../config";
+import { isExampleWallet, solscanToken } from "../config";
 import { moreHoldingsLine, tidyMints } from "./labels";
 import { hiddenLine, splitHoldings } from "./spam";
 import { firstSentence, headlineOf, whyHasCause } from "../findings";
@@ -275,7 +275,9 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
           </li>
         )}
       </ul>
-      {source === "live" && <LimitNote k="why" className="limit-why" />}
+      {/* An example wallet shows no counter (examples are free to open; a counter there confuses). The limit itself is
+          unchanged: a Why? past it is refused, and the row says so. */}
+      {source === "live" && !(kind !== "own" && isExampleWallet(wallet)) && <LimitNote k="why" className="limit-why" />}
     </section>
   );
 }
