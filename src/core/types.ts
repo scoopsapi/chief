@@ -19,6 +19,7 @@ export type Fact = {
   callIds: string[]; // e.g. ["hel-1", "cg-3"]
   asOf: string; // ISO time of the newest data behind it
   ours?: boolean; // true when the value is our own rule or computation, not a provider field (the page says so)
+  mint?: string; // the token a brief mover's finished line is about (the page leaves it out when the headline says it)
 };
 
 export type AccountRef = {

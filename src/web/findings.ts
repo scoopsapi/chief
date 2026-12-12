@@ -6,9 +6,10 @@ import type { ChiefState } from "../core/types";
 import { tradingIsCurrent } from "../core/tradingFresh";
 import { checkInLineForOther } from "../core/checkin";
 import { eventText } from "./ui/format";
+import { cleanText } from "../core/sanitize";
 
 // The agent's shape (core/types.ts) and the why rule (core/whyFresh.ts), re-exported for the page.
-import type { CaughtItem, FindingKind, Finding, Findings } from "../core/types";
+import type { Brief, CaughtItem, FindingKind, Finding, Findings, HoldingRow } from "../core/types";
 export type { CaughtItem, FindingKind, Finding, Findings };
 export { whyHasCause, WHY_CAUSE_ANSWERS, WHY_COMPARISON_ANSWERS } from "../core/whyFresh";
 
@@ -43,6 +44,26 @@ export function headlineOf(state: ChiefState | null | undefined): Headline | nul
     return { items, quiet: false, at: t.at };
   }
   return null;
+}
+
+/** The headline findings that tell one holding's move (the last day's, or one the watcher caught), with its cause. */
+const MOVE_KINDS = new Set<FindingKind>(["move_cause", "caught_move"]);
+
+/**
+ * The brief's lines without a mover the headline already tells: a line that is a mover's finished line (one of the
+ * brief's facts, word for word) about a token a move finding in the headline is about. Every other line stays. A brief
+ * saved before its facts named their token (Dec 12) is matched by the symbol its fact's label names.
+ */
+export function briefLinesBeyond(brief: Pick<Brief, "lines" | "facts">, headline: Headline | null, holdings: Pick<HoldingRow, "mint" | "symbol">[] = []): string[] {
+  const mints = new Set((headline && !headline.quiet ? headline.items : []).filter((f) => MOVE_KINDS.has(f.kind) && f.mint).map((f) => f.mint!));
+  if (!mints.size) return brief.lines;
+  const symbols = new Set(holdings.filter((h) => mints.has(h.mint)).map((h) => cleanText(h.symbol ?? "", 16)).filter(Boolean));
+  const covered = new Set(
+    (brief.facts ?? [])
+      .filter((f) => (f.mint ? mints.has(f.mint) : symbols.has(/^what (.+?) did, what that did to /.exec(f.label)?.[1] ?? "\u0000")))
+      .map((f) => f.display.trim()),
+  );
+  return brief.lines.filter((l) => !covered.has(l.trim()));
 }
 
 /** "Big buys outweighed big sells: …" from code's lower-case sentence form. */

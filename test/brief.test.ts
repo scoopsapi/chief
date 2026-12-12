@@ -335,7 +335,7 @@ describe("the whys", () => {
     const b = briefFacts(i);
     const w = b.facts.find((f) => /^what WIF did/.test(f.label))!;
     const line = "WIF rose 25% over the last day, adding $40.00 to your wallet. One wallet bought 41% of the day's volume.";
-    expect(w).toMatchObject({ unit: "text", display: line, ours: true });
+    expect(w).toMatchObject({ unit: "text", display: line, ours: true, mint: WIF.mint }); // the page drops it when the headline tells it
     expect(w.label.endsWith(FINISHED)).toBe(true);
     expect(w.callIds).toEqual(expect.arrayContaining(["cg-9", "cg-30"]));
     expect(b.facts.some((f) => /^more on WIF/.test(f.label))).toBe(false); // no loose "more on" text to paste around

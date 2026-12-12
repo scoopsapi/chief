@@ -7,6 +7,7 @@ import { useNow } from "./shared";
 import { Skeleton } from "./kit";
 import { briefLines } from "./format";
 import { maskSpam, spamSymbols } from "./spam";
+import { briefLinesBeyond, headlineOf } from "../findings";
 
 function sinceText(iso: string, now: number) {
   const d = new Date(iso);
@@ -30,7 +31,8 @@ export function BriefPanel() {
     );
   const title = kind !== "own" ? "Over the last 24 hours" : b?.since ? "Since you last looked" : "Your wallet today";
   const spam = spamSymbols(state);
-  const lines = b ? briefLines(b.lines).map((l) => maskSpam(l, spam)) : [];
+  // A mover the headline above already tells gets no second line here.
+  const lines = b ? briefLines(briefLinesBeyond(b, headlineOf(state), state.portfolio?.holdings)).map((l) => maskSpam(l, spam)) : [];
   const m = state.market && Date.now() - Date.parse(state.market.at) < 3 * 3600_000 ? state.market : null;
   // A brief with nothing to say beyond the total gets no box: only the market line, when there is one.
   if (b && lines.length === 0) return m ? <MarketLine m={m} bare /> : null;

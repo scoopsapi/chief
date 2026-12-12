@@ -2,7 +2,8 @@
 // over time, and which holding rows may show a why line.
 import { describe, expect, it } from "vitest";
 import type { ChiefState, HoldingWhy, RunSummary } from "../src/core/types";
-import { caughtOf, checkedOf, firstSentence, headlineOf, whyHasCause, type CaughtItem, type Finding } from "../src/web/findings";
+import { briefLinesBeyond, caughtOf, checkedOf, firstSentence, headlineOf, whyHasCause, type CaughtItem, type Finding } from "../src/web/findings";
+import type { Fact } from "../src/core/types";
 import { TRADING_VERSION } from "../src/core/tradingFresh";
 
 const base: ChiefState = { wallet: "W", status: "idle", currentRun: null, lastRun: null, cards: [], memory: [], timeline: [], reclaimedLamports: 0, nextRunAt: null };
@@ -27,6 +28,31 @@ describe("the headline findings", () => {
     expect(headlineOf({ ...base, trading: { ...trading, v: TRADING_VERSION - 1 } })).toBeNull();
     expect(headlineOf({ ...base, trading: { ...trading, findings: [] } })).toBeNull(); // habits alone never claim "nothing stands out"
     expect(headlineOf(base)).toBeNull();
+  });
+});
+
+describe("the brief under the headline (Dec 12: the demo said bob's fall twice)", () => {
+  const BOB = "Bob1111111111111111111111111111111111111111";
+  const bobLine = "bob fell 73% over the last day, costing this wallet $156.61. Holders are leaving: −22% holders in 24 hours.";
+  const other = "New in this wallet: WIF.";
+  const mover = (display: string, mint?: string, symbol = "bob"): Fact => ({ id: "b1", label: `what ${symbol} did, what that did to this wallet's holding, and why (our rules): a finished line, written by code`, value: display, unit: "text", display, callIds: [], asOf: iso(1), ours: true, ...(mint ? { mint } : {}) });
+  const head = (kind: Finding["kind"], mint?: string) => ({ items: [{ kind, rule: 2 as const, line: "bob fell 73% over the last day, costing this wallet $157. Holders are leaving.", figures: [], at: iso(1), ...(mint ? { mint } : {}) }], quiet: false, at: iso(1) });
+
+  it("leaves out a mover the headline tells (its move, or one the watcher caught), and keeps every other line", () => {
+    const brief = { lines: [bobLine, other], facts: [mover(bobLine, BOB)] };
+    expect(briefLinesBeyond(brief, head("move_cause", BOB))).toEqual([other]);
+    expect(briefLinesBeyond(brief, head("caught_move", BOB))).toEqual([other]);
+    // Another kind about the same token, another token, or no headline: the line stays.
+    expect(briefLinesBeyond(brief, head("paid_vs_now", BOB))).toEqual([bobLine, other]);
+    expect(briefLinesBeyond(brief, head("move_cause", "Other111111111111111111111111111111111111111"))).toEqual([bobLine, other]);
+    expect(briefLinesBeyond(brief, null)).toEqual([bobLine, other]);
+  });
+
+  it("leaves nothing when the mover was the brief's only line (the page then shows no box), and matches a brief saved before facts named their token by its symbol", () => {
+    expect(briefLinesBeyond({ lines: [bobLine], facts: [mover(bobLine, BOB)] }, head("move_cause", BOB))).toEqual([]);
+    const saved = { lines: [bobLine, other], facts: [mover(bobLine)] };
+    expect(briefLinesBeyond(saved, head("move_cause", BOB), [{ mint: BOB, symbol: "bob" }])).toEqual([other]);
+    expect(briefLinesBeyond(saved, head("move_cause", BOB), [{ mint: BOB, symbol: "WIF" }])).toEqual([bobLine, other]);
   });
 });
 

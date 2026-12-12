@@ -189,7 +189,7 @@ export function briefFacts(input: BriefInput): { facts: Fact[]; quiet: boolean; 
     const { line, why } = moverLine(m, input);
     const callIds = why ? ids(input.now.callIds, why.callIds) : input.now.callIds;
     // A mover with no reason that names something is not a line: its move is on the holdings list already.
-    if (why) add({ label: `what ${m.symbol} did, what that did to ${v.its} holding, and why (our rules, from CoinGecko's trades, holders, news and sector data): ${FINISHED}`, value: line, unit: "text", display: line, callIds, ours: true });
+    if (why) add({ label: `what ${m.symbol} did, what that did to ${v.its} holding, and why (our rules, from CoinGecko's trades, holders, news and sector data): ${FINISHED}`, value: line, unit: "text", display: line, callIds, ours: true, mint: m.mint });
     const note = input.deskNotes?.[m.mint];
     if (note && input.market) {
       const said = `Bumpwise Traders' ${note.trader} trader on ${m.symbol} (${note.outcome}): "${endSentence(note.note)}"`;
