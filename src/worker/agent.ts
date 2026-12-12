@@ -921,6 +921,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         needsYou: needsYouCount(cards),
         event: event ? { mint: event.mint, symbol: event.symbol, changePct: event.changePct, windowMinutes: event.windowMinutes } : undefined,
         ordersTripped: this.pendingOrderUpdates.map((u) => (this.state.orders ?? []).find((o) => o.id === u.id)?.text ?? "").filter(Boolean),
+        viewer: this.isOwnAgent() ? "owner" : "other",
       });
       run.finishedAt = new Date().toISOString();
       run.stage = "done";

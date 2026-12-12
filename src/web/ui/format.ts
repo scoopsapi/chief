@@ -40,6 +40,14 @@ export function until(iso: string | null | undefined, now = Date.now()) {
 }
 
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+/** A time, with its date when it is not today ("1:20 AM", "Dec 9, 1:20 AM"; the year too when not this year). */
+export function clockDated(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  const n = new Date(now);
+  if (d.toDateString() === n.toDateString()) return clock(iso);
+  const day = d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== n.getFullYear() ? { year: "numeric" as const } : {}) });
+  return `${day}, ${clock(iso)}`;
+}
 export const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`);
 
 export const SOURCE_TAG: Record<string, string> = { coingecko: "CG", helius: "HEL", jupiter: "JUP", claude: "AI", bumpwise: "BW" };

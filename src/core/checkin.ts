@@ -19,6 +19,8 @@ export function checkInLine(o: {
   needsYou: number;
   event?: { symbol?: string; mint: string; changePct: number; windowMinutes: number };
   ordersTripped?: string[];
+  /** Whose wallet it is: someone else's (an example, a look at a pasted wallet) never reads "you". Default: the owner. */
+  viewer?: "owner" | "other";
 }): string {
   const parts: string[] = [];
   if (o.event) parts.push(`${cleanText(o.event.symbol ?? "", 16) || `${o.event.mint.slice(0, 4)}…`} ${pct(o.event.changePct)} in ${o.event.windowMinutes} min, so I looked into why`);
@@ -36,9 +38,25 @@ export function checkInLine(o: {
     }
     parts.push(watched);
   }
-  for (const t of (o.ordersTripped ?? []).slice(0, 2)) parts.push(`your order “${cleanText(t, 50)}” tripped`);
-  parts.push(o.needsYou ? `${o.needsYou} thing${o.needsYou === 1 ? "" : "s"} need${o.needsYou === 1 ? "s" : ""} you` : "nothing needs you");
+  const other = o.viewer === "other";
+  for (const t of (o.ordersTripped ?? []).slice(0, 2)) parts.push(`${other ? "its" : "your"} order “${cleanText(t, 50)}” tripped`);
+  const who = other ? OWNER_WORDS : "you";
+  parts.push(o.needsYou ? `${o.needsYou} thing${o.needsYou === 1 ? "" : "s"} need${o.needsYou === 1 ? "s" : ""} ${who}` : `nothing needs ${who}`);
   return parts.join(" · ");
+}
+
+/** Who a check-in line names on someone else's wallet, as the page says it ("Only this wallet's owner can do this."). */
+const OWNER_WORDS = "this wallet's owner";
+
+/**
+ * A check-in line as someone else's wallet shows it: lines stored before checkInLine took a viewer end in "nothing
+ * needs you" or "N things need you" (and could say "your order"). Only those fixed endings, written by code, change.
+ */
+export function checkInLineForOther(line: string): string {
+  return line
+    .replace(/ · nothing needs you$/, ` · nothing needs ${OWNER_WORDS}`)
+    .replace(/ · (\d+) (things?) (needs?) you$/, (_m, n: string, t: string, v: string) => ` · ${n} ${t} ${v} ${OWNER_WORDS}`)
+    .replace(/(^| · )your order “/g, "$1its order “");
 }
 
 /**

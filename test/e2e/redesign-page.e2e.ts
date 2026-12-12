@@ -176,6 +176,23 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     await page.locator(".card-why").first().click();
     await page.locator(".why").first().waitFor();
     expect(await page.getByRole("button", { name: "Check now" }).count()).toBe(1);
+    // "Get SOL back": no "You've got back with Chief" counter and nothing returned "to you"; the owner's part says so.
+    const cleanup = page.locator("details.fold").filter({ has: page.locator("summary", { hasText: "Get SOL back" }) });
+    await cleanup.locator("summary").click();
+    await expect.poll(() => cleanup.innerText(), { timeout: 10_000 }).toMatch(/Only this wallet's owner can do this\./);
+    expect(await cleanup.locator(".counter").count()).toBe(0);
+    const cleanupText = await cleanup.innerText();
+    expect(cleanupText).toMatch(/is sitting in empty or dust accounts\. Closing them would return it to this wallet\./);
+    expect(cleanupText).toContain("Only this wallet's owner can do this.");
+    expect(cleanupText).not.toMatch(/\b(you|your|You've)\b/);
+    // Activity: the check-in line never says "you", and no card count sits beside it.
+    const activity = page.locator("details.fold").filter({ has: page.locator("summary", { hasText: "Activity" }) });
+    await activity.locator("summary").click();
+    const run = activity.locator("li.run").first();
+    await run.waitFor({ timeout: 10_000 });
+    expect(await run.locator(".run-head").innerText()).toMatch(/ · (nothing needs|\d+ things? needs?) this wallet's owner$/);
+    expect(await run.locator(".run-meta").innerText()).not.toMatch(/card/);
+    expect(await activity.innerText()).not.toMatch(/\b(you|your)\b/i);
   });
 
   it("the receipt leads with what you did and Verified; signed out, a private receipt says so in a sentence", async () => {

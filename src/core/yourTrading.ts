@@ -6,7 +6,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CallLog, CallRecord } from "./calls";
 import type { CoinGecko, PnlEntry, TokenPrice } from "./cg";
-import { checkText, fill, type AnthropicLike } from "./decide";
+import { checkText, fill, repeatsBesidePlaceholder, type AnthropicLike } from "./decide";
 import { DECIDE_MODEL, estimateTokens, RunSpend, usageUsd, worstCaseUsd, type ClaudeBudget } from "./costs";
 import { cleanText } from "./sanitize";
 import { BOT_REASON, enoughToRead, findPatterns, prepare, solOverWindow, TOO_FEW_REASON, TOO_FEW_REASON_OTHER, TRADES_MAX_PAGES, TRADES_WINDOW_DAYS, type Numbered, type Viewer } from "./behavior";
@@ -40,7 +40,7 @@ const tradingPrompt = (r: (typeof READER)[keyof typeof READER]) =>
     "- Write exactly one short line per finding, in the same order, about thirty-five words at most each, for someone new to crypto.",
     "- Say what code's line says, in your own plain words and in its order: the habit first, then its main figure, then the counts as short support.",
     "- In each line cite only that finding's own facts, by placeholder exactly as given, such as {t1}; code puts the exact figure in its place. Never write a number yourself: no digits, prices, percentages, durations or counts, and no numbers in words.",
-    '- Text facts are whole phrases: put the placeholder where the phrase goes and don\'t repeat its words around it. Signed figures already carry their sign (+ or −): never put "up" or "down" right next to one.',
+    '- Every value is a whole phrase, words included: a count reads like "N winning sales" or "N tokens", a time like "N hours". Put the placeholder where that whole phrase goes and never repeat its words around it: write "next to {t4}", never "next to {t4} winning sales". Signed figures already carry their sign (+ or −): never put "up" or "down" right next to one.',
     r.did,
     '- Never write "our rule", "our math", "median" or "by our count": the page shows where each figure comes from.',
     `${r.advice} Don't mention standing orders; the page offers those itself.`,
@@ -116,8 +116,8 @@ const PLUMBING = /\b(our rule|our math|by our count|median)\b/i;
 const YOU = /\b(you|your|yours|yourself)\b/i;
 
 /**
- * Exactly one line per finding, each citing only its own finding's facts, no numbers of its own and no advice; and for
- * someone else's wallet, never "you".
+ * Exactly one line per finding, each citing only its own finding's facts, no numbers of its own, no words that repeat
+ * a placeholder's own words beside it and no advice; and for someone else's wallet, never "you".
  */
 export function checkLines(lines: unknown, numbered: Numbered[], viewer?: Viewer): string[] {
   if (!Array.isArray(lines)) return ["no lines"];
@@ -125,6 +125,8 @@ export function checkLines(lines: unknown, numbered: Numbered[], viewer?: Viewer
   return lines.flatMap((l, i) => {
     const where = `line ${i + 1}`;
     const out = checkText(l, new Set(numbered[i].finding.facts.map((f) => f.id)), where, MAX_LINE);
+    // "{t4} winning sales" with t4 = "182 winning sales": refused, never filled into "182 winning sales winning sales".
+    out.push(...repeatsBesidePlaceholder(l, Object.fromEntries(numbered[i].finding.facts.map((f) => [f.id, f.display])), where));
     if (typeof l === "string" && ADVICE.test(l)) out.push(`${where}: advice (say what they did, never what to do)`);
     if (typeof l === "string" && PLUMBING.test(l)) out.push(`${where}: no "our rule", "our math" or "median"; say it plainly`);
     if (typeof l === "string" && !/\{t\d+\}/.test(l)) out.push(`${where}: cite at least one of its facts`);

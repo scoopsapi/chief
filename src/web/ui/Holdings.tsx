@@ -12,7 +12,7 @@ import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
 import { solscanToken } from "../config";
-import { tidyMints } from "./labels";
+import { moreHoldingsLine, tidyMints } from "./labels";
 import { hiddenLine, splitHoldings } from "./spam";
 
 const SHOW_FIRST = 8;
@@ -256,9 +256,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
               </button>
             )}
             {p.more.count > 0 && (
-              <span>
-                {p.more.count} small holding{p.more.count === 1 ? "" : "s"} worth {money(p.more.valueUsd)} together
-              </span>
+              <span>{moreHoldingsLine(p.more.count, p.more.valueUsd)}</span>
             )}
             {p.unpriced > 0 && (
               <span>

@@ -319,11 +319,12 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               </Details>
             )}
             <Details card summary={<SumLine icon="coins" t="Get SOL back" />} sum={openChores.length ? (solPrice ? solUsd(cleanupLamports, solPrice) : solUsd(cleanupLamports, null)) : "Nothing to tidy"} className="works-cleanup">
-              <Counter />
+              {/* What the owner got back: only for the owner (someone else has got nothing back here). */}
+              {canAct && <Counter />}
               {openChores.length > 0 ? (
                 <>
                   <p className="works-p">
-                    {solUsd(cleanupLamports, solPrice)} is sitting in empty or dust accounts. Closing them returns it to you.
+                    {solUsd(cleanupLamports, solPrice)} is sitting in empty or dust accounts. {canAct ? "Closing them returns it to you." : "Closing them would return it to this wallet."}
                   </p>
                   {canAct ? (
                     <button type="button" className="btn btn-primary btn-small" onClick={() => setSheet({ kind: "cleanup" })}>
@@ -338,7 +339,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               )}
             </Details>
             <Details card summary={<SumLine icon="pulse" t="Activity" />} sum={state?.timeline?.length ? `${state.timeline.length} check-in${state.timeline.length === 1 ? "" : "s"}` : undefined}>
-              <Timeline />
+              <Timeline mine={canAct} />
             </Details>
             {INSIDE && (
               <Details card summary={<SumLine icon="spark" t="Inside Chief: the run console" />} defaultOpen>

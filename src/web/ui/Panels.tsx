@@ -4,7 +4,8 @@ import type { MemoryRule } from "../../core/types";
 import { DEFAULT_THRESHOLDS } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import { INSIDE, useNow, useView } from "./shared";
-import { ago, clock, eventText, LAMPORTS, money, until } from "./format";
+import { ago, clock, clockDated, eventText, LAMPORTS, money, until } from "./format";
+import { checkInLineForOther } from "../../core/checkin";
 import { solPriceOf } from "./cardMoney";
 import { solscanTx } from "../config";
 import { errorText } from "../wallet";
@@ -193,7 +194,11 @@ export function WatchStatus() {
   );
 }
 
-export function Timeline() {
+/**
+ * The check-ins. `mine`: the reader is this wallet's owner; on anyone else's wallet a stored line never says "you"
+ * (core/checkin.ts checkInLineForOther).
+ */
+export function Timeline({ mine = true }: { mine?: boolean }) {
   const { state } = useChief();
   const now = useNow(30_000);
   const [all, setAll] = useState(false);
@@ -217,6 +222,7 @@ export function Timeline() {
   const woke = runs.filter((r) => r.trigger === "event").length;
   // Timeline entries carry no event detail; the runs the page holds in full do.
   const eventOf = (runId: string) => [state?.currentRun, state?.lastRun].find((x) => x?.id === runId && x.event)?.event;
+  const said = (headline: string) => (mine ? headline : checkInLineForOther(headline));
   return (
     <section className="timeline" aria-labelledby="tl-h">
       <h3 id="tl-h" className="panel-h">
@@ -224,7 +230,7 @@ export function Timeline() {
       </h3>
       <p className="panel-sub">
         {scheduled > 0 ? `${scheduled} regular check${scheduled > 1 ? "s" : ""}` : `${runs.length} check-in${runs.length > 1 ? "s" : ""}`}
-        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a sharp move` : ""} since {clock(new Date(t0).toISOString())}. Each one looks at every holding.
+        {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a sharp move` : ""} since {clockDated(new Date(t0).toISOString(), now)}. Each one looks at every holding.
       </p>
       <div className="strip" role="img" aria-label={`${runs.length} runs, ${runs.filter((r) => r.cards > 0).length} found something`}>
         {runs.map((r) => {
@@ -235,14 +241,14 @@ export function Timeline() {
               key={r.runId}
               className={`stem ${r.cards ? "stem-on" : ""} ${r.trigger === "event" ? "stem-ev" : ""}`}
               style={{ left: `${x}%`, height: `${h}%` }}
-              title={`${clock(r.at)}${r.trigger === "event" ? " · woke on a move" : ""}: ${r.headline}`}
+              title={`${clockDated(r.at, now)}${r.trigger === "event" ? " · woke on a move" : ""}: ${said(r.headline)}`}
             />
           );
         })}
         <span className="strip-now" style={{ left: "100%" }} aria-hidden="true" />
       </div>
       <div className="strip-axis mono" aria-hidden="true">
-        <span>{clock(new Date(t0).toISOString())}</span>
+        <span>{clockDated(new Date(t0).toISOString(), now)}</span>
         <span>now</span>
       </div>
       <ol className="runs">
@@ -253,13 +259,11 @@ export function Timeline() {
               <span className="run-time mono">{clock(r.at)}</span>
               <span className="run-head">
                 {r.trigger === "event" && <span className="run-ev-tag">{ev ? `Woke on ${eventText(ev)}` : "Woke on a move"}</span>}
-                {r.headline}
+                {said(r.headline)}
               </span>
               <span className="run-meta">
                 {r.trigger === "schedule"
-                  ? r.cards
-                    ? `${r.cards} card${r.cards > 1 ? "s" : ""}`
-                    : "quiet"
+                  ? "regular check"
                   : r.trigger === "run_now"
                     ? "checked now"
                     : r.trigger === "event"

@@ -27,7 +27,7 @@ import {
 } from "../src/core/behavior";
 import { checkLines, readYourTrading, TRADING_PROMPT, TRADING_PROMPT_OTHER, wordFindings } from "../src/core/yourTrading";
 import { knownCategories, validateParsed } from "../src/core/orders";
-import { fill, type AnthropicLike } from "../src/core/decide";
+import { fill, repeatsBesidePlaceholder, type AnthropicLike } from "../src/core/decide";
 import { addr } from "./support/wallet";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -195,6 +195,44 @@ describe("holding losers longer than winners", () => {
     const falling = holdLosers(input(legs(3), { sol: { fromUsd: 100, toUsd: 70, changePct: -30 } }))!;
     expect(falling.facts.some((f) => /SOL/.test(f.label))).toBe(false);
     expect(falling.template).not.toMatch(/market|SOL/);
+  });
+
+  it("refuses a line that repeats a count's own words beside it (Dec 12, live: 'next to 182 winning sales winning sales'), then uses code's own line", async () => {
+    const n = findPatterns(input(legs(3)), NOW.toISOString()).filter((x) => x.finding.id === "hold_losers");
+    const id = (label: string) => n[0].finding.facts.find((f) => f.label === label)!.id;
+    const lost = id("losing sales in these days");
+    const won = id("winning sales in these days");
+    const sum = id("what those losing sales lost in all, against what you paid (first in first out, our sum)");
+    expect(n[0].finding.facts.find((f) => f.id === won)!.display).toBe("3 winning sales");
+    const live = `Its {${lost}} added up to {${sum}} lost, next to {${won}} winning sales.`;
+    expect(checkLines([live], n)).toEqual([`line 1: {${won}} already says "winning sales"; don't repeat its words beside it`]);
+    expect(repeatsBesidePlaceholder(`Next to {${won}} sales.`, { [won]: "3 winning sales" }, "x")).toEqual([`x: {${won}} already says "sales"; don't repeat its words beside it`]);
+    expect(repeatsBesidePlaceholder(`It had winning {${won}}.`, { [won]: "winning sales" }, "x")).toEqual([`x: {${won}} already says "winning"; don't repeat its words beside it`]);
+    const fine = `Its {${lost}} added up to {${sum}} lost, next to {${won}}.`;
+    expect(checkLines([fine], n)).toEqual([]);
+    // Twice the live line: code's own line.
+    const c = claude([JSON.stringify({ lines: [live] }), JSON.stringify({ lines: [live] })]);
+    const r = await wordFindings(n, { anthropic: c, budget: budget(), log: new CallLog() });
+    expect([c.calls, r.wording]).toEqual([2, "template"]);
+    expect(r.findings[0].line).toBe(n[0].finding.line);
+    expect(r.findings[0].line).not.toMatch(/winning sales winning sales/);
+    // Fixed on the second try: Claude's line.
+    const c2 = claude([JSON.stringify({ lines: [live] }), JSON.stringify({ lines: [fine] })]);
+    const r2 = await wordFindings(n, { anthropic: c2, budget: budget(), log: new CallLog() });
+    expect(r2.wording).toBe("claude");
+    expect(r2.findings[0].line).toMatch(/, next to 3 winning sales\.$/);
+  });
+
+  it("code's own lines never repeat a placeholder's words, so falling back to them is always clean", () => {
+    for (const viewer of [undefined, "other"] as const) {
+      for (const x of findPatterns(input(legs(3), { viewer }), NOW.toISOString())) {
+        expect(repeatsBesidePlaceholder(x.template, Object.fromEntries(x.finding.facts.map((f) => [f.id, f.display])), x.finding.id)).toEqual([]);
+      }
+    }
+  });
+
+  it("the prompt says counts and times carry their own words", () => {
+    for (const p of [TRADING_PROMPT, TRADING_PROMPT_OTHER]) expect(p).toContain('write "next to {t4}", never "next to {t4} winning sales"');
   });
 });
 

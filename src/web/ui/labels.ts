@@ -3,6 +3,7 @@
 // stays when two holdings share the symbol, and for anything that looks like spam.
 import { isSpam } from "../../core/spam";
 import type { HoldingRow } from "../../core/types";
+import { money } from "./format";
 
 const MINT_AFTER_SYMBOL = /([A-Za-z0-9$][\w$.-]{0,15}) \(([1-9A-HJ-NP-Za-km-z]{3,6})(?:\.\.\.|…)([1-9A-HJ-NP-Za-km-z]{3,6})\)/g;
 
@@ -16,4 +17,17 @@ export function tidyMints(text: string, holdings: HoldingRow[]): string {
     if (!h.mint.startsWith(head) || !h.mint.endsWith(tail) || isSpam(h)) return whole;
     return sym;
   });
+}
+
+/** Priced holdings past the list are called small only when they are: worth under this together. */
+export const SMALL_MORE_USD = 10;
+
+/**
+ * The line for the priced holdings past the list (Portfolio.more): "64 more holdings worth $2,503,801 together", or
+ * "3 small holdings worth $0.42 together" when they are worth under SMALL_MORE_USD in all. Dec 12, live: "64 small
+ * holdings worth $2,503,801 together" on the tokenized-stocks example. One holding is not "together".
+ */
+export function moreHoldingsLine(count: number, valueUsd: number): string {
+  const kind = valueUsd < SMALL_MORE_USD ? "small" : "more";
+  return count === 1 ? `1 ${kind} holding worth ${money(valueUsd)}` : `${count} ${kind} holdings worth ${money(valueUsd)} together`;
 }

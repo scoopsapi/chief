@@ -274,6 +274,33 @@ export function checkText(text: unknown, allowed: Set<string>, where: string, ma
   return out;
 }
 
+const wordsOf = (s: string) => s.toLowerCase().match(/\p{L}+/gu) ?? [];
+const sameWords = (a: string[], b: string[]) => a.length > 0 && a.length === b.length && a.every((w, i) => w === b[i]);
+
+/**
+ * Placeholders whose own value's words are repeated right beside them: "{t4} winning sales" with t4 = "182 winning
+ * sales" would read "182 winning sales winning sales" (Dec 12, live). After a placeholder, the words up to the next
+ * punctuation are compared with the words the value ends in; before it, with the words it starts with. One problem per
+ * such placeholder, else none.
+ */
+export function repeatsBesidePlaceholder(text: unknown, values: Record<string, string>, where: string): string[] {
+  if (typeof text !== "string") return [];
+  const out: string[] = [];
+  for (const m of text.matchAll(PLACEHOLDER)) {
+    const v = values[m[1]];
+    if (!v) continue;
+    const ends = wordsOf(v.match(/(\p{L}+(?:\s+\p{L}+)*)\s*$/u)?.[1] ?? "");
+    const starts = wordsOf(v.match(/^\s*(\p{L}+(?:\s+\p{L}+)*)/u)?.[1] ?? "");
+    const after = wordsOf(text.slice(m.index + m[0].length).match(/^[\s\p{L}]*/u)![0]);
+    const before = wordsOf(text.slice(0, m.index).match(/[\s\p{L}]*$/u)![0]);
+    let said: string[] | null = null;
+    for (let n = Math.min(ends.length, after.length); n >= 1 && !said; n--) if (sameWords(ends.slice(-n), after.slice(0, n))) said = ends.slice(-n);
+    for (let n = Math.min(starts.length, before.length); n >= 1 && !said; n--) if (sameWords(starts.slice(0, n), before.slice(-n))) said = starts.slice(0, n);
+    if (said) out.push(`${where}: {${m[1]}} already says "${said.join(" ")}"; don't repeat its words beside it`);
+  }
+  return out;
+}
+
 /** A placeholder and the word right after it, so "{f3} cheaper" with f3 = "87.6% cheaper" doesn't read "cheaper cheaper". */
 const PLACEHOLDER_AND_NEXT = /\{([^{}]*)\}(\s+(\p{L}+))?/gu;
 
