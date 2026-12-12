@@ -1,7 +1,7 @@
 // One card that needs you: how much it matters, the title, a sentence or two, what it means in dollars, the sign
 // button (in dollars), "Not this one", and "Why?" with the facts, what Chief checked and its rules. Signing, the
 // picker, rejecting and the outcomes work exactly as before; only the face changed.
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Card, Fact } from "../../core/types";
 import { REJECT_REASONS, type RejectReason, type SignResult, type SignStep } from "../live/types";
 import { useChief } from "../live/ChiefProvider";
@@ -18,7 +18,7 @@ import { cardMoney, lamportsUsd, solPriceOf } from "./cardMoney";
 import { money } from "./format";
 import { Details, SheetBusy } from "./kit";
 import { maskSpam, spamSymbols } from "./spam";
-import { tidyMints } from "./labels";
+import { cardForDisplay, tidyMints } from "./labels";
 import { Icon } from "./icons";
 
 const KIND: Record<Card["kind"], { word: string; done: string }> = {
@@ -77,7 +77,9 @@ export function receiptRunId(card: Card, lastRun: { id: string; cardIds: string[
 export const sameAsHeading = (kicker: string, heading: string | undefined) => !!heading && kicker.toLowerCase().replace(/\byour /, "") === heading.toLowerCase().replace(/\byour /, "");
 
 /** heading: the section's own heading, when it has one; a kicker that only repeats it is left out. */
-export function CardView({ card, canAct, index, heading }: { card: Card; canAct: boolean; index: number; heading?: string }) {
+export function CardView({ card: given, canAct, index, heading }: { card: Card; canAct: boolean; index: number; heading?: string }) {
+  // Big dollar figures read as whole dollars wherever the card shows them (display only).
+  const card = useMemo(() => cardForDisplay(given), [given]);
   const { actions, state, agentName } = useChief();
   const [signedFrom, setSignedFrom] = useState<string | null>(null);
   const [why, setWhy] = useState(false);

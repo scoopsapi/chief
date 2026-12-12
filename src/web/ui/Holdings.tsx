@@ -13,6 +13,7 @@ import { madeAt, refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details, Skeleton, TokenLogo } from "./kit";
 import { isExampleWallet, solscanToken } from "../config";
+import { wholeDollars } from "../../core/detectors/format";
 import { moreHoldingsLine, tidyMints } from "./labels";
 import { hiddenLine, splitHoldings } from "./spam";
 import { firstSentence, headlineOf, whyHasCause } from "../findings";
@@ -42,7 +43,7 @@ export const hiddenNote = (own: boolean) =>
 
 /** What Chief found about why one holding moved, and every question it asked behind a fold. */
 function WhyAnswer({ why, h, all, own }: { why: HoldingWhy; h: HoldingRow; all: HoldingRow[]; own: boolean }) {
-  const tidy = (t: string) => tidyMints(t, all);
+  const tidy = (t: string) => wholeDollars(tidyMints(t, all));
   // A saved look whose words no longer fit the move today is shown as what it is: an earlier look, dated, with the
   // move it explained beside the move now. (A second ask the same day returns this same saved look, at no cost.)
   const stale = !whyHoldsNow(why, h.change24hPct);
@@ -209,7 +210,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                   <span className="h-why-peek">
                     {/* A warning under the answer is never hidden by a closed row: its short form comes first. */}
                     {whyWarning(w) && <strong className="h-why-warn">{whyWarning(w)}. </strong>}
-                    {tidyMints(w!.verdict, [...listed, ...spam])} <span className="h-why-age">· {ago(w!.at)}</span>
+                    {wholeDollars(tidyMints(w!.verdict, [...listed, ...spam]))} <span className="h-why-age">· {ago(w!.at)}</span>
                   </span>
                 )}
                 <span className="h-links">

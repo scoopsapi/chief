@@ -1,15 +1,16 @@
 // The first thing read under a wallet's total: its strongest finding in big plain type, up to two more under it, and
 // "See all findings" when there are more. A wallet where the agent looked and found nothing says so once.
 import { Fragment, useState, type ReactNode } from "react";
+import { wholeDollars } from "../../core/detectors/format";
 import type { Caught, Headline } from "../findings";
 import { ago, clockDated } from "./format";
 
 /** The finding headline shows at most this many before "See all findings". */
 export const HEADLINE_SHOWN = 3;
 
-/** A sentence with its dollar figures set in bold, so the amount is what the eye lands on. */
+/** A sentence with its dollar figures set in bold (whole dollars from $1,000 up), so the amount is what the eye lands on. */
 export function withDollars(line: string): ReactNode {
-  const parts = line.split(/([−+-]?\$[\d,]+(?:\.\d+)?(?:[kKmM]\b)?)/);
+  const parts = wholeDollars(line).split(/([−+-]?\$[\d,]+(?:\.\d+)?(?:[kKmM]\b)?)/);
   return parts.map((p, i) => (i % 2 === 1 ? <strong key={i} className="hl-usd">{p}</strong> : <Fragment key={i}>{p}</Fragment>));
 }
 
@@ -70,7 +71,7 @@ export function CaughtStrip({ caught, checked, now }: { caught: Caught[]; checke
             <time className="caught-t" dateTime={c.at} title={clockDated(c.at, now)}>
               {ago(c.at, now)}
             </time>
-            <span className="caught-line">{c.line}</span>
+            <span className="caught-line">{wholeDollars(c.line)}</span>
           </li>
         ))}
       </ol>

@@ -26,6 +26,15 @@ export function formatUsd(usd: number): string {
   return `$${grouped(usd, 2, 2)}`;
 }
 
+/**
+ * For display only: every dollar figure of $1,000 or more that a text writes with cents, as whole dollars
+ * ("$9,713,580.47" reads "$9,713,580", "$98,542.98" reads "$98,543"). Smaller figures keep their cents. The values
+ * behind the text are unchanged; card facts and why lines saved before this read the same way.
+ */
+export function wholeDollars(text: string): string {
+  return text.replace(/\$(\d{1,3}(?:,\d{3})+)\.(\d+)(?!\d)/g, (_m, whole: string, cents: string) => `$${Math.round(Number(`${whole.replace(/,/g, "")}.${cents}`)).toLocaleString("en-US")}`);
+}
+
 /** A threshold of ours, shown without cents when whole: "$1", "$10,000". */
 export function formatUsdRule(usd: number): string {
   return Number.isInteger(usd) ? `$${grouped(usd, 0)}` : formatUsd(usd);

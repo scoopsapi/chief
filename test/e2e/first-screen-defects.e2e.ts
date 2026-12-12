@@ -105,6 +105,11 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     const notes = page.locator("section.notes article.card");
     expect(await notes.filter({ hasText: "JUP fell sharply" }).count()).toBe(1);
     expect(await page.locator("#needs").getByText("JUP fell sharply").count()).toBe(0);
+    // Its big figures read as whole dollars (display only: the saved card keeps its cents).
+    const body = await notes.filter({ hasText: "JUP fell sharply" }).locator(".card-body").innerText();
+    expect(body).toContain("trades $9,713,580 a day against $98,543 of liquidity");
+    expect(body).not.toMatch(/\$[\d,]{5,}\.\d\d/);
+    expect((await chief.state(DEMO_WALLET)).cards.find((c) => c.id === insight.id)!.body).toContain("$9,713,580.47");
 
     // With only the information card open: nothing needs its owner, and no "Needs its owner" section at all.
     await patch((x) => ({ ...x, cards: x.cards.map((c) => (c.id === insight.id || !needsOwner(c) ? c : { ...c, status: "rejected" as const, updatedAt: new Date(Date.now() - 72 * 3600_000).toISOString() })) }));

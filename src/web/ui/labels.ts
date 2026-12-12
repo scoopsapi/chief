@@ -1,8 +1,9 @@
 // Chief's server names a token with its short mint ("JUP (JUPy…DvCN)") so a look-alike ticker can never pass as the
 // real one. On the page the mint is noise when the symbol is unique in the wallet: "what your JUP is worth now". It
 // stays when two holdings share the symbol, and for anything that looks like spam.
+import { wholeDollars } from "../../core/detectors/format";
 import { isSpam } from "../../core/spam";
-import type { HoldingRow } from "../../core/types";
+import type { Card, Fact, HoldingRow } from "../../core/types";
 import { money } from "./format";
 
 const MINT_AFTER_SYMBOL = /([A-Za-z0-9$][\w$.-]{0,15}) \(([1-9A-HJ-NP-Za-km-z]{3,6})(?:\.\.\.|…)([1-9A-HJ-NP-Za-km-z]{3,6})\)/g;
@@ -17,6 +18,26 @@ export function tidyMints(text: string, holdings: HoldingRow[]): string {
     if (!h.mint.startsWith(head) || !h.mint.endsWith(tail) || isSpam(h)) return whole;
     return sym;
   });
+}
+
+/**
+ * A card as the page shows it: dollar figures of $1,000 or more in its words and facts as whole dollars (wholeDollars).
+ * Its id, action and the facts' values are untouched; only the text read on the page changes.
+ */
+export function cardForDisplay(card: Card): Card {
+  const fact = (f: Fact): Fact => ({ ...f, display: wholeDollars(f.display) });
+  const cf = card.caseFile;
+  return {
+    ...card,
+    title: wholeDollars(card.title),
+    body: wholeDollars(card.body),
+    facts: card.facts.map(fact),
+    caseFile: cf && {
+      ...cf,
+      sections: cf.sections.map((x) => ({ ...x, finding: wholeDollars(x.finding), facts: x.facts.map(fact) })),
+      summary: cf.summary === undefined ? undefined : wholeDollars(cf.summary),
+    },
+  };
 }
 
 /** Priced holdings past the list are called small only when they are: worth under this together. */

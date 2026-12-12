@@ -1,6 +1,7 @@
 // "Since you last looked": at most three short lines about what changed (Claude's wording, every number filled in by
 // code, or plain template lines), never repeating the total the page already leads with, then the market in one line.
 // The time span is shown in the reader's own time zone.
+import { wholeDollars } from "../../core/detectors/format";
 import type { MarketMood } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import { useNow } from "./shared";
@@ -32,7 +33,7 @@ export function BriefPanel() {
   const title = kind !== "own" ? "Over the last 24 hours" : b?.since ? "Since you last looked" : "Your wallet today";
   const spam = spamSymbols(state);
   // A mover the headline above already tells gets no second line here.
-  const lines = b ? briefLines(briefLinesBeyond(b, headlineOf(state), state.portfolio?.holdings)).map((l) => maskSpam(l, spam)) : [];
+  const lines = b ? briefLines(briefLinesBeyond(b, headlineOf(state), state.portfolio?.holdings)).map((l) => wholeDollars(maskSpam(l, spam))) : [];
   const m = state.market && Date.now() - Date.parse(state.market.at) < 3 * 3600_000 ? state.market : null;
   // A brief with nothing to say beyond the total gets no box: only the market line, when there is one.
   if (b && lines.length === 0) return m ? <MarketLine m={m} bare /> : null;
