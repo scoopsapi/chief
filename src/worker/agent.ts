@@ -7,7 +7,7 @@ import { Agent } from "agents";
 import { CallLog, type CallRecord, type JsonCache } from "../core/calls";
 import { CoinGecko } from "../core/cg";
 import type { ClaudeBudget } from "../core/costs";
-import { decide } from "../core/decide";
+import { decide, decideFingerprintText } from "../core/decide";
 import { runDetectors } from "../core/detectors";
 import { Helius } from "../core/helius";
 import { look } from "../core/look";
@@ -828,7 +828,9 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
 
       // detect
       push({ stage: "detect" });
-      const detected = runDetectors(snapshot, thresholdsNow);
+      // Whose wallet the cards talk about: the owner's ("your"), or for an example or a read-only look, "this wallet".
+      const viewer = this.isOwnAgent() ? "owner" : "other";
+      const detected = runDetectors(snapshot, thresholdsNow, viewer);
       // Woken by a move: open a case file on that token (at most 8 CoinGecko calls).
       if (event) {
         try {
@@ -856,7 +858,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         if (held.length) {
           const r = await rwaFor(held, snapshot, cg);
           snapshot.rwa = r.rwa;
-          const found = rwaDetector(snapshot, thresholdsNow);
+          const found = rwaDetector(snapshot, thresholdsNow, viewer);
           detected.candidates.push(...found.candidates);
           detected.blocks.push(...found.blocks);
         }
@@ -880,8 +882,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         detected.candidates = detected.candidates.filter((c) => !acked.includes(c));
         run.skipped.push({ reason: "you said Got it and nothing material changed", count: acked.length });
       }
-      // Dollar figures drift with prices every hour; only a material change asks Claude again.
-      const fingerprint = await sha256(JSON.stringify({ c: detected.candidates.map((c) => materialKey(c.id, c.facts)), m: this.state.memory.map((r) => [r.key, r.value ?? null]) }));
+      // Dollar figures drift with prices every hour; only a material change asks Claude again. On someone else's wallet
+      // the version of the cards' words is part of it, so cards saved before those words changed are written again once;
+      // an owner's fingerprint is exactly what it was.
+      const fingerprint = await sha256(decideFingerprintText(detected.candidates, this.state.memory, viewer));
       const openCards = this.state.cards.filter((c) => c.status === "open");
       let cards: Card[];
       if (fingerprint === this.kvGet("decideFingerprint") && this.state.lastRun?.stage === "done") {
@@ -896,6 +900,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
           memory: this.state.memory,
           portfolio: { valueUsd: portfolio.valueUsd, tokens: portfolio.holdings.length + portfolio.more.count + portfolio.unpriced, skipped: 0, callIds: portfolio.callIds.slice(0, 4), asOf: portfolio.asOf },
           markets: snapshot.markets,
+          viewer,
           deps: { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), cg, budget: this.claudeBudget(), log },
         });
         cards = d.cards;
@@ -909,7 +914,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       if (event) {
         const insight = detected.candidates.find((c) => c.kind === "insight" && c.caseFile?.subject.mint === event.mint);
         if (insight && !cards.some((c) => c.candidateId === insight.id)) {
-          const t = templateCard(insight);
+          const t = templateCard(insight, viewer);
           const at = new Date().toISOString();
           cards = [{ id: crypto.randomUUID(), candidateId: insight.id, kind: "insight", title: t.title, body: t.body, facts: insight.facts, action: insight.action, severity: insight.severity, status: "open", wording: "template", createdAt: at, updatedAt: at, caseFile: insight.caseFile }, ...cards];
         }
@@ -953,7 +958,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         needsYou: needsYouCount(cards),
         event: event ? { mint: event.mint, symbol: event.symbol, changePct: event.changePct, windowMinutes: event.windowMinutes } : undefined,
         ordersTripped: this.pendingOrderUpdates.map((u) => (this.state.orders ?? []).find((o) => o.id === u.id)?.text ?? "").filter(Boolean),
-        viewer: this.isOwnAgent() ? "owner" : "other",
+        viewer,
       });
       run.finishedAt = new Date().toISOString();
       run.stage = "done";

@@ -6,7 +6,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { CallLog, CallRecord } from "./calls";
 import type { CoinGecko, PnlEntry, TokenPrice } from "./cg";
-import { checkText, fill, repeatsBesidePlaceholder, type AnthropicLike } from "./decide";
+import { ADVICE, checkText, fill, repeatsBesidePlaceholder, YOU, type AnthropicLike } from "./decide";
 import { DECIDE_MODEL, estimateTokens, RunSpend, usageUsd, worstCaseUsd, type ClaudeBudget } from "./costs";
 import { cleanText } from "./sanitize";
 import { BOT_REASON, enoughToRead, findPatterns, prepare, solOverWindow, TOO_FEW_REASON, TOO_FEW_REASON_OTHER, TRADES_MAX_PAGES, TRADES_WINDOW_DAYS, type Numbered, type Viewer } from "./behavior";
@@ -51,9 +51,6 @@ export const TRADING_PROMPT_OTHER = tradingPrompt(READER.other);
 
 // The line count is checked in code: structured output takes no exact array length.
 const SCHEMA = { type: "object", properties: { lines: { type: "array", items: { type: "string" } } }, required: ["lines"], additionalProperties: false } as const;
-
-/** Words that turn a description into advice. Any of them sends the line back. */
-const ADVICE = /\b(should|shouldn't|must|ought|recommend\w*|advis\w*|consider|try to|need to|better to)\b|^\s*(buy|sell|hold|cut|take|stop|avoid|keep)\b/i;
 
 /** One line per finding from Claude when the budget allows, checked like the brief; otherwise the template lines. */
 export async function wordFindings<T>(numbered: Numbered[], deps: { anthropic: AnthropicLike; budget: ClaudeBudget<T>; log: CallLog; viewer?: Viewer }): Promise<{ findings: TradingFinding[]; wording: "claude" | "template"; costUsd: number; reason?: string }> {
@@ -112,8 +109,6 @@ export async function wordFindings<T>(numbered: Numbered[], deps: { anthropic: A
 const whose = (viewer?: Viewer) => (viewer === "other" ? "Claude words this wallet's trading findings" : "Claude words your trading findings");
 /** Our own workings, which the page's sources view already shows: never in a line. */
 const PLUMBING = /\b(our rule|our math|by our count|median)\b/i;
-/** Speaking to the reader as the owner: refused in lines about an example wallet. */
-const YOU = /\b(you|your|yours|yourself)\b/i;
 
 /**
  * Exactly one line per finding, each citing only its own finding's facts, no numbers of its own, no words that repeat

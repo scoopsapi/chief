@@ -26,8 +26,10 @@ const raw = (amountRaw: string, decimals: number) => {
   }
 };
 
-export function cardMoney(card: Card, holdings: HoldingRow[], solPrice: number | null): CardMoney | null {
+/** `viewer` "other": someone else's wallet, read-only: what a sale would do, about this wallet, never "you". */
+export function cardMoney(card: Card, holdings: HoldingRow[], solPrice: number | null, viewer: "owner" | "other" = "owner"): CardMoney | null {
   const a = card.action;
+  const other = viewer === "other";
   const by = (mint: string) => holdings.find((h) => h.mint === mint);
   // The card's own sale figures (worked out by the agent from the look the card came from) come first; the listed
   // holdings fill in for cards made before the agent attached them.
@@ -39,11 +41,11 @@ export function cardMoney(card: Card, holdings: HoldingRow[], solPrice: number |
     const sym0 = h?.symbol ?? s?.symbol ?? null;
     const sym = sym0 && !isSpam({ mint: a.mint, symbol: sym0 }) ? sym0 : "of a hidden token";
     const usd = s?.usd != null && s.amount > 0 ? (s.usd / s.amount) * amount : h?.priceUsd != null ? amount * h.priceUsd : null;
-    if (usd === null) return { k: `Sell ${tokenAmount(amount)} ${sym}`, v: "Price unknown right now", sign: sym0 && sym !== "of a hidden token" ? `Sign to sell ${sym}` : "Sign to sell", note: feeLine(solPrice) };
+    if (usd === null) return { k: `${other ? "A sale of" : "Sell"} ${tokenAmount(amount)} ${sym}`, v: "Price unknown right now", sign: sym0 && sym !== "of a hidden token" ? `Sign to sell ${sym}` : "Sign to sell", note: feeLine(solPrice) };
     const least = usd * (1 - a.maxSlippageBps / 10_000);
     return {
-      k: `Sell ${tokenAmount(amount)} ${sym} (${money(usd)})`,
-      v: `You get about ${money(usd)} in USDC`,
+      k: `${other ? "A sale of" : "Sell"} ${tokenAmount(amount)} ${sym} (${money(usd)})`,
+      v: other ? `About ${money(usd)} in USDC to this wallet` : `You get about ${money(usd)} in USDC`,
       sign: `Sell for about ${money(usd)}`,
       note: `At least ${money(least)} · ${feeLine(solPrice).replace(/^N/, "n")}`,
     };
@@ -62,7 +64,7 @@ export function cardMoney(card: Card, holdings: HoldingRow[], solPrice: number |
       k: `At risk: ${tokenAmount(amount)} ${sym}`,
       v: usd !== null ? money(usd) : "Price unknown",
       sign: "Remove the permission",
-      note: `Your tokens don't move · ${feeLine(solPrice).replace(/^N/, "n")}`,
+      note: `${other ? "Its" : "Your"} tokens don't move · ${feeLine(solPrice).replace(/^N/, "n")}`,
     };
   }
   if (a.type === "close_accounts") {

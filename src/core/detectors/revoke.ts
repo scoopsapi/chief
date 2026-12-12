@@ -5,7 +5,7 @@ import { judgeForReclaim, symbolOf, tokenLabel, uiScale } from "../policy";
 import { packAccounts } from "../tx";
 import type { AccountRef, Candidate, Detector, GuardrailBlock } from "../types";
 import type { TokenAccount } from "../helius";
-import { FactList, formatUi, formatUsd, ids, shortAddress, stableHash, toBigInt, uiAmount } from "./format";
+import { FactList, formatUi, formatUsd, ids, shortAddress, stableHash, toBigInt, uiAmount, whose } from "./format";
 
 /** At most this many accounts get a fact of their own; the totals cover the rest. */
 const MAX_ACCOUNT_FACTS = 5;
@@ -14,14 +14,15 @@ const HIGH_EXPOSURE_USD = 100;
 
 type Item = { a: TokenAccount; movable: bigint; usd: number | null };
 
-export const revoke: Detector = (snapshot, t) => {
+export const revoke: Detector = (snapshot, t, viewer) => {
+  const w = whose(viewer);
   const blocks: GuardrailBlock[] = [];
   const items: Item[] = [];
   for (const a of snapshot.accounts) {
     if (!a.delegate) continue;
     if (a.owner !== snapshot.wallet) continue;
     if (a.state === "frozen") {
-      blocks.push({ kind: "revoke", mint: a.mint, symbol: symbolOf(snapshot, a.mint), rule: "frozen_account", detail: `Left alone: your ${tokenLabel(snapshot, a.mint)} account has an approval, but it is frozen by the token's issuer, so the approval can't be revoked.` });
+      blocks.push({ kind: "revoke", mint: a.mint, symbol: symbolOf(snapshot, a.mint), rule: "frozen_account", detail: `Left alone: ${w.your} ${tokenLabel(snapshot, a.mint)} account has an approval, but it is frozen by the token's issuer, so the approval can't be revoked.` });
       continue;
     }
     const closing = judgeForReclaim(a, snapshot, t).use;
@@ -71,7 +72,7 @@ export const revoke: Detector = (snapshot, t) => {
     const amount = `${formatUi(ui, i.a.decimals)} ${sym}`;
     if (i.usd !== null) {
       f.add({
-        label: `a delegate (${shortAddress(i.a.delegate!)}) can move this much of your ${sym}`,
+        label: `a delegate (${shortAddress(i.a.delegate!)}) can move this much of ${w.your} ${sym}`,
         value: i.usd,
         unit: "usd",
         display: `${formatUsd(i.usd)} of ${sym}`,
@@ -79,7 +80,7 @@ export const revoke: Detector = (snapshot, t) => {
       });
     } else {
       f.add({
-        label: `a delegate (${shortAddress(i.a.delegate!)}) can move this much of your ${sym}; CoinGecko has no price for it`,
+        label: `a delegate (${shortAddress(i.a.delegate!)}) can move this much of ${w.your} ${sym}; CoinGecko has no price for it`,
         value: ui,
         unit: "tokens",
         display: `${amount} (no price)`,

@@ -1,6 +1,6 @@
 // How detectors write numbers for people, and the small helpers they share. Every `display` string on a card comes from
 // here, so the model never formats a number.
-import type { Fact } from "../types";
+import type { CardViewer, Fact } from "../types";
 
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 
@@ -89,4 +89,18 @@ export class FactList {
     this.facts.push(fact);
     return fact;
   }
+}
+
+/**
+ * The words a fact label uses for whose wallet it is: the owner's ("your", "you hold"), or for anyone else looking at it
+ * read-only, the wallet's own ("this wallet's", "this wallet holds"). Left out, the owner.
+ */
+export function whose(viewer: CardViewer = "owner") {
+  const other = viewer === "other";
+  return {
+    your: other ? "this wallet's" : "your",
+    youHold: other ? "this wallet holds" : "you hold",
+    toYou: other ? "to this wallet" : "to you",
+    yours: other ? "this wallet's" : "yours",
+  };
 }

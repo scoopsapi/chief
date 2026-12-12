@@ -33,6 +33,9 @@ const KIND: Record<Card["kind"], { word: string; done: string }> = {
 const SEVERITY: Record<Card["severity"], string> = { high: "Worth doing today", medium: "Worth doing", low: "When you have a minute" };
 // Information-only cards ask for attention, not an action.
 const SEVERITY_INFO: Record<Card["severity"], string> = { high: "Worth a look today", medium: "Worth a look", low: "For your information" };
+// On someone else's wallet (read-only): about its owner, never "you", and nothing the reader is asked to do.
+const SEVERITY_OTHER: Record<Card["severity"], string> = { high: "Worth its owner's time today", medium: "Worth its owner's time", low: "When its owner has a minute" };
+const SEVERITY_INFO_OTHER: Record<Card["severity"], string> = { high: "Worth a look today", medium: "Worth a look", low: "For information" };
 
 /** The card has nothing to sign: it shows "Got it" instead. */
 export const isInfoOnly = (card: Card) => card.action.type === "none";
@@ -44,8 +47,14 @@ const STEP_TEXT: Record<SignStep, string> = {
   confirm: "Waiting for Solana to confirm…",
 };
 
-function actionSummary(card: Card): string {
+function actionSummary(card: Card, other = false): string {
   const a = card.action;
+  if (other) {
+    if (a.type === "close_accounts") return "It would burn only the dust its owner picks, then close each account. The rent in each would come back to this wallet.";
+    if (a.type === "revoke") return "It would remove the permission from this wallet's token account. Its tokens wouldn't move.";
+    if (a.type === "none") return "Nothing to sign.";
+    return `It would sell to USDC through Jupiter, at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% below the quoted price. The USDC would land in this wallet.`;
+  }
   if (a.type === "close_accounts") return "It burns only the dust you pick, then closes each account. The rent in each comes back to you.";
   if (a.type === "revoke") return "It removes the permission from your token account. Your tokens don't move.";
   if (a.type === "none") return "Nothing to sign. \"Got it\" marks it as seen; Chief doesn't learn anything from it.";
@@ -192,7 +201,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
             <>Sent to Solana; it has not confirmed yet. This usually takes a few seconds. </>
           ) : card.kind === "reclaim" && back ? (
             <strong>
-              Confirmed on Solana: +{sol(back)} SOL{lamportsUsd(back, solPrice) !== null ? ` (${money(lamportsUsd(back, solPrice))})` : ""} back in your wallet.{" "}
+              Confirmed on Solana: +{sol(back)} SOL{lamportsUsd(back, solPrice) !== null ? ` (${money(lamportsUsd(back, solPrice))})` : ""} back in {canAct ? "your" : "this"} wallet.{" "}
             </strong>
           ) : (
             <strong>Confirmed on Solana. </strong>
@@ -217,12 +226,12 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
 
   const facts = allFacts(card);
   const caseFile = card.kind === "insight" || card.caseFile ? card.caseFile : undefined;
-  const m = cardMoney(card, holdings, solPrice);
+  const m = cardMoney(card, holdings, solPrice, canAct ? "owner" : "other");
   const signText = pickable ? "Review and pick" : (m?.sign ?? "Sign");
   return (
     <article className={`card card-open sev-${card.severity}`} style={{ animationDelay: `${index * 70}ms` }} aria-labelledby={`${ids}-t`}>
       <p className="kicker card-sev">
-        <span className="sev-dot" aria-hidden="true" /> {(info ? SEVERITY_INFO : SEVERITY)[card.severity]}
+        <span className="sev-dot" aria-hidden="true" /> {(canAct ? (info ? SEVERITY_INFO : SEVERITY) : info ? SEVERITY_INFO_OTHER : SEVERITY_OTHER)[card.severity]}
       </p>
       <h3 className="card-title" id={`${ids}-t`}>
         {maskSpam(card.title, spam)}
@@ -314,7 +323,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
         </div>
       )}
 
-      {why && <WhyDrawer id={drawerId} card={card} facts={facts} caseFile={caseFile} tidy={tidy} />}
+      {why && <WhyDrawer id={drawerId} card={card} facts={facts} caseFile={caseFile} tidy={tidy} other={!canAct} />}
     </article>
   );
 }
@@ -322,7 +331,7 @@ export function CardView({ card, canAct, index }: { card: Card; canAct: boolean;
 /** Numbers, prices, percentages and amounts with a unit never wrap; words may. */
 const NUMERIC = new Set<Fact["unit"]>(["usd", "pct", "count", "tokens", "sol", "x"]);
 
-function WhyDrawer({ id, card, facts, caseFile, tidy }: { id: string; card: Card; facts: Fact[]; caseFile: Card["caseFile"]; tidy: (t: string) => string }) {
+function WhyDrawer({ id, card, facts, caseFile, tidy, other }: { id: string; card: Card; facts: Fact[]; caseFile: Card["caseFile"]; tidy: (t: string) => string; other: boolean }) {
   const calls = useCalls();
   const { focusCall } = useView();
   const now = useNow(5000);
@@ -333,7 +342,7 @@ function WhyDrawer({ id, card, facts, caseFile, tidy }: { id: string; card: Card
   const newest = facts.reduce<string | null>((t, f) => (f.asOf && (!t || f.asOf > t) ? f.asOf : t), null);
   return (
     <section className="why" id={id} aria-label="Why Chief suggests this">
-      <p className="why-lead">{actionSummary(card)}</p>
+      <p className="why-lead">{actionSummary(card, other)}</p>
       {own.length > 0 && (
         <dl className="facts why-facts">
           {own.map((f) => (
@@ -364,13 +373,13 @@ function WhyDrawer({ id, card, facts, caseFile, tidy }: { id: string; card: Card
         <p className={`why-check ${card.simulation.ok ? "ok" : "bad"}`}>
           <Icon name={card.simulation.ok ? "check" : "x"} />
           {card.simulation.ok ? `Built and tested ${ago(card.simulation.at, now)}: it goes through.` : `Tested ${ago(card.simulation.at, now)}: it would fail, so Chief won't send it as is.`}
-          {card.simulation.solChangeLamports !== undefined && card.kind === "reclaim" && card.simulation.ok ? ` About +${sol(card.simulation.solChangeLamports)} SOL to you.` : ""}
+          {card.simulation.solChangeLamports !== undefined && card.kind === "reclaim" && card.simulation.ok ? ` About +${sol(card.simulation.solChangeLamports)} SOL ${other ? "to this wallet" : "to you"}.` : ""}
         </p>
       )}
       <p className="why-foot">
         {newest ? `Data from ${age(newest, now) === "just now" ? "just now" : `${age(newest, now)} ago`}, from CoinGecko. ` : ""}
         {card.wording === "template" ? "Plain wording today." : "Worded by Claude; every number filled in by Chief's code."}
-        {card.action.type === "none" ? "" : " Checked by Chief's safety rules when built, and again when you sign."}
+        {card.action.type === "none" ? "" : ` Checked by Chief's safety rules when built, and again when ${other ? "its owner signs" : "you sign"}.`}
       </p>
       {INSIDE && (
         <ul className="why-list">

@@ -5,13 +5,14 @@
 import { clampExitThresholds, exitSignals, heldUi, holdingValueUsd, swapSlippageCapBps, symbolOf, tokenLabel, unsellable } from "../policy";
 import type { Candidate, Detector, GuardrailBlock } from "../types";
 import type { TokenAccount } from "../helius";
-import { FactList, formatUi, formatUsd, formatUsdRule, ids, toBigInt } from "./format";
+import { FactList, formatUi, formatUsd, formatUsdRule, ids, toBigInt, whose } from "./format";
 import { thinMarketMints } from "../portfolio";
 
 /** Exposure at or above this many dollars, with two signs, makes the card high severity (three signs always do). */
 const HIGH_VALUE_USD = 100;
 
-export const exit: Detector = (snapshot, thresholds) => {
+export const exit: Detector = (snapshot, thresholds, viewer) => {
+  const w = whose(viewer);
   const t = clampExitThresholds(thresholds);
   const blocks: GuardrailBlock[] = [];
   const candidates: Candidate[] = [];
@@ -42,8 +43,8 @@ export const exit: Detector = (snapshot, thresholds) => {
 
     const f = new FactList(snapshot.asOf);
     const marketCall = snapshot.callIds.markets[mint];
-    f.add({ label: `what your ${label} is worth now, at CoinGecko's price`, value, unit: "usd", display: formatUsd(value), callIds: ids(snapshot.callIds.accounts, marketCall) });
-    f.add({ label: `amount of ${label} you hold`, value: heldUi(a), unit: "tokens", display: `${formatUi(heldUi(a), a.decimals)} ${label}`, callIds: ids(snapshot.callIds.accounts) });
+    f.add({ label: `what ${w.your} ${label} is worth now, at CoinGecko's price`, value, unit: "usd", display: formatUsd(value), callIds: ids(snapshot.callIds.accounts, marketCall) });
+    f.add({ label: `amount of ${label} ${w.youHold}`, value: heldUi(a), unit: "tokens", display: `${formatUi(heldUi(a), a.decimals)} ${label}`, callIds: ids(snapshot.callIds.accounts) });
     f.add({ label: "warning signs this token shows (of 4 we check)", value: signals.length, unit: "count", display: String(signals.length), callIds: ids(signals.flatMap((s) => s.callIds)), ours: true });
     for (const s of signals) {
       f.add({ label: s.label, value: s.value, unit: s.unit, display: s.display, callIds: s.callIds });

@@ -6,7 +6,7 @@ import { clampThresholds, heldUi, judgeForReclaim, symbolOf, tokenLabel } from "
 import { packAccounts } from "../tx";
 import type { AccountRef, Candidate, Detector, GuardrailBlock } from "../types";
 import type { TokenAccount } from "../helius";
-import { FactList, formatSol, formatUi, formatUsd, formatUsdRule, ids, LAMPORTS_PER_SOL, stableHash, toBigInt } from "./format";
+import { FactList, formatSol, formatUi, formatUsd, formatUsdRule, ids, LAMPORTS_PER_SOL, stableHash, toBigInt, whose } from "./format";
 
 type Item = { a: TokenAccount; use: "unwrap" | "empty" | "burn"; valueUsd: number | null };
 const ORDER = { unwrap: 0, empty: 1, burn: 2 } as const;
@@ -14,7 +14,7 @@ const ORDER = { unwrap: 0, empty: 1, burn: 2 } as const;
  * dust line. A $400k position was never going to be burned, and listing every one would bury the useful lines. */
 export const KEPT_LOG_MAX_USD = 25;
 
-export const reclaim: Detector = (snapshot, thresholds) => {
+export const reclaim: Detector = (snapshot, thresholds, viewer) => {
   const t = clampThresholds(thresholds); // memory may only make the burn rules stricter
   const blocks: GuardrailBlock[] = [];
   const items: Item[] = [];
@@ -63,7 +63,7 @@ export const reclaim: Detector = (snapshot, thresholds) => {
 
   const f = new FactList(snapshot.asOf);
   const sol = f.add({
-    label: `SOL returned to you by closing ${inTx.length} token account${inTx.length === 1 ? "" : "s"}`,
+    label: `SOL returned ${whose(viewer).toYou} by closing ${inTx.length} token account${inTx.length === 1 ? "" : "s"}`,
     value: lamports / LAMPORTS_PER_SOL,
     unit: "sol",
     display: formatSol(lamports),

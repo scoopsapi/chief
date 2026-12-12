@@ -320,7 +320,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               {notes.length > 0 && (
                 <section className="inbox notes" aria-labelledby="notes-h">
                   <div className="sec-h">
-                    <h2 id="notes-h">For your information</h2>
+                    <h2 id="notes-h">{own ? "For your information" : "For information"}</h2>
                   </div>
                   <div className="cards">
                     {notes.map((c, i) => (

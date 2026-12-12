@@ -386,4 +386,7 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
 };
 
 export type DetectorResult = { candidates: Candidate[]; blocks: GuardrailBlock[] };
-export type Detector = (snapshot: WalletSnapshot, thresholds: Thresholds) => DetectorResult;
+/** Who reads a card: the wallet's owner ("your"), or someone else looking at it read-only ("this wallet's"). */
+export type CardViewer = "owner" | "other";
+/** `viewer` words the fact labels: left out, the owner. */
+export type Detector = (snapshot: WalletSnapshot, thresholds: Thresholds, viewer?: CardViewer) => DetectorResult;

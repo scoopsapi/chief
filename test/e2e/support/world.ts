@@ -555,14 +555,20 @@ export function walletData(req: ClaudeRequest): DataBlock {
 
 const tool = (name: string, input: unknown, n: number) => ({ type: "tool_use", id: `toolu_e2e_${name}_${n}`, name, input });
 
-/** Shows every candidate, worded within the rules (placeholders only, no digits). */
+/** Whether Chief asked for cards on someone else's wallet (SYSTEM_PROMPT_OTHER): then "this wallet", never "you". */
+export const forOther = (req: ClaudeRequest) => typeof req.system === "string" && req.system.startsWith("You write the cards for one Solana wallet that the reader does not own");
+
+/** Shows every candidate, worded within the rules (placeholders only, no digits; on someone else's wallet, no "you"). */
 export function submitAll(req: ClaudeRequest, n = 0) {
   const d = walletData(req);
-  const titles: Record<string, string> = { reclaim: "Get your rent back", revoke: "Revoke an old approval on {token}", exit: "Exit {token} to USDC", trim: "Take some profit on {token}" };
+  const other = forOther(req);
+  const titles: Record<string, string> = other
+    ? { reclaim: "Rent sits in unused accounts", revoke: "An old approval on {token}", exit: "Warning signs on {token}", trim: "{token} is well up" }
+    : { reclaim: "Get your rent back", revoke: "Revoke an old approval on {token}", exit: "Exit {token} to USDC", trim: "Take some profit on {token}" };
   return tool(
     "submit_inbox",
     {
-      headline: "{cards} things worth your time this hour",
+      headline: other ? "{cards} cards on this wallet this hour" : "{cards} things worth your time this hour",
       cards: d.candidates.map((c) => ({ candidate_id: c.id, title: titles[c.kind] ?? "Worth a look", body: `This card is about {token}; the key figure is {${c.facts[0]?.id ?? "token"}}.` })),
       left_out: d.muted.map((m) => ({ candidate_id: m.id, why: "left out because of a memory rule" })),
     },

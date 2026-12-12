@@ -8,8 +8,8 @@
 // Missing data never raises a card: an unknown price, reference or market state only leaves its fact out.
 import { symbolOf, tokenLabel, heldUi } from "../policy";
 import { premiumPct, type RwaDetail, type RwaVersion } from "../rwa";
-import type { Candidate, Detector, WalletSnapshot } from "../types";
-import { FactList, formatUsd, formatUsdRule, ids } from "./format";
+import type { Candidate, CardViewer, Detector, WalletSnapshot } from "../types";
+import { FactList, formatUsd, formatUsdRule, ids, whose } from "./format";
 import { thinMarketMints } from "../portfolio";
 
 /** Our bar for these cards: holdings worth at least this many dollars. */
@@ -76,7 +76,7 @@ const network = (n?: string) =>
 // Names here are third-party text from CoinGecko: plain characters only, short.
 const clean = (s: string | undefined, max = 60) => (s ?? "").normalize("NFKC").replace(/[^\p{L}\p{N} .,&()'+\-/]/gu, "").replace(/\s+/g, " ").trim().slice(0, max);
 
-export const rwa: Detector = (snapshot) => {
+export const rwa: Detector = (snapshot, _t, viewer) => {
   const candidates: Candidate[] = [];
   const all = snapshot.rwa ?? {};
   // A holding priced by a market with almost no money in it is not counted (core/spam.ts): no card on its "worth".
@@ -85,13 +85,14 @@ export const rwa: Detector = (snapshot) => {
     if (thin.has(mint)) continue;
     const info = all[mint] as RwaDetail; // a plain RwaInfo works too: the extras are all optional
     if (!info || info.mint !== mint) continue;
-    const c = cardFor(mint, info, snapshot);
+    const c = cardFor(mint, info, snapshot, viewer);
     if (c) candidates.push(c);
   }
   return { candidates, blocks: [] };
 };
 
-function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot): Candidate | null {
+function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot, viewer?: CardViewer): Candidate | null {
+  const w = whose(viewer);
   const mine = snapshot.accounts.filter((a) => a.mint === mint && a.owner === snapshot.wallet);
   const amount = mine.reduce((s, a) => s + heldUi(a), 0);
   const price = snapshot.markets[mint]?.priceUsd ?? info.priceUsd;
@@ -111,7 +112,7 @@ function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot): Candi
   const reasons: string[] = ["rwa_held"];
   const f = new FactList(snapshot.asOf);
 
-  f.add({ label: `what your ${label} is worth now, at CoinGecko's price`, value, unit: "usd", display: formatUsd(value), callIds: ids(snapshot.callIds.accounts, c.market) });
+  f.add({ label: `what ${w.your} ${label} is worth now, at CoinGecko's price`, value, unit: "usd", display: formatUsd(value), callIds: ids(snapshot.callIds.accounts, c.market) });
   f.add({ label: "who issues this token", value: clean(info.issuer) || "unknown", unit: "text", display: clean(info.issuer) || "unknown", callIds: c.issuer });
   const kind = info.kind === "etf" ? "an ETF" : info.kind === "commodity" ? "a commodity" : info.kind === "stock" ? "a stock" : null;
   const represents = kind ? `${name}, ${kind}` : name;
@@ -147,7 +148,7 @@ function cardFor(mint: string, info: RwaDetail, snapshot: WalletSnapshot): Candi
     f.add({ label: `the cheapest version from another issuer that traded at least ${formatUsdRule(RWA_MIN_VERSION_VOLUME_USD)} in 24 hours`, value: who, unit: "text", display: `${who} at ${formatUsd(cheapest.priceUsd)}`, callIds: ids(c.asset, c.others) });
     const otherGap = (cheapest.priceUsd / price - 1) * 100;
     f.add({
-      label: "that version's price against yours",
+      label: `that version's price against ${w.yours}`,
       value: Number(otherGap.toFixed(4)),
       unit: "pct",
       display: Math.abs(otherGap) < 0.05 ? "the same" : `${pct(otherGap)} ${otherGap < 0 ? "cheaper" : "dearer"}`,
