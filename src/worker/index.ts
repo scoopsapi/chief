@@ -466,13 +466,16 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 export type ExampleFinding = { wallet: string; line: string; at: string | null };
 /** Kept this long per Worker instance (and by browsers and Cloudflare's cache, by the response's own header). */
 const EXAMPLE_FINDING_TTL_S = 300;
-let exampleFindingCache: { until: number; finding: ExampleFinding | null } | null = null;
+/** A failed read, or no example with a finding saved yet (a fresh deploy): kept only this long, so the real one shows soon. */
+const EXAMPLE_FINDING_SHORT_TTL_S = 60;
+let exampleFindingCache: { until: number; ttlS: number; finding: ExampleFinding | null } | null = null;
 
 /**
  * The default example's headline finding (or, when it has none saved, the first sample's that has one), for the home
  * page's hero. Reads each example agent's saved state and nothing else: it never starts a look, records no visit,
- * calls no outside service and spends nothing. Cached for EXAMPLE_FINDING_TTL_S; a read that fails answers
- * { finding: null } (the page then shows a neutral line) and is cached for a minute.
+ * calls no outside service and spends nothing. Cached for EXAMPLE_FINDING_TTL_S; a read that fails, or finds no
+ * example with a finding yet, answers { finding: null } (the page then shows a neutral line) and is cached for a
+ * minute. The response's max-age is what is left of this Worker's own cache time, never more.
  */
 async function exampleFinding(env: AppEnv): Promise<Response> {
   const now = Date.now();
@@ -495,9 +498,12 @@ async function exampleFinding(env: AppEnv): Promise<Response> {
       console.error("example finding read failed", (e as Error).message);
       failed = true;
     }
-    exampleFindingCache = { until: now + (failed ? 60 : EXAMPLE_FINDING_TTL_S) * 1000, finding };
+    const ttlS = failed || !finding ? EXAMPLE_FINDING_SHORT_TTL_S : EXAMPLE_FINDING_TTL_S;
+    exampleFindingCache = { until: now + ttlS * 1000, ttlS, finding };
   }
-  return json({ finding: exampleFindingCache.finding }, 200, { "cache-control": `public, max-age=${EXAMPLE_FINDING_TTL_S}` });
+  // Browsers and Cloudflare keep it no longer than this Worker does: what is left of its time here.
+  const left = Math.max(1, Math.min(exampleFindingCache.ttlS, Math.ceil((exampleFindingCache.until - now) / 1000)));
+  return json({ finding: exampleFindingCache.finding }, 200, { "cache-control": `public, max-age=${left}` });
 }
 
 /** One use of a limited action, or the 429 to send. Null when no limit applies to this person for this key. */

@@ -178,7 +178,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   // The owner's own trading, or (read-only) an example wallet's; under ?mock=1 only when the sample carries one.
   const showTrading = !!state && (own || ((kind === "demo" || kind === "sample") && (source !== "mock" || !!state.trading)));
   // The first thing read under the total: the wallet's strongest findings (findings.ts), never during a first look.
-  const headline = p ? headlineOf(state) : null;
+  // A quiet headline ("Nothing stands out ...") never sits above cards that need the owner: the status line leads then.
+  const headline = ((h) => (h && h.quiet && needs.length > 0 ? null : h))(p ? headlineOf(state) : null);
   const caught = p ? caughtOf(state, own) : [];
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
   const firstFinding = reading?.findings[0]?.line ?? null;
