@@ -255,7 +255,8 @@ describe("investigate: a fresh pump.fun token on PumpSwap", () => {
     expect(section(c, "liquidity").finding).toMatch(/net \$8,000\.00 of liquidity removed in 24 hours, about 57% of the pool/);
     const t = section(c, "trades");
     expect(t.finding).toMatch(/^3 trades over \$10\.00 .* from 2 wallets: \$4,800\.00 sold, \$200\.00 bought \(net selling \$4,600\.00\)\. Biggest sell \$4,500\.00 by 9xQe…VFin\./);
-    expect(c.reasonCodes).toEqual(["moved_down_55pct_60m", "liquidity_pulled", "one_wallet_sold", "big_sells_dominate"]);
+    // The pool opened under 6 hours ago (Dec 12, P5): a brand-new pool is a cause too, after the named actors.
+    expect(c.reasonCodes).toEqual(["moved_down_55pct_60m", "liquidity_pulled", "one_wallet_sold", "big_sells_dominate", "young_pool"]);
     expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("liquidity was pulled: about 57% of its main pool removed in 24 hours");
     expect(c.facts.find((f) => f.label === "also behind the move (our rules)")!.display).toBe("one wallet (9xQe…VFin) sold $4,800.00 net, 48% of the pool's trading in 1 hour");
     expect(c.severity).toBe("high");

@@ -1,7 +1,7 @@
 // The verdict rules of the "why did it move" case file, pure: the numbers the case file measured go in, the reasons
 // come out. Kept apart from investigate.ts (which reads CoinGecko) so the page can re-apply them (whyFresh.ts) to say
 // whether a saved answer still holds beside the move now.
-import { formatUsd, ids, shortAddress } from "./detectors/format";
+import { formatUsd, formatUsdRule, ids, shortAddress } from "./detectors/format";
 import type { Candidate } from "./types";
 
 // ----------------------------------------------------------------------------------------------- our rules
@@ -43,6 +43,23 @@ export const YOUNG_TOKEN_HOURS = 6;
 export const NEWS_HOURS = 48;
 /** A token whose holder count fell at least this much in 24 hours is losing holders. */
 export const HOLDERS_FALLING_PCT = 5;
+/**
+ * Three causes from what the case file already reads, for the brand-new and frenzied tokens that used to get "no clear
+ * cause" (the Dec 12 evaluation: 11 of the 20 unexplained day movers). Our rules:
+ * - a new pool: its main pool opened under YOUNG_POOL_HOURS ago, so the day's move is most or all of its life. Only
+ *   for a token with under YOUNG_POOL_MAX_HOLDERS holders (or none known): an old, widely held token whose busiest
+ *   pool happens to be new (USDT's was, on Dec 12) is not new;
+ * - heavy trading: a day's trading on its main pool at least HEAVY_TRADING_TIMES the money in that pool;
+ * - holders piling in: holders up at least HOLDERS_GROWING_PCT in 24 hours, on a rise (never under a fall).
+ * A new pool and heavy trading explain a big swing, not an ordinary day: only for a move of SWING_MIN_PCT or more.
+ * Holders piling in needs a rise of MOVE_MIN_PCT or more, like a sector move.
+ */
+export const YOUNG_POOL_HOURS = 24;
+export const YOUNG_POOL_MAX_HOLDERS = 10_000;
+export const HEAVY_TRADING_TIMES = 10;
+export const HOLDERS_GROWING_PCT = 10;
+export const SWING_MIN_PCT = 10;
+export const MOVE_MIN_PCT = 3;
 
 /** "+18%", "-3.1%", "-0.04%", "0%": signed, one decimal under 10, two under 1. */
 export function formatPct(v: number, signed = true): string {
@@ -52,6 +69,16 @@ export function formatPct(v: number, signed = true): string {
   return `${signed && r > 0 ? "+" : ""}${r}%`;
 }
 export const plainPct = (v: number) => formatPct(v, false);
+
+/** Big dollar figures without cents: "$15,156,948", "$357,034"; under $1,000 as usual ("$61.20"). */
+export const roundUsd = (usd: number) => (usd >= 1000 ? formatUsdRule(Math.round(usd)) : formatUsd(usd));
+
+/** "less than an hour", "about 1 hour", "about 14 hours". */
+export function ageWords(hours: number): string {
+  if (hours < 1) return "less than an hour";
+  const h = Math.round(hours);
+  return `about ${h} hour${h === 1 ? "" : "s"}`;
+}
 
 export function windowWords(minutes: number): string {
   if (minutes % 1440 === 0 && minutes >= 1440) return minutes === 1440 ? "24 hours" : `${minutes / 1440} days`;
@@ -90,6 +117,8 @@ export type Evidence = {
   newsTop?: { title: string; source: string } | null; // the latest headline, when there is one
   holdersChange24hPct: number | null; // only for tokens old enough to have holder data
   holderCallIds: string[];
+  poolAgeHours?: number | null; // how long ago its main pool opened (absent in looks saved before Dec 12)
+  holderCount?: number | null; // its holders now, when CoinGecko gives a count
 };
 
 /** info: the token's details; trades: its main pool and its trades; holders; news: news and insights about its coin;
@@ -122,7 +151,8 @@ export type Verdict = { code: string; text: string; callIds: string[]; cause: bo
  * Our rules, in order of strength. Causes: liquidity pulled; the token barely trading (then its few small trades are the
  * answer, and no single wallet or side of the trades is named as a cause on its own); one wallet behind the move (net of
  * its trades the other way, and big enough against the pool); a sector move (same way, between half and twice as far);
- * big trades on one side (big enough against the pool); losing holders. Context: news in the last 48 hours, the token
+ * big trades on one side (big enough against the pool); losing holders; a brand-new pool; holders piling in; trading in
+ * a frenzy (the last three only for a big enough move). Context: news in the last 48 hours, the token
  * moving alone, its sector moving much further. With no cause: "no clear cause found".
  */
 export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["severity"] } {
@@ -194,6 +224,23 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
   }
   if (down && e.holdersChange24hPct !== null && e.holdersChange24hPct <= -HOLDERS_FALLING_PCT) {
     v.push({ code: "holders_falling", text: `holders are leaving: ${formatPct(e.holdersChange24hPct)} holders in 24 hours`, callIds: e.holderCallIds, cause: true });
+  }
+  // The new pool, holders piling in, heavy trading (YOUNG_POOL_HOURS and the rest, above).
+  const age = e.poolAgeHours ?? null;
+  const am = m === null ? 0 : Math.abs(m);
+  if (age !== null && age >= 0 && age < YOUNG_POOL_HOURS && am >= SWING_MIN_PCT && (e.holderCount ?? 0) < YOUNG_POOL_MAX_HOLDERS) {
+    v.push({ code: "young_pool", text: `its main pool is brand new: it opened ${ageWords(age)} ago, and prices in a pool that new swing hard`, callIds: ids(e.poolCallIds, e.moveCallIds), cause: true });
+  }
+  if (up && am >= MOVE_MIN_PCT && e.holdersChange24hPct !== null && e.holdersChange24hPct >= HOLDERS_GROWING_PCT) {
+    v.push({ code: "holders_growing", text: `new holders are piling in: ${formatPct(e.holdersChange24hPct)} holders in 24 hours`, callIds: e.holderCallIds, cause: true });
+  }
+  if (am >= SWING_MIN_PCT && pool !== null && pool > 0 && dayVol !== null && dayVol / pool >= HEAVY_TRADING_TIMES) {
+    v.push({
+      code: "heavy_trading",
+      text: `it is trading in a frenzy: ${roundUsd(dayVol)} changed hands on its main pool in 24 hours, ${Math.round(dayVol / pool)} times the ${roundUsd(pool)} in the pool`,
+      callIds: ids(e.poolCallIds, e.moveCallIds),
+      cause: true,
+    });
   }
   if (e.news48h > 0) {
     v.push({ code: "news_recent", text: `CoinGecko has ${e.news48h} news item${e.news48h === 1 ? "" : "s"} about it from the last ${NEWS_HOURS} hours`, callIds: e.newsCallIds, cause: false });
