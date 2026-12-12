@@ -1,7 +1,8 @@
 // Card A, Reclaim SOL. Every token account holds about 0.002 SOL of rent, returned in full when it is closed. Empty
 // accounts are closed; dust (our rule: under $1, or unpriced with no pool of $10k or more) is burned and then closed;
 // wrapped SOL is unwrapped by closing it. One candidate holds what fits in one transaction; the rest waits for the
-// next run.
+// next run. When they don't all fit, the card leads with the total SOL in every account that can be closed, then says
+// which batch this transaction closes and what that batch returns.
 import { clampThresholds, heldUi, judgeForReclaim, symbolOf, tokenLabel } from "../policy";
 import { packAccounts } from "../tx";
 import type { AccountRef, Candidate, Detector, GuardrailBlock } from "../types";
@@ -61,9 +62,28 @@ export const reclaim: Detector = (snapshot, thresholds, viewer) => {
       return pool ? snapshot.callIds.pools[pool] : undefined;
     }));
 
+  const w = whose(viewer);
   const f = new FactList(snapshot.asOf);
-  const sol = f.add({
-    label: `SOL returned ${whose(viewer).toYou} by closing ${inTx.length} token account${inTx.length === 1 ? "" : "s"}`,
+  if (remainder > 0) {
+    // The total first, as the total: every account that can be closed, not only this transaction's batch.
+    const total = items.reduce((s, i) => s + i.a.lamports, 0);
+    f.add({
+      label: `SOL sitting in all ${items.length} of ${w.your} token accounts that can be closed, in total`,
+      value: total / LAMPORTS_PER_SOL,
+      unit: "sol",
+      display: formatSol(total),
+      callIds: ids(snapshot.callIds.accounts),
+    });
+    if (snapshot.solUsd !== null) {
+      const usd = (total / LAMPORTS_PER_SOL) * snapshot.solUsd;
+      f.add({ label: "what that total is worth now", value: usd, unit: "usd", display: formatUsd(usd), callIds: ids(snapshot.callIds.accounts, snapshot.callIds.solUsd) });
+    }
+  }
+  f.add({
+    label:
+      remainder > 0
+        ? `SOL returned ${w.toYou} by this transaction, which closes the first ${inTx.length} of them`
+        : `SOL returned ${w.toYou} by closing ${inTx.length} token account${inTx.length === 1 ? "" : "s"}`,
     value: lamports / LAMPORTS_PER_SOL,
     unit: "sol",
     display: formatSol(lamports),
@@ -71,7 +91,7 @@ export const reclaim: Detector = (snapshot, thresholds, viewer) => {
   });
   if (snapshot.solUsd !== null) {
     const usd = (lamports / LAMPORTS_PER_SOL) * snapshot.solUsd;
-    f.add({ label: "what that SOL is worth now", value: usd, unit: "usd", display: formatUsd(usd), callIds: ids(snapshot.callIds.accounts, snapshot.callIds.solUsd) });
+    f.add({ label: remainder > 0 ? "what this transaction's SOL is worth now" : "what that SOL is worth now", value: usd, unit: "usd", display: formatUsd(usd), callIds: ids(snapshot.callIds.accounts, snapshot.callIds.solUsd) });
   }
   if (empties.length) {
     f.add({ label: "empty token accounts closed", value: empties.length, unit: "count", display: String(empties.length), callIds: ids(snapshot.callIds.accounts) });
@@ -114,7 +134,7 @@ export const reclaim: Detector = (snapshot, thresholds, viewer) => {
     id: `reclaim:${stableHash(taken.map((r) => r.account))}`,
     kind: "reclaim",
     subject: mints.length === 1 ? { mint: mints[0], symbol: symbolOf(snapshot, mints[0]) } : {},
-    severity: sol.value as number >= 0.05 ? "medium" : "low",
+    severity: lamports / LAMPORTS_PER_SOL >= 0.05 ? "medium" : "low", // by what this transaction returns, as before
     facts: f.facts,
     action: { type: "close_accounts", accounts: taken },
     reasonCodes,
