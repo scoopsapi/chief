@@ -22,13 +22,15 @@ type Props = {
   /** Opens the Connect sheet (on a desktop with no wallet: the QR for your phone). */
   onConnect: () => void;
   onDanger: () => void;
+  /** Opens /how, at a section when one is named. */
+  onHow: (section?: string) => void;
   signInError: string | null;
   signingIn: string | null;
   /** The address asked for a page that doesn't exist. */
   notFound?: boolean;
 };
 
-export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInError, signingIn, notFound }: Props) {
+export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, onHow, signInError, signingIn, notFound }: Props) {
   const [paste, setPaste] = useState("");
   const [pasteErr, setPasteErr] = useState<string | null>(null);
   const links = inWalletLinks(location.href.replace(/#.*$/, ""));
@@ -46,7 +48,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
           <h1 className="home-h">
             Know what's happening in your wallet, and <em>why.</em>
           </h1>
-          <p className="home-sub">Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.</p>
+          <p className="home-sub">Chief watches your Solana wallet, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.</p>
 
           <div className="home-connect">
             {wallets.length > 0 ? (
@@ -151,10 +153,24 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
           <Benefit icon="spark" title="It tells you why">
             Who sold, whether the whole market moved, what the news says. In a sentence.
           </Benefit>
-          <Benefit icon="shield" title="You sign">
-            When something needs you, the transaction is built and checked first. You approve it in your wallet.
+          <Benefit icon="shield" title="On Solana, and you sign">
+            Chief reads your wallet straight from Solana. Every action it suggests is a Solana transaction, built and simulated first, that you sign in your own wallet.
           </Benefit>
         </div>
+        {/* Exact to README "How Solana is used": the swap guard is on mainnet with its upgrade authority removed. */}
+        <p className="home-solana">
+          The optional auto-trading for experienced users runs through a guard program on Solana mainnet whose code can no longer be changed.{" "}
+          <a
+            href="/how#how-solana"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+              e.preventDefault();
+              onHow("how-solana");
+            }}
+          >
+            How Chief uses Solana
+          </a>
+        </p>
         <p className="trust">
           <span>Only your wallet can take money out</span>
           <span>Chief charges no fees</span>

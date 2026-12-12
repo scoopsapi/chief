@@ -88,7 +88,7 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     const e = (await example().boundingBox())!;
     expect(e.y + e.height).toBeLessThanOrEqual(900);
     // The hero sentence says nothing about the Danger Zone, and nothing above the fold does.
-    expect(await page.locator(".home-sub").innerText()).toBe("Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.");
+    expect(await page.locator(".home-sub").innerText()).toBe("Chief watches your Solana wallet, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.");
     for (const d of await dangerTops()) expect(d.top, `"${d.text}" is above the fold`).toBeGreaterThan(900);
     // No made-up picture. Before any example has a finding saved, the hero's card says what Chief does in a neutral
     // line and opens the example; nothing in it is invented (home-hero.e2e.ts has the real finding).
@@ -131,6 +131,30 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
       `Separate from everything above, and nothing above needs it. From an account you fund, Chief carries out your own rules (open to anyone signed in, at most $${PLAN_MAX_DEPOSIT_USD} a plan) or Breakout's trades (invite-only), inside limits the blockchain enforces. A beta, not audited.`,
     );
     expect(await card.getAttribute("href")).toBe("/danger");
+  });
+
+  it("Solana, said plainly: the hero names it, the benefits say how, and one line on the guard opens /how at its Solana section", async () => {
+    await open(1440, 900);
+    expect(await page.locator(".home-sub").innerText()).toMatch(/^Chief watches your Solana wallet,/);
+    const sign = page.locator(".benefit", { hasText: "On Solana, and you sign" });
+    expect(await sign.locator(".benefit-s").innerText()).toBe("Chief reads your wallet straight from Solana. Every action it suggests is a Solana transaction, built and simulated first, that you sign in your own wallet.");
+    const line = page.locator("p.home-solana");
+    expect(await line.innerText()).toBe("The optional auto-trading for experienced users runs through a guard program on Solana mainnet whose code can no longer be changed. How Chief uses Solana");
+    // Above the Danger Zone card, inside the first two screens of a desktop.
+    const box = (await line.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(1800);
+    await line.getByRole("link", { name: "How Chief uses Solana" }).click();
+    await page.waitForURL((u) => u.pathname === "/how" && u.hash === "#how-solana");
+    const sec = page.locator("section#how-solana");
+    await sec.waitFor();
+    await expect.poll(() => sec.evaluate((e) => Math.round(e.getBoundingClientRect().top)), { timeout: 5_000 }).toBeLessThan(200);
+    expect(await sec.locator("h2").innerText()).toBe("How Chief uses Solana");
+    expect(await sec.locator("li").count()).toBe(4);
+    expect(await sec.getByRole("link", { name: "The guard program on Solscan" }).getAttribute("href")).toBe("https://solscan.io/account/35To1ASpyPs2baVuXvjAcrGCXvkjjAqY6fp9KzhKzSXZ");
+    // A fresh load at the section opens there too.
+    await page.goto(`${chief.url.origin}/how#how-solana`);
+    await sec.waitFor();
+    await expect.poll(() => sec.evaluate((e) => Math.round(e.getBoundingClientRect().top)), { timeout: 5_000 }).toBeLessThan(200);
   });
 
   it("the example button opens the example wallet; each named example opens its own", async () => {

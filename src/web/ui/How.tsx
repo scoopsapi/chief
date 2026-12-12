@@ -1,12 +1,20 @@
 // How Chief works: what it does and what it can't, when it looks, where the numbers come from, how a receipt is
 // checked, and your limits. The run console (every call of a look) is one link away for the curious.
 import { MOVE_PCT, WINDOW_MIN } from "../../worker/watcher.logic";
-import { DEMO_WALLET } from "../config";
+import { DEMO_WALLET, solscanAccount } from "../config";
+
+/** The swap guard's program on Solana mainnet (README, "How Solana is used"; its upgrade authority is removed). */
+const SWAP_GUARD = "35To1ASpyPs2baVuXvjAcrGCXvkjjAqY6fp9KzhKzSXZ";
 import { YourLimits } from "./Limits";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Icon } from "./icons";
 
 export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: string, kind: "demo") => void; onDanger: () => void }) {
+  // Opened at a section (/how#how-solana from the home page): go to it once the page is drawn.
+  useEffect(() => {
+    const id = location.hash.slice(1);
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, []);
   return (
     <main id="main" className="how">
       <header className="how-head">
@@ -52,6 +60,22 @@ export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: str
           </a>
           .
         </p>
+      </section>
+
+      <section className="c-card how-sec" id="how-solana" aria-labelledby="how-solana-h">
+        <h2 id="how-solana-h">How Chief uses Solana</h2>
+        <ul className="how-list">
+          <li>It reads your wallet straight from Solana: your SOL and every token account, empty ones included.</li>
+          <li>You sign in with your Solana wallet: one signed message, which costs nothing and can't move funds.</li>
+          <li>Every action it suggests (taking back an old approval, selling or trading a holding, closing empty accounts) is a Solana transaction Chief builds and simulates first, and checks again when you tap. You sign it in your own wallet, and it carries a short note tying it to the look that proposed it.</li>
+          <li>
+            The optional Danger Zone, for experienced users, trades from a separate Solana account whose only owner is your wallet. A small guard program on Solana mainnet checks every swap before and after it runs; its upgrade authority was removed, so its code can no longer be changed.{" "}
+            <a href={solscanAccount(SWAP_GUARD)} target="_blank" rel="noreferrer">
+              The guard program on Solscan
+            </a>
+            . Not audited.
+          </li>
+        </ul>
       </section>
 
       <section className="c-card how-sec" aria-labelledby="how-data">

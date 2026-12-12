@@ -230,8 +230,9 @@ export function App() {
   const dangerLink = useDangerLink(me);
 
   // How Chief works.
-  const goHow = useCallback(() => {
-    history.pushState(null, "", `/how${INSIDE ? "?inside=1" : ""}`);
+  // `section`: an id on /how to open at (How scrolls to the page's #hash once it is drawn).
+  const goHow = useCallback((section?: string) => {
+    history.pushState(null, "", `/how${INSIDE ? "?inside=1" : ""}${section ? `#${section}` : ""}`);
     setRoute(null);
     setReceipt(null);
     setDanger(null);
@@ -390,6 +391,7 @@ export function App() {
             setConnectOpen(true);
           }}
           onDanger={() => goDanger("home")}
+          onHow={goHow}
           signInError={signInError}
           signingIn={signingIn}
           notFound={page === "notfound"}
@@ -419,7 +421,7 @@ export function App() {
           }}
         />
       )}
-      <Footer me={me} mock={FORCE_MOCK} onDanger={() => goDanger("home")} onHow={goHow} theme={theme} onTheme={setTheme} />
+      <Footer me={me} mock={FORCE_MOCK} onDanger={() => goDanger("home")} onHow={() => goHow()} theme={theme} onTheme={setTheme} />
     </ViewProvider>
   );
 }

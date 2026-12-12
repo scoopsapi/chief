@@ -1428,6 +1428,11 @@
   color: var(--ink-2);
   font-size: 0.95rem;
 }
+.home-solana {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
 .trust {
   margin: 0;
   display: flex;
