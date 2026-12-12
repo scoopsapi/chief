@@ -1,0 +1,74 @@
+// What the agent saves beside the findings: the look's parts topFindings reads (lookInput), and the "Chief caught
+// this" strip (caughtMoveOf, caughtCheckOf, keepCaught). And state saved before either existed still reads.
+import { describe, expect, it } from "vitest";
+import { buildPortfolio, holdingRows } from "../src/core/portfolio";
+import { caughtCheckOf, caughtMoveOf, CAUGHT_CHECKS, CAUGHT_MOVE_DAYS, CAUGHT_MOVES, keepCaught, lookInput, topFindings } from "../src/core/topFinding";
+import type { CaughtItem, ChiefState, Fact } from "../src/core/types";
+import { addr, market, OWNER, snapshot } from "./support/wallet";
+
+const NOW = Date.parse("2026-12-12T09:00:00.000Z");
+const fact = (label: string, value: string): Fact => ({ id: "f1", label, value, unit: "text", display: value, callIds: ["cg-1"], asOf: "x" });
+const run = { id: "run-1", event: { mint: addr("bonk"), symbol: "BONK", changePct: 14.2, windowMinutes: 15 } };
+
+describe("a sharp move the watcher caught", () => {
+  it("the case file's first finding when it is a cause; its dollars at the look's price", () => {
+    const c = caughtMoveOf(run, "2026-12-12T08:00:00.000Z", { facts: [fact("what we found (our rules)", "big buys outweighed big sells: $40,000 bought against $9,000 sold in 15 minutes")], reasonCodes: ["moved_up_14pct_15m", "big_buys_dominate"] }, 650);
+    expect(c).toEqual({ kind: "move", at: "2026-12-12T08:00:00.000Z", runId: "run-1", mint: addr("bonk"), symbol: "BONK", changePct: 14.2, windowMinutes: 15, usd: 80.82, why: "big buys outweighed big sells: $40,000 bought against $9,000 sold in 15 minutes", cause: true });
+  });
+  it("a context line first: the first cause under it; nothing found: that line, cause false", () => {
+    const ctx = caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "it moved alone: the Meme sector moved +1% in 15 minutes"), fact("also behind the move (our rules)", "holders are leaving: −8% holders in 24 hours")], reasonCodes: ["moved_up_14pct_15m", "moved_alone", "holders_falling"] }, null)!;
+    expect(ctx).toMatchObject({ why: "holders are leaving: −8% holders in 24 hours", cause: true, usd: null });
+    const none = caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "no clear cause found")], reasonCodes: ["moved_up_14pct_15m", "no_clear_cause"] }, 100)!;
+    expect(none).toMatchObject({ why: "no clear cause found", cause: false });
+    // A saved card keeps its facts but not its codes: judged by the words.
+    expect(caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "no clear cause found")] }, 100)).toMatchObject({ cause: false });
+    expect(caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "liquidity was pulled: about 60% of its main pool removed in 24 hours")] }, 100)).toMatchObject({ cause: true });
+    expect(caughtMoveOf(run, "t", undefined, 100)).toMatchObject({ why: null, cause: false });
+    expect(caughtMoveOf({ id: "r" }, "t", undefined, 100)).toBeNull();
+  });
+});
+
+describe("the strip's list", () => {
+  const move = (n: number, daysAgo: number): CaughtItem => ({ kind: "move", at: new Date(NOW - daysAgo * 86400_000).toISOString(), runId: `m${n}`, mint: "M", symbol: "M", changePct: 12, windowMinutes: 15, usd: 1, why: null, cause: false });
+  const check = (n: number, hoursAgo: number) => caughtCheckOf({ id: `c${n}`, startedAt: new Date(NOW - hoursAgo * 3600_000).toISOString(), headline: `check ${n}`, cardIds: ["a"] });
+  it("newest first: moves of the last week (five at most), the three latest checks, one item per run", () => {
+    const list = keepCaught([], [...Array.from({ length: 7 }, (_, i) => move(i, i * 0.5)), move(99, CAUGHT_MOVE_DAYS + 1), ...Array.from({ length: 5 }, (_, i) => check(i, i * 4))], NOW);
+    expect(list.filter((c) => c.kind === "move")).toHaveLength(CAUGHT_MOVES);
+    expect(list.filter((c) => c.kind === "check").map((c) => c.runId)).toEqual(["c0", "c1", "c2"].slice(0, CAUGHT_CHECKS));
+    expect(list.map((c) => c.runId)).not.toContain("m99");
+    expect([...list].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))).toEqual(list);
+    expect(keepCaught(list, [check(0, 0)], NOW)).toEqual(list);
+  });
+  it("a check carries its line and its open cards", () => {
+    expect(check(1, 1)).toEqual({ kind: "check", at: new Date(NOW - 3600_000).toISOString(), runId: "c1", headline: "check 1", cards: 1 });
+  });
+});
+
+describe("a look's parts for the findings", () => {
+  it("counts the empty accounts the owner could close: not wrapped SOL, not frozen, not holding fees", () => {
+    const tok = addr("tok");
+    const s = snapshot(
+      [
+        { label: "held", mint: tok, amount: 5_000_000n },
+        { label: "e1", mint: addr("e1"), amount: 0n, lamports: 2_039_280 },
+        { label: "e2", mint: addr("e2"), amount: 0n, lamports: 2_039_280 },
+        { label: "frozen", mint: addr("e3"), amount: 0n, lamports: 2_039_280, state: "frozen" },
+        { label: "wsol", mint: "So11111111111111111111111111111111111111112", amount: 0n, lamports: 2_039_280, native: true },
+      ],
+      { markets: [market(tok, "TOK", 2, 100_000)] },
+    );
+    const rows = holdingRows(s);
+    const parts = lookInput(s, rows, buildPortfolio(s));
+    expect(parts.emptyAccounts).toEqual({ count: 2, lamports: 2 * 2_039_280 });
+    expect(parts.rows).toBe(rows);
+    expect(topFindings({ ...parts, at: s.asOf, viewer: "owner" }).length).toBeGreaterThan(0);
+  });
+});
+
+describe("state saved before the findings", () => {
+  it("still reads: no findings and no strip are simply absent", () => {
+    const old = JSON.parse('{"wallet":"' + OWNER + '","status":"idle","currentRun":null,"lastRun":null,"cards":[],"memory":[],"timeline":[],"reclaimedLamports":0,"nextRunAt":null}') as ChiefState;
+    expect(old.findings ?? null).toBeNull();
+    expect(keepCaught(old.caught ?? [], [], NOW)).toEqual([]);
+  });
+});

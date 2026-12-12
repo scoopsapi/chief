@@ -14,7 +14,6 @@
 // 5. a tokenized stock that moved with its other versions;
 // 6. housekeeping, on the owner's own wallet only: SOL sitting in empty token accounts.
 // At most one finding of each kind, the top three kept. When none fires: one quiet line, with what the wallet holds.
-import type { PnlEntry } from "./cg";
 import { isStable } from "./behavior";
 import { cleanSymbol, shortAddress } from "./detectors/format";
 import { cleanText } from "./sanitize";
@@ -22,7 +21,7 @@ import { spamReason, thinMarketReason } from "./spam";
 import { tradingIsCurrent } from "./tradingFresh";
 import { judge } from "./verdict";
 import { whyHoldsNow, whyIsCurrent } from "./whyFresh";
-import type { CaughtItem, Fact, Finding, FindingKind, HoldingRow, HoldingWhy, Portfolio, RwaInfo, TradingAnalysis, TradingFinding } from "./types";
+import type { CaughtItem, Fact, Finding, FindingKind, HoldingRow, HoldingWhy, Portfolio, RwaInfo, TradingAnalysis, TradingFinding, WalletSnapshot } from "./types";
 
 // ------------------------------------------------------------------------------------------- our thresholds
 
@@ -74,9 +73,9 @@ export type FindingInput = {
   /** Who reads it: the wallet's owner ("you"), or anyone else ("this wallet"). */
   viewer: "owner" | "other";
   portfolio: Portfolio;
-  /** Every holding this look (holdingRows), counted or not, with its pools' reserve and whether CoinGecko lists it. */
+  /** Every holding this look (holdingRows), counted or not, with its pools' reserve, whether CoinGecko lists it, and its
+   * average buy price from the profit and loss (both pages, look.ts). */
   rows: HoldingRow[];
-  pnl: Record<string, PnlEntry>;
   callIds: {
     pnl: string | null; // the profit and loss call (or calls: pnlByMint names the second's tokens)
     pnlByMint?: Record<string, string>;
@@ -501,4 +500,79 @@ export function topFindings(input: FindingInput): Finding[] {
     if (out.length >= MAX_FINDINGS) break;
   }
   return out.length ? out : [quiet(input)];
+}
+
+// ------------------------------------------------------------------------------------------- from a look, and what was caught
+
+/** The holdings, empty accounts and call ids a look gathered, as topFindings reads them (the agent adds the rest). */
+export function lookInput(s: WalletSnapshot, rows: HoldingRow[], portfolio: Portfolio): Pick<FindingInput, "portfolio" | "rows" | "callIds" | "emptyAccounts" | "rwa"> {
+  // Empty token accounts the owner could close: no balance, not wrapped SOL, not frozen, no fees held back in them.
+  const empty = s.accounts.filter((a) => a.amountRaw === 0n && !a.isNative && a.owner === s.wallet && a.state !== "frozen" && !(a.withheldFeeRaw > 0n));
+  return {
+    portfolio,
+    rows,
+    callIds: { pnl: s.callIds.pnl, ...(s.callIds.pnlByMint ? { pnlByMint: s.callIds.pnlByMint } : {}), markets: s.callIds.markets, prices: s.priceCallIds ?? [], accounts: s.callIds.accounts, solUsd: s.callIds.solUsd },
+    emptyAccounts: { count: empty.length, lamports: empty.reduce((n, a) => n + a.lamports, 0) },
+    rwa: s.rwa ?? {},
+  };
+}
+
+/** The case file's lines that are context or nothing found, never a cause (verdict.ts judge, cause: false)... */
+const NOT_CAUSES = new Set(["no_clear_cause", "in_the_news", "news_recent", "moved_alone", "sector_moved_more"]);
+/** ...and the same lines by their words, for a saved card that kept its facts but not its codes. */
+const NOT_CAUSE_TEXT = /^(no clear cause|nothing (in its|stood out|in what)|coingecko has \d|it moved alone|its sector moved further|a small move|it moved with the)/i;
+
+/**
+ * A sharp move the watcher caught, from the run it woke: the move, about what it did to the holding in dollars at the
+ * look's price, and the case file's leading cause (its first finding when that is a cause, else the first "also behind
+ * the move"); with no cause, its first finding and cause false. `caseFile` is the run's insight candidate, or the card
+ * made from it (facts only).
+ */
+export function caughtMoveOf(
+  run: { id: string; event?: { mint: string; symbol?: string; changePct: number; windowMinutes: number } },
+  at: string,
+  caseFile: { facts: Fact[]; reasonCodes?: string[] } | undefined,
+  valueUsd: number | null | undefined,
+): CaughtItem | null {
+  const e = run.event;
+  if (!e) return null;
+  const facts = caseFile?.facts ?? [];
+  const primary = facts.find((f) => f.label === "what we found (our rules)");
+  const primaryCode = (caseFile?.reasonCodes ?? []).find((c) => !/^moved_(up|down)_/.test(c));
+  const primaryIsCause = !!primary && (primaryCode !== undefined ? !NOT_CAUSES.has(primaryCode) : !NOT_CAUSE_TEXT.test(String(primary.value).trim()));
+  const also = facts.find((f) => f.label === "also behind the move (our rules)");
+  const lead = primaryIsCause ? primary : also;
+  const why = lead ?? primary;
+  return {
+    kind: "move",
+    at,
+    runId: run.id,
+    mint: e.mint,
+    symbol: cleanSymbol(e.symbol ?? null) ?? null,
+    changePct: e.changePct,
+    windowMinutes: e.windowMinutes,
+    usd: finite(valueUsd) && e.changePct > -100 ? Math.round(moveUsd(valueUsd, e.changePct) * 100) / 100 : null,
+    why: why ? String(why.value) : null,
+    cause: !!lead,
+  };
+}
+
+/** A check the agent ran on its own schedule, for the strip. */
+export function caughtCheckOf(run: { id: string; startedAt: string; headline?: string; cardIds: string[] }): CaughtItem {
+  return { kind: "check", at: run.startedAt, runId: run.id, headline: run.headline ?? "", cards: run.cardIds.length };
+}
+
+/** The strip keeps the sharp moves of the last CAUGHT_MOVE_DAYS (at most CAUGHT_MOVES) and the latest CAUGHT_CHECKS checks. */
+export const CAUGHT_MOVES = 5;
+export const CAUGHT_MOVE_DAYS = 7;
+export const CAUGHT_CHECKS = 3;
+
+/** The caught list with new items added: newest first, one per run, within the limits above. */
+export function keepCaught(list: readonly CaughtItem[], add: readonly CaughtItem[], now: number): CaughtItem[] {
+  const byRun = new Map<string, CaughtItem>();
+  for (const c of [...add, ...list]) if (!byRun.has(`${c.kind}:${c.runId}`)) byRun.set(`${c.kind}:${c.runId}`, c);
+  const all = [...byRun.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const moves = all.filter((c) => c.kind === "move" && now - Date.parse(c.at) <= CAUGHT_MOVE_DAYS * 86400_000).slice(0, CAUGHT_MOVES);
+  const checks = all.filter((c) => c.kind === "check").slice(0, CAUGHT_CHECKS);
+  return [...moves, ...checks].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }

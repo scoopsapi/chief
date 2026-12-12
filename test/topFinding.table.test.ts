@@ -88,7 +88,6 @@ function toInput(w: Rec): FindingInput {
     viewer: "other",
     portfolio,
     rows: [...rows, ...hidden],
-    pnl: {},
     callIds: { pnl: "cg-pnl", markets: {}, prices: ["cg-price"], accounts: ["hel-1"], solUsd: "cg-sol" },
     trading,
     whys,

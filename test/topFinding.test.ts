@@ -42,7 +42,6 @@ function input(rows: HoldingRow[], o: Partial<FindingInput> & { hidden?: Holding
     viewer: "other",
     portfolio,
     rows: [...rows, ...hidden],
-    pnl: {},
     callIds: { pnl: "cg-pnl", markets: Object.fromEntries([...rows, ...hidden].map((r) => [r.mint, "cg-mkt"])), prices: ["cg-price"], accounts: ["hel-1"], solUsd: "cg-sol" },
     ...o,
   };

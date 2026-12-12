@@ -29,7 +29,8 @@ import { checkInLine, materialKey, needsYouCount } from "../core/checkin";
 import { buildPortfolio, comparableThenUsd, holdingRows, solChange24h, toStored, type StoredSnapshot } from "../core/portfolio";
 import { withSales } from "../core/cardSale";
 import { thinMarketReason } from "../core/spam";
-import type { Candidate, Card, ChiefState, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
+import { caughtCheckOf, caughtMoveOf, keepCaught, lookInput, topFindings, type FindingInput } from "../core/topFinding";
+import type { Candidate, Card, CaughtItem, ChiefState, Findings, GuardrailBlock, HoldingRow, ReceiptCard, HoldingWhy, TradeRecord, InFlightCall, MemoryRule, OrderRule, Portfolio, RunSummary, StandingOrder, Thresholds, TradingAnalysis, WalletSnapshot } from "../core/types";
 import type { BudgetKind } from "./budget";
 import type { SharedCache } from "./sharedCache";
 import type { MoveEvent, Watcher } from "./watcher";
@@ -307,6 +308,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     if (r.analysis.status === "unavailable") return keep(r.analysis);
     this.kvSet("tradingFailed", "0");
     this.setState({ ...this.state, trading: r.analysis });
+    this.refreshFindings();
   }
 
   /**
@@ -832,6 +834,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       const viewer = this.isOwnAgent() ? "owner" : "other";
       const detected = runDetectors(snapshot, thresholdsNow, viewer);
       // Woken by a move: open a case file on that token (at most 8 CoinGecko calls).
+      let eventCaseFile: Candidate | undefined;
       if (event) {
         try {
           const c = await investigate(
@@ -839,6 +842,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
             { cg },
           );
           detected.candidates.push(c);
+          eventCaseFile = c;
         } catch (e) {
           run.skipped.push({ reason: `case file: ${(e as Error).message}`, count: 1 });
         }
@@ -960,12 +964,23 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
         ordersTripped: this.pendingOrderUpdates.map((u) => (this.state.orders ?? []).find((o) => o.id === u.id)?.text ?? "").filter(Boolean),
         viewer,
       });
+      // What the agent caught (a sharp move it was woken for, or its own check) and the wallet's strongest findings,
+      // from what this run read: no call of their own.
+      const caughtNow = [
+        ...(event ? [caughtMoveOf(run, event.at, eventCaseFile, rows.find((r) => r.mint === event.mint)?.valueUsd)] : []),
+        ...(trigger === "schedule" ? [caughtCheckOf(run)] : []),
+      ].filter((c): c is CaughtItem => c !== null);
+      const caught = keepCaught(this.state.caught ?? this.caughtFromRuns(), caughtNow, Date.now());
+      const lookParts: Omit<FindingInput, "trading" | "whys" | "caught"> = { ...lookInput(snapshot, rows, portfolio), at: snapshot.asOf, viewer };
+      // Kept for refreshFindings (a trading reading or a "Why?" after this look): the 300 largest holdings are enough.
+      this.kvSet("findingsLook", JSON.stringify({ ...lookParts, rows: [...lookParts.rows].sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0)).slice(0, 300) }));
+      const findings = this.findingsFrom(lookParts, caught);
       run.finishedAt = new Date().toISOString();
       run.stage = "done";
       run.logHash = await logHash(run);
       await Promise.all([budget.record("coingecko_credits", run.credits.coingecko), budget.record("helius_credits", run.credits.helius)]);
       this.keepSnapshot(portfolio, rows);
-      this.remember(run, cards, portfolio);
+      this.remember(run, cards, portfolio, { caught, ...(findings ? { findings } : {}) });
       this.saveOrderUpdates();
       await this.reportHoldings(rows).catch(() => {});
       await this.briefAfterRun(trigger).catch(() => {});
@@ -979,14 +994,64 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     }
   }
 
-  private remember(run: RunSummary, cards: Card[] | null, portfolio?: Portfolio) {
+  private remember(run: RunSummary, cards: Card[] | null, portfolio?: Portfolio, seen: Pick<ChiefState, "findings" | "caught"> = {}) {
     this.sql`INSERT OR REPLACE INTO runs (id, at, body) VALUES (${run.id}, ${run.startedAt}, ${JSON.stringify(run)})`;
     const merged = cards === null ? this.state.cards : mergeCards(this.state.cards, cards);
     const timeline = [
       { runId: run.id, at: run.startedAt, headline: run.headline ?? run.error ?? "", cards: run.cardIds.length, trigger: run.trigger },
       ...this.state.timeline,
     ].slice(0, TIMELINE_KEEP);
-    this.setState({ ...this.state, status: "idle", currentRun: null, lastRun: run, cards: merged, timeline, inFlight: [], ...(portfolio ? { portfolio } : {}) });
+    this.setState({ ...this.state, status: "idle", currentRun: null, lastRun: run, cards: merged, timeline, inFlight: [], ...(portfolio ? { portfolio } : {}), ...seen });
+  }
+
+  // ------------------------------------------------------------------------------------------------ findings
+
+  /**
+   * The wallet's strongest findings (core/topFinding.ts) from a look's holdings and today's trading reading, whys and
+   * caught moves, all already in hand. Never fails a run: on any error the last findings stay.
+   */
+  private findingsFrom(look: Omit<FindingInput, "trading" | "whys" | "caught">, caught: CaughtItem[]): Findings | null {
+    try {
+      return { at: look.at, items: topFindings({ ...look, trading: this.state.trading ?? null, whys: this.state.whys ?? {}, caught }) };
+    } catch {
+      return this.state.findings ?? null;
+    }
+  }
+
+  /** The findings again, from the last look, after something they read changed since (a trading reading, a "Why?"). */
+  private refreshFindings() {
+    const raw = this.kvGet("findingsLook");
+    if (!raw) return;
+    try {
+      const look = JSON.parse(raw) as Omit<FindingInput, "trading" | "whys" | "caught">;
+      const findings = this.findingsFrom(look, this.state.caught ?? []);
+      if (findings) this.setState({ ...this.state, findings });
+    } catch {
+      /* the last findings stay */
+    }
+  }
+
+  /**
+   * For an agent from before the strip: its sharp moves and checks from the runs it kept (KEEP_DAYS), each move with
+   * its case file's finding when the card made from it is still here.
+   */
+  private caughtFromRuns(): CaughtItem[] {
+    const out: CaughtItem[] = [];
+    try {
+      for (const r of this.sql<{ body: string }>`SELECT body FROM runs ORDER BY at DESC LIMIT 200`) {
+        const run = JSON.parse(r.body) as RunSummary;
+        if (run.stage !== "done") continue;
+        if (run.trigger === "event" && run.event) {
+          const card = this.state.cards.find((c) => c.kind === "insight" && c.caseFile?.subject.mint === run.event!.mint && run.cardIds.includes(c.id));
+          const value = this.snapshotAt(run.finishedAt ?? run.startedAt)?.rows.find((x) => x.mint === run.event!.mint)?.valueUsd;
+          const m = caughtMoveOf(run, run.startedAt, card, value);
+          if (m) out.push(m);
+        } else if (run.trigger === "schedule") out.push(caughtCheckOf(run));
+      }
+    } catch {
+      /* none */
+    }
+    return keepCaught([], out, Date.now());
   }
 
   // ------------------------------------------------------------------------------------------------ holdings and the brief
@@ -1143,6 +1208,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     const why = n ? { ...found, desk: { trader: n.trader, at: n.at, outcome: n.outcome, pnlPct: n.pnlPct, note: n.note } } : found;
     await budget.record("coingecko_credits", log.credits("coingecko")).catch(() => {});
     this.setState({ ...this.state, whys: keepWhys(this.state.whys ?? {}, [why]) });
+    this.refreshFindings();
     return { ok: true, why, fresh: true, credits: log.credits("coingecko") };
   }
 
