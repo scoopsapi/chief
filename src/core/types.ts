@@ -284,7 +284,66 @@ export type ChiefState = {
   market?: MarketMood | null; // Bumpwise Traders' market read, when fresh
   trades?: TradeRecord[]; // your trades from the Trade tab, newest first
   trading?: TradingAnalysis | null; // "Your trading": the signed-in owner's own agent, and (read-only) the example wallets
+  /** The wallet's strongest findings, strongest first (core/topFinding.ts), made at the end of every look and check. */
+  findings?: Findings | null;
+  /** What the agent caught over time, newest first: sharp moves the watcher woke it for (with the move and why), and its
+   * own checks. For the page's "Chief caught this" strip. */
+  caught?: CaughtItem[];
 };
+
+/** Which rule of the strongest-finding order made a finding (core/topFinding.ts). */
+export type FindingKind =
+  | "not_counted" // rule 1: Chief left a holding out of the total (spam, or a market with almost no money)
+  | "thin_market" // rule 1: a counted holding worth a lot against all its pools' money
+  | "paid_vs_now" // rule 2a: what it paid for what it holds, against what that is worth now
+  | "move_cause" // rule 2b: the last day's move of a holding, with a real cause found
+  | "caught_move" // rule 2b: a sharp move the watcher caught in the last day, with a real cause found
+  | "added_to_fallers" // rule 2c: money put into tokens after they had dropped, against what it is worth now
+  | "rebuy_after_loss" // rule 3: bought the same token again soon after selling it at a loss
+  | "hold_losers" // rule 3: held losing tokens much longer than winners
+  | "one_token" // rule 4: one token is at least half the wallet
+  | "stock_moved" // rule 5: a tokenized stock held moved with its other versions
+  | "housekeeping" // rule 6 (the owner's own wallet only): SOL sitting in empty token accounts
+  | "quiet"; // nothing stands out: one line, with what the wallet holds
+
+/**
+ * One finding about the whole wallet, worded by code (never Claude), for whoever reads it: "you" for the wallet's owner,
+ * "this wallet" for anyone else. Every number in the line is one of its figures, each tied to the calls behind it.
+ */
+export type Finding = {
+  kind: FindingKind;
+  rule: 0 | 1 | 2 | 3 | 4 | 5 | 6; // the rule that made it (0: quiet)
+  line: string;
+  figures: Fact[];
+  mint?: string; // the token it is about, when it is about one
+  at: string; // when the data behind it was read
+  usd?: number; // the dollars at stake, our sum: what ranks findings within a rule
+};
+
+/** The findings of one look or check: at most three, strongest first; exactly one "quiet" finding when nothing fired. */
+export type Findings = { at: string; items: Finding[] };
+
+/** One thing the agent caught over time, for the page's "Chief caught this" strip. Display only. */
+export type CaughtItem =
+  | {
+      kind: "move"; // the watcher saw one of this wallet's tokens move sharply, and the agent looked into it
+      at: string; // when the move was seen
+      runId: string;
+      mint: string;
+      symbol: string | null;
+      changePct: number; // the move, over windowMinutes
+      windowMinutes: number;
+      usd: number | null; // about what the move did to the holding in dollars, at the look's price (our sum)
+      why: string | null; // the case file's leading finding (code's words), when it named one
+      cause: boolean; // whether that finding is a real cause, not "no clear cause" or context
+    }
+  | {
+      kind: "check"; // one of the agent's own checks (every few hours)
+      at: string;
+      runId: string;
+      headline: string; // the check's one line (checkin.ts), as the timeline shows it
+      cards: number; // cards it left open
+    };
 
 /** A standing order "Your trading" suggests. The rule lives here, on the server; the page only ever sends the id. */
 export type TradingSuggestion = { id: string; text: string; understood: string; rule: OrderRule };
@@ -352,10 +411,18 @@ export type WalletSnapshot = {
     solUsd: string | null;
     markets: Record<string, string>; // mint -> call id
     pnl: string | null;
+    /** The second profit and loss call (held tokens first), made only when the first page was partial and left held
+     * tokens out (look.ts); absent when not made. */
+    pnlHeld?: string | null;
+    /** mint -> the profit and loss call its entry came from, when a second call was made (else every entry is `pnl`'s). */
+    pnlByMint?: Record<string, string>;
     info: Record<string, string>; // mint -> call id
     pools: Record<string, string>; // pool -> call id
   };
   unpriced: string[]; // mints CoinGecko had no market for
+  /** What the profit and loss covered: tokens CoinGecko counts for the wallet, tokens read (both calls, each once), and
+   * whether some were left unread. Absent in snapshots made before Dec 12. */
+  pnlCoverage?: { totalTokens: number | null; read: number; partial: boolean };
   rwa?: Record<string, RwaInfo>; // by mint, holdings CoinGecko knows as real-world assets
   categories?: Record<string, string[]>; // by mint, CoinGecko's category ids for the token (from token info)
   prices?: Record<string, TokenPrice>; // by mint: price and 24-hour change from the batched onchain call (never SOL's change: solChange24hPct)

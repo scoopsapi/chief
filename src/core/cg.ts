@@ -37,6 +37,10 @@ export type PnlEntry = {
   sells: number;
   boughtUsd: Num;
   soldUsd: Num;
+  /** Tokens bought and sold all time (total_buy_token_amount, total_sell_token_amount), so a sale of tokens the wallet
+   * received rather than bought can be told apart (behavior.ts boughtAndSold). Absent in entries saved before Dec 12. */
+  boughtAmount?: Num;
+  soldAmount?: Num;
   symbol?: string; // as CoinGecko lists it (stranger-written: clean before showing)
 };
 
@@ -162,6 +166,8 @@ export function parseBalances(body: JsonApi): { totalValueUsd: Num; totalHolding
 
 /** The wallet profit and loss asked for per call (one page). */
 export const PNL_PER_PAGE = 300;
+/** Orders of the profit and loss page other than the default (best realized first). */
+export type PnlSort = "unrealized_pnl_usd_desc";
 
 /**
  * CoinGecko's wallet profit and loss. Its `token_stats` come sorted by realized profit, best first, one page at a time,
@@ -190,6 +196,8 @@ export function parsePnl(body: JsonApi): { realizedUsd: Num; unrealizedUsd: Num;
         sells: Number(t.total_sell_count ?? 0),
         boughtUsd: num(t.total_buy_usd),
         soldUsd: num(t.total_sell_usd),
+        boughtAmount: num(t.total_buy_token_amount),
+        soldAmount: num(t.total_sell_token_amount),
         ...(typeof t.symbol === "string" && t.symbol ? { symbol: t.symbol } : {}),
       })),
   };
@@ -355,8 +363,14 @@ export class CoinGecko {
     return { ...parseBalances(r.data), call: r.call };
   }
 
-  async walletPnl(wallet: string) {
-    const r = await this.get<JsonApi>("your profit and loss per token", `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", { networks: "solana", per_page: PNL_PER_PAGE }, { timeoutMs: 20_000 });
+  /**
+   * One page of the wallet's profit and loss: best realized first by default; `sort` "unrealized_pnl_usd_desc" puts the
+   * tokens still held first (the second call a look makes on a busy wallet, look.ts).
+   */
+  async walletPnl(wallet: string, sort?: PnlSort) {
+    const params: Record<string, string | number> = { networks: "solana", per_page: PNL_PER_PAGE, ...(sort ? { sort } : {}) };
+    const label = sort ? "your profit and loss per token, the ones still held first" : "your profit and loss per token";
+    const r = await this.get<JsonApi>(label, `/onchain/wallets/${wallet}/pnl`, "/onchain/wallets/{address}/pnl", params, { timeoutMs: 20_000 });
     return { ...parsePnl(r.data), call: r.call };
   }
 

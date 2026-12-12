@@ -81,6 +81,46 @@ export const CONCENTRATION_ORDER_PCT = 30;
 /** The quote side of a trade, never "the token": SOL (native and wrapped) and the dollar stablecoins USDC and USDT. */
 export const QUOTE_MINTS = new Set([WSOL_MINT, "11111111111111111111111111111111", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"]);
 
+/**
+ * Dollar stablecoins, by mint (each checked in CoinGecko's profit and loss on Dec 12): USDC, USDT, PYUSD, USDS, USDG,
+ * USD1, CASH, hyUSD. A "win" on one is a dollar coming back as a dollar, so the all-time win rate leaves them out, and so
+ * does a symbol on this list on any other mint.
+ */
+export const STABLE_MINTS = new Set([
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo",
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA",
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH",
+  "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB",
+  "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH",
+  "5YMkXAYccHSGnHn9nob9xEvv6Pvka9DZWH7nTbotTu9E",
+]);
+export const STABLE_SYMBOLS = new Set(["USDC", "USDT", "PYUSD", "USDS", "USDG", "USD1", "CASH", "HYUSD", "USDE", "FDUSD", "DAI", "EURC"]);
+export const isStable = (t: { mint: string; symbol?: string | null }) => STABLE_MINTS.has(t.mint) || STABLE_SYMBOLS.has((t.symbol ?? "").toUpperCase());
+
+/** A sale may exceed the amount bought by this share before it counts as selling tokens that came in another way (rounding). */
+export const SOLD_OVER_BOUGHT_SLACK = 0.01;
+
+/**
+ * The tokens the all-time win rate counts: bought and then sold, with a result of at least MIN_RESULT_USD. Left out:
+ * SOL and the stablecoins; a token never bought (CoinGecko counts every dollar of selling a token that was received, an
+ * airdrop or a transfer, as profit: on Dec 12 one wallet read "all 13 tokens came out ahead, +$22,998" when $20,367 of
+ * it was sales of 11 tokens with $0 bought); and a token sold in a larger amount than was bought, when both amounts are
+ * known (part of what was sold came in another way, so its "profit" is not a trade's).
+ */
+export function boughtAndSold(pnl: readonly PnlEntry[]): PnlEntry[] {
+  return pnl.filter((t) => {
+    if (QUOTE_MINTS.has(t.mint) || isStable(t)) return false;
+    if (!(t.sells > 0) || t.realizedUsd === null || Math.abs(t.realizedUsd) < MIN_RESULT_USD) return false;
+    if (!(t.buys > 0) || (t.boughtUsd !== null && !(t.boughtUsd > 0))) return false;
+    const b = t.boughtAmount ?? null;
+    const sold = t.soldAmount ?? null;
+    if (b !== null && sold !== null && (!(b > 0) || sold > b * (1 + SOLD_OVER_BOUGHT_SLACK))) return false;
+    return true;
+  });
+}
+
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 
@@ -283,10 +323,10 @@ const shortMint = (m: string) => `${m.slice(0, 4)}…${m.slice(-4)}`;
 const symbolOf = (input: PatternInput, mint: string) => cleanText(input.symbols[mint] ?? "", 16) || shortMint(mint);
 
 
-/** Win rate and average win against average loss, all time, from CoinGecko's profit and loss. */
+/** Win rate and average win against average loss, all time, from CoinGecko's profit and loss: tokens bought and then sold only (boughtAndSold). */
 export function winRate(input: PatternInput): Draft | null {
   if (!input.pnl || !input.calls.pnl) return null;
-  const closed = input.pnl.filter((t) => !QUOTE_MINTS.has(t.mint) && t.sells > 0 && t.realizedUsd !== null && Math.abs(t.realizedUsd) >= MIN_RESULT_USD);
+  const closed = boughtAndSold(input.pnl);
   if (closed.length < MIN_CLOSED_TOKENS) return null;
   const wins = closed.filter((t) => (t.realizedUsd as number) > 0);
   const losses = closed.filter((t) => (t.realizedUsd as number) < 0);
@@ -299,8 +339,8 @@ export function winRate(input: PatternInput): Draft | null {
   const d: Draft = {
     id: "win_rate",
     facts: [
-      { key: "a", label: `tokens you came out ahead on, out of the ones you sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time (CoinGecko's profit and loss)`, value: wins.length, unit: "count", display: String(wins.length), callIds: c },
-      { key: "b", label: `all the tokens you sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time`, value: closed.length, unit: "count", display: countText(closed.length, "token"), callIds: c },
+      { key: "a", label: `tokens you came out ahead on, out of the ones you bought and then sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time (CoinGecko's profit and loss; stablecoins and tokens you received without buying left out)`, value: wins.length, unit: "count", display: String(wins.length), callIds: c },
+      { key: "b", label: `all the tokens you bought and then sold with a result of at least ${formatUsd(MIN_RESULT_USD)}, all time`, value: closed.length, unit: "count", display: countText(closed.length, "token"), callIds: c },
       { key: "c", label: "your win rate across those tokens (our math)", value: rate, unit: "pct", display: pctText(rate), callIds: c, ours: true },
       // A side with none has no average to cite (never a "$0.00 average win"): its fact is left out.
       ...(wins.length ? [{ key: "d", label: "your average realized win per winning token", value: avgWin, unit: "usd" as const, display: formatUsd(avgWin), callIds: c, ours: true }] : []),
@@ -309,10 +349,10 @@ export function winRate(input: PatternInput): Draft | null {
     ],
     // No "$0.00 average win" when nothing came out ahead, and no "$0.00 average loss" when nothing lost.
     template: !wins.length
-      ? "All time, none of the {b} you sold came out ahead, for a net {f} ({e} average loss)."
+      ? "All time, none of the {b} you bought and sold came out ahead, for a net {f} ({e} average loss)."
       : !losses.length
-        ? "All time, all {b} you sold came out ahead, for a net {f} ({d} average win)."
-        : "All time, you came out ahead on {a} of the {b} you sold, for a net {f} ({d} average win, {e} average loss).",
+        ? "All time, all {b} you bought and sold came out ahead, for a net {f} ({d} average win)."
+        : "All time, you came out ahead on {a} of the {b} you bought and sold, for a net {f} ({d} average win, {e} average loss).",
   };
   // "Losses larger" only when the two averages differ as printed, so it is never said beside "$75.00 against $75.00".
   if (losses.length >= 2 && wins.length >= 1 && avgLoss > avgWin && formatUsd(avgLoss) !== formatUsd(avgWin)) {
@@ -321,7 +361,7 @@ export function winRate(input: PatternInput): Draft | null {
     d.rule = { type: "drawdown_from_cost", scope: { kind: "any_token" }, pct };
     d.text = `Tell me if anything falls ${pct}% below what I paid`;
     // Averages only: some single losses may be smaller than some single wins.
-    d.template = "On average you lost more on a losing token than you made on a winner ({e} against {d}): all time, the {b} you sold came to {f}, with {a} ahead.";
+    d.template = "On average you lost more on a losing token than you made on a winner ({e} against {d}): all time, the {b} you bought and sold came to {f}, with {a} ahead.";
   }
   return d;
 }
@@ -572,6 +612,6 @@ export const TOO_FEW_REASON_OTHER = "Not enough trades yet to see this wallet's 
 
 /** Whether there is enough to read at all: enough trades in the window, or enough tokens with results all time. */
 export function enoughToRead(prepared: Prepared, pnl: PnlEntry[] | null): boolean {
-  const closed = (pnl ?? []).filter((t) => !QUOTE_MINTS.has(t.mint) && t.sells > 0 && t.realizedUsd !== null && Math.abs(t.realizedUsd) >= MIN_RESULT_USD).length;
+  const closed = boughtAndSold(pnl ?? []).length;
   return prepared.trades.length >= MIN_TRADES || closed >= MIN_CLOSED_TOKENS;
 }

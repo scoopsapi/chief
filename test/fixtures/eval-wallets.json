@@ -1,0 +1,3415 @@
+{
+"note": "Dec 12 evaluation records (chief-eval/data/results2.jsonl), 30 live wallets by label; simulated is the headline the evaluation rule (rule.py) picked.",
+"wallets": [
+{
+"label": "mstr-1",
+"asOf": "2026-12-12T08:14:12.061Z",
+"totalUsd": 18.46,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 18.44,
+"sharePct": 99.89,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "cbBTC",
+"valueUsd": 0.02,
+"sharePct": 0.11,
+"ch24": 2.36,
+"avgBuy": 63653.684706592765,
+"vsBuyPct": -25.6,
+"reserveUsd": 8263500.74,
+"listed": true
+},
+{
+"symbol": "HYPE",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 2.48,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 3537407.76,
+"listed": true
+},
+{
+"symbol": "MET",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": -0.43,
+"avgBuy": 0.1598697810288704,
+"vsBuyPct": 2.56,
+"reserveUsd": 2867075.63,
+"listed": true
+},
+{
+"symbol": "MSTRx",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": -1.27,
+"avgBuy": 62.3066585256926,
+"vsBuyPct": -0.44,
+"reserveUsd": 855181,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+"name": "Strategy",
+"valueUsd": 0
+}
+],
+"whys": [
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 18.44,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+"symbol": "cbBTC",
+"valueUsd": 0.02,
+"change24hPct": 2.36,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"151",
+"183 tokens",
+"83%",
+"$86.69",
+"$20.28",
+"+$12,440.87"
+]
+},
+{
+"id": "concentration",
+"facts": [
+"TROLL",
+"53%",
+"$602.72",
+"$1,126.59"
+]
+}
+]
+},
+"emptyAccounts": 5,
+"rentSol": 0.01,
+"simulated": "NOTHING"
+},
+{
+"label": "fart-1",
+"asOf": "2026-12-12T08:13:00.071Z",
+"totalUsd": 40.23,
+"top": [
+{
+"symbol": "Fartcoin",
+"valueUsd": 32.17,
+"sharePct": 79.97,
+"ch24": -0.44,
+"avgBuy": 0.07218829669714145,
+"vsBuyPct": -23.99,
+"reserveUsd": 4162860.84,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 8.06,
+"sharePct": 20.03,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "MPLX",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 4.75,
+"avgBuy": 0.044978400708649675,
+"vsBuyPct": -6.64,
+"reserveUsd": 1217187.24,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump",
+"symbol": "Fartcoin",
+"valueUsd": 32.17,
+"change24hPct": -0.44,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 8.06,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"8",
+"11 tokens",
+"73%",
+"$30.69",
+"$4.12",
+"+$233.15"
+]
+}
+]
+},
+"emptyAccounts": 15,
+"rentSol": 0.03,
+"simulated": "E concentration"
+},
+{
+"label": "jito-2",
+"asOf": "2026-12-12T08:12:59.832Z",
+"totalUsd": 50.77,
+"top": [
+{
+"symbol": "PUMP",
+"valueUsd": 28.82,
+"sharePct": 56.77,
+"ch24": 0.02,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 13913818.78,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 20.88,
+"sharePct": 41.13,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "USDT",
+"valueUsd": 1.07,
+"sharePct": 2.11,
+"ch24": -0.31,
+"avgBuy": 0.9998596549121861,
+"vsBuyPct": -0.12,
+"reserveUsd": 91699772.7,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
+"symbol": "PUMP",
+"valueUsd": 28.82,
+"change24hPct": 0.02,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 20.88,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+"symbol": "USDT",
+"valueUsd": 1.07,
+"change24hPct": -0.31,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "too_few",
+"complete": true,
+"findings": []
+},
+"emptyAccounts": 16,
+"rentSol": 0.05,
+"simulated": "E concentration"
+},
+{
+"label": "pump-3",
+"asOf": "2026-12-12T08:14:16.621Z",
+"totalUsd": 56.75,
+"top": [
+{
+"symbol": "USDC",
+"valueUsd": 54.63,
+"sharePct": 96.26,
+"ch24": -0.11,
+"avgBuy": 1.0003251905985564,
+"vsBuyPct": -0.06,
+"reserveUsd": 296417221.98,
+"listed": true
+},
+{
+"symbol": "MCDx",
+"valueUsd": 1.93,
+"sharePct": 3.4,
+"ch24": -1.49,
+"avgBuy": 257.192417100544,
+"vsBuyPct": 12.01,
+"reserveUsd": 406023.24,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 0.19,
+"sharePct": 0.33,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2",
+"name": "McDonald's",
+"valueUsd": 1.93
+}
+],
+"whys": [
+{
+"mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+"symbol": "USDC",
+"valueUsd": 54.63,
+"change24hPct": -0.11,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "XsqE9cRRpzxcGKDXj1BJ7Xmg4GRhZoyY1KpmGSxAWT2",
+"symbol": "MCDx",
+"valueUsd": 1.93,
+"change24hPct": -1.49,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 0.19,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"3",
+"5 tokens",
+"60%",
+"$349.25",
+"$26.03",
+"+$995.71"
+]
+}
+]
+},
+"emptyAccounts": 8,
+"rentSol": 0.02,
+"simulated": "NOTHING"
+},
+{
+"label": "pump-1",
+"asOf": "2026-12-12T08:14:15.562Z",
+"totalUsd": 65.27,
+"top": [
+{
+"symbol": "swordcat",
+"valueUsd": 27.08,
+"sharePct": 41.49,
+"ch24": -5.6,
+"avgBuy": 0.0005102508041668453,
+"vsBuyPct": -2.23,
+"reserveUsd": 50207.41,
+"listed": true
+},
+{
+"symbol": "ignite",
+"valueUsd": 26.99,
+"sharePct": 41.35,
+"ch24": 31.92,
+"avgBuy": 1.2918575736227225e-05,
+"vsBuyPct": -3.99,
+"reserveUsd": 3133.51,
+"listed": false
+},
+{
+"symbol": "SOL",
+"valueUsd": 10.48,
+"sharePct": 16.06,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "wXMR",
+"valueUsd": 0.44,
+"sharePct": 0.67,
+"ch24": -2.76,
+"avgBuy": 535.6722718268517,
+"vsBuyPct": -37.81,
+"reserveUsd": 585508.57,
+"listed": false
+},
+{
+"symbol": "monky",
+"valueUsd": 0.24,
+"sharePct": 0.37,
+"ch24": 0,
+"avgBuy": 3.738235381373034e-05,
+"vsBuyPct": -96.67,
+"reserveUsd": 564.01,
+"listed": false
+},
+{
+"symbol": "PUMP",
+"valueUsd": 0.03,
+"sharePct": 0.05,
+"ch24": 0.11,
+"avgBuy": 0.004477430660287747,
+"vsBuyPct": -47.83,
+"reserveUsd": 13913818.78,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "TTWofwAge91oFhZs7kpQdyrVRkmevgM88xijGvQFbKo",
+"name": "Take-Two Interactive Software",
+"valueUsd": 0.01
+},
+{
+"mint": "Xs3eBt7uRfJX8QUs4suhyU8p2M6DoUDrJyWBa8LLZsg",
+"name": "Amazon",
+"valueUsd": 0
+}
+],
+"whys": [
+{
+"mint": "FiRev3PGspbbTnSXbcZx2bkuYcQkVUoW7LTbTiWbwPL7",
+"symbol": "ignite",
+"valueUsd": 26.99,
+"change24hPct": 31.92,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "5tCju6YNxHq5zrA6tGndr6F7TK42mpUFmeE31cSFpump",
+"symbol": "swordcat",
+"valueUsd": 27.08,
+"change24hPct": -5.6,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 10.48,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"48",
+"107 tokens",
+"45%",
+"$10.93",
+"$12.45",
+"\u2212$209.89"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"3.6 hours",
+"1.3 hours",
+"21 losing sales",
+"24 winning sales",
+"19%",
+"$151.54"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"8",
+"21 losing sales",
+"24 hours",
+"$340.31"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"3 tokens",
+"28%",
+"$27.78",
+"\u221281%",
+"$5.69"
+]
+}
+]
+},
+"emptyAccounts": 2,
+"rentSol": 0.01,
+"simulated": "D held losers"
+},
+{
+"label": "mstr-5",
+"asOf": "2026-12-12T08:14:13.364Z",
+"totalUsd": 85.15,
+"top": [
+{
+"symbol": "USDT",
+"valueUsd": 83.3,
+"sharePct": 97.83,
+"ch24": -0.31,
+"avgBuy": 0.9994154584921651,
+"vsBuyPct": -0.08,
+"reserveUsd": 91699772.7,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 1.85,
+"sharePct": 2.17,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "USDC",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": -0.11,
+"avgBuy": 1.000218534759286,
+"vsBuyPct": -0.05,
+"reserveUsd": 296417221.98,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+"symbol": "USDT",
+"valueUsd": 83.3,
+"change24hPct": -0.31,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 1.85,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"4",
+"10 tokens",
+"40%",
+"$172.51",
+"$47.12",
+"+$407.28"
+]
+},
+{
+"id": "concentration",
+"facts": [
+"MSTRx",
+"100%",
+"$735.87",
+"$735.87"
+]
+}
+]
+},
+"emptyAccounts": 3,
+"rentSol": 0.01,
+"simulated": "NOTHING"
+},
+{
+"label": "punch-2",
+"asOf": "2026-12-12T08:12:59.206Z",
+"totalUsd": 105.88,
+"top": [
+{
+"symbol": "Punch",
+"valueUsd": 104.68,
+"sharePct": 98.87,
+"ch24": 323.88,
+"avgBuy": 0.0005223987382285469,
+"vsBuyPct": 414.69,
+"reserveUsd": 325324.6,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 1.2,
+"sharePct": 1.13,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "USDC",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.04,
+"avgBuy": 1.001249791615999,
+"vsBuyPct": 0,
+"reserveUsd": 296417221.98,
+"listed": true
+},
+{
+"symbol": "Snowball",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": -20.39,
+"avgBuy": 0.0006411390708368016,
+"vsBuyPct": -92.23,
+"reserveUsd": 9926.86,
+"listed": true
+},
+{
+"symbol": "GIFTER",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.58,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 4190.5,
+"listed": false
+},
+{
+"symbol": "PUMP",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.02,
+"avgBuy": 0.002362016327081824,
+"vsBuyPct": -1.11,
+"reserveUsd": 13913818.78,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+"symbol": "Punch",
+"valueUsd": 104.68,
+"change24hPct": 323.88,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 1.2,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"16",
+"67 tokens",
+"24%",
+"$75.38",
+"$36.01",
+"\u2212$630.35"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"3.9 hours",
+"1.2 hours",
+"73 losing sales",
+"11 winning sales",
+"16%",
+"$1,801.79"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"28",
+"73 losing sales",
+"24 hours",
+"$3,759.47"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"4 tokens",
+"39%",
+"$915.62",
+"\u221244%",
+"$553.50"
+]
+}
+]
+},
+"emptyAccounts": 78,
+"rentSol": 0.12,
+"simulated": "B paid vs now (one)"
+},
+{
+"label": "mstr-3",
+"asOf": "2026-12-12T08:14:12.749Z",
+"totalUsd": 139.68,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 139.68,
+"sharePct": 100,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "USDC",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.04,
+"avgBuy": 1.0010496053925713,
+"vsBuyPct": -0.13,
+"reserveUsd": 296417221.98,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 139.68,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"14",
+"15 tokens",
+"93%",
+"$511.96",
+"$8.03",
+"+$7,159.40"
+]
+}
+]
+},
+"emptyAccounts": 0,
+"rentSol": 0.02,
+"simulated": "NOTHING"
+},
+{
+"label": "fart-2",
+"asOf": "2026-12-12T08:13:00.459Z",
+"totalUsd": 175.16,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 167.95,
+"sharePct": 95.88,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "Capi",
+"valueUsd": 5.84,
+"sharePct": 3.33,
+"ch24": 0,
+"avgBuy": 0.0001494422681298173,
+"vsBuyPct": -41.27,
+"reserveUsd": 2313.88,
+"listed": false
+},
+{
+"symbol": "2027",
+"valueUsd": 0.5,
+"sharePct": 0.29,
+"ch24": 2.65,
+"avgBuy": 1.615598482928416e-05,
+"vsBuyPct": -92.15,
+"reserveUsd": 498.73,
+"listed": false
+},
+{
+"symbol": "doge64",
+"valueUsd": 0.31,
+"sharePct": 0.18,
+"ch24": -85.82,
+"avgBuy": 8.206346845932183e-05,
+"vsBuyPct": -95.9,
+"reserveUsd": 1993.32,
+"listed": false
+},
+{
+"symbol": "401K",
+"valueUsd": 0.26,
+"sharePct": 0.15,
+"ch24": -1.02,
+"avgBuy": 1.9172671583233437e-05,
+"vsBuyPct": -90.67,
+"reserveUsd": 1341.39,
+"listed": false
+},
+{
+"symbol": "D33P",
+"valueUsd": 0.19,
+"sharePct": 0.11,
+"ch24": 0,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 417.45,
+"listed": false
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "rk7F8kcTm8A1fMjvRJkCfCoxrk9WCgBYsEfYuuGpump",
+"symbol": "doge64",
+"valueUsd": 0.31,
+"change24hPct": -85.82,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 167.95,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "8MLPKrzMWioowMy24b4LqUmDx1tSWiBv125fvCVMpump",
+"symbol": "Capi",
+"valueUsd": 5.84,
+"change24hPct": 0,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+},
+{
+"mint": "CUEMXmdmd238hEfQbJ2MYqpXzs5qQNCpHR1Lddvypump",
+"symbol": "2027",
+"valueUsd": 0.5,
+"change24hPct": 2.65,
+"answer": "thin_trading",
+"verdict": "It barely traded: only $8.84 changed hands on its main pool in 24 hours, against $1,254.56 in the pool, so a few small trades were enough to move its price"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"25",
+"64 tokens",
+"39%",
+"$24.06",
+"$7.26",
+"+$318.32"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"7",
+"26 losing sales",
+"24 hours",
+"$149.61"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"4 tokens",
+"41%",
+"$45.21",
+"\u221293%",
+"$6.15"
+]
+}
+]
+},
+"emptyAccounts": 110,
+"rentSol": 0.2,
+"simulated": "D rebought"
+},
+{
+"label": "aapl-2",
+"asOf": "2026-12-12T08:14:06.894Z",
+"totalUsd": 189.14,
+"top": [
+{
+"symbol": "David",
+"valueUsd": 103.01,
+"sharePct": 54.46,
+"ch24": 175.96,
+"avgBuy": 4.98258511406815e-06,
+"vsBuyPct": 3.83,
+"reserveUsd": 1650.33,
+"listed": false
+},
+{
+"symbol": "LITTLEBIRD",
+"valueUsd": 47.04,
+"sharePct": 24.87,
+"ch24": -14.94,
+"avgBuy": 3.269504619106635e-06,
+"vsBuyPct": 0,
+"reserveUsd": 2420.55,
+"listed": false
+},
+{
+"symbol": "Milwaukee",
+"valueUsd": 37.89,
+"sharePct": 20.03,
+"ch24": -85.55,
+"avgBuy": 3.2614146620994182e-06,
+"vsBuyPct": -0.07,
+"reserveUsd": 1846.72,
+"listed": false
+},
+{
+"symbol": "PUMP",
+"valueUsd": 0.55,
+"sharePct": 0.29,
+"ch24": 0.09,
+"avgBuy": 0.003282350910587548,
+"vsBuyPct": -28.85,
+"reserveUsd": 13913818.78,
+"listed": true
+},
+{
+"symbol": "NVDAx",
+"valueUsd": 0.14,
+"sharePct": 0.07,
+"ch24": 2.79,
+"avgBuy": 210.10826765038115,
+"vsBuyPct": -39.19,
+"reserveUsd": 3960052.04,
+"listed": true
+},
+{
+"symbol": "AVGOx",
+"valueUsd": 0.11,
+"sharePct": 0.06,
+"ch24": 10.4,
+"avgBuy": 346.6061130738222,
+"vsBuyPct": 0.63,
+"reserveUsd": 220961.73,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "HiMSSzzwkZkrXJ4PGVJRdtfLaANeAztjjcgk5Dxe7Lwx",
+"name": "Hims & Hers Health",
+"valueUsd": 0.09
+},
+{
+"mint": "TTWofwAge91oFhZs7kpQdyrVRkmevgM88xijGvQFbKo",
+"name": "Take-Two Interactive Software",
+"valueUsd": 0
+},
+{
+"mint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+"name": "Apple",
+"valueUsd": 0.08
+},
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"name": "Nvidia",
+"valueUsd": 0.14
+},
+{
+"mint": "XsgSaSvNSqLTtFuyWPBhK9196Xb9Bbdyjj4fH3cPJGo",
+"name": "Broadcom",
+"valueUsd": 0.11
+}
+],
+"whys": [
+{
+"mint": "EfTrdfCYteiDUhpvfx4AyN1rc4XAbRCU52oTg9Sbpump",
+"symbol": "Milwaukee",
+"valueUsd": 37.89,
+"change24hPct": -85.55,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "Fb84piiyeXFTqFXfwZtM4tfYKYbnEGAXquADmqXgN5tN",
+"symbol": "David",
+"valueUsd": 103.01,
+"change24hPct": 175.96,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "GTh1u15pmSYh4hCfNiYeKXUJDo6mAn7a7TvYsFAv5nh3",
+"symbol": "LITTLEBIRD",
+"valueUsd": 47.04,
+"change24hPct": -14.94,
+"answer": "big_sells_dominate",
+"verdict": "Big sells outweighed big buys: $465.01 sold against $187.08 bought in 24 hours"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"87",
+"184 tokens",
+"47%",
+"$97.16",
+"$42.38",
+"+$4,342.59"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"48 hours",
+"11 hours",
+"23 losing sales",
+"17 winning sales",
+"18%",
+"$621.62"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"10",
+"23 losing sales",
+"24 hours",
+"$1,212.37"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"3 tokens",
+"23%",
+"$226.16",
+"\u221290%",
+"$14.10"
+]
+}
+]
+},
+"emptyAccounts": 244,
+"rentSol": 0.43,
+"simulated": "C move + new rule"
+},
+{
+"label": "jup-1",
+"asOf": "2026-12-12T08:12:53.435Z",
+"totalUsd": 219.69,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 219.59,
+"sharePct": 99.95,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "USDC",
+"valueUsd": 0.1,
+"sharePct": 0.05,
+"ch24": 0.04,
+"avgBuy": 0.9991377513254975,
+"vsBuyPct": 0.21,
+"reserveUsd": 296417221.98,
+"listed": true
+}
+],
+"hidden": [
+{
+"symbol": "N/A",
+"valueUsd": 1666.59,
+"reserveUsd": 0,
+"reason": "thin"
+}
+],
+"rwa": [],
+"whys": [
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 219.59,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+"symbol": "USDC",
+"valueUsd": 0.1,
+"change24hPct": 0.04,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "too_few",
+"complete": true,
+"findings": []
+},
+"emptyAccounts": 29,
+"rentSol": 0.02,
+"simulated": "A not counted"
+},
+{
+"label": "aapl-6",
+"asOf": "2026-12-12T08:14:10.935Z",
+"totalUsd": 268.81,
+"top": [
+{
+"symbol": "STONKERAGE",
+"valueUsd": 45.7,
+"sharePct": 17,
+"ch24": -0.36,
+"avgBuy": 1.414365657171103e-05,
+"vsBuyPct": -45.11,
+"reserveUsd": 2932.07,
+"listed": false
+},
+{
+"symbol": "Christmax",
+"valueUsd": 37.63,
+"sharePct": 14,
+"ch24": -2.03,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 7617.66,
+"listed": false
+},
+{
+"symbol": "ELON",
+"valueUsd": 35.31,
+"sharePct": 13.14,
+"ch24": -3.58,
+"avgBuy": 0.0001645089956100496,
+"vsBuyPct": -77.62,
+"reserveUsd": 9428,
+"listed": false
+},
+{
+"symbol": "SOL",
+"valueUsd": 35.25,
+"sharePct": 13.11,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "Blip",
+"valueUsd": 33.69,
+"sharePct": 12.53,
+"ch24": -46.56,
+"avgBuy": 6.584248102168841e-05,
+"vsBuyPct": -47.49,
+"reserveUsd": 9821.29,
+"listed": true
+},
+{
+"symbol": "Jesus",
+"valueUsd": 33.26,
+"sharePct": 12.37,
+"ch24": -34.44,
+"avgBuy": 9.987651473587566e-05,
+"vsBuyPct": -25.54,
+"reserveUsd": 12892.81,
+"listed": false
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "2V1VcRwbu9qpdfApnZ8iMwX8dTjZJK8eRy55jR5Upump",
+"symbol": "Blip",
+"valueUsd": 33.69,
+"change24hPct": -46.56,
+"answer": "holders_falling",
+"verdict": "Holders are leaving: -6.2% holders in 24 hours"
+},
+{
+"mint": "4nudep46jxo3zfFX17dtVGDSrw2PGGHuVioxXLbypump",
+"symbol": "Jesus",
+"valueUsd": 33.26,
+"change24hPct": -34.44,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "2Lw9FQA1iAwg5Wo1NTh8GTs3zmVQc7XHGBbexqZgqtWJ",
+"symbol": "hello",
+"valueUsd": 28.31,
+"change24hPct": -35.67,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "5Tg69VASHq7HYet48q5wQYdj3dP6wTsWNey9Dak6JUEU",
+"symbol": "STONKERAGE",
+"valueUsd": 45.7,
+"change24hPct": -0.36,
+"answer": "one_wallet_sold",
+"verdict": "One wallet sold $95.16 net, 25% of the pool's trading in 24 hours"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "rebuy_after_loss",
+"facts": [
+"7",
+"18 losing sales",
+"24 hours",
+"$156.16"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"9 tokens",
+"55%",
+"$376.73",
+"\u221216%",
+"$292.52"
+]
+}
+]
+},
+"emptyAccounts": 3,
+"rentSol": 0.02,
+"simulated": "B paid vs now"
+},
+{
+"label": "bonk-1",
+"asOf": "2026-12-12T08:12:51.504Z",
+"totalUsd": 330.54,
+"top": [
+{
+"symbol": "USDC",
+"valueUsd": 240.84,
+"sharePct": 72.86,
+"ch24": 0.04,
+"avgBuy": 1.0014027220569366,
+"vsBuyPct": -0.02,
+"reserveUsd": 296401525.55,
+"listed": true
+},
+{
+"symbol": "RAY",
+"valueUsd": 79.72,
+"sharePct": 24.12,
+"ch24": 0.09,
+"avgBuy": 1.2780834651748085,
+"vsBuyPct": -10.86,
+"reserveUsd": 6601014.04,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 9.94,
+"sharePct": 3.01,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "JUP",
+"valueUsd": 0.04,
+"sharePct": 0.01,
+"ch24": 3.3,
+"avgBuy": 0.23476371132958096,
+"vsBuyPct": -16.32,
+"reserveUsd": 3059215.13,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+"symbol": "USDC",
+"valueUsd": 240.84,
+"change24hPct": 0.04,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+"symbol": "RAY",
+"valueUsd": 79.72,
+"change24hPct": 0.09,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 9.94,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"8",
+"9 tokens",
+"89%",
+"$127.95",
+"$24.91",
+"+$998.70"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"20 hours",
+"3.8 hours",
+"37 losing sales",
+"18 winning sales",
+"4%",
+"$145.70"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"32",
+"37 losing sales",
+"24 hours",
+"$3,668.95"
+]
+},
+{
+"id": "concentration",
+"facts": [
+"RAY",
+"51%",
+"$3,736.06",
+"$7,376.83"
+]
+}
+]
+},
+"emptyAccounts": 2,
+"rentSol": 0.01,
+"simulated": "D held losers"
+},
+{
+"label": "ex-memes",
+"asOf": "2026-12-12T08:12:50.720Z",
+"totalUsd": 471.28,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 439.28,
+"sharePct": 93.21,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "USDC",
+"valueUsd": 31.98,
+"sharePct": 6.79,
+"ch24": 0.04,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 296401525.55,
+"listed": true
+},
+{
+"symbol": "HIGGSFIELD",
+"valueUsd": 0.02,
+"sharePct": 0,
+"ch24": 1.86,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 249709.81,
+"listed": false
+},
+{
+"symbol": "Hanami",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 324.66,
+"listed": false
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 439.28,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+"symbol": "USDC",
+"valueUsd": 31.98,
+"change24hPct": 0.04,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "Pre2ce4UVGe12icCHmg8Q1DLg2pYoQ6688ewYB1dnFZ",
+"symbol": "HIGGSFIELD",
+"valueUsd": 0.02,
+"change24hPct": 1.86,
+"answer": "one_wallet_bought",
+"verdict": "One wallet bought $3,915.99 net, 54% of the pool's trading in 24 hours"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "rebuy_after_loss",
+"facts": [
+"49",
+"183 losing sales",
+"24 hours",
+"$16,296.81"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"11 tokens",
+"38%",
+"$2,173.54",
+"\u221290%",
+"$212.57"
+]
+}
+]
+},
+"emptyAccounts": 38,
+"rentSol": 0.07,
+"simulated": "D added to fallers"
+},
+{
+"label": "punch-1",
+"asOf": "2026-12-12T08:12:59.009Z",
+"totalUsd": 517.66,
+"top": [
+{
+"symbol": "BEAT",
+"valueUsd": 420.08,
+"sharePct": 81.15,
+"ch24": 2291.88,
+"avgBuy": 0.0006350867177718122,
+"vsBuyPct": -4.02,
+"reserveUsd": 57234.6,
+"listed": false
+},
+{
+"symbol": "Punch",
+"valueUsd": 93.52,
+"sharePct": 18.07,
+"ch24": 323.88,
+"avgBuy": 0.0025680141222181275,
+"vsBuyPct": 4.76,
+"reserveUsd": 325324.6,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 3.08,
+"sharePct": 0.59,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "ANT",
+"valueUsd": 0.56,
+"sharePct": 0.11,
+"ch24": 5.56,
+"avgBuy": 121.3792299440772,
+"vsBuyPct": -0.11,
+"reserveUsd": 2609128.37,
+"listed": false
+},
+{
+"symbol": "WBTC",
+"valueUsd": 0.15,
+"sharePct": 0.03,
+"ch24": 2.21,
+"avgBuy": 46978.854932651775,
+"vsBuyPct": 1.19,
+"reserveUsd": 4520046.28,
+"listed": true
+},
+{
+"symbol": "NVDAx",
+"valueUsd": 0.1,
+"sharePct": 0.02,
+"ch24": 2.79,
+"avgBuy": 156.85180304665857,
+"vsBuyPct": -18.55,
+"reserveUsd": 3960052.04,
+"listed": true
+}
+],
+"hidden": [
+{
+"symbol": "TWO",
+"valueUsd": 2.95,
+"reserveUsd": 0.001606568,
+"reason": "thin"
+}
+],
+"rwa": [
+{
+"mint": "HiMSSzzwkZkrXJ4PGVJRdtfLaANeAztjjcgk5Dxe7Lwx",
+"name": "Hims & Hers Health",
+"valueUsd": 0
+},
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"name": "Nvidia",
+"valueUsd": 0.1
+}
+],
+"whys": [
+{
+"mint": "3yEaiiDXzAsvSkEpoksMH6UPMhoMym1bwDTfqyd4pump",
+"symbol": "BEAT",
+"valueUsd": 420.08,
+"change24hPct": 2291.88,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+"symbol": "Punch",
+"valueUsd": 93.52,
+"change24hPct": 323.88,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 3.08,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"72",
+"129 tokens",
+"56%",
+"$125.16",
+"$84.79",
+"+$4,178.74"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"12 hours",
+"2.6 hours",
+"80 losing sales",
+"66 winning sales",
+"19%",
+"$4,177.74"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"35",
+"80 losing sales",
+"24 hours",
+"$5,145.23"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"19 tokens",
+"47%",
+"$4,598.91",
+"\u221280%",
+"$1,365.61"
+]
+}
+]
+},
+"emptyAccounts": 66,
+"rentSol": 0.06,
+"simulated": "C move + new rule"
+},
+{
+"label": "crcl-3",
+"asOf": "2026-12-12T08:14:14.465Z",
+"totalUsd": 864.12,
+"top": [
+{
+"symbol": "SPCXx",
+"valueUsd": 290.34,
+"sharePct": 33.6,
+"ch24": 7.39,
+"avgBuy": 134.09897325053484,
+"vsBuyPct": 7.96,
+"reserveUsd": 1795917.3,
+"listed": true
+},
+{
+"symbol": "GOOGLx",
+"valueUsd": 272.42,
+"sharePct": 31.53,
+"ch24": 0.72,
+"avgBuy": 273.596227438372,
+"vsBuyPct": -0.86,
+"reserveUsd": 1254791.64,
+"listed": true
+},
+{
+"symbol": "QQQx",
+"valueUsd": 113.25,
+"sharePct": 13.11,
+"ch24": 3.22,
+"avgBuy": 637.8188902997206,
+"vsBuyPct": 1.43,
+"reserveUsd": 1777112.54,
+"listed": true
+},
+{
+"symbol": "SPYx",
+"valueUsd": 60.82,
+"sharePct": 7.04,
+"ch24": 1.97,
+"avgBuy": 724.8157493885994,
+"vsBuyPct": -1.19,
+"reserveUsd": 2621945.16,
+"listed": true
+},
+{
+"symbol": "CRCLx",
+"valueUsd": 40,
+"sharePct": 4.63,
+"ch24": 0.91,
+"avgBuy": 45.16952744408913,
+"vsBuyPct": -0.08,
+"reserveUsd": 2382473.45,
+"listed": true
+},
+{
+"symbol": "HOODx",
+"valueUsd": 29.55,
+"sharePct": 3.42,
+"ch24": 0.66,
+"avgBuy": 68.30152779869404,
+"vsBuyPct": -0.65,
+"reserveUsd": 414787.9,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+"name": "SpaceX",
+"valueUsd": 290.34
+},
+{
+"mint": "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
+"name": "Coinbase",
+"valueUsd": 20.39
+},
+{
+"mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+"name": "Alphabet Class A",
+"valueUsd": 272.42
+},
+{
+"mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+"name": "SPDR S&P 500 ETF Trust",
+"valueUsd": 60.82
+},
+{
+"mint": "XsqgsbXwWogGJsNcVZ3TyVouy2MbTkfCFhCGGGcQZ2p",
+"name": "Visa",
+"valueUsd": 9.92
+},
+{
+"mint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+"name": "Circle Internet Group",
+"valueUsd": 40
+},
+{
+"mint": "XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg",
+"name": "Robinhood Markets",
+"valueUsd": 29.55
+}
+],
+"whys": [
+{
+"mint": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+"symbol": "SPCXx",
+"valueUsd": 290.34,
+"change24hPct": 7.39,
+"answer": "same",
+"verdict": "SpaceX itself moved: its other tokenized versions moved +6.1% over the day too (the middle of 11), so this is the price of SpaceX, not this token's own market."
+},
+{
+"mint": "Xs8S1uUs1zvS2p7iwtsG3b6fkhpvmwz4GYU3gWAmWHZ",
+"symbol": "QQQx",
+"valueUsd": 113.25,
+"change24hPct": 3.22,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+"symbol": "GOOGLx",
+"valueUsd": 272.42,
+"change24hPct": 0.72,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"3",
+"5 tokens",
+"60%",
+"$27.38",
+"$1.62",
+"+$78.91"
+]
+}
+]
+},
+"emptyAccounts": 11,
+"rentSol": 0.03,
+"simulated": "F stock moved"
+},
+{
+"label": "punch-3",
+"asOf": "2026-12-12T08:12:59.412Z",
+"totalUsd": 919.84,
+"top": [
+{
+"symbol": "Punch",
+"valueUsd": 916.02,
+"sharePct": 99.58,
+"ch24": 323.88,
+"avgBuy": 0.0027115554464908816,
+"vsBuyPct": -0.8,
+"reserveUsd": 325324.6,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 2.78,
+"sharePct": 0.3,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "ANTHRP",
+"valueUsd": 0.86,
+"sharePct": 0.09,
+"ch24": 7.51,
+"avgBuy": 819.2077272799272,
+"vsBuyPct": -3.22,
+"reserveUsd": 2375175.23,
+"listed": true
+},
+{
+"symbol": "PIPI",
+"valueUsd": 0.09,
+"sharePct": 0.01,
+"ch24": 3.49,
+"avgBuy": 0.001346236243821614,
+"vsBuyPct": -99.21,
+"reserveUsd": 7604.18,
+"listed": false
+},
+{
+"symbol": "WBTC",
+"valueUsd": 0.08,
+"sharePct": 0.01,
+"ch24": 2.68,
+"avgBuy": 48583.626282448095,
+"vsBuyPct": -2.23,
+"reserveUsd": 4520046.28,
+"listed": true
+},
+{
+"symbol": "SPCX",
+"valueUsd": 0.01,
+"sharePct": 0,
+"ch24": 5.91,
+"avgBuy": 165.0119819142646,
+"vsBuyPct": -12.69,
+"reserveUsd": 3701285.42,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "Pren1FvFX6J3E4kXhJuCiAD5aDmGEb7qJRncwA8Lkhw",
+"name": "Anthropic (Pre-IPO)",
+"valueUsd": 0.86
+},
+{
+"mint": "SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb",
+"name": "SpaceX",
+"valueUsd": 0.01
+}
+],
+"whys": [
+{
+"mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+"symbol": "Punch",
+"valueUsd": 916.02,
+"change24hPct": 323.88,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 2.78,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "Pren1FvFX6J3E4kXhJuCiAD5aDmGEb7qJRncwA8Lkhw",
+"symbol": "ANTHRP",
+"valueUsd": 0.86,
+"change24hPct": 7.51,
+"answer": "sector_move",
+"verdict": "It moved with its sector: the Prestocks sector rose 15% in 24 hours"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"27",
+"77 tokens",
+"35%",
+"$295.40",
+"$208.22",
+"\u2212$2,435.09"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"15 hours",
+"3.3 hours",
+"23 losing sales",
+"9 winning sales",
+"18%",
+"$3,450.36"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"2",
+"23 losing sales",
+"24 hours",
+"$1,450.49"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"4 tokens",
+"33%",
+"$1,129.59",
+"\u221276%",
+"$868.17"
+]
+}
+]
+},
+"emptyAccounts": 63,
+"rentSol": 0.15,
+"simulated": "C move + new rule"
+},
+{
+"label": "wif-3",
+"asOf": "2026-12-12T08:12:53.050Z",
+"totalUsd": 986.77,
+"top": [
+{
+"symbol": "Bonk",
+"valueUsd": 523.18,
+"sharePct": 53.02,
+"ch24": 4.01,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 1301733.78,
+"listed": true
+},
+{
+"symbol": "USDC",
+"valueUsd": 463.54,
+"sharePct": 46.98,
+"ch24": 0.04,
+"avgBuy": 1.0007874064067661,
+"vsBuyPct": 0.05,
+"reserveUsd": 296417221.98,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 0.05,
+"sharePct": 0.01,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+"symbol": "Bonk",
+"valueUsd": 523.18,
+"change24hPct": 4.01,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+"symbol": "USDC",
+"valueUsd": 463.54,
+"change24hPct": 0.04,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 0.05,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "too_few",
+"complete": true,
+"findings": []
+},
+"emptyAccounts": 7,
+"rentSol": 0.02,
+"simulated": "E concentration"
+},
+{
+"label": "pump-2",
+"asOf": "2026-12-12T08:14:16.177Z",
+"totalUsd": 1522.01,
+"top": [
+{
+"symbol": "SCAT",
+"valueUsd": 210.49,
+"sharePct": 13.83,
+"ch24": -67.06,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 2994.96,
+"listed": false
+},
+{
+"symbol": "WSB",
+"valueUsd": 175.81,
+"sharePct": 11.55,
+"ch24": -26.57,
+"avgBuy": 2.2565366763341206e-05,
+"vsBuyPct": -10.65,
+"reserveUsd": 8505.36,
+"listed": false
+},
+{
+"symbol": "BROK",
+"valueUsd": 174.33,
+"sharePct": 11.45,
+"ch24": 332.41,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 3095.88,
+"listed": false
+},
+{
+"symbol": "SOL",
+"valueUsd": 149.95,
+"sharePct": 9.85,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "ASTRA",
+"valueUsd": 123.36,
+"sharePct": 8.11,
+"ch24": -73.51,
+"avgBuy": 7.180078162672034e-05,
+"vsBuyPct": -3.57,
+"reserveUsd": 12550.83,
+"listed": false
+},
+{
+"symbol": "BIZCAT",
+"valueUsd": 92.83,
+"sharePct": 6.1,
+"ch24": -10.43,
+"avgBuy": 2.8836284080662168e-05,
+"vsBuyPct": 96.6,
+"reserveUsd": 9464.53,
+"listed": false
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "PreweJYECqtQwBtpxHL171nL2K6umo692gTm7Q3rpgF",
+"name": "OpenAI (Pre-IPO)",
+"valueUsd": 0.04
+},
+{
+"mint": "SPCXxcqXj6e5dJDVNovHN8744zkbhM2bYudU45BimGb",
+"name": "SpaceX",
+"valueUsd": 2.16
+}
+],
+"whys": [
+{
+"mint": "AZe5XrrchHbaRAaD3wCsjJkpFyWk5ZWofcyHQgM4SNwH",
+"symbol": "SCAT",
+"valueUsd": 210.49,
+"change24hPct": -67.06,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "52DmDqSRnvB359sQWmiHL7dmszjB6ikBMNjAL8ypump",
+"symbol": "ASTRA",
+"valueUsd": 123.36,
+"change24hPct": -73.51,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "2BDq4AaQHqNZ9oTDwqcNwVVvXDLX5MDtCNVqYyNbpump",
+"symbol": "BROK",
+"valueUsd": 174.33,
+"change24hPct": 332.41,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "B82PFKmT4aM38EUUqVoZs6sZdAfxDHHrB6DSXxCKpump",
+"symbol": "WSB",
+"valueUsd": 175.81,
+"change24hPct": -26.57,
+"answer": "big_sells_dominate",
+"verdict": "Big sells outweighed big buys: $1,313.48 sold against $481.66 bought in 24 hours"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "hold_losers",
+"facts": [
+"39 minutes",
+"15 minutes",
+"119 losing sales",
+"75 winning sales",
+"25%",
+"$9,705.61"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"31",
+"119 losing sales",
+"24 hours",
+"$14,459.00"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"16 tokens",
+"39%",
+"$2,366.39",
+"\u221287%",
+"$621.34"
+]
+}
+]
+},
+"emptyAccounts": 15,
+"rentSol": 0.06,
+"simulated": "B paid vs now"
+},
+{
+"label": "aapl-3",
+"asOf": "2026-12-12T08:14:07.367Z",
+"totalUsd": 1540.55,
+"top": [
+{
+"symbol": "TSLAx",
+"valueUsd": 1015.58,
+"sharePct": 65.92,
+"ch24": 2.71,
+"avgBuy": 321.4550148299927,
+"vsBuyPct": 9.58,
+"reserveUsd": 2006366.68,
+"listed": true
+},
+{
+"symbol": "NVDAx",
+"valueUsd": 524.97,
+"sharePct": 34.08,
+"ch24": 3.12,
+"avgBuy": 163.19101041448224,
+"vsBuyPct": -21.71,
+"reserveUsd": 3960052.04,
+"listed": true
+},
+{
+"symbol": "USDC",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.04,
+"avgBuy": 1.001224873386419,
+"vsBuyPct": 0,
+"reserveUsd": 296417221.98,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+"name": "Tesla",
+"valueUsd": 1015.58
+},
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"name": "Nvidia",
+"valueUsd": 524.97
+}
+],
+"whys": [
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"symbol": "NVDAx",
+"valueUsd": 524.97,
+"change24hPct": 3.12,
+"answer": "same",
+"verdict": "Nvidia itself moved: its other tokenized versions moved +3.1% over the day too (the middle of 11), so this is the price of Nvidia, not this token's own market."
+},
+{
+"mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+"symbol": "TSLAx",
+"valueUsd": 1015.58,
+"change24hPct": 2.71,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"6",
+"7 tokens",
+"86%",
+"$23.58",
+"$1.61",
+"+$139.88"
+]
+}
+]
+},
+"emptyAccounts": 10,
+"rentSol": 0.02,
+"simulated": "B paid vs now (one)"
+},
+{
+"label": "jito-1",
+"asOf": "2026-12-12T08:12:59.602Z",
+"totalUsd": 2728.99,
+"top": [
+{
+"symbol": "hyUSD",
+"valueUsd": 2656.68,
+"sharePct": 97.35,
+"ch24": -12.86,
+"avgBuy": 0.9800217527587787,
+"vsBuyPct": -11.06,
+"reserveUsd": 84625.25,
+"listed": true
+},
+{
+"symbol": "LEAN",
+"valueUsd": 65.88,
+"sharePct": 2.41,
+"ch24": 19.77,
+"avgBuy": 0.00026534225867642594,
+"vsBuyPct": 162.48,
+"reserveUsd": 72098,
+"listed": false
+},
+{
+"symbol": "SOL",
+"valueUsd": 6.43,
+"sharePct": 0.24,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "PRIME",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.72,
+"avgBuy": 1.0523541095208229,
+"vsBuyPct": 2.38,
+"reserveUsd": 2206992.87,
+"listed": true
+},
+{
+"symbol": "sUSD.infra",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.01,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 367416.45,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "5YMkXAYccHSGnHn9nob9xEvv6Pvka9DZWH7nTbotTu9E",
+"symbol": "hyUSD",
+"valueUsd": 2656.68,
+"change24hPct": -12.86,
+"answer": "one_wallet_sold",
+"verdict": "One wallet sold $727,911.70 net, 70% of the pool's trading in 24 hours"
+},
+{
+"mint": "B2HU7PEkoKmhkMhfZa5tFN3YJdwLeLq6Fg85saoo111",
+"symbol": "LEAN",
+"valueUsd": 65.88,
+"change24hPct": 19.77,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 6.43,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"14",
+"16 tokens",
+"88%",
+"$9,719.08",
+"$8.18",
+"+$136,050.72"
+]
+}
+]
+},
+"emptyAccounts": 26,
+"rentSol": 0.08,
+"simulated": "C move + cause"
+},
+{
+"label": "tsla-4",
+"asOf": "2026-12-12T08:12:54.448Z",
+"totalUsd": 4031.09,
+"top": [
+{
+"symbol": "STONKS",
+"valueUsd": 958.34,
+"sharePct": 23.77,
+"ch24": 0,
+"avgBuy": 5.36689939930843e-06,
+"vsBuyPct": 1968.15,
+"reserveUsd": 2162.6,
+"listed": false
+},
+{
+"symbol": "114514",
+"valueUsd": 138.18,
+"sharePct": 3.43,
+"ch24": 17.63,
+"avgBuy": 0.00037149241578061015,
+"vsBuyPct": -25.61,
+"reserveUsd": 41619.07,
+"listed": false
+},
+{
+"symbol": "PCAT",
+"valueUsd": 112.15,
+"sharePct": 2.78,
+"ch24": 17.1,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 3884.47,
+"listed": true
+},
+{
+"symbol": "DODO",
+"valueUsd": 101.98,
+"sharePct": 2.53,
+"ch24": 0,
+"avgBuy": 2.9726479764442918e-06,
+"vsBuyPct": 12.31,
+"reserveUsd": 1646.4,
+"listed": false
+},
+{
+"symbol": "GOAT",
+"valueUsd": 88.81,
+"sharePct": 2.2,
+"ch24": -6.93,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 1712.32,
+"listed": false
+},
+{
+"symbol": "BOBO",
+"valueUsd": 78.69,
+"sharePct": 1.95,
+"ch24": 0,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 1743.65,
+"listed": false
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "Pren1FvFX6J3E4kXhJuCiAD5aDmGEb7qJRncwA8Lkhw",
+"name": "Anthropic (Pre-IPO)",
+"valueUsd": 53.77
+},
+{
+"mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+"name": "Tesla",
+"valueUsd": 3.62
+}
+],
+"whys": [
+{
+"mint": "AGdGTQa8iRnSx4fQJehWo4Xwbh1bzTazs55R6Jwupump",
+"symbol": "114514",
+"valueUsd": 138.18,
+"change24hPct": 17.63,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "3dejiWxvpL6QH63rBE38fSrVbna8pVrKbmbPPDke7wuH",
+"symbol": "PCAT",
+"valueUsd": 112.15,
+"change24hPct": 17.1,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "8tbPGyDrk6wZ8jU9DKXJCUctrvzuxcvys2XsagLCfTT",
+"symbol": "STONKS",
+"valueUsd": 958.34,
+"change24hPct": 0,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": []
+},
+"emptyAccounts": 359,
+"rentSol": 1.38,
+"simulated": "A thin market"
+},
+{
+"label": "ex-bigbet",
+"asOf": "2026-12-12T08:12:51.271Z",
+"totalUsd": 5141.22,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 5141.08,
+"sharePct": 100,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "MAGA",
+"valueUsd": 0.14,
+"sharePct": 0,
+"ch24": 0,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 562.93,
+"listed": false
+},
+{
+"symbol": "jam",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": 0.94,
+"avgBuy": 0.0023747138277044662,
+"vsBuyPct": -98.51,
+"reserveUsd": 52336.82,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 5141.08,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "7664XvGYQWPg2zMS1CUKpGbh7Y8Rnh4E3Fgwj6bZruC2",
+"symbol": "MAGA",
+"valueUsd": 0.14,
+"change24hPct": 0,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"56",
+"100 tokens",
+"56%",
+"$1,151.51",
+"$1,545.41",
+"\u2212$3,513.42"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"3.5 hours",
+"1.8 hours",
+"141 losing sales",
+"182 winning sales",
+"6%",
+"$4,934.66"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"96",
+"141 losing sales",
+"24 hours",
+"$93,747.87"
+]
+}
+]
+},
+"emptyAccounts": 110,
+"rentSol": 0.33,
+"simulated": "D held losers"
+},
+{
+"label": "spy-2",
+"asOf": "2026-12-12T08:12:55.280Z",
+"totalUsd": 5843.65,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 5843.65,
+"sharePct": 100,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 5843.65,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "too_few",
+"complete": true,
+"findings": []
+},
+"emptyAccounts": 3,
+"rentSol": 0,
+"simulated": "NOTHING"
+},
+{
+"label": "crcl-4",
+"asOf": "2026-12-12T08:14:15.021Z",
+"totalUsd": 11293,
+"top": [
+{
+"symbol": "CRCLx",
+"valueUsd": 11288.92,
+"sharePct": 99.96,
+"ch24": 0.91,
+"avgBuy": 61.36659612117742,
+"vsBuyPct": -26.46,
+"reserveUsd": 2382473.45,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 4.08,
+"sharePct": 0.04,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "USDC",
+"valueUsd": 0,
+"sharePct": 0,
+"ch24": -0.11,
+"avgBuy": 1.0006632004017164,
+"vsBuyPct": -0.09,
+"reserveUsd": 296417221.98,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+"name": "Circle Internet Group",
+"valueUsd": 11288.92
+}
+],
+"whys": [
+{
+"mint": "XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1",
+"symbol": "CRCLx",
+"valueUsd": 11288.92,
+"change24hPct": 0.91,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 4.08,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "too_few",
+"complete": true,
+"findings": []
+},
+"emptyAccounts": 2,
+"rentSol": 0.01,
+"simulated": "B paid vs now"
+},
+{
+"label": "aapl-5",
+"asOf": "2026-12-12T08:14:09.513Z",
+"totalUsd": 20925.6,
+"top": [
+{
+"symbol": "METAx",
+"valueUsd": 8409.29,
+"sharePct": 40.19,
+"ch24": 7.69,
+"avgBuy": 653.4154439466545,
+"vsBuyPct": 5.61,
+"reserveUsd": 704266.25,
+"listed": true
+},
+{
+"symbol": "USDC",
+"valueUsd": 5602.39,
+"sharePct": 26.77,
+"ch24": 0.04,
+"avgBuy": 1.0003198974950924,
+"vsBuyPct": 0.09,
+"reserveUsd": 296417221.98,
+"listed": true
+},
+{
+"symbol": "AAPLx",
+"valueUsd": 3187.68,
+"sharePct": 15.23,
+"ch24": -0.34,
+"avgBuy": 348.80724051875137,
+"vsBuyPct": -2.18,
+"reserveUsd": 465461.27,
+"listed": true
+},
+{
+"symbol": "NVDAx",
+"valueUsd": 2835.52,
+"sharePct": 13.55,
+"ch24": 3.12,
+"avgBuy": 176.9848301321616,
+"vsBuyPct": -27.81,
+"reserveUsd": 3960052.04,
+"listed": true
+},
+{
+"symbol": "SPYx",
+"valueUsd": 880.29,
+"sharePct": 4.21,
+"ch24": 2.08,
+"avgBuy": 751.3731045105218,
+"vsBuyPct": -4.7,
+"reserveUsd": 2621945.16,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 10.43,
+"sharePct": 0.05,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
+"name": "Meta Platforms",
+"valueUsd": 8409.29
+},
+{
+"mint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+"name": "Apple",
+"valueUsd": 3187.68
+},
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"name": "Nvidia",
+"valueUsd": 2835.52
+},
+{
+"mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+"name": "SPDR S&P 500 ETF Trust",
+"valueUsd": 880.29
+}
+],
+"whys": [
+{
+"mint": "Xsa62P5mvPszXL1krVUnU5ar38bBSVcWAB6fmPCo5Zu",
+"symbol": "METAx",
+"valueUsd": 8409.29,
+"change24hPct": 7.69,
+"answer": "same",
+"verdict": "Meta Platforms itself moved: its other tokenized versions moved +8.0% over the day too (the middle of 10), so this is the price of Meta Platforms, not this token's own market."
+},
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"symbol": "NVDAx",
+"valueUsd": 2835.52,
+"change24hPct": 3.12,
+"answer": "same",
+"verdict": "Nvidia itself moved: its other tokenized versions moved +3.1% over the day too (the middle of 11), so this is the price of Nvidia, not this token's own market."
+},
+{
+"mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+"symbol": "USDC",
+"valueUsd": 5602.39,
+"change24hPct": 0.04,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp",
+"symbol": "AAPLx",
+"valueUsd": 3187.68,
+"change24hPct": -0.34,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "hold_losers",
+"facts": [
+"35 hours",
+"15 hours",
+"79 losing sales",
+"27 winning sales",
+"2%",
+"$245.25"
+]
+},
+{
+"id": "rebuy_after_loss",
+"facts": [
+"60",
+"79 losing sales",
+"24 hours",
+"$30,983.01"
+]
+}
+]
+},
+"emptyAccounts": 1,
+"rentSol": 0.01,
+"simulated": "B paid vs now (one)"
+},
+{
+"label": "mstr-2",
+"asOf": "2026-12-12T08:14:12.388Z",
+"totalUsd": 27280.19,
+"top": [
+{
+"symbol": "NOS",
+"valueUsd": 5599.05,
+"sharePct": 20.52,
+"ch24": 0.25,
+"avgBuy": 0.2895988926760207,
+"vsBuyPct": -3.33,
+"reserveUsd": 445246.81,
+"listed": true
+},
+{
+"symbol": "PUMP",
+"valueUsd": 3045.96,
+"sharePct": 11.17,
+"ch24": 0.09,
+"avgBuy": 0.002884409629486257,
+"vsBuyPct": -19.04,
+"reserveUsd": 13913818.78,
+"listed": true
+},
+{
+"symbol": "RAY",
+"valueUsd": 2280.86,
+"sharePct": 8.36,
+"ch24": -0.37,
+"avgBuy": 0.988419003375189,
+"vsBuyPct": 15.01,
+"reserveUsd": 6601014.04,
+"listed": true
+},
+{
+"symbol": "GEOD(SOL)",
+"valueUsd": 2264.33,
+"sharePct": 8.3,
+"ch24": -1.92,
+"avgBuy": 0.18605478642258652,
+"vsBuyPct": 0.51,
+"reserveUsd": 417833.87,
+"listed": true
+},
+{
+"symbol": "GRIFFAIN",
+"valueUsd": 1835.83,
+"sharePct": 6.73,
+"ch24": 2.94,
+"avgBuy": 0.01160018147118039,
+"vsBuyPct": -27.67,
+"reserveUsd": 883147.63,
+"listed": true
+},
+{
+"symbol": "VIRTUAL",
+"valueUsd": 1307.13,
+"sharePct": 4.79,
+"ch24": 1.95,
+"avgBuy": 0.511642285641657,
+"vsBuyPct": -48.91,
+"reserveUsd": 1371212.52,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+"name": "Strategy",
+"valueUsd": 682.66
+}
+],
+"whys": [
+{
+"mint": "nosXBVoaCTtYdLvKY6Csb4AC8JCdQKKAaWYtx2ZMoo7",
+"symbol": "NOS",
+"valueUsd": 5599.05,
+"change24hPct": 0.25,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+},
+{
+"mint": "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
+"symbol": "PUMP",
+"valueUsd": 3045.96,
+"change24hPct": 0.09,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R",
+"symbol": "RAY",
+"valueUsd": 2280.86,
+"change24hPct": -0.37,
+"answer": "small",
+"verdict": "A small move for one day: nothing in its trades, holders, news or sector stands out."
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"44",
+"92 tokens",
+"48%",
+"$320.37",
+"$96.78",
+"+$9,450.81"
+]
+},
+{
+"id": "added_to_fallers",
+"facts": [
+"3 tokens",
+"31%",
+"$439.98",
+"\u221223%",
+"$351.88"
+]
+}
+]
+},
+"emptyAccounts": 33,
+"rentSol": 0.16,
+"simulated": "B paid vs now"
+},
+{
+"label": "nvda-3",
+"asOf": "2026-12-12T08:12:58.815Z",
+"totalUsd": 29061.41,
+"top": [
+{
+"symbol": "SI",
+"valueUsd": 26989.36,
+"sharePct": 92.87,
+"ch24": 14.5,
+"avgBuy": 0.0412252122669294,
+"vsBuyPct": -63.16,
+"reserveUsd": 338237.25,
+"listed": true
+},
+{
+"symbol": "SOL",
+"valueUsd": 2067.45,
+"sharePct": 7.11,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "wXMR",
+"valueUsd": 2.18,
+"sharePct": 0.01,
+"ch24": -3.07,
+"avgBuy": 567.6750504123869,
+"vsBuyPct": -41.33,
+"reserveUsd": 585508.57,
+"listed": false
+},
+{
+"symbol": "GRINCH",
+"valueUsd": 0.72,
+"sharePct": 0,
+"ch24": 0.6,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 9780.16,
+"listed": false
+},
+{
+"symbol": "NUMMUS",
+"valueUsd": 0.68,
+"sharePct": 0,
+"ch24": -3.39,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 31259.43,
+"listed": true
+},
+{
+"symbol": "CHICKS",
+"valueUsd": 0.38,
+"sharePct": 0,
+"ch24": 0,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 5281.95,
+"listed": false
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP",
+"symbol": "SI",
+"valueUsd": 26989.36,
+"change24hPct": 14.5,
+"answer": "sector_move",
+"verdict": "It moved with its sector: the Inu sector rose 12% in 24 hours"
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 2067.45,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+},
+{
+"mint": "WXMRyRZhsa19ety5erZhHg4N3xj3EVN92u94422teJp",
+"symbol": "wXMR",
+"valueUsd": 2.18,
+"change24hPct": -3.07,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"61",
+"118 tokens",
+"52%",
+"$13,520.48",
+"$3,716.65",
+"+$612,900.64"
+]
+}
+]
+},
+"emptyAccounts": 44,
+"rentSol": 0.38,
+"simulated": "B paid vs now"
+},
+{
+"label": "bonk-3",
+"asOf": "2026-12-12T08:12:51.962Z",
+"totalUsd": 38167.98,
+"top": [
+{
+"symbol": "WEN",
+"valueUsd": 34650.11,
+"sharePct": 90.78,
+"ch24": 15.69,
+"avgBuy": 2.125301553255479e-05,
+"vsBuyPct": -74.67,
+"reserveUsd": 344644.64,
+"listed": true
+},
+{
+"symbol": "ZEUS",
+"valueUsd": 1577.23,
+"sharePct": 4.13,
+"ch24": -5.52,
+"avgBuy": 0.02100152452703572,
+"vsBuyPct": -81.22,
+"reserveUsd": 66153.18,
+"listed": true
+},
+{
+"symbol": "Bonk",
+"valueUsd": 624.8,
+"sharePct": 1.64,
+"ch24": 4.01,
+"avgBuy": 2.368612340144013e-06,
+"vsBuyPct": -19.65,
+"reserveUsd": 1301733.78,
+"listed": true
+},
+{
+"symbol": "SKR",
+"valueUsd": 503.84,
+"sharePct": 1.32,
+"ch24": 3.75,
+"avgBuy": 0.018002188666421122,
+"vsBuyPct": -53.05,
+"reserveUsd": 494019.41,
+"listed": true
+},
+{
+"symbol": "CASHCAT",
+"valueUsd": 210.69,
+"sharePct": 0.55,
+"ch24": 11.98,
+"avgBuy": 0.04627707382283976,
+"vsBuyPct": 21.13,
+"reserveUsd": 18743.57,
+"listed": false
+},
+{
+"symbol": "FWOG",
+"valueUsd": 153.13,
+"sharePct": 0.4,
+"ch24": 1.68,
+"avgBuy": 0.016864083061575913,
+"vsBuyPct": -84.59,
+"reserveUsd": 2174935.62,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [],
+"whys": [
+{
+"mint": "WENWENvqqNya429ubCdR81ZmD69brwQaaBYY6p3LCpk",
+"symbol": "WEN",
+"valueUsd": 34650.11,
+"change24hPct": 15.69,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+},
+{
+"mint": "ZEUS1aR7aX8DFFJf5QjWj2ftDDdNTroMNGo8YoQm3Gq",
+"symbol": "ZEUS",
+"valueUsd": 1577.23,
+"change24hPct": -5.52,
+"answer": "big_sells_dominate",
+"verdict": "Big sells outweighed big buys: $6,618.23 sold against $3,061.94 bought in 24 hours"
+},
+{
+"mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+"symbol": "Bonk",
+"valueUsd": 624.8,
+"change24hPct": 4.01,
+"answer": "no_clear_cause",
+"verdict": "No clear cause found"
+}
+],
+"trading": {
+"status": "ok",
+"complete": true,
+"findings": [
+{
+"id": "win_rate",
+"facts": [
+"38",
+"55 tokens",
+"69%",
+"$693.72",
+"$1,731.23",
+"\u2212$3,069.69"
+]
+},
+{
+"id": "hold_losers",
+"facts": [
+"2.9 days",
+"19 hours",
+"5 losing sales",
+"12 winning sales",
+"2%",
+"$31.36"
+]
+},
+{
+"id": "concentration",
+"facts": [
+"WEN",
+"64%",
+"$2,057.40",
+"$3,226.67"
+]
+}
+]
+},
+"emptyAccounts": 36,
+"rentSol": 0.23,
+"simulated": "B paid vs now"
+},
+{
+"label": "ex-stocks",
+"asOf": "2026-12-12T08:12:49.613Z",
+"totalUsd": 19699729.47,
+"top": [
+{
+"symbol": "SOL",
+"valueUsd": 4294707.77,
+"sharePct": 21.8,
+"ch24": 2.16,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": null,
+"listed": null
+},
+{
+"symbol": "NVDAx",
+"valueUsd": 1701459.82,
+"sharePct": 8.64,
+"ch24": 3.48,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 3959950.81,
+"listed": true
+},
+{
+"symbol": "SPCXx",
+"valueUsd": 1604459.18,
+"sharePct": 8.14,
+"ch24": 5.51,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 1796685.26,
+"listed": true
+},
+{
+"symbol": "TSLAx",
+"valueUsd": 1500474.66,
+"sharePct": 7.62,
+"ch24": 2.84,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 2006335.41,
+"listed": true
+},
+{
+"symbol": "SPYx",
+"valueUsd": 801379.89,
+"sharePct": 4.07,
+"ch24": 2.08,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 2621835.51,
+"listed": true
+},
+{
+"symbol": "GLDx",
+"valueUsd": 718474.06,
+"sharePct": 3.65,
+"ch24": 0.72,
+"avgBuy": null,
+"vsBuyPct": null,
+"reserveUsd": 1188215.96,
+"listed": true
+}
+],
+"hidden": [],
+"rwa": [
+{
+"mint": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+"name": "SpaceX",
+"valueUsd": 1604459.18
+},
+{
+"mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+"name": "Alphabet Class A",
+"valueUsd": 506210.6
+},
+{
+"mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+"name": "Tesla",
+"valueUsd": 1500474.66
+},
+{
+"mint": "XsEH7wWfJJu2ZT3UCFeVfALnVA6CP5ur7Ee11KmzVpL",
+"name": "Netflix",
+"valueUsd": 647848.33
+},
+{
+"mint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+"name": "Strategy",
+"valueUsd": 536751.65
+},
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"name": "Nvidia",
+"valueUsd": 1701459.82
+},
+{
+"mint": "XsjQP3iMAaQ3kQScQKthQpx9ALRbjKAjQtHg6TFomoc",
+"name": "ProShares UltraPro QQQ",
+"valueUsd": 420392.44
+},
+{
+"mint": "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W",
+"name": "SPDR S&P 500 ETF Trust",
+"valueUsd": 801379.89
+}
+],
+"whys": [
+{
+"mint": "Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8",
+"symbol": "SPCXx",
+"valueUsd": 1604459.18,
+"change24hPct": 5.51,
+"answer": "same",
+"verdict": "SpaceX itself moved: its other tokenized versions moved +6.1% over the day too (the middle of 11), so this is the price of SpaceX, not this token's own market."
+},
+{
+"mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+"symbol": "NVDAx",
+"valueUsd": 1701459.82,
+"change24hPct": 3.48,
+"answer": "same",
+"verdict": "Nvidia itself moved: its other tokenized versions moved +3.1% over the day too (the middle of 11), so this is the price of Nvidia, not this token's own market."
+},
+{
+"mint": "So11111111111111111111111111111111111111112",
+"symbol": "SOL",
+"valueUsd": 4294707.77,
+"change24hPct": 2.16,
+"answer": "small_news",
+"verdict": "A small move for one day."
+}
+],
+"trading": {
+"status": "too_few",
+"complete": true,
+"findings": []
+},
+"emptyAccounts": 2,
+"rentSol": 0.24,
+"simulated": "F stock moved"
+}
+]
+}

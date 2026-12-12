@@ -127,7 +127,7 @@ describe("your trading, for the owner", () => {
       const t = (await openAndRead(key.address, cookie)).trading!;
       expect(t.status).toBe("ok");
       expect(t.wording).toBe("template");
-      expect(t.findings[0].line).toMatch(/^On average you lost more on a losing token than you made on a winner \(\$103\.33 against \$45\.00\): all time, the 5 tokens you sold came to −\$[\d,.]+, with 2 ahead\.$/);
+      expect(t.findings[0].line).toMatch(/^On average you lost more on a losing token than you made on a winner \(\$103\.33 against \$45\.00\): all time, the 5 tokens you bought and sold came to −\$[\d,.]+, with 2 ahead\.$/);
       expect(t.findings[1].line).toBe("One token took most of what you spent on buys: BIG, $600.00 of $1,100.00 (55%).");
       expect(t.calls.some((c) => c.source === "claude" && c.status !== 200)).toBe(true);
     } finally {
@@ -374,7 +374,7 @@ describe("the example wallets, read-only", () => {
     try {
       const t = (await visit(rich)).trading!;
       expect(t.wording).toBe("template");
-      expect(t.findings[0].line).toMatch(/^On average this wallet lost more on a losing token than it made on a winner \(\$103\.33 against \$45\.00\): all time, the 5 tokens it sold came to −\$[\d,.]+, with 2 ahead\.$/);
+      expect(t.findings[0].line).toMatch(/^On average this wallet lost more on a losing token than it made on a winner \(\$103\.33 against \$45\.00\): all time, the 5 tokens it bought and sold came to −\$[\d,.]+, with 2 ahead\.$/);
       expect(t.findings[1].line).toBe("One token took most of what this wallet spent on buys: BIG, $600.00 of $1,100.00 (55%).");
     } finally {
       world.tradingClaude = (await import("./support/world")).compliantTradingClaude();

@@ -326,7 +326,7 @@ describe("findings, numbered, with their suggestions", () => {
     expect(out.map((n) => n.finding.id)).toEqual(["win_rate", "hold_losers"]); // six equal buys: no concentration
     const ids = out.flatMap((n) => n.finding.facts.map((f) => f.id));
     expect(ids).toEqual(ids.map((_, i) => `t${i + 1}`));
-    expect(out[0].finding.line).toBe("On average you lost more on a losing token than you made on a winner ($103.33 against $45.00): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.");
+    expect(out[0].finding.line).toBe("On average you lost more on a losing token than you made on a winner ($103.33 against $45.00): all time, the 5 tokens you bought and sold came to −$220.00, with 2 ahead.");
     expect(out[1].template).toMatch(/\{t7\}/);
     // win rate and hold-losers both suggest a drawdown on any token: only the first keeps it.
     expect(out[0].finding.suggestion?.rule.type).toBe("drawdown_from_cost");
@@ -469,7 +469,7 @@ describe("one reading: calls and outcomes", () => {
   it("a partial profit and loss (more tokens than came back) makes no all-time line; the 30 days' findings stay", async () => {
     const complete = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, pnlPartial: false, prices: { [WSOL_MINT]: price(80) } })));
     expect(complete.analysis.findings.map((x) => x.id)).toEqual(["win_rate", "concentration"]); // all of them: said
-    expect(complete.analysis.findings[0]!.line).toMatch(/^All time, all 5 tokens you sold came out ahead, for a net \+\$[\d,.]+ \(\$[\d,.]+ average win\)\.$/);
+    expect(complete.analysis.findings[0]!.line).toMatch(/^All time, all 5 tokens you bought and sold came out ahead, for a net \+\$[\d,.]+ \(\$[\d,.]+ average win\)\.$/);
     // A list CoinGecko says is complete reads exactly as before this check existed (no count given at all).
     const before = await readYourTrading(W, deps(fakeCg({ legs: tenBuys(), pnl: winners, prices: { [WSOL_MINT]: price(80) } })));
     // A call's clock time and its elapsed ms aside: the failed Claude call's ms is real time (0 or 1 ms, run to run).
@@ -651,14 +651,14 @@ describe("an example wallet's reading: worded for this wallet, read-only", () =>
       expect(n.finding.facts.map(({ label: _l, ...f }) => f)).toEqual(o.facts.map(({ label: _l, ...f }) => f));
       for (const f of n.finding.facts) expect(f.label).not.toMatch(YOU);
     });
-    expect(other[0].finding.line).toBe("On average this wallet lost more on a losing token than it made on a winner ($103.33 against $45.00): all time, the 5 tokens it sold came to −$220.00, with 2 ahead.");
+    expect(other[0].finding.line).toBe("On average this wallet lost more on a losing token than it made on a winner ($103.33 against $45.00): all time, the 5 tokens it bought and sold came to −$220.00, with 2 ahead.");
     // Claude sees only the labels, not this line: the win count says it is out of the next fact's tokens, so the wording
     // keeps "2 of 5" rather than two separate counts (seen live: "sold 56 tokens at a profit and 99 tokens with ...").
     expect(other[0].finding.facts.slice(0, 2).map((f) => `${f.display}: ${f.label}`)).toEqual([
-      "2: tokens this wallet came out ahead on, out of the ones this wallet sold with a result of at least $1.00, all time (CoinGecko's profit and loss)",
-      "5 tokens: all the tokens this wallet sold with a result of at least $1.00, all time",
+      "2: tokens this wallet came out ahead on, out of the ones this wallet bought and then sold with a result of at least $1.00, all time (CoinGecko's profit and loss; stablecoins and tokens this wallet received without buying left out)",
+      "5 tokens: all the tokens this wallet bought and then sold with a result of at least $1.00, all time",
     ]);
-    expect(owner[0].finding.facts[0].label).toBe("tokens you came out ahead on, out of the ones you sold with a result of at least $1.00, all time (CoinGecko's profit and loss)");
+    expect(owner[0].finding.facts[0].label).toBe("tokens you came out ahead on, out of the ones you bought and then sold with a result of at least $1.00, all time (CoinGecko's profit and loss; stablecoins and tokens you received without buying left out)");
   });
 
   it("the example's prompt changes only who reads it: every other rule is the owner's, word for word", () => {
@@ -713,11 +713,11 @@ describe("the trading wording: every pattern, both voices, as the code prints it
   const line = (id: string, legs: TradeLeg[], o: Parameters<typeof input>[1], viewer: "owner" | "other") => findPatterns(input(legs, { ...o, viewer }), NOW.toISOString()).find((x) => x.finding.id === id)!.finding.line;
   const cases: [string, string, TradeLeg[], Parameters<typeof input>[1], string, string][] = [
     ["win_rate", "losses larger", [], { pnl },
-      "On average you lost more on a losing token than you made on a winner ($103.33 against $45.00): all time, the 5 tokens you sold came to −$220.00, with 2 ahead.",
-      "On average this wallet lost more on a losing token than it made on a winner ($103.33 against $45.00): all time, the 5 tokens it sold came to −$220.00, with 2 ahead."],
+      "On average you lost more on a losing token than you made on a winner ($103.33 against $45.00): all time, the 5 tokens you bought and sold came to −$220.00, with 2 ahead.",
+      "On average this wallet lost more on a losing token than it made on a winner ($103.33 against $45.00): all time, the 5 tokens it bought and sold came to −$220.00, with 2 ahead."],
     ["win_rate", "wins larger", [], { pnl: winners },
-      "All time, you came out ahead on 3 of the 5 tokens you sold, for a net +$98.00 ($40.00 average win, $11.00 average loss).",
-      "All time, this wallet came out ahead on 3 of the 5 tokens it sold, for a net +$98.00 ($40.00 average win, $11.00 average loss)."],
+      "All time, you came out ahead on 3 of the 5 tokens you bought and sold, for a net +$98.00 ($40.00 average win, $11.00 average loss).",
+      "All time, this wallet came out ahead on 3 of the 5 tokens it bought and sold, for a net +$98.00 ($40.00 average win, $11.00 average loss)."],
     ["hold_losers", "no market note", holding, {},
       "You held losing tokens longer than winning ones: typically 6 hours before selling at a loss, 1 hour at a profit. Those 3 losing sales lost $120.00.",
       "This wallet held losing tokens longer than winning ones: typically 6 hours before selling at a loss, 1 hour at a profit. Those 3 losing sales lost $120.00."],
@@ -770,16 +770,16 @@ describe("the trading wording: every pattern, both voices, as the code prints it
   it("wins and losses: averages said as averages (review 4); no $0.00 average for a side with none (review 9); no sign on a net under a cent", () => {
     // The review's results +100, +50, −1, −600, −2: a $1 loss is smaller than the $50 win, so never "each".
     const mixed = [pnlEntry(tok("p1"), 100), pnlEntry(tok("p2"), 50), pnlEntry(tok("n1"), -1), pnlEntry(tok("n2"), -600), pnlEntry(tok("n3"), -2)];
-    expect(line("win_rate", [], { pnl: mixed }, "owner")).toBe("On average you lost more on a losing token than you made on a winner ($201.00 against $75.00): all time, the 5 tokens you sold came to −$453.00, with 2 ahead.");
+    expect(line("win_rate", [], { pnl: mixed }, "owner")).toBe("On average you lost more on a losing token than you made on a winner ($201.00 against $75.00): all time, the 5 tokens you bought and sold came to −$453.00, with 2 ahead.");
     const none = [1, 2, 3, 4, 5].map((i) => pnlEntry(tok(`n${i}`), -10 * i));
-    expect(line("win_rate", [], { pnl: none }, "owner")).toBe("All time, none of the 5 tokens you sold came out ahead, for a net −$150.00 ($30.00 average loss).");
-    expect(line("win_rate", [], { pnl: none }, "other")).toBe("All time, none of the 5 tokens this wallet sold came out ahead, for a net −$150.00 ($30.00 average loss).");
+    expect(line("win_rate", [], { pnl: none }, "owner")).toBe("All time, none of the 5 tokens you bought and sold came out ahead, for a net −$150.00 ($30.00 average loss).");
+    expect(line("win_rate", [], { pnl: none }, "other")).toBe("All time, none of the 5 tokens this wallet bought and sold came out ahead, for a net −$150.00 ($30.00 average loss).");
     const all = [1, 2, 3, 4, 5].map((i) => pnlEntry(tok(`p${i}`), 10 * i));
-    expect(line("win_rate", [], { pnl: all }, "owner")).toBe("All time, all 5 tokens you sold came out ahead, for a net +$150.00 ($30.00 average win).");
+    expect(line("win_rate", [], { pnl: all }, "owner")).toBe("All time, all 5 tokens you bought and sold came out ahead, for a net +$150.00 ($30.00 average win).");
     const evenish = [pnlEntry(tok("a"), 50), pnlEntry(tok("b"), 30), pnlEntry(tok("c"), 20.004), pnlEntry(tok("d"), -60), pnlEntry(tok("e"), -40)];
-    expect(line("win_rate", [], { pnl: evenish }, "owner")).toBe("On average you lost more on a losing token than you made on a winner ($50.00 against $33.33): all time, the 5 tokens you sold came to under $0.01, with 3 ahead.");
+    expect(line("win_rate", [], { pnl: evenish }, "owner")).toBe("On average you lost more on a losing token than you made on a winner ($50.00 against $33.33): all time, the 5 tokens you bought and sold came to under $0.01, with 3 ahead.");
     const evenWins = [pnlEntry(tok("a"), 75), pnlEntry(tok("b"), 75), pnlEntry(tok("c"), -50), pnlEntry(tok("d"), -50), pnlEntry(tok("e"), -49.996)];
-    expect(line("win_rate", [], { pnl: evenWins }, "owner")).toBe("All time, you came out ahead on 2 of the 5 tokens you sold, for a net under $0.01 ($75.00 average win, $50.00 average loss).");
+    expect(line("win_rate", [], { pnl: evenWins }, "owner")).toBe("All time, you came out ahead on 2 of the 5 tokens you bought and sold, for a net under $0.01 ($75.00 average win, $50.00 average loss).");
   });
 
   it("second review: equal printed averages take the plain sentence; a side with none has no average fact; a sum under a cent is left out", () => {
@@ -787,7 +787,7 @@ describe("the trading wording: every pattern, both voices, as the code prints it
     const even = [1, 2, 3].map((i) => pnlEntry(tok(`p${i}`), 75.001)).concat([1, 2].map((i) => pnlEntry(tok(`n${i}`), -75.004)));
     const d = winRate(input([], { pnl: even }))!;
     expect(d.rule).toBeUndefined();
-    expect(line("win_rate", [], { pnl: even }, "owner")).toBe("All time, you came out ahead on 3 of the 5 tokens you sold, for a net +$75.00 ($75.00 average win, $75.00 average loss).");
+    expect(line("win_rate", [], { pnl: even }, "owner")).toBe("All time, you came out ahead on 3 of the 5 tokens you bought and sold, for a net +$75.00 ($75.00 average win, $75.00 average loss).");
     // No wins: no "average win" fact for the model to cite; the facts left are numbered without a gap.
     const none = [1, 2, 3, 4, 5].map((i) => pnlEntry(tok(`n${i}`), -10 * i));
     const n = findPatterns(input([], { pnl: none }), NOW.toISOString())[0].finding;
@@ -854,10 +854,11 @@ describe("the trading wording: every pattern, both voices, as the code prints it
   });
 
   it("a reading saved under the old wording is not current; today's is", () => {
-    expect(TRADING_VERSION).toBe(3);
+    expect(TRADING_VERSION).toBe(4);
     expect(tradingIsCurrent({ v: 1 })).toBe(false);
     expect(tradingIsCurrent({ v: 2 })).toBe(false); // the first rewording, never saved outside tests
-    expect(tradingIsCurrent({ v: 3 })).toBe(true);
+    expect(tradingIsCurrent({ v: 3 })).toBe(false); // the win rate counted tokens received without buying (Dec 12)
+    expect(tradingIsCurrent({ v: 4 })).toBe(true);
     expect(tradingIsCurrent(null)).toBe(false);
   });
 });
