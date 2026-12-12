@@ -99,6 +99,10 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     expect(await card.locator(".rf-at").count()).toBe(0);
     expect(await card.innerText()).not.toMatch(/\$\d/);
     await card.getByRole("button", { name: "Open the example wallet" }).waitFor();
+    // With no finding yet (a fresh deploy) the answer is kept a minute at most, so the real one shows soon after.
+    const r = await chief.fetch("/api/public/example-finding");
+    expect(((await r.json()) as { finding: unknown }).finding).toBeNull();
+    expect(Number(r.headers.get("cache-control")?.match(/^public, max-age=(\d+)$/)?.[1])).toBeLessThanOrEqual(60);
   });
 
   it("a phone: Open in Phantom, Open in Solflare, then See an example wallet, the same size; no Danger Zone on the first screen", async () => {

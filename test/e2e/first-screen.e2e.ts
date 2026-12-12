@@ -144,10 +144,23 @@ describe.skipIf(!chrome.available)("a wallet's first screen", { timeout: 180_000
     if (process.env.CAPTURE) await page.screenshot({ path: `${process.env.CAPTURE}/first-screen-1440.png` });
   });
 
-  it("nothing stands out: said once, no why line under any holding; nothing caught: no strip", async () => {
+  it("nothing stands out: never above cards that need the owner; with none, said once and no why line under any holding; nothing caught: no strip", async () => {
     const quiet = finding("quiet", 0, "Nothing stands out in this wallet today. It holds $5,844, all in SOL.");
+    const NEEDS = ["revoke", "exit", "trim", "insight", "order"];
+    // With cards that need its owner open: the status line leads, no quiet headline above them.
     await demoWith((s) => ({ ...s, findings: { at: iso(20), items: [quiet] }, caught: CAUGHT.filter((c) => c.kind === "check") }) as ChiefState);
+    const withNeeds = (await chief.state(DEMO_WALLET)).cards.filter((c) => c.status === "open" && NEEDS.includes(c.kind)).length;
     await fresh(375, 812);
+    if (withNeeds > 0) {
+      await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
+      await page.locator(".hero-status.has-needs").waitFor({ timeout: 30_000 });
+      expect(await page.locator(".hero-status").innerText()).toBe(`${withNeeds} thing${withNeeds > 1 ? "s" : ""} need${withNeeds > 1 ? "" : "s"} its owner`);
+      expect(await headline().count()).toBe(0);
+      expect(await page.getByText("Nothing stands out", { exact: false }).count()).toBe(0);
+      await page.goto("about:blank");
+    }
+    // With none: the quiet line, once.
+    await demoWith((s) => ({ ...s, cards: s.cards.filter((c) => !NEEDS.includes(c.kind)) }) as ChiefState);
     await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
     await headline().locator(".hl-top").waitFor({ timeout: 30_000 });
     expect(await headline().getAttribute("class")).toContain("headline-quiet");

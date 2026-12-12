@@ -52,7 +52,10 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     const mark = world.mark();
     const r = await chief.fetch("/api/public/example-finding");
     expect(r.status).toBe(200);
-    expect(r.headers.get("cache-control")).toBe("public, max-age=300");
+    // A found finding: kept 5 minutes here, and the header says no more than that.
+    const maxAge = Number(r.headers.get("cache-control")?.match(/^public, max-age=(\d+)$/)?.[1]);
+    expect(maxAge).toBeGreaterThan(290);
+    expect(maxAge).toBeLessThanOrEqual(300);
     const body = (await r.json()) as { finding: { wallet: string; line: string; at: string | null } | null };
     expect(body.finding).toEqual({ wallet: DEMO_WALLET, line: top, at: expect.any(String) });
     // A look reads the wallet's accounts from Helius and writes a run; the read did neither. (The price watch may poll
