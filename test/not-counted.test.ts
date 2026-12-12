@@ -116,7 +116,7 @@ describe("the wallet without it", () => {
       ],
     };
     expect(comparableThenUsd(then, p)).toBe(6900);
-    const input: BriefInput = { now: p, rows: holdingRows(s), then, since: then.at, ordersTripped: [], needsYou: 0, cleanup: null, at: s.asOf, viewer: "other" };
+    const input: BriefInput = { now: p, rows: holdingRows(s), then, since: then.at, ordersTripped: [], cleanup: null, at: s.asOf, viewer: "other" };
     const b = briefFacts(input);
     expect(b.thenUsd).toBe(6900);
     expect(b.changePct).toBeCloseTo((100 / 6900) * 100, 6);

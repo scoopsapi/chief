@@ -30,7 +30,7 @@ function wallet(): WalletSnapshot {
   return s;
 }
 
-const input = (s: WalletSnapshot, then: StoredSnapshot | null): BriefInput => ({ now: buildPortfolio(s), rows: holdingRows(s), then, since: then?.at ?? null, ordersTripped: [], needsYou: 0, cleanup: null, at: s.asOf, viewer: "other" });
+const input = (s: WalletSnapshot, then: StoredSnapshot | null): BriefInput => ({ now: buildPortfolio(s), rows: holdingRows(s), then, since: then?.at ?? null, ordersTripped: [], cleanup: null, at: s.asOf, viewer: "other" });
 
 describe("the summary leaves hidden tokens out", () => {
   it("the reviewer's case: no line about the fake USDC's 200% (nor DacityCoin's 900%), over the last day", () => {

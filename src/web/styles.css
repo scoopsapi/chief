@@ -2355,7 +2355,8 @@
   width: 17px;
   height: 17px;
 }
-.wallet-side .fold-in {
+.wallet-side .fold-in,
+.works-trading .fold-in {
   display: grid;
   gap: 14px;
 }

@@ -1,8 +1,9 @@
 // A wallet's page: yours when signed in (home), or a looked-up or example wallet, read-only. In a fixed order: what it
 // is worth and today's change, the quick actions, what needs you, what changed since you last looked, what you hold,
 // then "Chief works for you" (alerts, your trading, SOL to get back, activity). Trade, alerts and clean-up open as
-// sheets over the page. Owner-only controls are hidden (not greyed) on someone else's wallet.
-import { useState, type ReactNode } from "react";
+// sheets over the page. Owner-only controls are hidden (not greyed) on someone else's wallet. The trading habits fold
+// shows its first finding while closed; on a narrow screen (one column) it sits under the brief, not below the holdings.
+import { useEffect, useState, type ReactNode } from "react";
 import { useChief } from "../live/ChiefProvider";
 import type { ViewKind } from "../live/types";
 import { CardView } from "./CardView";
@@ -107,6 +108,21 @@ function QuickAction({ icon, label, sub, onClick }: { icon: "trade" | "bell" | "
   );
 }
 
+/** Two columns (the side column beside the page) from this width up: the same breakpoint as .wallet-cols in styles.css. */
+const TWO_COLUMNS = "(min-width: 960px)";
+function useTwoColumns(): boolean {
+  const [two, setTwo] = useState(() => typeof matchMedia === "function" && matchMedia(TWO_COLUMNS).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(TWO_COLUMNS);
+    const on = () => setTwo(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return two;
+}
+
 type SheetKind = { kind: "trade"; mint: string | null } | { kind: "alerts" } | { kind: "cleanup" } | null;
 
 export function WalletView({ me, onConnect, onMine }: { me: string | null; onConnect: () => void; onMine: () => void }) {
@@ -144,6 +160,28 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
     setSheet(null);
     setBusy(false);
   };
+  const twoColumns = useTwoColumns();
+  // The owner's own trading, or (read-only) an example wallet's; under ?mock=1 only when the sample carries one.
+  const showTrading = !!state && (own || ((kind === "demo" || kind === "sample") && (source !== "mock" || !!state.trading)));
+  const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
+  const firstFinding = reading?.findings[0]?.line ?? null;
+  const tradingFold = showTrading && (
+    <Details
+      card
+      className="works-trading"
+      summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />}
+      sum={reading ? `${reading.findings.length} found` : undefined}
+      peek={
+        firstFinding && reading ? (
+          <>
+            {firstFinding} <span className="fold-peek-more">{reading.findings.length > 1 ? `See all ${reading.findings.length}` : "See more"}</span>
+          </>
+        ) : undefined
+      }
+    >
+      <TradingPanel canAct={canAct && own} />
+    </Details>
+  );
 
   const status: ReactNode =
     source === "offline" ? (
@@ -292,6 +330,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 </section>
               )}
               <BriefPanel />
+              {!twoColumns && tradingFold}
               <Holdings canAct={canAct} onTrade={(mint) => setSheet({ kind: "trade", mint })} />
             </>
           )}
@@ -312,12 +351,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               <AlertList canAct={canAct} />
               <Memory />
             </Details>
-            {/* The owner's own trading, or (read-only) an example wallet's; under ?mock=1 only when the sample carries one. */}
-            {state && (own || ((kind === "demo" || kind === "sample") && (source !== "mock" || !!state.trading))) && (
-              <Details card summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />} sum={state.trading?.status === "ok" && tradingIsCurrent(state.trading) ? `${state.trading.findings.length} found` : undefined}>
-                <TradingPanel canAct={canAct && own} />
-              </Details>
-            )}
+            {twoColumns && tradingFold}
             <Details card summary={<SumLine icon="coins" t="Get SOL back" />} sum={openChores.length ? (solPrice ? solUsd(cleanupLamports, solPrice) : solUsd(cleanupLamports, null)) : "Nothing to tidy"} className="works-cleanup">
               {/* What the owner got back: only for the owner (someone else has got nothing back here). */}
               {canAct && <Counter />}

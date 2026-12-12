@@ -235,7 +235,9 @@ function SheetBody({ onClose, title, sub, hash, footer, busy = false, wide, lead
  * The one fold pattern: a line saying what is inside, an optional count or summary on the right, closed by default.
  * `card` draws it as a card of its own.
  */
-export function Details({ summary, sum, defaultOpen, card, className = "", onToggle, children }: { summary: ReactNode; sum?: ReactNode; defaultOpen?: boolean; card?: boolean; className?: string; onToggle?: (open: boolean) => void; children: ReactNode }) {
+/** A fold. `peek` is shown under the summary line while the fold is closed (part of the summary, so a tap on it opens
+ * the fold); the fold's own content is expected to say it again in full. */
+export function Details({ summary, sum, peek, defaultOpen, card, className = "", onToggle, children }: { summary: ReactNode; sum?: ReactNode; peek?: ReactNode; defaultOpen?: boolean; card?: boolean; className?: string; onToggle?: (open: boolean) => void; children: ReactNode }) {
   const [open, setOpen] = useState(Boolean(defaultOpen));
   return (
     <details
@@ -247,9 +249,10 @@ export function Details({ summary, sum, defaultOpen, card, className = "", onTog
         onToggle?.(o);
       }}
     >
-      <summary>
+      <summary className={peek && !open ? "has-peek" : undefined}>
         <span>{summary}</span>
         {sum !== undefined && sum !== null && <span className="fold-sum">{sum}</span>}
+        {peek && !open && <span className="fold-peek">{peek}</span>}
       </summary>
       {/* Folded content renders only once opened: a closed fold costs nothing. */}
       {open && <div className="fold-in">{children}</div>}

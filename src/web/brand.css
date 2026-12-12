@@ -1062,6 +1062,28 @@ details.fold > summary .fold-sum {
 .fold-in {
   padding: 4px 0 12px;
 }
+/* A closed fold's first line of what it holds, on a line of its own under the summary line (title, count, chevron). */
+details.fold > summary.has-peek {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+details.fold > summary.has-peek::after {
+  grid-row: 1;
+  grid-column: 3;
+}
+.fold-peek {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  padding: 0 0 12px;
+  font-weight: 400;
+  font-size: 0.92rem;
+  color: var(--ink-2);
+}
+.fold-peek-more {
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
 /* A fold that is a card of its own ("Chief works for you" blocks). */
 details.fold.fold-card {
   border: 1px solid var(--rule);

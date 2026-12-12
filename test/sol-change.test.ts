@@ -167,7 +167,7 @@ describe("the day change with SOL's change unknown, and a snapshot without the f
     ]);
     expect(p.change24hPct).toBeNull();
     // The summary: the value with no day figure, and JUP's own line (true: JUP's known gain), nothing about SOL.
-    const input: BriefInput = { now: p, rows: holdingRows(s), then: null, since: null, ordersTripped: [], needsYou: 0, cleanup: null, at: s.asOf, viewer: "other" };
+    const input: BriefInput = { now: p, rows: holdingRows(s), then: null, since: null, ordersTripped: [], cleanup: null, at: s.asOf, viewer: "other" };
     expect(templateLines(input)).toEqual(["This wallet is $1,000.00.", "JUP rose 40% over the last day, adding $14.29 to this wallet."]);
     const facts = briefFacts(input).facts.map((f) => f.label);
     expect(facts.some((l) => /over 24 hours, from each one's 24-hour price change/.test(l))).toBe(false);

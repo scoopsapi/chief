@@ -71,7 +71,7 @@ describe("the portfolio the page leads with", () => {
 function input(over: Partial<BriefInput> = {}): BriefInput {
   const s = wallet();
   const now = buildPortfolio(s);
-  return { now, rows: holdingRows(s), then: null, since: null, ordersTripped: [], needsYou: 0, cleanup: null, at: NOW, ...over };
+  return { now, rows: holdingRows(s), then: null, since: null, ordersTripped: [], cleanup: null, at: NOW, ...over };
 }
 
 const thenSnap = (now: Portfolio, prices: Record<string, number>, value?: number): StoredSnapshot => {
@@ -100,7 +100,7 @@ describe("since you last looked", () => {
   });
 
   it("gives facts with code-formatted figures, and new and gone holdings", () => {
-    const i = input({ since: YESTERDAY, ordersTripped: ["keep 1 SOL for fees"], needsYou: 2 });
+    const i = input({ since: YESTERDAY, ordersTripped: ["keep 1 SOL for fees"] });
     const then = thenSnap(i.now, { [WIF.mint]: 0.5 }, 800);
     then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
     const b = briefFacts({ ...i, then });
@@ -111,7 +111,8 @@ describe("since you last looked", () => {
     expect(byLabel(/since you last looked, in percent/)?.display).toBe("+13%");
     expect(byLabel(/no longer have/)?.display).toBe("GONE");
     expect(byLabel(/standing orders that tripped/)?.display).toContain("keep 1 SOL for fees");
-    expect(byLabel(/need a decision/)?.value).toBe(2);
+    // Cards waiting are not the brief's to say: the page's status line counts them live (a brief is kept for hours).
+    expect(byLabel(/card|decision/)).toBeUndefined();
     expect(b.facts.map((f) => f.id)).toEqual(b.facts.map((_, n) => `b${n + 1}`));
     expect(b.quiet).toBe(false);
   });
@@ -204,16 +205,16 @@ describe("someone else's wallet (a read-only look, an example): \"this wallet\",
     for (const l of templateLines(i, b)) expect(l).not.toMatch(noYou);
     for (const f of b.facts) expect(f.label, f.label).not.toMatch(noYou);
     expect(b.facts[0].label).toBe("what this wallet is worth now (everything CoinGecko can price, SOL included)");
-    // With a snapshot to compare, new and gone holdings, and cards waiting: still never "you".
+    // With a snapshot to compare, and new and gone holdings: still never "you".
     const then = thenSnap(i.now, { [WIF.mint]: 0.5 }, 800);
     then.rows.push({ mint: "Gone111111111111111111111111111111111111111", symbol: "GONE", amount: 10, priceUsd: 5, valueUsd: 50 });
-    const j = input({ viewer: "other", since: YESTERDAY, then, needsYou: 2 });
+    const j = input({ viewer: "other", since: YESTERDAY, then });
     const bj = briefFacts(j);
     for (const f of bj.facts) expect(f.label, f.label).not.toMatch(noYou);
     const lines = templateLines(j, bj);
     expect(lines[0]).toBe("This wallet is $900.00, +$100.00 (+13%) since it was last looked at.");
     expect(lines).toContain("No longer in this wallet: GONE.");
-    expect(lines).toContain("2 cards need a decision from its owner.");
+    expect(lines.filter((l) => /card|decision/.test(l))).toEqual([]);
     for (const l of lines) expect(l).not.toMatch(noYou);
     expect(templateLines({ ...i, now: { ...i.now, valueUsd: null } })).toEqual(["I couldn't price this wallet's holdings this time; I'll try again at the next check."]);
     // The owner's own brief, as before (no viewer, or "owner").

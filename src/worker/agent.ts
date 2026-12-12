@@ -1166,7 +1166,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       }
     }
     const ordersTripped = (this.state.orders ?? []).filter((o) => o.lastTrippedAt && (!since || o.lastTrippedAt > since)).map((o) => o.text);
-    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, needsYou: needsYouCount(this.state.cards), cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {}, viewer: this.isOwnAgent() ? "owner" : "other", market: this.state.market && Date.now() - Date.parse(this.state.market.at) < 3 * 3600_000 ? this.state.market : null, deskNotes: JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote> };
+    const input: BriefInput = { now: portfolio, rows, then, since, ordersTripped, cleanup, at: new Date().toISOString(), whys: this.state.whys ?? {}, viewer: this.isOwnAgent() ? "owner" : "other", market: this.state.market && Date.now() - Date.parse(this.state.market.at) < 3 * 3600_000 ? this.state.market : null, deskNotes: JSON.parse(this.kvGet("deskNotes") ?? "{}") as Record<string, DeskNote> };
     const log = new CallLog(1);
     const r = await writeBrief(input, { anthropic: new Anthropic({ apiKey: this.env.ANTHROPIC_API_KEY }), budget: this.claudeBudget(), log });
     this.setState({ ...this.state, brief: r.brief, lastSeenAt: since });
