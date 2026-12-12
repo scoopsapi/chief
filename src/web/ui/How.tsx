@@ -12,7 +12,7 @@ export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: str
       <header className="how-head">
         <p className="home-kick">Chief by Bumpwise</p>
         <h1 className="how-h">How Chief works</h1>
-        <p className="how-lead">Chief is a chief of staff for your Solana wallet. It watches what you hold, tells you plainly what changed and why, and gets things ready for you to sign. It never moves anything on its own, unless you opt in to the Danger Zone.</p>
+        <p className="how-lead">Chief is a chief of staff for your Solana wallet. It watches what you hold, tells you plainly what changed and why, and gets things ready for you to sign. Nothing leaves your wallet without your signature.</p>
       </header>
 
       <section className="how-grid" aria-label="What Chief does">
@@ -33,8 +33,8 @@ export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: str
       <section className="c-card how-sec" aria-labelledby="how-cant">
         <h2 id="how-cant">What Chief can't do</h2>
         <ul className="how-list">
-          <li>Move anything without your signature, unless you opt in to the Danger Zone (below). Every other transaction is built and tested first, and you approve it in your own wallet.</li>
-          <li>Send your money anywhere but your own wallet. Sales land in your account; clean-ups return the rent to you.</li>
+          <li>Move anything from your wallet without your signature. Every transaction is built and tested first, and you approve it in your own wallet.</li>
+          <li>Send your money anywhere but your own wallet. Sales land in your account; clean-ups return the small SOL deposit in each empty account to you.</li>
           <li>Charge a fee. Chief takes nothing; you pay only Solana's network fee, which your wallet shows before you sign.</li>
           <li>Act for someone else's wallet. Anyone can look at a wallet; only its owner can act on it.</li>
         </ul>
@@ -91,7 +91,7 @@ export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: str
       <section className="c-card how-sec" aria-labelledby="how-limits">
         <h2 id="how-limits">Your daily limits</h2>
         <p className="how-small">Looks and questions cost real API calls, so each person gets a fair share a day. Chief's own checks of your wallet are never counted.</p>
-        <YourLimits me={me} open />
+        <YourLimits me={me} />
       </section>
 
       <section className="how-sec how-inside" aria-labelledby="how-inside-h">

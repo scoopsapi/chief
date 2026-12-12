@@ -1,14 +1,17 @@
 // The signed-out home: connect (one button per wallet found, or "Open in Phantom / Solflare") and "See an example
-// wallet" as equal buttons, the three named examples under them, "look first" (paste any wallet), and a phone-frame
-// picture of what Chief shows you. The Danger Zone has one opt-in card at the foot, never above the fold.
-import { useState } from "react";
+// wallet" as equal buttons, the three named examples under them, "look first" (paste any wallet), and a real finding
+// from the default example wallet (with when, and "See this wallet"). The Danger Zone has one opt-in card at the foot, never above the fold.
+import { useEffect, useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
 import { exampleWallets, WALLET_LOGO, walletLogo } from "../config";
 import { isAddress } from "./format";
 import { LimitNote } from "./Limits";
 import { Icon } from "./icons";
-import { ChiefMark } from "./kit";
+import { Skeleton } from "./kit";
+import { withDollars } from "./Headline";
+import { madeAt } from "../limits";
+import { initialState } from "../mock/data";
 import { isTouch } from "./Chrome";
 
 type Props = {
@@ -136,7 +139,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
           <LimitNote k="looks" />
         </div>
 
-        <PhonePreview />
+        <RealFinding onOpen={onOpen} />
       </section>
 
       <section className="home-lower" aria-label="What you get">
@@ -193,63 +196,59 @@ function Benefit({ icon, title, children }: { icon: "eye" | "spark" | "shield"; 
   );
 }
 
-/** A picture of Chief on a phone, with made-up numbers (it says so): what you'll see once you connect. */
-function PhonePreview() {
+/** The home page's real finding, as GET /api/public/example-finding answers it (worker/index.ts exampleFinding). */
+type ExampleFinding = { wallet: string; line: string; at: string | null };
+
+/** Under ?mock=1 the hero shows the sample demo's own finding, said to be sample data. */
+function mockFinding(): ExampleFinding | null {
+  const demo = exampleWallets(true).demo;
+  const f = initialState(demo).findings;
+  return f?.items[0] ? { wallet: demo, line: f.items[0].line, at: f.at } : null;
+}
+
+/**
+ * The hero's picture: a real finding from the default example wallet, with when Chief made it and a button to open
+ * that wallet. When it can't be read, a neutral line and the example button instead; nothing is made up.
+ */
+function RealFinding({ onOpen }: { onOpen: (address: string, kind: "demo" | "sample") => void }) {
+  const mock = new URLSearchParams(location.search).get("mock") === "1";
+  const [f, setF] = useState<ExampleFinding | null | undefined>(() => (mock ? mockFinding() : undefined));
+  useEffect(() => {
+    if (mock) return;
+    let live = true;
+    fetch("/api/public/example-finding")
+      .then((r) => (r.ok ? (r.json() as Promise<{ finding: ExampleFinding | null }>) : null))
+      .then((b) => live && setF(b?.finding ?? null))
+      .catch(() => live && setF(null));
+    return () => {
+      live = false;
+    };
+  }, [mock]);
+  const { demo } = exampleWallets();
   return (
-    <figure className="preview">
-      <figcaption className="preview-cap">An example of what Chief shows you. The numbers are made up.</figcaption>
-      <div className="phone" aria-hidden="true">
-        <div className="screen">
-          <div className="pv-top">
-            <span className="pv-brand">
-              <ChiefMark size={24} />
-              <span>chief</span>
-            </span>
-            <span className="pv-acct">
-              <span className="avatar" style={{ width: 18, height: 18 }} />
-              9fWr…kQ2m
-            </span>
-          </div>
-          <p className="pv-label">Your wallet</p>
-          <p className="pv-total">$4,218.40</p>
-          <p className="pv-chg down">−$142.18 (−3.3%) today</p>
-          <div className="pv-card">
-            <p className="pv-k">
-              <span className="pv-dot" /> Worth doing today
-            </p>
-            <p className="pv-t">An old approval can still move your BONK</p>
-            <div className="gets">
-              <span className="gets-k">Remove it</span>
-              <span className="gets-v">Free · 1 signature</span>
-            </div>
-          </div>
-          <div className="pv-rows">
-            <div className="pv-row">
-              <span className="tok tok-sm" style={{ background: "linear-gradient(135deg, #9945ff, #14f195)" }}>
-                SOL
-              </span>
-              <span className="pv-n">
-                Solana<small>21.4 SOL</small>
-              </span>
-              <span className="pv-v">
-                $2,807.68<small className="down">−2.1%</small>
-              </span>
-            </div>
-            <div className="pv-row">
-              <span className="tok tok-sm" style={{ background: "#c89b6d" }}>
-                WIF
-              </span>
-              <span className="pv-n">
-                dogwifhat<small>1,840 WIF</small>
-              </span>
-              <span className="pv-v">
-                $754.40<small className="down">−11.8%</small>
-              </span>
-              <span className="pv-why">Two large holders sold into a thin pool.</span>
-            </div>
-          </div>
-        </div>
-      </div>
+    <figure className="c-card real-finding" aria-busy={f === undefined}>
+      {f === undefined ? (
+        <Skeleton kind="lines" count={3} label="Loading a finding from an example wallet" />
+      ) : f ? (
+        <>
+          <figcaption className="rf-k">{mock ? "From a sample wallet (sample data)" : "From a real wallet Chief watches"}</figcaption>
+          <p className="rf-line">{withDollars(f.line)}</p>
+          {f.at && <p className="rf-at">Chief's look from {madeAt(f.at)}</p>}
+          <button type="button" className="btn btn-primary rf-go" onClick={() => onOpen(f.wallet, f.wallet === demo ? "demo" : "sample")}>
+            See this wallet
+            <Icon name="chevron" />
+          </button>
+        </>
+      ) : (
+        <>
+          <figcaption className="rf-k">What Chief does</figcaption>
+          <p className="rf-line">Chief reads every holding, every 4 hours, and says plainly what changed and why.</p>
+          <button type="button" className="btn rf-go" onClick={() => onOpen(demo, "demo")}>
+            Open the example wallet
+            <Icon name="chevron" />
+          </button>
+        </>
+      )}
     </figure>
   );
 }

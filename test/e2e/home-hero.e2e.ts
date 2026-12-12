@@ -1,0 +1,95 @@
+// The home page's hero is a real finding, never made-up numbers: the default example wallet's headline finding, said
+// to be from a real wallet Chief watches, with when Chief made it and "See this wallet". The Worker serves it from the
+// example agents' saved state only (GET /api/public/example-finding): it starts no look, calls no outside service, and
+// is cached for minutes. (home-front.e2e.ts has the neutral line shown before any example has a finding.)
+import type { BrowserContext, Page } from "playwright-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DEMO_WALLET } from "../../src/web/config";
+import { headlineOf } from "../../src/web/findings";
+import { startChief, type Chief } from "./support/harness";
+import { openChrome } from "./support/chrome";
+import { ordinaryTrader } from "./support/trading";
+import { standardWallet } from "./support/wallets";
+import { World } from "./support/world";
+
+const chrome = await openChrome("home-hero.e2e.ts");
+
+describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 150_000 }, () => {
+  let chief: Chief;
+  const world = new World();
+  let context: BrowserContext | undefined;
+  let page: Page;
+  const errors: string[] = [];
+
+  beforeAll(async () => {
+    chief = await startChief(world);
+  });
+  afterAll(async () => {
+    await context?.close();
+    await chief?.close();
+    await chrome.close();
+  });
+
+  async function fresh(width: number, height: number) {
+    await context?.close();
+    const phone = width < 600;
+    ({ context, page } = await chrome.freshPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone }));
+    page.on("pageerror", (e) => errors.push(e.message));
+  }
+
+  it("shows the default example's headline finding with its time, read from saved state only, and opens that wallet", async () => {
+    // The demo is opened once (its look and its trading reading), so its agent has a finding saved. The home page is
+    // not visited before this: the Worker caches the answer for minutes.
+    await standardWallet(world, DEMO_WALLET);
+    ordinaryTrader(world, DEMO_WALLET);
+    await fresh(1440, 900);
+    await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
+    const s = await chief.waitForState(DEMO_WALLET, (x) => x.status === "idle" && x.trading?.status === "ok" && !!x.lastRun, 60_000);
+    const top = headlineOf(s)!.items[0]!.line;
+    await page.goto("about:blank");
+
+    // The read itself: no look started, no outside call, cached.
+    const mark = world.mark();
+    const r = await chief.fetch("/api/public/example-finding");
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toBe("public, max-age=300");
+    const body = (await r.json()) as { finding: { wallet: string; line: string; at: string | null } | null };
+    expect(body.finding).toEqual({ wallet: DEMO_WALLET, line: top, at: expect.any(String) });
+    // A look reads the wallet's accounts from Helius and writes a run; the read did neither. (The price watch may poll
+    // CoinGecko on its own meanwhile, so that service is not counted here.)
+    expect(world.since(mark, "helius")).toEqual([]);
+    const after = await chief.state(DEMO_WALLET);
+    expect(after.lastRun?.id).toBe(s.lastRun?.id);
+    expect(after.timeline.length).toBe(s.timeline.length);
+
+    // The page: the finding in the hero, said to be real, with when, and the way in.
+    await page.goto(chief.url.href);
+    const card = page.locator("figure.real-finding");
+    await card.locator(".rf-line").waitFor({ timeout: 20_000 });
+    expect(await card.locator(".rf-k").innerText()).toMatch(/^from a real wallet chief watches$/i);
+    expect(await card.locator(".rf-line").innerText()).toBe(top);
+    expect(await card.locator(".rf-at").innerText()).toMatch(/^Chief's look from (\w{3} \d{1,2}, )?\d{1,2}:\d{2}\s?[AP]M$/);
+    expect(await page.locator("figure.preview").count()).toBe(0);
+    expect(await page.getByText("The numbers are made up").count()).toBe(0);
+    // On the first screen of a desktop.
+    const box = (await card.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(900);
+    await card.getByRole("button", { name: "See this wallet" }).click();
+    await page.waitForURL((u) => u.searchParams.get("w") === DEMO_WALLET);
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+  });
+
+  it("on a phone: the same card, inside the page's width", async () => {
+    await fresh(375, 812);
+    await page.goto(chief.url.href);
+    const card = page.locator("figure.real-finding");
+    await card.locator(".rf-line").waitFor({ timeout: 20_000 });
+    await card.getByRole("button", { name: "See this wallet" }).waitFor();
+    const w = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(w).toBeLessThanOrEqual(375);
+  });
+
+  it("raised no page errors", () => {
+    expect(errors).toEqual([]);
+  });
+});

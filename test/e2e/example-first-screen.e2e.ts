@@ -1,7 +1,7 @@
-// An example's first screen shows a finding, not a shrug: the trading habits fold shows its first finding while closed
-// (a tap on it opens the whole reading), on a phone it sits under the brief instead of below every holding, and on a
-// desktop it stays in the side column, on the first screen. The owner's own wallet the same, in the owner's words. No
-// findings: nothing new. And what needs a decision is said once, by the page's own status line: the brief never counts
+// An example's first screen shows a finding, not a shrug: its strongest finding is the headline under the total (here
+// from the trading reading, the adapter's stand-in until the agent saves its own findings), and its habits are open
+// from the start, under the brief on a phone and in the side column on a desktop. The owner's own wallet the same, in
+// the owner's words, with the fold closed and no repeat of the headline in it. No findings: no headline. And what needs a decision is said once, by the page's own status line: the brief never counts
 // cards (it is kept for hours while cards come and go).
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -44,7 +44,9 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
   /** Whether `a` comes before `b` in the page. */
   const before = (a: string, b: string) => page.evaluate(([x, y]) => !!(document.querySelector(x)!.compareDocumentPosition(document.querySelector(y)!) & Node.DOCUMENT_POSITION_FOLLOWING), [a, b] as const);
 
-  it("on a phone: the demo's first finding under the brief, above the holdings, worded for this wallet; a tap opens all of it", async () => {
+  const headline = () => page.locator(".hero .headline");
+
+  it("on a phone: the demo's first finding is the headline under its total, worded for this wallet, with its habits open above the holdings", async () => {
     await standardWallet(world, DEMO_WALLET);
     ordinaryTrader(world, DEMO_WALLET);
     await fresh(375, 812);
@@ -53,35 +55,42 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     const s = await chief.waitForState(DEMO_WALLET, (x) => x.trading?.status === "ok", 40_000);
     const findings = s.trading!.findings;
     expect(findings.length).toBe(2);
-    await peek().waitFor({ timeout: 20_000 });
-    expect(await peek().innerText()).toBe(`${findings[0].line} See all 2`);
-    expect(await peek().innerText()).not.toMatch(YOU);
-    expect(await fold().locator("summary .fold-sum").innerText()).toBe("2 found");
-    // In the page's one column, under the brief and above the holdings; not in the side column.
+    // The headline: the first finding in big type right under the total, the second under it; inside the first screen.
+    await headline().locator(".hl-top").waitFor({ timeout: 20_000 });
+    expect(await headline().locator(".hl-top").innerText()).toBe(findings[0].line);
+    expect(await headline().locator(".hl-more li").allTextContents()).toEqual([findings[1].line]);
+    expect(await headline().innerText()).not.toMatch(YOU);
+    expect(await before(".holdings-total", ".hero .headline")).toBe(true);
+    const box = (await headline().boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(812);
+    // "Nothing needs its owner right now" is a small grey line under it, not a second headline.
+    const status = page.locator(".hero-status");
+    if (!(await status.getAttribute("class"))!.includes("has-needs")) expect(await status.getAttribute("class")).toContain("hero-status-quiet");
+    // The habits: open from the start on an example, in the page's one column above the holdings, every finding in it.
     expect(await page.locator(".wallet-main details.works-trading").count()).toBe(1);
     expect(await page.locator(".wallet-side details.works-trading").count()).toBe(0);
-    expect(await before(".brief-panel", "details.works-trading")).toBe(true);
+    expect(await before(".hero .headline", "details.works-trading")).toBe(true);
     expect(await before("details.works-trading", ".holdings-sec")).toBe(true);
-    // A tap on the finding opens the fold: every finding, and the peek gives way to them.
-    await peek().click();
     await fold().locator('section.trading[data-status="ok"]').waitFor();
+    expect(await fold().evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
     expect(await fold().locator(".trading-line").allTextContents()).toEqual(findings.map((f) => f.line));
     expect(await peek().count()).toBe(0);
     const w = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(w).toBeLessThanOrEqual(375);
   });
 
-  it("on a desktop: the fold stays in the side column, with its first finding on the first screen", async () => {
+  it("on a desktop: the headline finding on the first screen, the habits open in the side column", async () => {
     await fresh(1440, 900);
     await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
-    await peek().waitFor({ timeout: 30_000 });
+    await headline().locator(".hl-top").waitFor({ timeout: 30_000 });
+    const box = (await headline().boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(900);
     expect(await page.locator(".wallet-side details.works-trading").count()).toBe(1);
     expect(await page.locator(".wallet-main details.works-trading").count()).toBe(0);
-    const box = (await peek().boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(900);
+    await page.locator(".wallet-side details.works-trading section.trading").waitFor({ timeout: 20_000 });
   });
 
-  it("no findings, nothing new: a bot gets its plain line inside the fold, and the fold shows no peek", async () => {
+  it("no findings, nothing new: a bot gets its plain line inside the fold, no headline and no peek", async () => {
     const sample = SAMPLE_WALLETS[2].address;
     await standardWallet(world, sample);
     botTrader(world, sample);
@@ -91,7 +100,9 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     await fold().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(1500);
     expect(await peek().count()).toBe(0);
-    expect(await fold().locator("summary").innerText()).toBe("This wallet's trading habits");
+    // Habits alone never claim "nothing stands out": with no findings saved, there is simply no headline.
+    expect(await headline().count()).toBe(0);
+    expect(await fold().locator("summary > span").first().innerText()).toBe("This wallet's trading habits");
   });
 
   it("the owner's own wallet: the first finding in the owner's words; what needs a decision is said by the status line only", async () => {
@@ -104,16 +115,17 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === k.address && u.searchParams.get("k") === "own");
     const s = await chief.waitForState(k.address, (x) => x.trading?.status === "ok" && !!x.brief, 40_000);
-    await peek().waitFor({ timeout: 20_000 });
-    expect(await peek().innerText()).toBe(`${s.trading!.findings[0].line} See all ${s.trading!.findings.length}`);
+    await headline().locator(".hl-top").waitFor({ timeout: 20_000 });
+    expect(await headline().locator(".hl-top").innerText()).toBe(s.trading!.findings[0].line);
     expect(await fold().locator("summary > span").first().innerText()).toBe("Your trading habits");
-    expect(await before(".brief-panel", "details.works-trading")).toBe(true);
+    // The fold no longer repeats the headline's line while closed.
+    expect(await peek().count()).toBe(0);
     // The status line counts the open cards that need a decision; the brief never mentions cards at all.
     const needs = s.cards.filter((c) => c.status === "open" && ["revoke", "exit", "trim", "insight", "order"].includes(c.kind)).length;
-    await page.locator(".brief-lines, .brief-wait").first().waitFor({ timeout: 20_000 });
+    await page.locator(".brief-lines, .brief-wait, .mood-bare").first().waitFor({ timeout: 20_000 }).catch(() => {});
     const status = await page.locator(".hero-status").innerText();
     expect(status).toBe(needs ? `${needs} thing${needs > 1 ? "s" : ""} need${needs > 1 ? "" : "s"} you` : "Nothing needs you right now");
-    expect(await page.locator(".brief-panel").innerText()).not.toMatch(/\bcards?\b|decision/i);
+    if (await page.locator(".brief-panel").count()) expect(await page.locator(".brief-panel").innerText()).not.toMatch(/\bcards?\b|decision/i);
     for (const b of [s.brief!.lines.join(" "), ...s.brief!.facts.map((f) => f.label)]) expect(b).not.toMatch(/\bcards?\b|decision/i);
   });
 

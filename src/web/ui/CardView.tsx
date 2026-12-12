@@ -13,7 +13,7 @@ import { errorText } from "../wallet";
 import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
-import { allFacts, CaseFileView, OrderQuote, RwaSheet } from "./CardParts";
+import { allFacts, CaseFileView, isOurRule, OrderQuote, RwaSheet } from "./CardParts";
 import { cardMoney, lamportsUsd, solPriceOf } from "./cardMoney";
 import { money } from "./format";
 import { Details, SheetBusy } from "./kit";
@@ -50,12 +50,12 @@ const STEP_TEXT: Record<SignStep, string> = {
 function actionSummary(card: Card, other = false): string {
   const a = card.action;
   if (other) {
-    if (a.type === "close_accounts") return "It would burn only the dust its owner picks, then close each account. The rent in each would come back to this wallet.";
+    if (a.type === "close_accounts") return "It would burn only the dust its owner picks, then close each account. The small SOL deposit each one holds would come back to this wallet.";
     if (a.type === "revoke") return "It would remove the permission from this wallet's token account. Its tokens wouldn't move.";
     if (a.type === "none") return "Nothing to sign.";
     return `It would sell to USDC through Jupiter, at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% below the quoted price. The USDC would land in this wallet.`;
   }
-  if (a.type === "close_accounts") return "It burns only the dust you pick, then closes each account. The rent in each comes back to you.";
+  if (a.type === "close_accounts") return "It burns only the dust you pick, then closes each account. The small SOL deposit each one holds comes back to you.";
   if (a.type === "revoke") return "It removes the permission from your token account. Your tokens don't move.";
   if (a.type === "none") return "Nothing to sign. \"Got it\" marks it as seen; Chief doesn't learn anything from it.";
   return `It sells to USDC through Jupiter, at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% below the quoted price. The USDC lands in your own wallet.`;
@@ -64,7 +64,7 @@ function actionSummary(card: Card, other = false): string {
 /** Chief's own rules a card used ("our dust rule: …"), as short names. */
 function rulesOf(facts: Fact[]) {
   const clean = (l: string) => l.replace(/\s*\([^)]*\)\s*/g, " ").trim();
-  return facts.filter((f) => f.ours && /^our\s/i.test(f.label)).map((f) => ({ f, name: clean(f.label.split(":")[0]!.replace(/^our\s+/i, "")) }));
+  return facts.filter(isOurRule).map((f) => ({ f, name: clean(f.label.split(":")[0]!.replace(/^our\s+/i, "")) }));
 }
 
 /** The run whose log hash went into this card's receipt memo: the agent's own record if it keeps one, else our best match. */
@@ -336,7 +336,7 @@ function WhyDrawer({ id, card, facts, caseFile, tidy, other }: { id: string; car
   const { focusCall } = useView();
   const now = useNow(5000);
   const rules = rulesOf(facts);
-  const shown = facts.filter((f) => !(f.ours && /^our\s/i.test(f.label)));
+  const shown = facts.filter((f) => !isOurRule(f));
   const caseIds = new Set((caseFile?.sections ?? []).flatMap((x) => x.facts.map((f) => `${f.id}|${f.display}`)));
   const own = shown.filter((f) => !caseIds.has(`${f.id}|${f.display}`));
   const newest = facts.reduce<string | null>((t, f) => (f.asOf && (!t || f.asOf > t) ? f.asOf : t), null);
@@ -353,21 +353,22 @@ function WhyDrawer({ id, card, facts, caseFile, tidy, other }: { id: string; car
           ))}
         </dl>
       )}
-      {caseFile && (
-        <Details summary="What Chief checked" sum={`${caseFile.sections.length}`} className="why-case">
-          <CaseFileView card={card} caseFile={caseFile} />
+      {/* What Chief checked, and its own rules: kept out of the table above, which is about this wallet. */}
+      {(caseFile || rules.length > 0) && (
+        <Details summary="What Chief checked" sum={`${(caseFile?.sections.length ?? 0) + (rules.length > 0 ? 1 : 0)}`} className="why-case">
+          {caseFile && <CaseFileView card={card} caseFile={caseFile} />}
+          {rules.length > 0 && (
+            <p className="why-rules">
+              <span className="why-k">Chief's rules:</span>{" "}
+              {rules.map(({ f, name }, i) => (
+                <span key={f.id}>
+                  {i > 0 ? "; " : ""}
+                  {tidy(name)} <span className="nowrap">{f.display}</span>
+                </span>
+              ))}
+            </p>
+          )}
         </Details>
-      )}
-      {rules.length > 0 && (
-        <p className="why-rules">
-          <span className="why-k">Chief's rules:</span>{" "}
-          {rules.map(({ f, name }, i) => (
-            <span key={f.id}>
-              {i > 0 ? "; " : ""}
-              {tidy(name)} <span className="nowrap">{f.display}</span>
-            </span>
-          ))}
-        </p>
       )}
       {card.simulation && (
         <p className={`why-check ${card.simulation.ok ? "ok" : "bad"}`}>

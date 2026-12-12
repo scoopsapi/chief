@@ -16,17 +16,19 @@ import { AlertForm, AlertList } from "./Orders";
 import { TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
-import { ago, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
-import { isDemoWallet, isExampleWallet, sampleFor, solscanAccount } from "../config";
+import { ago, clockDated, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
+import { DEMO_TITLE, isDemoWallet, sampleFor, solscanAccount } from "../config";
 import { localTime, madeAt, refreshLimits, useLimits } from "../limits";
 import { errorText, plainError } from "../wallet";
-import { ExampleFreeNote, LimitNote } from "./Limits";
+import { LimitNote } from "./Limits";
 import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
 import { Icon } from "./icons";
-import { solPriceOf } from "./cardMoney";
+import { cleanupLamportsOf, solPriceOf } from "./cardMoney";
 import { isSpam } from "../../core/spam";
 import { hiddenName, splitHoldings } from "./spam";
 import { tradingIsCurrent } from "../../core/tradingFresh";
+import { caughtOf, checkedOf, headlineOf } from "../findings";
+import { CaughtStrip, HeadlineFindings } from "./Headline";
 
 /** "at 7:00 PM" or "tomorrow at 7:00 PM", in the reader's own time. */
 const startsPhrase = (iso: string, now: number) => {
@@ -35,7 +37,7 @@ const startsPhrase = (iso: string, now: number) => {
 };
 
 function kindLabel(kind: ViewKind, wallet: string): string {
-  if (kind === "demo" || isDemoWallet(wallet)) return "Example wallet";
+  if (kind === "demo" || isDemoWallet(wallet)) return `Example: ${DEMO_TITLE.toLowerCase()}`;
   if (kind === "sample") return `Example: ${sampleFor(wallet)?.title.toLowerCase() ?? "a sample wallet"}`;
   if (kind === "pasted") return "Looked up";
   return "Your wallet";
@@ -88,7 +90,7 @@ function CheckNow({ kind }: { kind: ViewKind }) {
         <Icon name="refresh" />
         {running ? "Checking…" : asking ? "Starting…" : "Check now"}
       </button>
-      {source === "live" && (kind !== "own" && isExampleWallet(wallet) ? <ExampleFreeNote /> : <LimitNote k={kind === "own" ? "run_now" : "looks"} />)}
+      {source === "live" && <LimitNote k={kind === "own" ? "run_now" : "looks"} />}
       {note && (
         <p className="check-note" role="status">
           {note}
@@ -139,6 +141,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const [busy, setBusy] = useState(false);
   const canAct = source === "mock" || (me !== null && me === wallet);
   const own = kind === "own";
+  // One of the example wallets (the demo or a sample), seen by anyone but its owner.
+  const example = !own && (kind === "demo" || kind === "sample");
   const open = state?.cards.filter((c) => c.status === "open") ?? [];
   const needs = open.filter((c) => NEEDS_YOU.has(c.kind));
   const recentDone = (state?.cards ?? []).filter((c) => c.status !== "open" && NEEDS_YOU.has(c.kind) && now - Date.parse(c.updatedAt) < 48 * 3600_000).slice(0, 4);
@@ -147,7 +151,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const openChores = chores.filter((c) => c.status === "open");
   const p = state?.portfolio;
   const solPrice = solPriceOf(p?.holdings);
-  const cleanupLamports = openChores.reduce((n, c) => n + (c.action.type === "close_accounts" ? c.action.accounts.reduce((m, a) => m + a.lamports, 0) : 0), 0);
+  const cleanupLamports = cleanupLamportsOf(openChores);
   const cleanupUsd = solPrice ? (cleanupLamports / 1e9) * solPrice : null;
   const fresh = state && !state.lastRun && !state.currentRun;
   const liveEvent = state?.currentRun?.trigger === "event" ? state.currentRun.event : undefined;
@@ -173,16 +177,32 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const noDataKeys = source === "live" && limitsView?.noDataKeys === true;
   // The owner's own trading, or (read-only) an example wallet's; under ?mock=1 only when the sample carries one.
   const showTrading = !!state && (own || ((kind === "demo" || kind === "sample") && (source !== "mock" || !!state.trading)));
+  // The first thing read under the total: the wallet's strongest findings (findings.ts), never during a first look.
+  const headline = p ? headlineOf(state) : null;
+  const caught = p ? caughtOf(state, own) : [];
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
   const firstFinding = reading?.findings[0]?.line ?? null;
+  // Habits the headline doesn't show: "See all findings" opens the habits fold, where they are.
+  const habitsBeyond = !!headline && !headline.quiet && !!reading && reading.findings.some((f) => !headline.items.some((i) => i.line === f.line));
+  const openHabits = () => {
+    const d = document.querySelector<HTMLDetailsElement>("details.works-trading");
+    if (!d) return;
+    d.open = true;
+    d.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  };
+  // On an example, its habits are open from the start when it has some: they are what the example is for.
+  const habitsOpen = example && !!reading && reading.findings.length > 0;
   const tradingFold = showTrading && (
     <Details
+      key={habitsOpen ? "habits-open" : "habits"}
+      defaultOpen={habitsOpen}
       card
       className="works-trading"
       summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />}
       sum={reading ? `${reading.findings.length} found` : undefined}
       peek={
-        firstFinding && reading ? (
+        // Not when the headline under the total already says it.
+        firstFinding && reading && !headline?.items.some((f) => f.line === firstFinding) ? (
           <>
             {firstFinding} <span className="fold-peek-more">{reading.findings.length > 1 ? `See all ${reading.findings.length}` : "See more"}</span>
           </>
@@ -233,7 +253,23 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           .
         </p>
       )}
-      {!own && (
+      {example && (
+        // An example: one slim line, so the total and its findings fit a phone's first screen.
+        <p className="look-slim" role="note">
+          <Icon name="eye" />
+          <span>An example wallet, read-only.</span>
+          {me ? (
+            <button type="button" className="linklike" onClick={onMine}>
+              Back to your wallet
+            </button>
+          ) : (
+            <button type="button" className="linklike look-slim-go" onClick={onConnect}>
+              Connect yours
+            </button>
+          )}
+        </p>
+      )}
+      {!own && !example && (
         <div className="look-banner" role="note">
           <span className="ico ico-cobalt">
             <Icon name="eye" />
@@ -259,7 +295,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           <section className="hero" aria-labelledby="hero-h">
             <p className="kicker brief-kicker">
               <span>{kindLabel(kind, wallet)}</span>
-              {own ? " · " : <> · read-only · </>}
+              {own || example ? " · " : <> · read-only · </>}
               <a href={solscanAccount(wallet)} target="_blank" rel="noreferrer" className="mono" aria-label={`${shortAddr(wallet)} on Solscan`}>
                 {shortAddr(wallet)}
               </a>
@@ -284,12 +320,14 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"}
               </p>
             )}
-            <p className={`hero-status brief-h ${needs.length ? "has-needs" : ""}`}>{status}</p>
+            {headline && <HeadlineFindings headline={headline} onAll={habitsBeyond ? openHabits : undefined} />}
+            {caught.length > 0 && <CaughtStrip caught={caught} checked={checkedOf(state)} now={now} />}
+            <p className={`hero-status brief-h ${needs.length ? "has-needs" : headline ? "hero-status-quiet" : ""}`}>{status}</p>
             {state && (
               <p className="brief-sub">
                 {state.lastRun && !own && <span className="saved-look">Chief's look from {madeAt(state.lastRun.startedAt, now)}</span>}
                 {state.lastRun && own && <span>Updated {ago(state.lastRun.finishedAt ?? state.lastRun.startedAt, now)}</span>}
-                {state.lastRun && state.lastRun.trigger === "event" && state.lastRun.event && !liveEvent && <span> · Woke on {isSpam(state.lastRun.event) ? `a hidden token ${movePct(state.lastRun.event.changePct)}` : eventText(state.lastRun.event)}</span>}
+                {state.lastRun && state.lastRun.trigger === "event" && state.lastRun.event && !liveEvent && caught.length === 0 && <span> · Woke on {isSpam(state.lastRun.event) ? `a hidden token ${movePct(state.lastRun.event.changePct)}` : eventText(state.lastRun.event)}</span>}
                 {state.status === "sleeping" && <span> Chief was resting while you were away; it looks again when you sign in and open this page.</span>}
                 {own && state.hourlyFrom && Date.parse(state.hourlyFrom) > now && (
                   <span className="hourly-later">
@@ -299,10 +337,14 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 )}
               </p>
             )}
-            <div className="hero-tools">
-              {state && <CheckNow kind={kind} />}
-              {state && <WatchStatus />}
-            </div>
+            {/* On an example: no Check now (its agent checks on its own) and, when the strip above shows what it caught,
+                no second line about watching. */}
+            {state && !(example && caught.length > 0) && (
+              <div className="hero-tools">
+                {!example && <CheckNow kind={kind} />}
+                <WatchStatus />
+              </div>
+            )}
             {canAct && own && p && (
               <div className="actions">
                 <QuickAction icon="trade" label="Trade" onClick={() => setSheet({ kind: "trade", mint: null })} />
@@ -360,6 +402,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
             <h2 id="works-h" className="works-h">
               Chief works for you
             </h2>
+            {/* An example has no alerts of its own (only its owner could set one): no fold that always says "None yet". */}
+            {!(example && !(state?.orders ?? []).some((o) => o.active)) && (
             <Details card summary={<SumLine icon="bell" t="Alerts" />} sum={alertsSum(state)} className="works-alerts">
               {canAct && (
                 <button type="button" className="btn btn-small" onClick={() => setSheet({ kind: "alerts" })}>
@@ -368,12 +412,14 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 </button>
               )}
               <AlertList canAct={canAct} />
-              <Memory />
+              {/* "From the cards you set aside": only the owner set any aside. */}
+              {own && <Memory />}
             </Details>
+            )}
             {twoColumns && tradingFold}
             <Details card summary={<SumLine icon="coins" t="Get SOL back" />} sum={openChores.length ? (solPrice ? solUsd(cleanupLamports, solPrice) : solUsd(cleanupLamports, null)) : "Nothing to tidy"} className="works-cleanup">
-              {/* What the owner got back: only for the owner (someone else has got nothing back here). */}
-              {canAct && <Counter />}
+              {/* What the owner got back: only on the owner's own wallet (no one else has got anything back here). */}
+              {own && <Counter />}
               {openChores.length > 0 ? (
                 <>
                   <p className="works-p">
@@ -391,9 +437,14 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 <p className="works-p muted">Nothing to clean up right now. Chief checks again on every look.</p>
               )}
             </Details>
-            <Details card summary={<SumLine icon="pulse" t="Activity" />} sum={state?.timeline?.length ? `${state.timeline.length} check-in${state.timeline.length === 1 ? "" : "s"}` : undefined}>
-              <Timeline mine={canAct} />
-            </Details>
+            {example ? (
+              // On an example: one plain line of proof that Chief keeps checking, the check-ins behind a small fold.
+              <ActivityProof />
+            ) : (
+              <Details card summary={<SumLine icon="pulse" t="Activity" />} sum={state?.timeline?.length ? `${state.timeline.length} check-in${state.timeline.length === 1 ? "" : "s"}` : undefined}>
+                <Timeline mine={canAct} />
+              </Details>
+            )}
             {INSIDE && (
               <Details card summary={<SumLine icon="spark" t="Inside Chief: the run console" />} defaultOpen>
                 <Console />
@@ -437,7 +488,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           <AlertList canAct={canAct} compact />
         </Sheet>
         <Sheet open={sheet?.kind === "cleanup"} onClose={close} busy={busy} hash="clean-up" title="Clean up" sub="Close empty accounts and get their SOL back. You pick exactly what goes.">
-          <Counter />
+          {own && <Counter />}
           {chores.length === 0 ? (
             <p className="empty">Nothing to clean up right now.</p>
           ) : (
@@ -461,6 +512,33 @@ function SumLine({ icon, t }: { icon: "bell" | "activity" | "coins" | "pulse" | 
       </span>
       {t}
     </span>
+  );
+}
+
+/** An example's activity in one plain line: how many times Chief checked it since when, and how often it woke on a
+ * sharp move, with the check-ins themselves (no chart) behind a fold. */
+function ActivityProof() {
+  const { state } = useChief();
+  const now = useNow(60_000);
+  const runs = state?.timeline ?? [];
+  if (!runs.length) return null;
+  const checked = checkedOf(state)!;
+  const woke = runs.filter((r) => r.trigger === "event").length;
+  return (
+    <section className="c-card activity-proof" aria-label="Activity">
+      <p className="activity-line">
+        <span className="ico ico-cobalt">
+          <Icon name="pulse" />
+        </span>
+        <span>
+          {checked.count === 1 ? `Chief first checked this wallet at ${clockDated(checked.since, now)}` : `Chief checked this wallet ${checked.count} times since ${clockDated(checked.since, now)}`}
+          {woke > 0 ? `, and woke ${woke === 1 ? "once" : `${woke} times`} on a sharp move` : ""}.
+        </span>
+      </p>
+      <Details summary="See each check">
+        <Timeline mine={false} chart={false} />
+      </Details>
+    </section>
   );
 }
 

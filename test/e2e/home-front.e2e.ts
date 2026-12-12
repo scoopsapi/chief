@@ -1,8 +1,8 @@
 // The home page's front door, in Chrome: "See an example wallet" is a button the same size as the connect button, right
 // under it, at a desktop with no wallet (Connect on your phone), a phone (Open in Phantom / Solflare) and a desktop with a
 // wallet found; the three named examples are visible choices, each saying what it shows; the Danger Zone is nowhere above
-// the fold (only its opt-in card lower down, saying it is optional, a beta and real money); and the made-up phone picture
-// says so before its numbers, with its total lower on the screen than the example button.
+// the fold (only its opt-in card lower down, saying it is optional, a beta and real money); and the hero's picture is
+// never made up: with no example finding saved yet, it is a neutral line.
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
@@ -71,8 +71,10 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     const rows = page.locator(".home-connect .samples .sample");
     expect(await rows.count()).toBe(3);
     for (let i = 0; i < 3; i++) await expect.poll(() => rows.nth(i).isVisible()).toBe(true);
-    expect(await rows.locator(".sample-t").allTextContents()).toEqual(["Tokenized stocks", "A memecoin trader", "One big bet"]);
-    expect(await rows.locator(".sample-b").allTextContents()).toEqual(["Did the stock move, or only this token?", "Trading habits, in dollars", "Most of the wallet in one token"]);
+    expect(await rows.locator(".sample-t").allTextContents()).toEqual(["A tokenized stock", "One big bet", "Dusty and thin"]);
+    expect(await rows.locator(".sample-b").allTextContents()).toEqual(["What it paid, against what it's worth now", "Most of the wallet in one token, and what that cost", "SOL stuck in empty accounts, and a token that's hard to sell"]);
+    // Each names a kind of finding, never a figure that goes stale.
+    for (const t of await rows.allTextContents()) expect(t).not.toMatch(/\d/);
     expect(await page.locator("details.home-more").count()).toBe(0);
   }
 
@@ -87,12 +89,16 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     // The hero sentence says nothing about the Danger Zone, and nothing above the fold does.
     expect(await page.locator(".home-sub").innerText()).toBe("Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.");
     for (const d of await dangerTops()) expect(d.top, `"${d.text}" is above the fold`).toBeGreaterThan(900);
-    // The made-up picture says so before its numbers, and its total sits lower than the example button.
-    const fig = await page.locator("figure.preview").evaluate((f) => [...f.children].map((c) => c.tagName));
-    expect(fig[0]).toBe("FIGCAPTION");
-    expect(await page.locator(".preview-cap").innerText()).toBe("An example of what Chief shows you. The numbers are made up.");
-    const total = (await page.locator(".pv-total").boundingBox())!;
-    expect(total.y).toBeGreaterThan(e.y);
+    // No made-up picture. Before any example has a finding saved, the hero's card says what Chief does in a neutral
+    // line and opens the example; nothing in it is invented (home-hero.e2e.ts has the real finding).
+    expect(await page.locator("figure.preview").count()).toBe(0);
+    const card = page.locator("figure.real-finding");
+    await card.locator(".rf-k").waitFor();
+    expect(await card.locator(".rf-k").innerText()).toMatch(/^what chief does$/i);
+    expect(await card.locator(".rf-line").innerText()).toBe("Chief reads every holding, every 4 hours, and says plainly what changed and why.");
+    expect(await card.locator(".rf-at").count()).toBe(0);
+    expect(await card.innerText()).not.toMatch(/\$\d/);
+    await card.getByRole("button", { name: "Open the example wallet" }).waitFor();
   });
 
   it("a phone: Open in Phantom, Open in Solflare, then See an example wallet, the same size; no Danger Zone on the first screen", async () => {
@@ -123,7 +129,7 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     await open(1440, 900);
     await example().click();
     await page.waitForURL((u) => u.searchParams.get("w") === DEMO_WALLET);
-    await page.locator(".look-banner").waitFor();
+    await page.locator(".look-slim").waitFor();
     for (const s of SAMPLE_WALLETS) {
       await page.goto(chief.url.href);
       await page.locator(".sample", { hasText: s.title }).click();

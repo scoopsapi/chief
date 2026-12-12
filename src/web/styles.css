@@ -1496,6 +1496,25 @@
   color: var(--muted);
 }
 
+/* An example wallet, read-only: one slim line instead of the banner. */
+.look-slim {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 0 0 12px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.look-slim svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+.look-slim .linklike {
+  font-weight: 600;
+}
+
 /* ---------- the wallet page ---------- */
 .wallet-cols {
   display: grid;
@@ -1565,6 +1584,97 @@
   background: var(--amber);
   margin-right: 8px;
   vertical-align: 2px;
+}
+/* The headline finding: the first thing read under the total, in big plain type with its dollars in bold. */
+.headline {
+  margin: 14px 0 0;
+  max-width: 40em;
+}
+.hl-top {
+  margin: 0;
+  font-size: 1.32rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.headline-quiet .hl-top {
+  font-size: 1.08rem;
+  color: var(--ink-2);
+}
+.hl-usd {
+  font-weight: 750;
+  white-space: nowrap;
+}
+.hl-more {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.hl-more li {
+  font-size: 1rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.hl-more .hl-usd {
+  font-weight: 650;
+}
+.hl-all {
+  margin-top: 6px;
+  font-size: 0.92rem;
+}
+/* "Chief caught this": what it noticed over time, each with when, and one line of proof. */
+.caught {
+  margin: 14px 0 0;
+  padding: 10px 14px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  max-width: 40em;
+}
+.caught-h {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.caught-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.caught-list li {
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr);
+  gap: 8px;
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+.caught-t {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.caught-line {
+  color: var(--ink);
+}
+.caught-proof {
+  margin: 8px 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+/* "Nothing needs its owner right now" under a headline finding: a small grey line, not a second headline. */
+.hero-status.hero-status-quiet {
+  margin-top: 10px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 .brief-sub {
   margin: 2px 0 0;
@@ -2952,4 +3062,71 @@
   margin: 0;
   font-size: 0.8rem;
   text-align: center;
+}
+
+/* The market line on its own, when the brief has nothing else to say. */
+.mood.mood-bare {
+  margin: 0;
+  padding: 0 2px;
+  border-top: 0;
+}
+
+/* An example's activity: one plain line of proof, the check-ins behind a fold. */
+.activity-proof {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+}
+.activity-line {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink-2);
+}
+
+/* The home page's real finding: from the default example wallet, with when, and a way in. */
+.real-finding {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  margin: 0;
+  padding: 22px 22px 20px;
+  max-width: 34rem;
+}
+.rf-k {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.rf-line {
+  margin: 0;
+  font-size: 1.32rem;
+  line-height: 1.38;
+  font-weight: 600;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.rf-at {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.rf-go {
+  justify-self: start;
+  margin-top: 4px;
+}
+.rf-go svg {
+  width: 16px;
+  height: 16px;
+}
+@media (min-width: 960px) {
+  .home-top .real-finding {
+    align-self: center;
+  }
 }

@@ -112,7 +112,7 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     expect(errors).toEqual([]);
   });
 
-  it("a visitor opening the example wallet: free, the count stays where it was, and Check now says examples are free", async () => {
+  it("a visitor opening the example wallet: free, the count stays where it was, and no Check now or free note on it", async () => {
     await clearOfTheHour();
     await standardWallet(world, DEMO_WALLET);
     await page.goto(chief.url.href);
@@ -122,11 +122,13 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     expect(await page.locator(".home-example").innerText()).toMatch(/Examples are free and don't count toward your looks\.$/);
     await page.getByRole("button", { name: "See an example wallet", exact: true }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
-    await openConsole();
-    await expect.poll(() => page.locator('.check-now .limit-note[data-limit="example"]').textContent(), { timeout: 15_000 }).toBe("Example wallets are free to open.");
-    expect(await page.locator('.check-now .limit-note[data-limit="looks"]').count()).toBe(0);
+    // An example's agent checks on its own: its first screen has no Check now and no note about it (the home page
+    // already said examples are free), so the total and its findings fit a phone's first screen.
+    await page.locator(".look-slim").waitFor();
+    expect(await page.locator(".check-now").count()).toBe(0);
+    expect(await page.locator(".wallet-view").getByText("Example wallets are free to open.").count()).toBe(0);
     expect((await myNetwork()).filter((l) => l.key === "looks" || l.key === "network_looks").map((l) => l.used)).toEqual([0, 0]);
-    await page.locator(".check-now").screenshot({ path: join(SHOTS, "7-example-free.png") });
+    await page.locator(".hero").screenshot({ path: join(SHOTS, "7-example-free.png") });
     // Back home: still all three.
     await page.goto(chief.url.href);
     await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
