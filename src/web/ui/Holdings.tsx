@@ -27,11 +27,24 @@ function mintOf(c: Card): string | undefined {
 }
 
 /**
- * What the wallet paid for a holding on average, and how far the price is from it: "You paid" only on the owner's own
- * wallet; a read-only look or an example says "This wallet paid".
+ * A price paid for one token: dollars and cents from a cent up; under a cent, two significant digits ("$0.0025"), never
+ * "<$0.01" (Dec 12, live: "paid <$0.01 on average · up 107.7% since"). Null when too small to read (under $0.000001).
  */
-export function paidLine(own: boolean, avgBuyUsd: number, vsBuyPct: number): string {
-  return `${own ? "You" : "This wallet"} paid ${money(avgBuyUsd)} on average · ${vsBuyPct >= 0 ? "up" : "down"} ${Math.abs(vsBuyPct).toFixed(1)}% since`;
+export function buyPrice(usd: number): string | null {
+  if (!(usd > 0)) return null;
+  if (usd >= 0.01) return money(usd);
+  if (usd < 0.000001) return null;
+  return `$${usd.toLocaleString("en-US", { maximumSignificantDigits: 2 })}`;
+}
+
+/**
+ * What the wallet paid for a holding on average, and how far the price is from it: "You paid" only on the owner's own
+ * wallet; a read-only look or an example says "This wallet paid". No line when the price is too small to read.
+ */
+export function paidLine(own: boolean, avgBuyUsd: number, vsBuyPct: number): string | null {
+  const paid = buyPrice(avgBuyUsd);
+  if (!paid) return null;
+  return `${own ? "You" : "This wallet"} paid ${paid} on average · ${vsBuyPct >= 0 ? "up" : "down"} ${Math.abs(vsBuyPct).toFixed(1)}% since`;
 }
 
 /** The chip on a holding a card needs a decision about: only the owner's own wallet says "you". */
@@ -66,7 +79,7 @@ function WhyAnswer({ why, h, all, own }: { why: HoldingWhy; h: HoldingRow; all: 
           ))}
         </ul>
       )}
-      {h.avgBuyUsd !== null && h.vsBuyPct !== null && (
+      {h.avgBuyUsd !== null && h.vsBuyPct !== null && paidLine(own, h.avgBuyUsd, h.vsBuyPct) && (
         <p className="h-why-paid">
           {paidLine(own, h.avgBuyUsd, h.vsBuyPct)}
         </p>
