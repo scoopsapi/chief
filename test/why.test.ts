@@ -79,6 +79,10 @@ describe("a warning under the answer: one shared test, and the short form a clos
     expect(whyWarning(w("Liquidity was pulled: about 60% of its main pool removed in 24 hours", ["Holders are leaving: -10% holders in 24 hours"]))).toBeNull();
     expect(whyWarning(w("It moved with the market: …", ["Zcash is down 38% over the past 30 days."]))).toBeNull();
     expect(whyWarning(undefined)).toBeNull();
+    // Today's words (Dec 12) and the older ones above, both: a why saved before the change keeps its warning.
+    expect(whyWarning(w("ZEC here is Zcash on Solana …", ["Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours"]))).toBe("Money was pulled out of its market");
+    expect(whyWarning(w("Tesla itself moved: …", ["Holders are leaving: 10% fewer wallets hold it than 24 hours ago"]))).toBe("Holders are leaving");
+    expect(whyWarning(w("Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours", ["Holders are leaving: 10% fewer wallets hold it than 24 hours ago"]))).toBeNull();
     expect(WHY_WARNING.test("holders are leaving: x")).toBe(true);
   });
 });

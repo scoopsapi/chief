@@ -136,9 +136,9 @@ export function whyHoldsNow(w: HoldingWhy | undefined, nowChangePct: number | nu
 
 /** A line that warns a holder rather than explains the price: liquidity pulled, holders leaving. One test, shared by
  * the why (which keeps these under an asset's or coin's answer, first) and the holdings row (which shows one ahead of
- * the answer when the row is closed). */
-export const WHY_WARNING = /^(liquidity was pulled|holders are leaving)/i;
-/** The warning a closed holdings row shows ahead of the answer, in its short form ("Liquidity was pulled"): the first
+ * the answer when the row is closed). "liquidity was pulled" is the wording of whys saved before Dec 12. */
+export const WHY_WARNING = /^(money was pulled out of its market|liquidity was pulled|holders are leaving)/i;
+/** The warning a closed holdings row shows ahead of the answer, in its short form ("Money was pulled out of its market"): the first
  * warning line under the answer, unless the answer is itself one. */
 export function whyWarning(w: HoldingWhy | undefined): string | null {
   if (!w || WHY_WARNING.test(w.verdict)) return null;

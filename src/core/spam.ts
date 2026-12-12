@@ -61,14 +61,14 @@ const finite = (n: unknown): n is number => typeof n === "number" && Number.isFi
 type Priced = { mint: string; valueUsd?: number | null; reserveUsd?: number | null; coinListed?: boolean | null };
 
 /**
- * Why a holding is not counted ("its pools hold about $2 in all, ..."), or null when it counts. Every caught holding is
+ * Why a holding is not counted ("its trading pools hold about $2 in all, ..."), or null when it counts. Every caught holding is
  * worth more than 50 times what its pools hold, so selling it could bring back less than a fiftieth of its shown value.
  */
 export function thinMarketReason(t: Priced): string | null {
   if (NEVER_THIN.has(t.mint) || t.coinListed !== false || !finite(t.valueUsd) || !finite(t.reserveUsd) || t.reserveUsd < 0) return null;
   if (t.valueUsd < THIN_MARKET_MIN_USD || !(t.valueUsd > THIN_MARKET_MULTIPLE * t.reserveUsd)) return null;
   const holds = t.reserveUsd < 1 ? "less than $1" : `about $${Math.round(t.reserveUsd).toLocaleString("en-US")}`;
-  return `its pools hold ${holds} in all, far less than it is shown at, and it has no CoinGecko coin page`;
+  return `its trading pools hold ${holds} in all, far less than it is shown at, and it has no CoinGecko coin page`;
 }
 
 type Named = Priced & { symbol?: string | null; name?: string | null };

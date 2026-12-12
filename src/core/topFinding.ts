@@ -200,13 +200,13 @@ function leftOut(input: FindingInput): Draft | null {
   // A name that looks like spam is never shown: the token goes by its short address.
   const name = spam ? `a token (${shortAddress(top.mint)})` : symbolOf(top);
   const topUsd = f.add(`what CoinGecko's price puts ${spam ? "that token" : name} at`, top.valueUsd as number, "usd", money(top.valueUsd as number), [marketCall(input, top.mint), ...input.callIds.accounts]);
-  // The approved form (the same words as the hidden list, spam.ts thinMarketReason): what its pools hold, and that it is
+  // The approved form (the same words as the hidden list, spam.ts thinMarketReason): what its trading pools hold, and that it is
   // far less than the holding is shown at. Never that it "couldn't be sold": not true of every unlisted token.
   const poolsHold =
     finite(top.reserveUsd) && top.reserveUsd >= 1
       ? `about ${f.add("all the money in its pools together (CoinGecko)", top.reserveUsd, "usd", `$${Math.round(top.reserveUsd).toLocaleString("en-US")}`, [marketCall(input, top.mint)])}`
       : f.add("all the money in its pools together (CoinGecko)", top.reserveUsd ?? 0, "usd", "less than $1", [marketCall(input, top.mint)]);
-  const why = spam ? `${/^it /.test(spam) ? spam : `it has ${spam}`}, so it is likely spam` : `its pools hold ${poolsHold} in all, far less than it is shown at`;
+  const why = spam ? `${/^it /.test(spam) ? spam : `it has ${spam}`}, so it is likely spam` : `its trading pools hold ${poolsHold} in all, far less than it is shown at`;
   let line: string;
   if (hidden.length === 1) {
     line = `Chief left out ${topUsd} of ${name} from ${v.walletS} total: ${why}.`;
@@ -245,7 +245,7 @@ function thinMarket(input: FindingInput): Draft | null {
   const pct = f.add(`${sym}'s share of ${v.walletS} total (our sum)`, share * 100, "pct", sharePct(share), [marketCall(input, r.mint), ...input.callIds.accounts], true);
   const usd = f.add(`what ${v.you} ${v.hold} of ${sym}, at CoinGecko's price`, r.valueUsd as number, "usd", money(r.valueUsd as number), [marketCall(input, r.mint), ...input.callIds.accounts]);
   const pools = f.add(`all the money in ${sym}'s pools together (CoinGecko)`, r.reserveUsd as number, "usd", money(r.reserveUsd as number), [marketCall(input, r.mint)]);
-  return { kind: "thin_market", rule: 1, line: `${sym} is ${pct} of ${v.wallet} (${usd}), but all its pools together hold only ${pools}: selling it would move its price a lot.`, figures: f.list, mint: r.mint, usd: r.valueUsd as number };
+  return { kind: "thin_market", rule: 1, line: `${sym} is ${pct} of ${v.wallet} (${usd}), but all its trading pools (where it's bought and sold) together hold only ${pools}: selling it would move its price a lot.`, figures: f.list, mint: r.mint, usd: r.valueUsd as number };
 }
 
 /** Whole tokens as printed: "99", "1,400,336", "2.5", "0.0123". */
@@ -610,7 +610,7 @@ export function compactLook<T extends Pick<FindingInput, "portfolio" | "rows" | 
 /** The case file's lines that are context or nothing found, never a cause (verdict.ts judge, cause: false)... */
 const NOT_CAUSES = new Set(["no_clear_cause", "in_the_news", "news_recent", "moved_alone", "sector_moved_more"]);
 /** ...and the same lines by their words, for a saved card that kept its facts but not its codes. */
-const NOT_CAUSE_TEXT = /^(no clear cause|nothing (in its|stood out|in what)|coingecko has \d|it moved alone|its sector moved further|a small move|it moved with the)/i;
+const NOT_CAUSE_TEXT = /^(no clear cause|nothing (in its|stood out|in what)|coingecko has \d|it moved alone|its sector moved further|tokens like it moved further|a small move|it moved with the)/i;
 
 /**
  * A sharp move the watcher caught, from the run it woke: the move, about what it did to the holding in dollars at the

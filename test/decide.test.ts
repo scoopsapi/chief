@@ -362,7 +362,7 @@ describe("sanitize", () => {
 describe("templates", () => {
   it("one plain card per kind, numbers only from facts", () => {
     const [reclaim, revoke, exit, trim] = candidates();
-    expect(templateCard(reclaim)).toEqual({ title: "Reclaim 0.0267 SOL", body: "Close accounts you no longer use and get their rent back. SOL held as rent in empty accounts: 0.0267 SOL. empty token accounts: 13." });
+    expect(templateCard(reclaim)).toEqual({ title: "Reclaim 0.0267 SOL", body: "Close accounts you no longer use and get back the small SOL deposit each one holds. SOL held as rent in empty accounts: 0.0267 SOL. empty token accounts: 13." });
     expect(templateCard(revoke).title).toBe("Revoke a forgotten approval on BONK");
     expect(templateCard(exit).body).toContain("pool reserve change in 24 hours: -46%");
     expect(templateCard(trim).title).toBe("Take some profit on WIF");

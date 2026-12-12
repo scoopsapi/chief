@@ -52,9 +52,9 @@ describe("a brand-new main pool", () => {
     expect(codes({})).toEqual(["no_clear_cause"]);
   });
   it("says its age in plain words", () => {
-    expect(text({ poolAgeHours: 0.4 }, "young_pool")).toBe("its main pool is brand new: it opened less than an hour ago, and prices in a pool that new swing hard");
-    expect(text({ poolAgeHours: 1.2 }, "young_pool")).toBe("its main pool is brand new: it opened about 1 hour ago, and prices in a pool that new swing hard");
-    expect(text({ poolAgeHours: 14.4 }, "young_pool")).toBe("its main pool is brand new: it opened about 14 hours ago, and prices in a pool that new swing hard");
+    expect(text({ poolAgeHours: 0.4 }, "young_pool")).toBe("its market is brand new: its main trading pool opened less than an hour ago, and prices in a market that new swing hard");
+    expect(text({ poolAgeHours: 1.2 }, "young_pool")).toBe("its market is brand new: its main trading pool opened about 1 hour ago, and prices in a market that new swing hard");
+    expect(text({ poolAgeHours: 14.4 }, "young_pool")).toBe("its market is brand new: its main trading pool opened about 14 hours ago, and prices in a market that new swing hard");
   });
 });
 
@@ -75,9 +75,9 @@ describe("heavy trading against the pool", () => {
   });
   it("gives both figures, without cents once they are big", () => {
     expect(text({ poolUsd: 357_033.79, dayVolumeUsd: 15_156_948.08, movePct: 323.88 }, "heavy_trading")).toBe(
-      "it is trading in a frenzy: $15,156,948 changed hands on its main pool in 24 hours, 42 times the $357,034 in the pool",
+      "it is trading very heavily: $15,156,948 changed hands in 24 hours, 42 times the $357,034 in its main trading pool (where it's bought and sold)",
     );
-    expect(text({ poolUsd: 61.2, dayVolumeUsd: 980.5, movePct: 30 }, "heavy_trading")).toBe("it is trading in a frenzy: $980.50 changed hands on its main pool in 24 hours, 16 times the $61.20 in the pool");
+    expect(text({ poolUsd: 61.2, dayVolumeUsd: 980.5, movePct: 30 }, "heavy_trading")).toBe("it is trading very heavily: $980.50 changed hands in 24 hours, 16 times the $61.20 in its main trading pool (where it's bought and sold)");
   });
 });
 
@@ -94,7 +94,7 @@ describe("holders piling in", () => {
     expect(codes({ holdersChange24hPct: 34, movePct: 3 })).toEqual(["holders_growing"]);
   });
   it("words", () => {
-    expect(text({ holdersChange24hPct: 34.2 }, "holders_growing")).toBe("new holders are piling in: +34% holders in 24 hours");
+    expect(text({ holdersChange24hPct: 34.2 }, "holders_growing")).toBe("new holders are piling in: 34% more wallets hold it than 24 hours ago");
   });
 });
 
@@ -166,11 +166,11 @@ describe("replay: the evaluation's 20 day movers with no clear cause (Dec 12, ra
   it("each cause's figures are the record's own", () => {
     const punch = unexplained.find((r) => r.symbol === "Punch")!;
     expect(judge(evidenceOf(punch)).verdicts.filter((x) => x.cause).map((x) => x.text)).toEqual([
-      "new holders are piling in: +34% holders in 24 hours",
-      "it is trading in a frenzy: $15,156,948 changed hands on its main pool in 24 hours, 42 times the $357,034 in the pool",
+      "new holders are piling in: 34% more wallets hold it than 24 hours ago",
+      "it is trading very heavily: $15,156,948 changed hands in 24 hours, 42 times the $357,034 in its main trading pool (where it's bought and sold)",
     ]);
     const beat = unexplained.find((r) => r.symbol === "BEAT")!;
-    expect(lead(beat)!.text).toBe("its main pool is brand new: it opened about 5 hours ago, and prices in a pool that new swing hard");
+    expect(lead(beat)!.text).toBe("its market is brand new: its main trading pool opened about 5 hours ago, and prices in a market that new swing hard");
   });
   it("the 9 with nothing behind them still get no cause", () => {
     const rest = unexplained.filter((r) => !(r.symbol in named));

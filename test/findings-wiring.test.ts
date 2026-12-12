@@ -23,6 +23,10 @@ describe("a sharp move the watcher caught", () => {
     // A saved card keeps its facts but not its codes: judged by the words.
     expect(caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "no clear cause found")] }, 100)).toMatchObject({ cause: false });
     expect(caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "liquidity was pulled: about 60% of its main pool removed in 24 hours")] }, 100)).toMatchObject({ cause: true });
+    // Today's words for context (Dec 12) and the older ones: neither is a cause.
+    expect(caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "tokens like it moved further: CoinGecko's Meme category fell 25% in 24 hours")] }, 100)).toMatchObject({ cause: false });
+    expect(caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "its sector moved further: the Meme sector fell 25% in 24 hours")] }, 100)).toMatchObject({ cause: false });
+    expect(caughtMoveOf(run, "t", { facts: [fact("what we found (our rules)", "money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours")] }, 100)).toMatchObject({ cause: true });
     expect(caughtMoveOf(run, "t", undefined, 100)).toMatchObject({ why: null, cause: false });
     expect(caughtMoveOf({ id: "r" }, "t", undefined, 100)).toBeNull();
   });

@@ -72,7 +72,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
                   <Icon name="phone" />
                   Connect on your phone
                 </button>
-                <p className="home-note">No Solana wallet in this browser. Scan a code to open Chief in Phantom or Solflare.</p>
+                <p className="home-note">No Solana wallet in this browser. Scan a code to open Chief in Phantom or Solflare, two Solana wallet apps.</p>
               </div>
             )}
             <p className="home-note">
@@ -87,7 +87,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, signInErr
               <Icon name="eye" />
               See an example wallet
             </button>
-            <p className="home-note home-example">Read-only, about 25 seconds. Examples are free and don't count toward your looks.</p>
+            <p className="home-note home-example">Read-only, about 25 seconds. Examples are free and don't count toward your daily limit.</p>
             <ul className="samples" aria-label="More examples">
               {exampleWallets().samples.map((s) => (
                 <li key={s.address}>

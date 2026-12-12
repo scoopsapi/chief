@@ -193,7 +193,7 @@ describe("the evaluation's 30 live wallets", () => {
     expect(headline("nvda-3").line).toBe("This wallet paid about $57,729 for the 1,400,336 SI it bought and still holds, at its average buy price. They are worth $21,267 now (−63%).");
     // TSLAx: 0.2 of the 2.9 held were bought, $64 paid against $70 now, under the bar: NVDAx's bought part is the line.
     expect(headline("aapl-3").line).toBe("This wallet paid about $303 for the 1.86 NVDAx it bought and still holds, at its average buy price. They are worth $237 now (−22%).");
-    expect(headline("tsla-4").line).toBe("STONKS is 24% of this wallet ($958), but all its pools together hold only $2,163: selling it would move its price a lot.");
+    expect(headline("tsla-4").line).toBe("STONKS is 24% of this wallet ($958), but all its trading pools (where it's bought and sold) together hold only $2,163: selling it would move its price a lot.");
     expect(headline("spy-2").line).toBe("Nothing stands out in this wallet today. It holds $5,844, all in SOL.");
     expect(headline("punch-1").kind).toBe("added_to_fallers");
     expect(headline("punch-1").line).toBe("In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. Those buys are worth $1,366 now.");

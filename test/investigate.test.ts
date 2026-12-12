@@ -187,7 +187,7 @@ describe("investigate: recorded WIF answers", () => {
     expect(section(c, "price").finding).toBe("On its main pool: −0.56% in 1 hour, −3.1% in 24 hours.");
     // 24 h moved more (-3.1%): judged against the sector's 24 h median, which fell over twice as far (-20%).
     expect(c.reasonCodes).toEqual(["no_clear_cause", "sector_moved_more"]);
-    expect(c.facts.find((f) => f.label === "context (our rules)")!.display).toBe("its sector moved further: the With Something sector fell 20% in 24 hours");
+    expect(c.facts.find((f) => f.label === "context (our rules)")!.display).toBe("tokens like it moved further: CoinGecko's With Something category fell 20% in 24 hours");
     expect(c.id).toBe(`insight:${WIF}:2026-12-03T08:15Z`); // the snapshot's time, rounded down
     expect(urls.length).toBeLessThanOrEqual(MAX_CALLS);
     expectFactsSound(c, log);
@@ -257,8 +257,8 @@ describe("investigate: a fresh pump.fun token on PumpSwap", () => {
     expect(t.finding).toMatch(/^3 trades over \$10\.00 .* from 2 wallets: \$4,800\.00 sold, \$200\.00 bought \(net selling \$4,600\.00\)\. Biggest sell \$4,500\.00 by 9xQe…VFin\./);
     // The pool opened under 6 hours ago (Dec 12, P5): a brand-new pool is a cause too, after the named actors.
     expect(c.reasonCodes).toEqual(["moved_down_55pct_60m", "liquidity_pulled", "one_wallet_sold", "big_sells_dominate", "young_pool"]);
-    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("liquidity was pulled: about 57% of its main pool removed in 24 hours");
-    expect(c.facts.find((f) => f.label === "also behind the move (our rules)")!.display).toBe("one wallet (9xQe…VFin) sold $4,800.00 net, 48% of the pool's trading in 1 hour");
+    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("money was pulled out of its market: about 57% of the money in its main trading pool was removed in 24 hours");
+    expect(c.facts.find((f) => f.label === "also behind the move (our rules)")!.display).toBe("one wallet (9xQe…VFin) sold $4,800.00 net, 48% of the trading on its main market in 1 hour");
     expect(c.severity).toBe("high");
     expect(urls.length).toBe(5);
     expectFactsSound(c, log);
@@ -358,7 +358,7 @@ describe("investigate: verdicts on synthetic answers", () => {
   it("a sector move explains the move", async () => {
     const { c } = await run(WIF, wifSnap(), moveTrigger(-18, 60), { ...WIF_ROUTES, sector: sectorAll(-15) });
     expect(c.reasonCodes).toEqual(["moved_down_18pct_60m", "sector_move"]);
-    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("it moved with its sector: the With Something sector fell 15% in 1 hour");
+    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("it moved with tokens like it: CoinGecko's With Something category fell 15% in 1 hour");
     expect(c.severity).toBe("low");
   });
 
@@ -479,7 +479,7 @@ describe("judge: the verdict rules", () => {
     expect(codes({ topSeller: seller })).toEqual(["one_wallet_sold"]);
     expect(codes({ topSeller: seller, movePct: 30 })).toEqual(["no_clear_cause"]);
     expect(codes({ topBuyer: seller, movePct: 30 })).toEqual(["one_wallet_bought"]);
-    expect(judge({ ...base, topSeller: seller }).verdicts[0].text).toBe("one wallet (9xQe…VFin) sold 40% of the pool's trading in 1 hour");
+    expect(judge({ ...base, topSeller: seller }).verdicts[0].text).toBe("one wallet (9xQe…VFin) sold 40% of the trading on its main market in 1 hour");
   });
   it("one wallet's share below 25% is not a cause", () => {
     expect(codes({ topSeller: { wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", sharePct: 24.9, callIds: ["cg-2"] } })).toEqual(["no_clear_cause"]);
@@ -489,7 +489,7 @@ describe("judge: the verdict rules", () => {
     expect(codes({ sector: sector(-18), movePct: -20 })).toEqual(["sector_move"]);
     expect(codes({ sector: sector(-40), movePct: -20 })).toEqual(["sector_move"]);
     expect(codes({ sector: sector(-41), movePct: -20 })).toEqual(["no_clear_cause", "sector_moved_more"]);
-    expect(judge({ ...base, sector: sector(18), movePct: 20 }).verdicts[0].text).toBe("it moved with its sector: the AI sector rose 18% in 1 hour");
+    expect(judge({ ...base, sector: sector(18), movePct: 20 }).verdicts[0].text).toBe("it moved with tokens like it: CoinGecko's AI category rose 18% in 1 hour");
     expect(codes({ sector: sector(-2), movePct: -2.5 })).toEqual(["no_clear_cause"]); // under 3%: too small to say
     expect(codes({ sector: sector(-6), movePct: -20 })).toEqual(["no_clear_cause"]); // between: neither
     expect(codes({ sector: sector(-1), movePct: -20 })).toEqual(["no_clear_cause", "moved_alone"]);
@@ -530,8 +530,8 @@ describe("judge: the verdict rules", () => {
   it("a token that barely traded: its few small trades are the answer, never one $197 wallet; the sector follows", () => {
     const j = judge({ ...base, ...doge1 });
     expect(j.verdicts.map((v) => v.code)).toEqual(["thin_trading", "sector_move"]);
-    expect(j.verdicts[0].text).toBe("it barely traded: only $696.96 changed hands on its main pool in 24 hours, against $44,528.53 in the pool, so a few small trades (the biggest $197.05) were enough to move its price");
-    expect(j.verdicts[1].text).toBe("it moved with its sector: the Doge sector rose 4.1% in 24 hours");
+    expect(j.verdicts[0].text).toBe("it barely traded: only $696.96 changed hands in 24 hours, against $44,528.53 in its main trading pool (where it's bought and sold), so a few small trades (the biggest $197.05) were enough to move its price");
+    expect(j.verdicts[1].text).toBe("it moved with tokens like it: CoinGecko's Doge category rose 4.1% in 24 hours");
     expect(j.verdicts[0].callIds).toEqual(["cg-3", "cg-2", "cg-1"]);
     expect(j.severity).toBe("low");
     // Before this rule the same evidence read as three causes pointing different ways.
@@ -563,7 +563,7 @@ describe("judge: the verdict rules", () => {
     const big = { poolUsd: 1_000_000, dayVolumeUsd: 200_000 }; // busy: not thin
     expect(codes({ ...big, topSeller: seller(9_999) })).toEqual(["no_clear_cause"]);
     expect(codes({ ...big, topSeller: seller(10_000) })).toEqual(["one_wallet_sold"]);
-    expect(judge({ ...base, ...big, topSeller: seller(10_000) }).verdicts[0].text).toBe("one wallet (9xQe…VFin) sold $10,000.00 net, 40% of the pool's trading in 1 hour");
+    expect(judge({ ...base, ...big, topSeller: seller(10_000) }).verdicts[0].text).toBe("one wallet (9xQe…VFin) sold $10,000.00 net, 40% of the trading on its main market in 1 hour");
     expect(codes({ ...big, bigSellsUsd: 20_000, bigBuysUsd: 10_001, windowVolumeUsd: 50_000 })).toEqual(["no_clear_cause"]); // net $9,999
     expect(codes({ ...big, bigSellsUsd: 30_000, bigBuysUsd: 10_000, windowVolumeUsd: 50_000 })).toEqual(["big_sells_dominate"]);
   });
@@ -675,8 +675,8 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const sector = { data: [3.9, 4.0, 4.1, 4.2, 4.3].map((h24, i) => ({ id: `solana_P${i}`, attributes: { price_change_percentage: { h24: String(h24) } }, relationships: { base_token: { data: { id: `solana_T${i}` } } } })) };
     const { w } = await why(DOGE1, 6.2, { info: info(DOGE1, "DOGE-1", null, [["doge", "Doge"]]), pool: pool(DOGE1_POOL, DOGE1, "6.2", "44528.53", "696.96"), trades: { data: buys }, sector });
     expect(w.checked.find((c) => c.title === "Recent trades")!.finding).toMatch(/^12 trades on its main pool .* from 11 wallets: \$0\.00 sold, \$726\.00 bought/);
-    expect(w.verdict).toBe("It barely traded: only $696.96 changed hands on its main pool in 24 hours, against $44,528.53 in the pool, so a few small trades (the biggest $197.05) were enough to move its price");
-    expect(w.also).toEqual(["It moved with its sector: the Doge sector rose 4.1% in 24 hours"]);
+    expect(w.verdict).toBe("It barely traded: only $696.96 changed hands in 24 hours, against $44,528.53 in its main trading pool (where it's bought and sold), so a few small trades (the biggest $197.05) were enough to move its price");
+    expect(w.also).toEqual(["It moved with tokens like it: CoinGecko's Doge category rose 4.1% in 24 hours"]);
   });
   // The review's cases (Dec 8): where "it barely traded" must not be said, and where the asset or coin is the answer.
   const flatPool = (address: string, mint: string, h24: string, reserve: string, volume24: string) => pool(address, mint, h24, reserve, volume24);
@@ -849,18 +849,18 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   });
   it("sixth review, pinned: a cause leads the why, the context line that led the case file goes under it", async () => {
     const leaving = (await why(DOGE1, -6, aloneButLeaving(), -0.5)).w;
-    expect(leaving.verdict).toBe("Holders are leaving: −10% holders in 24 hours");
-    expect(leaving.also).toEqual(["It moved alone: the Doge sector moved +6% in 24 hours"]);
+    expect(leaving.verdict).toBe("Holders are leaving: 10% fewer wallets hold it than 24 hours ago");
+    expect(leaving.also).toEqual(["It moved alone: CoinGecko's Doge category moved +6% in 24 hours"]);
     expect(leaving.basis!.answer).toBe("holders_falling");
     const sold = (await why(DOGE1, -10, furtherButSold(), -0.5)).w;
     expect(sold.verdict).toBe("Big sells outweighed big buys: $60,000.00 sold against $1,000.00 bought in 24 hours");
-    expect(sold.also).toEqual(["Its sector moved further: the Doge sector fell 25% in 24 hours"]);
+    expect(sold.also).toEqual(["Tokens like it moved further: CoinGecko's Doge category fell 25% in 24 hours"]);
     expect(sold.basis!.answer).toBe("big_sells_dominate");
     // The case file itself keeps judge's order: its first line is still the context line.
     const log = new CallLog(5);
     const cg = new CoinGecko("test-key", log, noCache, mockFetch(furtherButSold()).fetchImpl);
     const c = await investigate({ mint: DOGE1, snapshot: snapshotFor(DOGE1, { symbol: "DOGE-1", topPool: DOGE1_POOL }), trigger: { kind: "move", changePct: -10, windowMinutes: 1440, fromUsd: null, toUsd: 1, at: NOW.toISOString() } }, { cg, now: () => NOW });
-    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("its sector moved further: the Doge sector fell 25% in 24 hours");
+    expect(c.facts.find((f) => f.label === "what we found (our rules)")!.display).toBe("tokens like it moved further: CoinGecko's Doge category fell 25% in 24 hours");
     expect(c.reasonCodes).toEqual(["moved_down_10pct_1440m", "sector_moved_more", "big_sells_dominate"]);
   });
   it("sixth review, pinned: a coin or stock whose figure could not be read never gets \"nothing token-specific stands out\"", async () => {
@@ -930,7 +930,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   }, 30_000);
   it("fourth review, pinned: the sector answer at −10% (Meme −19%) is shown at −10%, not at −5.1% or −0.5%", async () => {
     const made = (await why(DOGE1, -10, big(-19), -2.1)).w;
-    expect(made.verdict).toBe("It moved with its sector: the Meme sector fell 19% in 24 hours");
+    expect(made.verdict).toBe("It moved with tokens like it: CoinGecko's Meme category fell 19% in 24 hours");
     expect(made.basis!.answer).toBe("sector_move");
     expect(whyHoldsNow(made, -10, NOW.getTime())).toBe(true);
     expect(whyHoldsNow(made, -5.1, NOW.getTime())).toBe(false);
@@ -974,7 +974,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), pool: pulled(ZEC_POOL, ZEC, "-8.6", 3_000_000), liquidity: removed(4_500_000), holders: leaving });
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
     // Warnings first, then the headline as context (Dec 12: never a bare count of news items).
-    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Holders are leaving: −10% holders in 24 hours", `In the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.also).toEqual(["Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours", "Holders are leaving: 10% fewer wallets hold it than 24 hours ago", `In the news: "${HEADLINE}" (Crypto.news)`]);
   });
   it("a tokenized-stock answer keeps liquidity pulled under it and drops the competing explanations", async () => {
     const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";
@@ -989,7 +989,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     }, -0.5, rwa);
     expect(log.records.some((r) => r.path === "/onchain/networks/solana/pools/{pool}/trades")).toBe(true);
     expect(w.verdict).toMatch(/^Tesla itself moved:/);
-    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours"]); // no one wallet, no big sells
+    expect(w.also).toEqual(["Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours"]); // no one wallet, no big sells
   });
   // The coin's context (Dec 8, the owner: "a little flat"): its past month (or week) under the answer, from the same call.
   it("ZEC: its month (with the week when that went the other way) as the first line under the answer, from the same one call", async () => {
@@ -1010,7 +1010,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   it("under a coin answer: the warning first, then the month, then the headline", async () => {
     const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4, -12, 41), pool: pulled(ZEC_POOL, ZEC, "-8.6", 3_000_000), liquidity: removed(4_500_000) });
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
-    expect(w.also.slice(0, 2)).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Zcash is still up 41% over the past 30 days, though down 12% over the past week."]);
+    expect(w.also.slice(0, 2)).toEqual(["Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours", "Zcash is still up 41% over the past 30 days, though down 12% over the past week."]);
   });
   it("the call timing out: the case file's own answer, nothing broken; no week or month from CoinGecko: no line", async () => {
     const timedOut = await why(ZEC, -8.6, { ...zecRoutes(-8.4, -12, 41), markets: "TIMEOUT" });

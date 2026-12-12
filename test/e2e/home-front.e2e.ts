@@ -72,7 +72,7 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     expect(await rows.count()).toBe(3);
     for (let i = 0; i < 3; i++) await expect.poll(() => rows.nth(i).isVisible()).toBe(true);
     expect(await rows.locator(".sample-t").allTextContents()).toEqual(["A tokenized stock", "One big bet", "Dusty and thin"]);
-    expect(await rows.locator(".sample-b").allTextContents()).toEqual(["What it paid, against what it's worth now", "Most of the wallet in one token, and what that cost", "SOL stuck in empty accounts, and a token that's hard to sell"]);
+    expect(await rows.locator(".sample-b").allTextContents()).toEqual(["A company's shares, held as a token: what it paid against what it's worth now", "Most of the wallet in one token, and what that cost", "SOL stuck in empty accounts, and a token that's hard to sell"]);
     // Each names a kind of finding, never a figure that goes stale.
     for (const t of await rows.allTextContents()) expect(t).not.toMatch(/\d/);
     expect(await page.locator("details.home-more").count()).toBe(0);
@@ -81,7 +81,7 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
   it("a desktop with no wallet: Connect on your phone, then See an example wallet, the same size; the examples under it", async () => {
     await open(1440, 900);
     await exampleBesideConnect("Connect on your phone");
-    expect(await page.locator(".home-example").innerText()).toBe("Read-only, about 25 seconds. Examples are free and don't count toward your looks.");
+    expect(await page.locator(".home-example").innerText()).toBe("Read-only, about 25 seconds. Examples are free and don't count toward your daily limit.");
     await samplesShown();
     // The example button is on the first screen.
     const e = (await example().boundingBox())!;

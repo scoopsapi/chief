@@ -151,8 +151,8 @@ export type Verdict = { code: string; text: string; callIds: string[]; cause: bo
  * Our rules, in order of strength. Causes: liquidity pulled; the token barely trading (then its few small trades are the
  * answer, and no single wallet or side of the trades is named as a cause on its own); one wallet behind the move (net of
  * its trades the other way, and big enough against the pool); a sector move (same way, between half and twice as far);
- * big trades on one side (big enough against the pool); losing holders; a brand-new pool; holders piling in; trading in
- * a frenzy (the last three only for a big enough move). Context: news in the last 48 hours, the token
+ * big trades on one side (big enough against the pool); losing holders; a brand-new pool; holders piling in; trading
+ * very heavily (the last three only for a big enough move). Context: news in the last 48 hours, the token
  * moving alone, its sector moving much further. With no cause: "no clear cause found".
  */
 export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["severity"] } {
@@ -179,24 +179,24 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
     (dayVol / pool) * 100 < THIN_DAY_POOL_PCT &&
     (dayVol / pool) * 100 * SIMPLE_POOL_MOVE_PCT * THIN_SLACK >= Math.abs(m);
   if (e.liquidityRemovedPct !== null && e.liquidityRemovedPct >= LIQUIDITY_PULLED_PCT) {
-    v.push({ code: "liquidity_pulled", text: `liquidity was pulled: about ${plainPct(e.liquidityRemovedPct)} of its main pool removed in 24 hours`, callIds: e.liquidityCallIds, cause: true });
+    v.push({ code: "liquidity_pulled", text: `money was pulled out of its market: about ${plainPct(e.liquidityRemovedPct)} of the money in its main trading pool was removed in 24 hours`, callIds: e.liquidityCallIds, cause: true });
   }
   if (thin && pool !== null && dayVol !== null) {
     const biggest = down ? e.biggestSellUsd : e.biggestBuyUsd;
     const big = typeof biggest === "number" && biggest > 0 ? ` (the biggest ${formatUsd(biggest)})` : "";
     v.push({
       code: "thin_trading",
-      text: `it barely traded: only ${formatUsd(dayVol)} changed hands on its main pool in 24 hours, against ${formatUsd(pool)} in the pool, so a few small trades${big} were enough to move its price`,
+      text: `it barely traded: only ${formatUsd(dayVol)} changed hands in 24 hours, against ${formatUsd(pool)} in its main trading pool (where it's bought and sold), so a few small trades${big} were enough to move its price`,
       callIds: ids(e.poolCallIds, e.tradeCallIds, e.moveCallIds),
       cause: true,
     });
   }
   const usdWords = (usd: number | undefined) => (usd !== undefined && usd > 0 ? `${formatUsd(usd)} net, ` : "");
   if (!thin && down && e.topSeller && e.topSeller.sharePct >= ONE_WALLET_SHARE_PCT && sizeable(e.topSeller.usd)) {
-    v.push({ code: "one_wallet_sold", text: `one wallet (${shortAddress(e.topSeller.wallet)}) sold ${usdWords(e.topSeller.usd)}${plainPct(e.topSeller.sharePct)} of the pool's trading in ${win}`, callIds: e.topSeller.callIds, cause: true });
+    v.push({ code: "one_wallet_sold", text: `one wallet (${shortAddress(e.topSeller.wallet)}) sold ${usdWords(e.topSeller.usd)}${plainPct(e.topSeller.sharePct)} of the trading on its main market in ${win}`, callIds: e.topSeller.callIds, cause: true });
   }
   if (!thin && up && e.topBuyer && e.topBuyer.sharePct >= ONE_WALLET_SHARE_PCT && sizeable(e.topBuyer.usd)) {
-    v.push({ code: "one_wallet_bought", text: `one wallet (${shortAddress(e.topBuyer.wallet)}) bought ${usdWords(e.topBuyer.usd)}${plainPct(e.topBuyer.sharePct)} of the pool's trading in ${win}`, callIds: e.topBuyer.callIds, cause: true });
+    v.push({ code: "one_wallet_bought", text: `one wallet (${shortAddress(e.topBuyer.wallet)}) bought ${usdWords(e.topBuyer.usd)}${plainPct(e.topBuyer.sharePct)} of the trading on its main market in ${win}`, callIds: e.topBuyer.callIds, cause: true });
   }
   if (m !== null && e.sector && Math.abs(m) >= SECTOR_MIN_PCT) {
     const s = e.sector.changePct;
@@ -204,11 +204,11 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
     const [as, am] = [Math.abs(s), Math.abs(m)];
     const sectorCalls = ids(e.sector.callIds, e.moveCallIds);
     if (sameWay && as >= SECTOR_MIN_PCT && as >= am / 2 && as <= am * 2) {
-      v.push({ code: "sector_move", text: `it moved with its sector: the ${e.sector.name} sector ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: true });
+      v.push({ code: "sector_move", text: `it moved with tokens like it: CoinGecko's ${e.sector.name} category ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: true });
     } else if (sameWay && as > am * 2) {
-      v.push({ code: "sector_moved_more", text: `its sector moved further: the ${e.sector.name} sector ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: false });
+      v.push({ code: "sector_moved_more", text: `tokens like it moved further: CoinGecko's ${e.sector.name} category ${s > 0 ? "rose" : "fell"} ${plainPct(as)} in ${win}`, callIds: sectorCalls, cause: false });
     } else if (!sameWay || as < am / 4) {
-      v.push({ code: "moved_alone", text: `it moved alone: the ${e.sector.name} sector moved ${formatPct(s)} in ${win}`, callIds: sectorCalls, cause: false });
+      v.push({ code: "moved_alone", text: `it moved alone: CoinGecko's ${e.sector.name} category moved ${formatPct(s)} in ${win}`, callIds: sectorCalls, cause: false });
     }
   }
   const vol = e.windowVolumeUsd;
@@ -223,21 +223,21 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
     }
   }
   if (down && e.holdersChange24hPct !== null && e.holdersChange24hPct <= -HOLDERS_FALLING_PCT) {
-    v.push({ code: "holders_falling", text: `holders are leaving: ${formatPct(e.holdersChange24hPct)} holders in 24 hours`, callIds: e.holderCallIds, cause: true });
+    v.push({ code: "holders_falling", text: `holders are leaving: ${plainPct(-e.holdersChange24hPct)} fewer wallets hold it than 24 hours ago`, callIds: e.holderCallIds, cause: true });
   }
   // The new pool, holders piling in, heavy trading (YOUNG_POOL_HOURS and the rest, above).
   const age = e.poolAgeHours ?? null;
   const am = m === null ? 0 : Math.abs(m);
   if (age !== null && age >= 0 && age < YOUNG_POOL_HOURS && am >= SWING_MIN_PCT && (e.holderCount ?? 0) < YOUNG_POOL_MAX_HOLDERS) {
-    v.push({ code: "young_pool", text: `its main pool is brand new: it opened ${ageWords(age)} ago, and prices in a pool that new swing hard`, callIds: ids(e.poolCallIds, e.moveCallIds), cause: true });
+    v.push({ code: "young_pool", text: `its market is brand new: its main trading pool opened ${ageWords(age)} ago, and prices in a market that new swing hard`, callIds: ids(e.poolCallIds, e.moveCallIds), cause: true });
   }
   if (up && am >= MOVE_MIN_PCT && e.holdersChange24hPct !== null && e.holdersChange24hPct >= HOLDERS_GROWING_PCT) {
-    v.push({ code: "holders_growing", text: `new holders are piling in: ${formatPct(e.holdersChange24hPct)} holders in 24 hours`, callIds: e.holderCallIds, cause: true });
+    v.push({ code: "holders_growing", text: `new holders are piling in: ${plainPct(e.holdersChange24hPct)} more wallets hold it than 24 hours ago`, callIds: e.holderCallIds, cause: true });
   }
   if (am >= SWING_MIN_PCT && pool !== null && pool > 0 && dayVol !== null && dayVol / pool >= HEAVY_TRADING_TIMES) {
     v.push({
       code: "heavy_trading",
-      text: `it is trading in a frenzy: ${roundUsd(dayVol)} changed hands on its main pool in 24 hours, ${Math.round(dayVol / pool)} times the ${roundUsd(pool)} in the pool`,
+      text: `it is trading very heavily: ${roundUsd(dayVol)} changed hands in 24 hours, ${Math.round(dayVol / pool)} times the ${roundUsd(pool)} in its main trading pool (where it's bought and sold)`,
       callIds: ids(e.poolCallIds, e.moveCallIds),
       cause: true,
     });

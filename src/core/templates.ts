@@ -42,7 +42,7 @@ const TITLES_OTHER: Record<CardKind, (c: Candidate, token: string) => string> = 
 };
 
 const LEADS: Record<CardKind, string> = {
-  reclaim: "Close accounts you no longer use and get their rent back.",
+  reclaim: "Close accounts you no longer use and get back the small SOL deposit each one holds.",
   revoke: "Someone else can still move these tokens.",
   exit: "Several warning signs line up on this position.",
   trim: "This position has grown well past where you bought it.",
@@ -52,7 +52,7 @@ const LEADS: Record<CardKind, string> = {
 };
 
 const LEADS_OTHER: Record<CardKind, string> = {
-  reclaim: "Closing accounts this wallet no longer uses would return their rent to it.",
+  reclaim: "Closing accounts this wallet no longer uses would return the small SOL deposit each one holds.",
   revoke: LEADS.revoke,
   exit: LEADS.exit,
   trim: "This position has grown well past where it was bought.",

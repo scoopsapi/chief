@@ -103,7 +103,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
     setOpen((o) => ({ ...o, [mint]: !o[mint] }));
     // Today's saved answer is shown again without asking (free, and not counted).
     if (whyIsSaved(state?.whys?.[mint]) || source === "mock") return;
-    setAsking((a) => ({ ...a, [mint]: "Looking into it: trades, holders, news, its sector and liquidity…" }));
+    setAsking((a) => ({ ...a, [mint]: "Looking into it: its trades, holders, news, tokens like it and the money in its market…" }));
     const r = await askWhy(wallet, mint);
     void refreshLimits();
     setAsking((a) => ({ ...a, [mint]: r.ok ? "" : `Chief couldn't look right now${r.reason ? ` (${r.reason})` : ""}. Nothing changed; try again later.` }));

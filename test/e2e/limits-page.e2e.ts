@@ -119,7 +119,7 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     const dayEnd = new Date(windowOf("day").end).toISOString();
     const note = page.locator('.limit-note[data-limit="looks"]');
     await expect.poll(() => note.textContent()).toBe(`3 of 3 left today, ${resetsNy(dayEnd)}`);
-    expect(await page.locator(".home-example").innerText()).toMatch(/Examples are free and don't count toward your looks\.$/);
+    expect(await page.locator(".home-example").innerText()).toMatch(/Examples are free and don't count toward your daily limit\.$/);
     await page.getByRole("button", { name: "See an example wallet", exact: true }).click();
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
     // An example's agent checks on its own: its first screen has no Check now and no note about it (the home page

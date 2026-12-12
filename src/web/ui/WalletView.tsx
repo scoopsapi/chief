@@ -327,7 +327,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
             <p className="hero-chg">{p && changePct !== null ? <Change usd={todayUsd} pct={changePct} suffix="today" /> : <span className="muted">{p ? "No change to show today" : " "}</span>}</p>
             {spamRows.length > 0 && (
               <p className="hero-note">
-                Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"}
+                Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"} (likely spam, or with almost no market to sell into)
               </p>
             )}
             {headline && <HeadlineFindings headline={headline} onAll={habitsBeyond ? openHabits : undefined} />}

@@ -406,13 +406,13 @@ function mockFindings(s: Scenario, now: number): LiveState["findings"] {
     demo: [
       ["added_to_fallers", "In the last 30 days it put $2,174 into tokens after they had dropped. Those buys are worth $219 now.", -1955],
       ["rebuy_after_loss", "49 times this wallet bought a token back within a day of selling it at a loss, putting $1,630 back in.", 1630],
-      ["move_cause", "MOSSY is up 23% today (+$69). One wallet bought $1,648, 58% of its pool's trading.", 69.4],
+      ["move_cause", "MOSSY is up 23% today (+$69). One wallet bought $1,648, 58% of the trading on its main market.", 69.4],
       ["hold_losers", "It held losing tokens 12 hours on average, and winners 2.6 hours.", null],
     ],
     // Dusty and thin.
     dusty: [
       ["housekeeping", "About 0.0632 SOL ($9.63) sits in 31 empty token accounts. Closing them gives it back.", 9.63],
-      ["thin_market", "WIF is 4% of this wallet ($126), but all its pools hold $2,163: selling it would move its price a lot.", 126],
+      ["thin_market", "WIF is 4% of this wallet ($126), but all its trading pools (where it's bought and sold) together hold only $2,163: selling it would move its price a lot.", 126],
     ],
     // One big bet.
     approval: [
@@ -422,7 +422,7 @@ function mockFindings(s: Scenario, now: number): LiveState["findings"] {
     // Bought higher than it's worth now.
     decaying: [
       ["paid_vs_now", "It paid $396 for its KELPY. It is worth $109 now (−72%).", -287],
-      ["move_cause", "KELPY fell 31% in an hour (−$49). Its main pool lost most of its money.", -49],
+      ["move_cause", "KELPY fell 31% in an hour (−$49). Its main trading pool lost most of its money.", -49],
     ],
     pasted: [],
   };
@@ -439,12 +439,12 @@ function mockCaught(s: Scenario, now: number, movedAt: number): LiveState["caugh
   const checks = [check(now - 2 * h), check(now - 6 * h), check(now - 10 * h)];
   if (s === "demo")
     return [
-      move(movedAt, "MOSSY", MOSSY.mint, 23, 15, 69.4, "one wallet (EkQu…ma5S) bought $1,648, 58% of the pool's trading in 15 minutes", true),
-      move(now - 9 * h, "KELPY", KELPY_MINT, -18, 60, -24, "liquidity was pulled: about 40% of its main pool removed in an hour", true),
+      move(movedAt, "MOSSY", MOSSY.mint, 23, 15, 69.4, "one wallet (EkQu…ma5S) bought $1,648, 58% of the trading on its main market in 15 minutes", true),
+      move(now - 9 * h, "KELPY", KELPY_MINT, -18, 60, -24, "money was pulled out of its market: about 40% of the money in its main trading pool was removed in an hour", true),
       move(now - 26 * h, "BONK", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", 9, 30, 19.5, null, false),
       ...checks,
     ];
-  if (s === "decaying") return [move(movedAt, "KELPY", KELPY_MINT, -31, 60, -49, "liquidity was pulled: about 60% of its main pool removed in an hour", true), ...checks];
+  if (s === "decaying") return [move(movedAt, "KELPY", KELPY_MINT, -31, 60, -49, "money was pulled out of its market: about 60% of the money in its main trading pool was removed in an hour", true), ...checks];
   if (s === "approval") return [move(now - 5 * h, "JUP", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", -12, 60, -86, "big sells outweighed big buys: $41,200 sold against $9,800 bought in an hour", true), ...checks];
   return checks;
 }

@@ -79,7 +79,7 @@ function why(r: HoldingRow, cause: boolean, o: Partial<HoldingWhy> = {}): Holdin
     at: "2026-12-12T08:30:00.000Z",
     windowMinutes: 1440,
     changePct: pct,
-    verdict: cause ? "Liquidity was pulled: about 60% of its main pool removed in 24 hours" : "No clear cause found in what CoinGecko shows.",
+    verdict: cause ? "Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours" : "No clear cause found in what CoinGecko shows.",
     also: [],
     checked: [],
     callIds: ["cg-why"],
@@ -125,8 +125,8 @@ describe("rule 1: what is real", () => {
   const dacity = row("DacityCoin", 11448, { reserveUsd: 2.48, coinListed: false });
   it("a holding left out of the total: named with its pools' money, both voices", () => {
     const i = input([SOL(500)], { hidden: [dacity] });
-    expect(first(i).line).toBe("Chief left out $11,448 of DacityCoin from this wallet's total: its pools hold about $2 in all, far less than it is shown at.");
-    expect(first({ ...i, viewer: "owner" }).line).toBe("Chief left out $11,448 of DacityCoin from your total: its pools hold about $2 in all, far less than it is shown at.");
+    expect(first(i).line).toBe("Chief left out $11,448 of DacityCoin from this wallet's total: its trading pools hold about $2 in all, far less than it is shown at.");
+    expect(first({ ...i, viewer: "owner" }).line).toBe("Chief left out $11,448 of DacityCoin from your total: its trading pools hold about $2 in all, far less than it is shown at.");
     expect(first(i)).toMatchObject({ kind: "not_counted", rule: 1, mint: dacity.mint });
   });
   it("threshold: $100 left out, or 10% of the total from $10", () => {
@@ -143,12 +143,12 @@ describe("rule 1: what is real", () => {
   });
   it("several left out: 'most of it' only when the largest is more than half, else 'the largest'", () => {
     const three = input([SOL(5000)], { hidden: [row("A", 300, { reserveUsd: 2, coinListed: false }), row("B", 200, { reserveUsd: 1.5, coinListed: false }), row("C", 150, { reserveUsd: 3, coinListed: false })] });
-    expect(first(three).line).toBe("Chief left out $650 in 3 tokens from this wallet's total, the largest A ($300): its pools hold about $2 in all, far less than it is shown at.");
+    expect(first(three).line).toBe("Chief left out $650 in 3 tokens from this wallet's total, the largest A ($300): its trading pools hold about $2 in all, far less than it is shown at.");
   });
   it("pools under $1, and several tokens left out: the same words", () => {
-    expect(first(input([SOL(500)], { hidden: [row("Z", 1667, { reserveUsd: 0.4, coinListed: false })] })).line).toBe("Chief left out $1,667 of Z from this wallet's total: its pools hold less than $1 in all, far less than it is shown at.");
+    expect(first(input([SOL(500)], { hidden: [row("Z", 1667, { reserveUsd: 0.4, coinListed: false })] })).line).toBe("Chief left out $1,667 of Z from this wallet's total: its trading pools hold less than $1 in all, far less than it is shown at.");
     const two = input([SOL(500)], { hidden: [dacity, row("Q", 200, { reserveUsd: 1.2, coinListed: false })] });
-    expect(first(two).line).toBe("Chief left out $11,648 in 2 tokens from this wallet's total, most of it DacityCoin ($11,448): its pools hold about $2 in all, far less than it is shown at.");
+    expect(first(two).line).toBe("Chief left out $11,648 in 2 tokens from this wallet's total, most of it DacityCoin ($11,448): its trading pools hold about $2 in all, far less than it is shown at.");
     for (const f of topFindings(two)) for (const fig of f.figures) expect(f.line).toContain(fig.display);
   });
   it("spam goes by its short address, never its name; several are summed", () => {
@@ -159,7 +159,7 @@ describe("rule 1: what is real", () => {
   it("a thin market still counted: ≥$50, ≥10% of the wallet, worth over 20% of all its pools", () => {
     const stonks = row("STONKS", 958, { reserveUsd: 2163, change24hPct: 0 });
     const i = input([SOL(3073), stonks]);
-    expect(first(i).line).toBe("STONKS is 24% of this wallet ($958), but all its pools together hold only $2,163: selling it would move its price a lot.");
+    expect(first(i).line).toBe("STONKS is 24% of this wallet ($958), but all its trading pools (where it's bought and sold) together hold only $2,163: selling it would move its price a lot.");
     const edge = (value: number, rest: number, reserve: number) => kinds(input([SOL(rest), row("T", value, { reserveUsd: reserve })])).includes("thin_market");
     expect(edge(50, 450, 249)).toBe(true);
     expect(edge(49.99, 450, 100)).toBe(false); // under $50
@@ -249,8 +249,8 @@ describe("rule 2b: a move with a real cause", () => {
   it("the day's move in dollars, then the cause, both voices", () => {
     const punch = row("Punch", 916, { change24hPct: 324 });
     const i = input([SOL(4), punch], { whys: { [punch.mint]: why(punch, true) } });
-    expect(first(i).line).toBe("Punch rose 324% over the last day, adding $700 to this wallet. Liquidity was pulled: about 60% of its main pool removed in 24 hours.");
-    expect(first({ ...i, viewer: "owner" }).line).toBe("Punch rose 324% over the last day, adding $700 to your wallet. Liquidity was pulled: about 60% of its main pool removed in 24 hours.");
+    expect(first(i).line).toBe("Punch rose 324% over the last day, adding $700 to this wallet. Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours.");
+    expect(first({ ...i, viewer: "owner" }).line).toBe("Punch rose 324% over the last day, adding $700 to your wallet. Money was pulled out of its market: about 60% of the money in its main trading pool was removed in 24 hours.");
     const scat = row("SCAT", 211, { change24hPct: -67 });
     expect(first(input([SOL(1311), scat], { whys: { [scat.mint]: why(scat, true) } })).line).toMatch(/^SCAT fell 67% over the last day, costing this wallet \$428\. /);
   });

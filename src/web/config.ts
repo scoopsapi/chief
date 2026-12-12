@@ -7,12 +7,12 @@
 // are: no longer public (only that wallet's own signed-in owner could open one), never started again by a visit, and
 // asleep after a week without visits like any agent.
 export const DEMO_WALLET = "2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15"; // an active memecoin trader, read-only
-/** What the demo shows, in the page's label for it ("Example: an active memecoin trader"). */
-export const DEMO_TITLE = "An active memecoin trader";
+/** What the demo shows, in the page's label for it ("Example: an active trader"): plain words, no "memecoin" (Dec 12). */
+export const DEMO_TITLE = "An active trader";
 
 // The scenario keys name the mock data used under ?mock=1.
 export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; scenario: "dusty" | "approval" | "decaying" }[] = [
-  { address: "845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv", title: "A tokenized stock", blurb: "What it paid, against what it's worth now", scenario: "decaying" },
+  { address: "845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv", title: "A tokenized stock", blurb: "A company's shares, held as a token: what it paid against what it's worth now", scenario: "decaying" },
   { address: "9K2hYKANAxrFUWcGvqjd1vwdreVAJC7rCB2whzBsmKoX", title: "One big bet", blurb: "Most of the wallet in one token, and what that cost", scenario: "approval" },
   { address: "D7MimX4E2NxPftz53TqjFfQ5c751FZQ3wEGszkRsYNH6", title: "Dusty and thin", blurb: "SOL stuck in empty accounts, and a token that's hard to sell", scenario: "dusty" },
 ];
