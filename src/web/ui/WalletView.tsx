@@ -184,15 +184,19 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
   const firstFinding = reading?.findings[0]?.line ?? null;
   // Habits the headline doesn't show: "See all findings" opens the habits fold, where they are.
-  const habitsBeyond = !!headline && !headline.quiet && !!reading && reading.findings.some((f) => !headline.items.some((i) => i.line === f.line));
+  // A habit is "in the headline" when a headline finding is of its kind (the engine words it its own way), or says it
+  // in the same words (the trading reading's own line, as the stand-in headline shows it).
+  const inHeadline = (f: { id: string; line: string }) => !!headline && !headline.quiet && headline.items.some((i) => i.kind === f.id || i.line === f.line);
+  const habitsBeyond = !!headline && !headline.quiet && !!reading && reading.findings.some((f) => !inHeadline(f));
   const openHabits = () => {
     const d = document.querySelector<HTMLDetailsElement>("details.works-trading");
     if (!d) return;
     d.open = true;
     d.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
-  // On an example, its habits are open from the start when it has some: they are what the example is for.
-  const habitsOpen = example && !!reading && reading.findings.length > 0;
+  // Open from the start only when one of its habits is also in the headline: a quiet headline ("Nothing stands out")
+  // never sits beside an open "2 found"; otherwise it stays closed with its count and its first line.
+  const habitsOpen = example && !!reading && reading.findings.some(inHeadline);
   const tradingFold = showTrading && (
     <Details
       key={habitsOpen ? "habits-open" : "habits"}
@@ -203,7 +207,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
       sum={reading ? `${reading.findings.length} found` : undefined}
       peek={
         // Not when the headline under the total already says it.
-        firstFinding && reading && !headline?.items.some((f) => f.line === firstFinding) ? (
+        firstFinding && reading && !inHeadline(reading.findings[0]!) ? (
           <>
             {firstFinding} <span className="fold-peek-more">{reading.findings.length > 1 ? `See all ${reading.findings.length}` : "See more"}</span>
           </>
