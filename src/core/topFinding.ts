@@ -20,6 +20,8 @@ import { cleanText } from "./sanitize";
 import { spamReason, thinMarketReason } from "./spam";
 import { tradingIsCurrent } from "./tradingFresh";
 import { judge } from "./verdict";
+import { judgeForReclaim } from "./policy";
+import { DEFAULT_THRESHOLDS } from "./types";
 import { whyHasCause, whyHoldsNow, whyIsCurrent } from "./whyFresh";
 import type { CaughtItem, Fact, Finding, FindingKind, HoldingRow, HoldingWhy, Portfolio, RwaInfo, TradingAnalysis, TradingFinding, WalletSnapshot } from "./types";
 
@@ -87,6 +89,9 @@ export type FindingInput = {
   trading?: TradingAnalysis | null;
   whys?: Record<string, HoldingWhy>;
   rwa?: Record<string, RwaInfo>;
+  /** By mint, for the holdings: the token amounts CoinGecko's profit and loss says were bought and sold, all time, and
+   * its sale count (rule 2a prices only the part bought and still held). Absent: nothing is known as bought. */
+  bought?: Record<string, { boughtAmount: number | null; soldAmount: number | null; sells: number }>;
   /** Empty token accounts that can be closed, and the SOL they hold. */
   emptyAccounts?: { count: number; lamports: number } | null;
   /** The sharp moves the watcher caught (state.caught), newest first. */
@@ -142,10 +147,12 @@ export function money(usd: number): string {
   if (a < 10) return `$${a.toFixed(2)}`;
   return `$${Math.round(a).toLocaleString("en-US")}`;
 }
-/** "+324%", "−75%", "+6.1%": whole percents from 10%, one decimal below. */
+/** "+324%", "−75%", "+6.1%": whole percents from 10%, one decimal below. A move short of 100% never prints as 100%
+ * ("−99.5%", "−99.9%"): a fall of 100% is all of it. */
 export function signedPct(p: number): string {
   const a = Math.abs(p);
-  const t = a >= 10 ? Math.round(a).toLocaleString("en-US") : a.toFixed(1);
+  let t = a >= 10 ? Math.round(a).toLocaleString("en-US") : a.toFixed(1);
+  if (a < 100 && Number(t.replace(/,/g, "")) >= 100) t = (Math.floor(a * 10) / 10).toFixed(1);
   return `${p > 0 ? "+" : p < 0 ? "−" : ""}${t}%`;
 }
 const plainPct = (p: number) => signedPct(p).replace(/^[+−]/, "");
@@ -206,7 +213,9 @@ function leftOut(input: FindingInput): Draft | null {
   } else {
     const all = f.add("what CoinGecko's prices put every holding Chief left out at (our sum)", sum, "usd", money(sum), [...hidden.map((r) => marketCall(input, r.mint)), ...input.callIds.accounts], true);
     const n = f.add("holdings Chief left out", hidden.length, "count", String(hidden.length), input.callIds.accounts, true);
-    line = `Chief left out ${all} in ${n} tokens from ${v.walletS} total, most of it ${name} (${topUsd}): ${why}.`;
+    // "Most of it" only when it is more than half of what was left out; else just the largest.
+    const which = (top.valueUsd as number) > sum / 2 ? `most of it ${name}` : `the largest ${name}`;
+    line = `Chief left out ${all} in ${n} tokens from ${v.walletS} total, ${which} (${topUsd}): ${why}.`;
   }
   return { kind: "not_counted", rule: 1, line, figures: f.list, mint: top.mint, usd: sum };
 }
@@ -239,37 +248,82 @@ function thinMarket(input: FindingInput): Draft | null {
   return { kind: "thin_market", rule: 1, line: `${sym} is ${pct} of ${v.wallet} (${usd}), but all its pools together hold only ${pools}: selling it would move its price a lot.`, figures: f.list, mint: r.mint, usd: r.valueUsd as number };
 }
 
-/** Rule 2a: what it paid for what it holds, against what that is worth now. */
+/** Whole tokens as printed: "99", "1,400,336", "2.5", "0.0123". */
+export function tokenCount(n: number): string {
+  if (n >= 10) return Math.round(n).toLocaleString("en-US");
+  if (n >= 1) return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  return String(Number(n.toPrecision(3)));
+}
+
+/** A held amount counts as wholly bought when the bought part is at least this share of it (rounding). */
+const WHOLE_SHARE = 0.99;
+
+/**
+ * Rule 2a: what it paid for what it holds, against what that is worth now. Only the part of each holding the wallet
+ * bought and still holds is priced: at most what it holds, and at most what it bought minus what it sold (CoinGecko's
+ * token amounts). Tokens that came in another way (a transfer, an airdrop, a reward) have no buy price, so "held
+ * amount times average buy price" would count them as paid for (Dec 12: a wallet holding about 250 CRCLx had bought and
+ * still held about 99, so "paid $15,350" was 2.5 times too much). A token whose bought part is unknown or none is left
+ * out; a holding only partly bought says so.
+ */
 function paidVsNow(input: FindingInput): Draft | null {
   const thin = new Set(thinMarkets(input).map((r) => r.mint));
   const rows = counted(input).filter((r) => notSolOrStable(r) && !thin.has(r.mint));
-  const withBuy = rows.filter((r) => finite(r.avgBuyUsd) && r.avgBuyUsd > 0).map((r) => ({ r, paid: r.amount * (r.avgBuyUsd as number), now: r.valueUsd as number }));
-  if (!withBuy.length) return null;
+  const parts = rows
+    .map((r) => {
+      const b = input.bought?.[r.mint];
+      const avg = r.avgBuyUsd;
+      const price = r.priceUsd;
+      if (!b || !finite(avg) || !(avg > 0) || !finite(price) || !finite(b.boughtAmount) || !(b.boughtAmount > 0)) return null;
+      const sold = finite(b.soldAmount) ? b.soldAmount : b.sells === 0 ? 0 : null;
+      if (sold === null) return null;
+      const part = Math.min(r.amount, b.boughtAmount - sold);
+      if (!(part > 0)) return null;
+      return { r, part, whole: part >= WHOLE_SHARE * r.amount, paid: part * avg, now: part * price };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+  if (!parts.length) return null;
   const v = voice(input.viewer);
-  const paid = withBuy.reduce((s, x) => s + x.paid, 0);
-  const now = withBuy.reduce((s, x) => s + x.now, 0);
+  const paid = parts.reduce((s, x) => s + x.paid, 0);
+  const now = parts.reduce((s, x) => s + x.now, 0);
   const pct = paid > 0 ? (now / paid - 1) * 100 : 0;
-  const one = (x: (typeof withBuy)[number]): Draft => {
+  const one = (x: (typeof parts)[number]): Draft => {
     const f = new Figures(input.at);
     const sym = symbolOf(x.r);
-    const p = f.add(`what ${v.you} paid for the ${sym} ${v.you} ${v.hold}: ${v.your} average buy price (CoinGecko's profit and loss) times the amount held (our math)`, x.paid, "usd", money(x.paid), [pnlCall(input, x.r.mint), ...input.callIds.accounts], true);
-    const n = f.add(`what it is worth now, at CoinGecko's price`, x.now, "usd", money(x.now), [marketCall(input, x.r.mint), ...input.callIds.accounts]);
-    const c = f.add("the change since (our math)", (x.now / x.paid - 1) * 100, "pct", signedPct((x.now / x.paid - 1) * 100), [pnlCall(input, x.r.mint), marketCall(input, x.r.mint)], true);
-    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for ${v.your} ${sym}, at ${v.your} average buy price. It is worth ${n} now (${c}).`, figures: f.list, mint: x.r.mint, usd: Math.abs(x.now - x.paid) };
+    const xPct = (x.now / x.paid - 1) * 100;
+    const calls = [pnlCall(input, x.r.mint), marketCall(input, x.r.mint)];
+    if (x.whole) {
+      const p = f.add(`what ${v.you} paid for the ${sym} ${v.you} ${v.hold}: ${v.your} average buy price times the amount held, all of it bought (CoinGecko's profit and loss; our math)`, x.paid, "usd", money(x.paid), [...calls, ...input.callIds.accounts], true);
+      const n = f.add("what it is worth now, at CoinGecko's price", x.now, "usd", money(x.now), [marketCall(input, x.r.mint), ...input.callIds.accounts]);
+      const c = f.add("the change since (our math)", xPct, "pct", signedPct(xPct), calls, true);
+      return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for ${v.your} ${sym}, at ${v.your} average buy price. It is worth ${n} now (${c}).`, figures: f.list, mint: x.r.mint, usd: Math.abs(x.now - x.paid) };
+    }
+    const amt = f.add(`the ${sym} ${v.you} bought and still ${v.hold}: what was bought minus what was sold, at most what is held (CoinGecko's profit and loss; our math)`, x.part, "tokens", `${tokenCount(x.part)} ${sym}`, [pnlCall(input, x.r.mint), ...input.callIds.accounts], true);
+    const p = f.add(`what ${v.you} paid for those, at ${v.your} average buy price (our math)`, x.paid, "usd", money(x.paid), calls, true);
+    const n = f.add("what those are worth now, at CoinGecko's price (our math)", x.now, "usd", money(x.now), calls, true);
+    const c = f.add("the change since (our math)", xPct, "pct", signedPct(xPct), calls, true);
+    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for the ${amt} ${v.it} bought and still ${v.hold}, at ${v.your} average buy price. They are worth ${n} now (${c}).`, figures: f.list, mint: x.r.mint, usd: Math.abs(x.now - x.paid) };
   };
   if (atLeast(Math.abs(now - paid), PAID_MIN_USD) && atLeast(Math.abs(pct), PAID_MIN_PCT)) {
-    if (withBuy.length === 1) return one(withBuy[0]);
+    if (parts.length === 1) return one(parts[0]);
     const f = new Figures(input.at);
-    const calls = [...new Set(withBuy.flatMap((x) => [pnlCall(input, x.r.mint), marketCall(input, x.r.mint)]))];
-    const p = f.add(`what ${v.you} paid for the tokens ${v.you} ${v.hold} that CoinGecko has a buy price for: each one's average buy price times the amount held (our sum; SOL and stablecoins left out)`, paid, "usd", money(paid), [...calls, ...input.callIds.accounts], true);
-    const n = f.add("what those tokens are worth now, at CoinGecko's prices (our sum)", now, "usd", money(now), [...calls, ...input.callIds.accounts], true);
+    const calls = [...new Set(parts.flatMap((x) => [pnlCall(input, x.r.mint), marketCall(input, x.r.mint)]))];
+    // Every token it holds (of a dollar or more, SOL and stablecoins aside) was wholly bought: "the tokens it holds";
+    // else only what it bought and still holds, of how many tokens.
+    const all = parts.every((x) => x.whole) && rows.filter((r) => (r.valueUsd as number) >= 1).every((r) => parts.some((x) => x.r.mint === r.mint));
+    if (all) {
+      const p = f.add(`what ${v.you} paid for the tokens ${v.you} ${v.hold}: each one's average buy price times the amount held, all of it bought (CoinGecko's profit and loss; our sum; SOL and stablecoins left out)`, paid, "usd", money(paid), [...calls, ...input.callIds.accounts], true);
+      const n = f.add("what those tokens are worth now, at CoinGecko's prices (our sum)", now, "usd", money(now), [...calls, ...input.callIds.accounts], true);
+      const c = f.add("the change since (our math)", pct, "pct", signedPct(pct), calls, true);
+      return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for the tokens ${v.it} ${v.hold} now, at ${v.your} average buy prices. They are worth ${n} (${c}).`, figures: f.list, usd: Math.abs(now - paid) };
+    }
+    const p = f.add(`what ${v.you} paid for what ${v.you} bought and still ${v.hold}: for each token, what was bought minus what was sold (at most what is held) times its average buy price (CoinGecko's profit and loss; our sum; SOL and stablecoins left out)`, paid, "usd", money(paid), [...calls, ...input.callIds.accounts], true);
+    const n = f.add("what that is worth now, at CoinGecko's prices (our sum)", now, "usd", money(now), [...calls, ...input.callIds.accounts], true);
     const c = f.add("the change since (our math)", pct, "pct", signedPct(pct), calls, true);
-    // Every token it holds (of a dollar or more, SOL and stablecoins aside) has a buy price: "the tokens"; else how many.
-    const all = rows.filter((r) => (r.valueUsd as number) >= 1).every((r) => withBuy.some((x) => x.r.mint === r.mint));
-    const which = all ? `the tokens ${v.it} ${v.hold} now` : `${f.add("tokens held that CoinGecko has a buy price for", withBuy.length, "count", String(withBuy.length), calls)} of the tokens ${v.it} ${v.hold} now (the ones CoinGecko has a buy price for)`;
-    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for ${which}, at ${v.your} average buy prices. They are worth ${n} (${c}).`, figures: f.list, usd: Math.abs(now - paid) };
+    const k = f.add("tokens it is about", parts.length, "count", `${parts.length} tokens`, calls, true);
+    return { kind: "paid_vs_now", rule: 2, line: `${v.You} paid about ${p} for what ${v.it} bought and still ${v.hold} of ${k}, at ${v.your} average buy prices. That is worth ${n} now (${c}).`, figures: f.list, usd: Math.abs(now - paid) };
   }
-  const single = withBuy
+  const single = parts
     .filter((x) => x.now >= PAID_ONE_MIN_VALUE_USD && atLeast(Math.abs((x.now / x.paid - 1) * 100), PAID_ONE_MIN_PCT) && atLeast(Math.abs(x.now - x.paid), PAID_ONE_MIN_USD))
     .sort((a, b) => Math.abs(b.now - b.paid) - Math.abs(a.now - a.paid))[0];
   return single ? one(single) : null;
@@ -508,15 +562,48 @@ export function topFindings(input: FindingInput): Finding[] {
 // ------------------------------------------------------------------------------------------- from a look, and what was caught
 
 /** The holdings, empty accounts and call ids a look gathered, as topFindings reads them (the agent adds the rest). */
-export function lookInput(s: WalletSnapshot, rows: HoldingRow[], portfolio: Portfolio): Pick<FindingInput, "portfolio" | "rows" | "callIds" | "emptyAccounts" | "rwa"> {
-  // Empty token accounts the owner could close: no balance, not wrapped SOL, not frozen, no fees held back in them.
-  const empty = s.accounts.filter((a) => a.amountRaw === 0n && !a.isNative && a.owner === s.wallet && a.state !== "frozen" && !(a.withheldFeeRaw > 0n));
+export function lookInput(s: WalletSnapshot, rows: HoldingRow[], portfolio: Portfolio): Pick<FindingInput, "portfolio" | "rows" | "callIds" | "emptyAccounts" | "rwa" | "bought"> {
+  // Empty token accounts the owner could close: the reclaim card's own test (policy.ts judgeForReclaim "empty"), so
+  // "closing them gives it back" never counts one it would leave alone (frozen, another's close right, fees held...).
+  const empty = s.accounts.filter((a) => judgeForReclaim(a, s, DEFAULT_THRESHOLDS).use === "empty");
   return {
     portfolio,
     rows,
     callIds: { pnl: s.callIds.pnl, ...(s.callIds.pnlByMint ? { pnlByMint: s.callIds.pnlByMint } : {}), markets: s.callIds.markets, prices: s.priceCallIds ?? [], accounts: s.callIds.accounts, solUsd: s.callIds.solUsd },
     emptyAccounts: { count: empty.length, lamports: empty.reduce((n, a) => n + a.lamports, 0) },
     rwa: s.rwa ?? {},
+    bought: Object.fromEntries(
+      rows.filter((r) => s.pnl[r.mint]).map((r) => {
+        const e = s.pnl[r.mint];
+        return [r.mint, { boughtAmount: e.boughtAmount ?? null, soldAmount: e.soldAmount ?? null, sells: e.sells }];
+      }),
+    ),
+  };
+}
+
+/** What the agent keeps of a look for working the findings out again later: the largest holdings and hidden ones. */
+export const KEPT_ROWS = 300;
+export const KEPT_HIDDEN = 50;
+
+/**
+ * A look's parts, small enough to keep on any wallet: the KEPT_ROWS largest holdings, the KEPT_HIDDEN largest hidden
+ * ones, and the bought amounts and market call ids of those only. The total stays the look's own (portfolio.valueUsd).
+ */
+export function compactLook<T extends Pick<FindingInput, "portfolio" | "rows" | "callIds" | "bought">>(look: T): T {
+  const byValue = <R extends { valueUsd: number | null }>(xs: readonly R[]) => [...xs].sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0));
+  const hidden = byValue(look.portfolio.hidden ?? []).slice(0, KEPT_HIDDEN);
+  const hiddenMints = new Set(hidden.map((r) => r.mint));
+  const rows = byValue(look.rows.filter((r) => !hiddenMints.has(r.mint)))
+    .slice(0, KEPT_ROWS)
+    .concat(look.rows.filter((r) => hiddenMints.has(r.mint)));
+  const kept = new Set(rows.map((r) => r.mint));
+  const only = <V>(m: Record<string, V> | undefined) => (m ? Object.fromEntries(Object.entries(m).filter(([k]) => kept.has(k))) : m);
+  return {
+    ...look,
+    portfolio: { ...look.portfolio, ...(look.portfolio.hidden ? { hidden } : {}) },
+    rows,
+    callIds: { ...look.callIds, markets: only(look.callIds.markets) ?? {}, ...(look.callIds.pnlByMint ? { pnlByMint: only(look.callIds.pnlByMint) } : {}) },
+    ...(look.bought ? { bought: only(look.bought) } : {}),
   };
 }
 

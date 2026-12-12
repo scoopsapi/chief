@@ -2,8 +2,8 @@
 // this" strip (caughtMoveOf, caughtCheckOf, keepCaught). And state saved before either existed still reads.
 import { describe, expect, it } from "vitest";
 import { buildPortfolio, holdingRows } from "../src/core/portfolio";
-import { caughtCheckOf, caughtMoveOf, CAUGHT_CHECKS, CAUGHT_MOVE_DAYS, CAUGHT_MOVES, keepCaught, lookInput, topFindings } from "../src/core/topFinding";
-import type { CaughtItem, ChiefState, Fact } from "../src/core/types";
+import { caughtCheckOf, caughtMoveOf, CAUGHT_CHECKS, CAUGHT_MOVE_DAYS, CAUGHT_MOVES, compactLook, KEPT_HIDDEN, KEPT_ROWS, keepCaught, lookInput, topFindings } from "../src/core/topFinding";
+import type { CaughtItem, ChiefState, Fact, HoldingRow } from "../src/core/types";
 import { addr, market, OWNER, snapshot } from "./support/wallet";
 
 const NOW = Date.parse("2026-12-12T09:00:00.000Z");
@@ -45,7 +45,7 @@ describe("the strip's list", () => {
 });
 
 describe("a look's parts for the findings", () => {
-  it("counts the empty accounts the owner could close: not wrapped SOL, not frozen, not holding fees", () => {
+  it("counts the empty accounts the reclaim card would close: an empty wrapped SOL account yes; frozen or closable only by another, no", () => {
     const tok = addr("tok");
     const s = snapshot(
       [
@@ -54,14 +54,39 @@ describe("a look's parts for the findings", () => {
         { label: "e2", mint: addr("e2"), amount: 0n, lamports: 2_039_280 },
         { label: "frozen", mint: addr("e3"), amount: 0n, lamports: 2_039_280, state: "frozen" },
         { label: "wsol", mint: "So11111111111111111111111111111111111111112", amount: 0n, lamports: 2_039_280, native: true },
+        { label: "theirs", mint: addr("e4"), amount: 0n, lamports: 2_039_280, closeAuthority: addr("someone-else") },
       ],
       { markets: [market(tok, "TOK", 2, 100_000)] },
     );
     const rows = holdingRows(s);
     const parts = lookInput(s, rows, buildPortfolio(s));
-    expect(parts.emptyAccounts).toEqual({ count: 2, lamports: 2 * 2_039_280 });
+    expect(parts.emptyAccounts).toEqual({ count: 3, lamports: 3 * 2_039_280 });
     expect(parts.rows).toBe(rows);
     expect(topFindings({ ...parts, at: s.asOf, viewer: "owner" }).length).toBeGreaterThan(0);
+  });
+});
+
+describe("what the agent keeps of a look", () => {
+  it("a huge wallet: the largest holdings and hidden ones, and only their bought amounts and call ids; the total kept", () => {
+    const r = (i: number, value: number): HoldingRow => ({ mint: `m${i}`, symbol: `T${i}`, name: null, amount: value, priceUsd: 1, valueUsd: value, change24hPct: 0, avgBuyUsd: null, vsBuyPct: null });
+    const rows = Array.from({ length: 2000 }, (_, i) => r(i, i + 1));
+    const hidden = Array.from({ length: 500 }, (_, i) => r(5000 + i, i + 1));
+    const look = {
+      portfolio: { asOf: "t", valueUsd: 123, change24hPct: null, holdings: [], more: { count: 0, valueUsd: 0 }, unpriced: 0, hidden, callIds: [] },
+      rows: [...rows, ...hidden],
+      callIds: { pnl: "cg-1", markets: Object.fromEntries([...rows, ...hidden].map((x) => [x.mint, "cg-2"])), prices: [], accounts: [], solUsd: null },
+      bought: Object.fromEntries(rows.map((x) => [x.mint, { boughtAmount: 1, soldAmount: 0, sells: 0 }])),
+    };
+    const c = compactLook(look);
+    expect(c.portfolio.hidden).toHaveLength(KEPT_HIDDEN);
+    expect(c.portfolio.hidden![0].valueUsd).toBe(500);
+    expect(c.rows).toHaveLength(KEPT_ROWS + KEPT_HIDDEN);
+    expect(c.rows[0].valueUsd).toBe(2000);
+    expect(Object.keys(c.bought!)).toHaveLength(KEPT_ROWS);
+    expect(Object.keys(c.callIds.markets)).toHaveLength(KEPT_ROWS + KEPT_HIDDEN);
+    expect(c.portfolio.valueUsd).toBe(123);
+    expect(JSON.stringify(c).length).toBeLessThan(200_000);
+    expect(topFindings({ ...c, at: "2026-12-12T09:00:00.000Z", viewer: "other" }).length).toBeGreaterThan(0);
   });
 });
 

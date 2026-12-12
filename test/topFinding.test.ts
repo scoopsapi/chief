@@ -43,6 +43,8 @@ function input(rows: HoldingRow[], o: Partial<FindingInput> & { hidden?: Holding
     portfolio,
     rows: [...rows, ...hidden],
     callIds: { pnl: "cg-pnl", markets: Object.fromEntries([...rows, ...hidden].map((r) => [r.mint, "cg-mkt"])), prices: ["cg-price"], accounts: ["hel-1"], solUsd: "cg-sol" },
+    // Every holding with a buy price was wholly bought, unless a test says otherwise.
+    bought: Object.fromEntries(rows.filter((r) => r.avgBuyUsd !== null).map((r) => [r.mint, { boughtAmount: r.amount, soldAmount: 0, sells: 0 }])),
     ...o,
   };
 }
@@ -112,6 +114,8 @@ describe("figures as printed", () => {
   it("money: whole dollars from $10, cents below; percents: whole from 10%, a decimal below, a real minus sign", () => {
     expect([money(152938.4), money(958.5), money(4.06), money(0.004), money(-429)]).toEqual(["$152,938", "$959", "$4.06", "under $0.01", "$429"]);
     expect([signedPct(324.4), signedPct(-75.2), signedPct(6.12), signedPct(0)]).toEqual(["+324%", "−75%", "+6.1%", "0.0%"]);
+    // A fall short of all of it never reads as 100%.
+    expect([signedPct(-99.5), signedPct(-99.96), signedPct(-100), signedPct(-99.4), signedPct(99.7), signedPct(150.2)]).toEqual(["−99.5%", "−99.9%", "−100%", "−99%", "+99.7%", "+150%"]);
   });
 });
 
@@ -132,6 +136,14 @@ describe("rule 1: what is real", () => {
     expect(at(10, 100)).toBe(true); // 10% of $100
     expect(at(9.99, 50)).toBe(false); // over 10% but under $10
     expect(at(10, 101)).toBe(false); // under 10% and under $100
+  });
+  it("a fall short of all of it is never '100%' in a move's line", () => {
+    const p = row("P", 5, { change24hPct: -99.5 });
+    expect(first(input([SOL(20), p], { whys: { [p.mint]: why(p, true) } })).line).toMatch(/^P fell 99\.5% over the last day, costing this wallet \$995\. /);
+  });
+  it("several left out: 'most of it' only when the largest is more than half, else 'the largest'", () => {
+    const three = input([SOL(5000)], { hidden: [row("A", 300, { reserveUsd: 2, coinListed: false }), row("B", 200, { reserveUsd: 1.5, coinListed: false }), row("C", 150, { reserveUsd: 3, coinListed: false })] });
+    expect(first(three).line).toBe("Chief left out $650 in 3 tokens from this wallet's total, the largest A ($300): its pools hold about $2 in all, far less than it is shown at.");
   });
   it("pools under $1, and several tokens left out: the same words", () => {
     expect(first(input([SOL(500)], { hidden: [row("Z", 1667, { reserveUsd: 0.4, coinListed: false })] })).line).toBe("Chief left out $1,667 of Z from this wallet's total: its pools hold less than $1 in all, far less than it is shown at.");
@@ -179,9 +191,9 @@ describe("rule 2a: paid against now", () => {
     expect(first(one).line).toBe("This wallet paid about $15,350 for its CRCLx, at its average buy price. It is worth $11,289 now (−26%).");
     expect(first({ ...one, viewer: "owner" }).line).toBe("You paid about $15,350 for your CRCLx, at your average buy price. It is worth $11,289 now (−26%).");
   });
-  it("says how many when some held tokens have no buy price", () => {
+  it("says how many when some held tokens have no buy price (what it bought and still holds, of 2 tokens)", () => {
     const i = input([row("A", 500, { paid: 1000 }), row("B", 500, { paid: 1000 }), row("C", 300)]);
-    expect(first(i).line).toBe("This wallet paid about $2,000 for 2 of the tokens it holds now (the ones CoinGecko has a buy price for), at its average buy prices. They are worth $1,000 (−50%).");
+    expect(first(i).line).toBe("This wallet paid about $2,000 for what it bought and still holds of 2 tokens, at its average buy prices. That is worth $1,000 now (−50%).");
   });
   it("threshold: $100 and 10% apart; else one holding ≥$100 worth, ≥15% and ≥$50 from its buy price", () => {
     const fires = (rows: HoldingRow[]) => kinds(input(rows)).includes("paid_vs_now");
@@ -194,6 +206,39 @@ describe("rule 2a: paid against now", () => {
     expect(fires([row("A", 99, { paid: 200 }), row("B", 5000, { paid: 4900 })])).toBe(false); // the one is worth under $100
     expect(fires([row("A", 114, { paid: 100 }), row("B", 500, { paid: 500 })])).toBe(false); // 14%
     expect(fires([row("A", 140, { paid: 100 }), row("B", 2000, { paid: 2000 })])).toBe(false); // 40% but $40
+  });
+  it("only the part bought and still held is priced: crcl-4's CRCLx (Dec 12 record), both voices", () => {
+    // Bought $16,300.18 and sold $10,053.07 at an average buy price of $61.3666, realized −$168.30: 265.62 bought, 166.56
+    // sold, so 99.06 of the 250.15 held were bought. Price now $45.13 (26.46% under the average buy price).
+    const ab = 61.36659612117742;
+    const price = ab * (1 - 0.2646);
+    const crcl = row("CRCLx", 11288.92, { amount: 11288.92 / price, avgBuyUsd: ab });
+    const bought = { [crcl.mint]: { boughtAmount: 16300.180074701937 / ab, soldAmount: (10053.072709534277 + 168.29739640943083) / ab, sells: 3 } };
+    const i = input([crcl], { bought });
+    expect(first(i).line).toBe("This wallet paid about $6,079 for the 99 CRCLx it bought and still holds, at its average buy price. They are worth $4,470 now (−26%).");
+    expect(first({ ...i, viewer: "owner" }).line).toBe("You paid about $6,079 for the 99 CRCLx you bought and still hold, at your average buy price. They are worth $4,470 now (−26%).");
+    // Against CoinGecko's own unrealized result for it (−$1,603): the same $1,609 loss, give or take prices since.
+    expect(first(i).usd).toBeCloseTo(1609, -1);
+  });
+  it("tokens received, never bought (wif-2's HYPE: as much sold as bought, 764 held): no finding from them", () => {
+    const ab = 60.32486353848086;
+    const hype = row("HYPE", 45886.58, { amount: 45886.58 / (ab * (1 - 0.0051)), avgBuyUsd: ab });
+    const bought = { [hype.mint]: { boughtAmount: 125270.51043948697 / ab, soldAmount: (305037.6081264697 - 179767.09768698274) / ab, sells: 40 } };
+    expect(kinds(input([hype], { bought }))).not.toContain("paid_vs_now");
+  });
+  it("a bought part unknown: left out; sold unknown counts as none only when nothing was ever sold", () => {
+    const a = row("A", 500, { paid: 1000 });
+    expect(kinds(input([a], { bought: {} }))).not.toContain("paid_vs_now");
+    expect(kinds(input([a], { bought: { [a.mint]: { boughtAmount: null, soldAmount: 0, sells: 0 } } }))).not.toContain("paid_vs_now");
+    expect(kinds(input([a], { bought: { [a.mint]: { boughtAmount: 500, soldAmount: null, sells: 2 } } }))).not.toContain("paid_vs_now");
+    expect(kinds(input([a], { bought: { [a.mint]: { boughtAmount: 500, soldAmount: null, sells: 0 } } }))).toContain("paid_vs_now");
+  });
+  it("several tokens, some only partly bought: what it bought and still holds, of how many", () => {
+    const a = row("A", 600, { paid: 1200 });
+    const b = row("B", 400, { paid: 800 });
+    const i = input([a, b], { bought: { [a.mint]: { boughtAmount: 600, soldAmount: 0, sells: 0 }, [b.mint]: { boughtAmount: 300, soldAmount: 100, sells: 1 } } });
+    expect(first(i).line).toBe("This wallet paid about $1,600 for what it bought and still holds of 2 tokens, at its average buy prices. That is worth $800 now (−50%).");
+    expect(first({ ...i, viewer: "owner" }).line).toBe("You paid about $1,600 for what you bought and still hold of 2 tokens, at your average buy prices. That is worth $800 now (−50%).");
   });
   it("never SOL, a stablecoin, or a token left out", () => {
     expect(kinds(input([SOL(1000, { avgBuyUsd: 300 }), row("USDC", 1000, { paid: 2000 })]))).not.toContain("paid_vs_now");
