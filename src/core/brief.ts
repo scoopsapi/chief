@@ -8,6 +8,7 @@ import { checkText, fill, type AnthropicLike } from "./decide";
 import { DECIDE_MODEL, estimateTokens, RunSpend, usageUsd, worstCaseUsd, type ClaudeBudget } from "./costs";
 import { formatSol, formatUsd, ids } from "./detectors/format";
 import { comparableThenUsd, type StoredSnapshot } from "./portfolio";
+import { isSpam } from "./spam";
 import type { Brief, Fact, HoldingRow, HoldingWhy, MarketMood, Portfolio } from "./types";
 import type { DeskNote } from "./bumpwise";
 import { whyHoldsNow, whyIsCurrent } from "./whyFresh";
@@ -111,14 +112,25 @@ const pctText = (n: number) => (Math.abs(n) < 0.05 ? "unchanged" : `${n > 0 ? "+
 const usdSigned = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${formatUsd(Math.abs(n))}`;
 const label = (r: { symbol: string | null; mint: string }) => cleanText(r.symbol ?? "", 16) || `${r.mint.slice(0, 4)}…`;
 
-/** The biggest price moves: since the last visit when we have that snapshot, otherwise over 24 hours. */
+/**
+ * The rows the wallet's total leaves out now: hidden tokens (Portfolio.hidden: spam by name, or a market with almost no
+ * money in it), and spam by name in a look saved before the page split them off. Never a mover, never a new or gone
+ * holding: a fake "USDC" up 200% is not "adding $333.33 to this wallet" when the total leaves it out.
+ */
+function notCountedNow(now: Pick<Portfolio, "hidden">): (r: { mint: string; symbol: string | null }) => boolean {
+  const hidden = new Set((now.hidden ?? []).map((r) => r.mint));
+  return (r) => hidden.has(r.mint) || isSpam(r);
+}
+
+/** The biggest price moves: since the last visit when we have that snapshot, otherwise over 24 hours. Only holdings the total counts. */
 export function movers(input: Pick<BriefInput, "now" | "rows" | "then">): Mover[] {
   const total = input.now.valueUsd ?? 0;
   const floor = Math.max(0.05, total * MOVER_MIN_SHARE);
   const out: Mover[] = [];
   const then = new Map((input.then?.rows ?? []).map((r) => [r.mint, r]));
+  const left = notCountedNow(input.now);
   for (const r of input.rows) {
-    if (r.priceUsd == null || r.valueUsd == null) continue;
+    if (r.priceUsd == null || r.valueUsd == null || left(r)) continue;
     const t = then.get(r.mint);
     if (input.then && t?.priceUsd) {
       const pct = (r.priceUsd / t.priceUsd - 1) * 100;
@@ -132,12 +144,19 @@ export function movers(input: Pick<BriefInput, "now" | "rows" | "then">): Mover[
   return out.sort((a, b) => Math.abs(b.usd) - Math.abs(a.usd)).slice(0, MAX_MOVERS);
 }
 
-/** Holdings that appeared or went away since the stored snapshot (worth a dollar or more on the side they exist). */
-export function heldChanges(input: Pick<BriefInput, "rows" | "then">): { added: string[]; gone: string[] } {
+/**
+ * Holdings that appeared or went away since the stored snapshot (worth a dollar or more on the side they exist), among
+ * those the total counted on that side: a hidden token never shows up here (a snapshot stored before `hidden` existed
+ * left out spam by name).
+ */
+export function heldChanges(input: Pick<BriefInput, "now" | "rows" | "then">): { added: string[]; gone: string[] } {
   if (!input.then) return { added: [], gone: [] };
-  const nowM = new Map(input.rows.filter((r) => (r.valueUsd ?? 0) >= 1).map((r) => [r.mint, r]));
+  const leftNow = notCountedNow(input.now);
+  const hiddenThen = input.then.hidden ? new Set(input.then.hidden) : null;
+  const leftThen = (r: { mint: string; symbol: string | null }) => (hiddenThen ? hiddenThen.has(r.mint) : isSpam(r));
+  const nowM = new Map(input.rows.filter((r) => (r.valueUsd ?? 0) >= 1 && !leftNow(r)).map((r) => [r.mint, r]));
   const allNow = new Set(input.rows.map((r) => r.mint));
-  const thenM = new Map(input.then.rows.filter((r) => (r.valueUsd ?? 0) >= 1).map((r) => [r.mint, r]));
+  const thenM = new Map(input.then.rows.filter((r) => (r.valueUsd ?? 0) >= 1 && !leftThen(r)).map((r) => [r.mint, r]));
   const allThen = new Set(input.then.rows.map((r) => r.mint));
   return {
     added: [...nowM.values()].filter((r) => !allThen.has(r.mint)).map(label).slice(0, 5),
