@@ -1,8 +1,8 @@
 // The home page's front door, in Chrome: "See an example wallet" is a button the same size as the connect button, right
 // under it, at a desktop with no wallet (Connect on your phone), a phone (Open in Phantom / Solflare) and a desktop with a
 // wallet found; the three named examples are visible choices, each saying what it shows; the Danger Zone is nowhere above
-// the fold (only its opt-in card lower down, saying it is optional, a beta and real money); and the made-up phone picture
-// says so before its numbers, with its total lower on the screen than the example button.
+// the fold (only its opt-in card lower down, saying it is optional, a beta and real money); and the hero's picture is
+// never made up: with no example finding saved yet, it is a neutral line.
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
@@ -87,12 +87,16 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     // The hero sentence says nothing about the Danger Zone, and nothing above the fold does.
     expect(await page.locator(".home-sub").innerText()).toBe("Chief watches what you hold, tells you plainly what changed and why, and helps you act. Nothing leaves your wallet without your signature.");
     for (const d of await dangerTops()) expect(d.top, `"${d.text}" is above the fold`).toBeGreaterThan(900);
-    // The made-up picture says so before its numbers, and its total sits lower than the example button.
-    const fig = await page.locator("figure.preview").evaluate((f) => [...f.children].map((c) => c.tagName));
-    expect(fig[0]).toBe("FIGCAPTION");
-    expect(await page.locator(".preview-cap").innerText()).toBe("An example of what Chief shows you. The numbers are made up.");
-    const total = (await page.locator(".pv-total").boundingBox())!;
-    expect(total.y).toBeGreaterThan(e.y);
+    // No made-up picture. Before any example has a finding saved, the hero's card says what Chief does in a neutral
+    // line and opens the example; nothing in it is invented (home-hero.e2e.ts has the real finding).
+    expect(await page.locator("figure.preview").count()).toBe(0);
+    const card = page.locator("figure.real-finding");
+    await card.locator(".rf-k").waitFor();
+    expect(await card.locator(".rf-k").innerText()).toMatch(/^what chief does$/i);
+    expect(await card.locator(".rf-line").innerText()).toBe("Chief reads every holding, every 4 hours, and says plainly what changed and why.");
+    expect(await card.locator(".rf-at").count()).toBe(0);
+    expect(await card.innerText()).not.toMatch(/\$\d/);
+    await card.getByRole("button", { name: "Open the example wallet" }).waitFor();
   });
 
   it("a phone: Open in Phantom, Open in Solflare, then See an example wallet, the same size; no Danger Zone on the first screen", async () => {

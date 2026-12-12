@@ -126,7 +126,7 @@ describe.skipIf(!chrome.available)("the limits on the page", { timeout: 240_000 
     // already said examples are free), so the total and its findings fit a phone's first screen.
     await page.locator(".look-slim").waitFor();
     expect(await page.locator(".check-now").count()).toBe(0);
-    expect(await page.getByText("Example wallets are free to open.").count()).toBe(0);
+    expect(await page.locator(".wallet-view").getByText("Example wallets are free to open.").count()).toBe(0);
     expect((await myNetwork()).filter((l) => l.key === "looks" || l.key === "network_looks").map((l) => l.used)).toEqual([0, 0]);
     await page.locator(".hero").screenshot({ path: join(SHOTS, "7-example-free.png") });
     // Back home: still all three.

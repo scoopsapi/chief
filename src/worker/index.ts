@@ -5,6 +5,8 @@ import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersR
 import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
+import { headlineOf } from "../web/findings";
+import type { ChiefState } from "../core/types";
 import { heliusRpcUrl, noDataKeys, type AppEnv } from "./env";
 import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
 import { MEMO_PROGRAM } from "../core/solana";
@@ -140,6 +142,11 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     if (path === "/api/public/plans" && request.method === "GET") {
       // Whether new plans are open, the cap and the seats held, for anyone (publicPlans.ts): settings only, cached.
       return publicPlans(env, networkOf(request.headers.get("cf-connecting-ip")));
+    }
+
+    if (path === "/api/public/example-finding" && request.method === "GET") {
+      // The home page's real finding: read from the example agents' saved state only (exampleFinding), cached.
+      return exampleFinding(env);
     }
 
     if (path === "/api/health") {
@@ -453,6 +460,42 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 
     if (path.startsWith("/api/")) return json({ error: "not found" }, 404);
     return new Response("Not found", { status: 404 });
+}
+
+/** The home page's real finding: which example it is from, its line, and when the agent made it. */
+export type ExampleFinding = { wallet: string; line: string; at: string | null };
+/** Kept this long per Worker instance (and by browsers and Cloudflare's cache, by the response's own header). */
+const EXAMPLE_FINDING_TTL_S = 300;
+let exampleFindingCache: { until: number; finding: ExampleFinding | null } | null = null;
+
+/**
+ * The default example's headline finding (or, when it has none saved, the first sample's that has one), for the home
+ * page's hero. Reads each example agent's saved state and nothing else: it never starts a look, records no visit,
+ * calls no outside service and spends nothing. Cached for EXAMPLE_FINDING_TTL_S; a read that fails answers
+ * { finding: null } (the page then shows a neutral line) and is cached for a minute.
+ */
+async function exampleFinding(env: AppEnv): Promise<Response> {
+  const now = Date.now();
+  if (!exampleFindingCache || exampleFindingCache.until <= now) {
+    let finding: ExampleFinding | null = null;
+    let failed = false;
+    try {
+      for (const wallet of [DEMO_WALLET, ...SAMPLE_WALLETS.map((s) => s.address)]) {
+        const saved = (await (await agentFor(env, wallet)).state) as ChiefState | undefined;
+        if (!saved || saved.wallet !== wallet) continue; // never opened: nothing saved yet
+        const top = headlineOf(saved)?.items[0];
+        if (top) {
+          finding = { wallet, line: top.line, at: headlineOf(saved)?.at ?? saved.lastRun?.startedAt ?? null };
+          break;
+        }
+      }
+    } catch (e) {
+      console.error("example finding read failed", (e as Error).message);
+      failed = true;
+    }
+    exampleFindingCache = { until: now + (failed ? 60 : EXAMPLE_FINDING_TTL_S) * 1000, finding };
+  }
+  return json({ finding: exampleFindingCache.finding }, 200, { "cache-control": `public, max-age=${EXAMPLE_FINDING_TTL_S}` });
 }
 
 /** One use of a limited action, or the 429 to send. Null when no limit applies to this person for this key. */

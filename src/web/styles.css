@@ -3086,3 +3086,47 @@
   font-size: 0.92rem;
   color: var(--ink-2);
 }
+
+/* The home page's real finding: from the default example wallet, with when, and a way in. */
+.real-finding {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  margin: 0;
+  padding: 22px 22px 20px;
+  max-width: 34rem;
+}
+.rf-k {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.rf-line {
+  margin: 0;
+  font-size: 1.32rem;
+  line-height: 1.38;
+  font-weight: 600;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.rf-at {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.rf-go {
+  justify-self: start;
+  margin-top: 4px;
+}
+.rf-go svg {
+  width: 16px;
+  height: 16px;
+}
+@media (min-width: 960px) {
+  .home-top .real-finding {
+    align-self: center;
+  }
+}
