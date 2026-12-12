@@ -20,6 +20,8 @@ import { cleanText } from "./sanitize";
 import { spamReason, thinMarketReason } from "./spam";
 import { tradingIsCurrent } from "./tradingFresh";
 import { judge } from "./verdict";
+import { judgeForReclaim } from "./policy";
+import { DEFAULT_THRESHOLDS } from "./types";
 import { whyHoldsNow, whyIsCurrent } from "./whyFresh";
 import type { CaughtItem, Fact, Finding, FindingKind, HoldingRow, HoldingWhy, Portfolio, RwaInfo, TradingAnalysis, TradingFinding, WalletSnapshot } from "./types";
 
@@ -561,8 +563,9 @@ export function topFindings(input: FindingInput): Finding[] {
 
 /** The holdings, empty accounts and call ids a look gathered, as topFindings reads them (the agent adds the rest). */
 export function lookInput(s: WalletSnapshot, rows: HoldingRow[], portfolio: Portfolio): Pick<FindingInput, "portfolio" | "rows" | "callIds" | "emptyAccounts" | "rwa" | "bought"> {
-  // Empty token accounts the owner could close: no balance, not wrapped SOL, not frozen, no fees held back in them.
-  const empty = s.accounts.filter((a) => a.amountRaw === 0n && !a.isNative && a.owner === s.wallet && a.state !== "frozen" && !(a.withheldFeeRaw > 0n));
+  // Empty token accounts the owner could close: the reclaim card's own test (policy.ts judgeForReclaim "empty"), so
+  // "closing them gives it back" never counts one it would leave alone (frozen, another's close right, fees held...).
+  const empty = s.accounts.filter((a) => judgeForReclaim(a, s, DEFAULT_THRESHOLDS).use === "empty");
   return {
     portfolio,
     rows,

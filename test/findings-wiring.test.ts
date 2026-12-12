@@ -45,7 +45,7 @@ describe("the strip's list", () => {
 });
 
 describe("a look's parts for the findings", () => {
-  it("counts the empty accounts the owner could close: not wrapped SOL, not frozen, not holding fees", () => {
+  it("counts the empty accounts the reclaim card would close: an empty wrapped SOL account yes; frozen or closable only by another, no", () => {
     const tok = addr("tok");
     const s = snapshot(
       [
@@ -54,12 +54,13 @@ describe("a look's parts for the findings", () => {
         { label: "e2", mint: addr("e2"), amount: 0n, lamports: 2_039_280 },
         { label: "frozen", mint: addr("e3"), amount: 0n, lamports: 2_039_280, state: "frozen" },
         { label: "wsol", mint: "So11111111111111111111111111111111111111112", amount: 0n, lamports: 2_039_280, native: true },
+        { label: "theirs", mint: addr("e4"), amount: 0n, lamports: 2_039_280, closeAuthority: addr("someone-else") },
       ],
       { markets: [market(tok, "TOK", 2, 100_000)] },
     );
     const rows = holdingRows(s);
     const parts = lookInput(s, rows, buildPortfolio(s));
-    expect(parts.emptyAccounts).toEqual({ count: 2, lamports: 2 * 2_039_280 });
+    expect(parts.emptyAccounts).toEqual({ count: 3, lamports: 3 * 2_039_280 });
     expect(parts.rows).toBe(rows);
     expect(topFindings({ ...parts, at: s.asOf, viewer: "owner" }).length).toBeGreaterThan(0);
   });
