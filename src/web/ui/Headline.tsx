@@ -1,7 +1,8 @@
 // The first thing read under a wallet's total: its strongest finding in big plain type, up to two more under it, and
 // "See all findings" when there are more. A wallet where the agent looked and found nothing says so once.
 import { Fragment, useState, type ReactNode } from "react";
-import type { Headline } from "../findings";
+import type { Caught, Headline } from "../findings";
+import { ago, clockDated } from "./format";
 
 /** The finding headline shows at most this many before "See all findings". */
 export const HEADLINE_SHOWN = 3;
@@ -38,6 +39,36 @@ export function HeadlineFindings({ headline }: { headline: Headline }) {
         <button type="button" className="linklike hl-all" onClick={() => setAll((a) => !a)} aria-expanded={all}>
           {all ? "Show fewer" : "See all findings"}
         </button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * "Chief caught this": the last few things Chief noticed on this wallet over time, each with when, then one line of
+ * proof that it keeps checking. Hidden when it caught nothing.
+ */
+export function CaughtStrip({ caught, checked, now }: { caught: Caught[]; checked: { count: number; since: string } | null; now: number }) {
+  if (caught.length === 0) return null;
+  return (
+    <section className="caught" aria-labelledby="caught-h">
+      <h2 id="caught-h" className="caught-h">
+        Chief caught this
+      </h2>
+      <ol className="caught-list">
+        {caught.map((c, i) => (
+          <li key={`${c.at}-${i}`}>
+            <time className="caught-t" dateTime={c.at} title={clockDated(c.at, now)}>
+              {ago(c.at, now)}
+            </time>
+            <span className="caught-line">{c.line}</span>
+          </li>
+        ))}
+      </ol>
+      {checked && checked.count > 1 && (
+        <p className="caught-proof">
+          Checked {checked.count} times since {clockDated(checked.since, now)}
+        </p>
       )}
     </section>
   );

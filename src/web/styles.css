@@ -1606,6 +1606,50 @@
   margin-top: 6px;
   font-size: 0.92rem;
 }
+/* "Chief caught this": what it noticed over time, each with when, and one line of proof. */
+.caught {
+  margin: 14px 0 0;
+  padding: 10px 14px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  max-width: 40em;
+}
+.caught-h {
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.caught-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.caught-list li {
+  display: grid;
+  grid-template-columns: 5.2em minmax(0, 1fr);
+  gap: 8px;
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+.caught-t {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.caught-line {
+  color: var(--ink);
+}
+.caught-proof {
+  margin: 8px 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
 /* "Nothing needs its owner right now" under a headline finding: a small grey line, not a second headline. */
 .hero-status.hero-status-quiet {
   margin-top: 10px;
