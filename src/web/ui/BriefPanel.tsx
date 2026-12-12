@@ -1,6 +1,7 @@
 // "Since you last looked": at most three short lines about what changed (Claude's wording, every number filled in by
 // code, or plain template lines), never repeating the total the page already leads with, then the market in one line.
 // The time span is shown in the reader's own time zone.
+import type { MarketMood } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import { useNow } from "./shared";
 import { Skeleton } from "./kit";
@@ -31,6 +32,8 @@ export function BriefPanel() {
   const spam = spamSymbols(state);
   const lines = b ? briefLines(b.lines).map((l) => maskSpam(l, spam)) : [];
   const m = state.market && Date.now() - Date.parse(state.market.at) < 3 * 3600_000 ? state.market : null;
+  // A brief with nothing to say beyond the total gets no box: only the market line, when there is one.
+  if (b && lines.length === 0) return m ? <MarketLine m={m} bare /> : null;
   return (
     <section className="c-card brief-panel" aria-labelledby="brief-panel-h">
       <div className="brief-top">
@@ -50,17 +53,22 @@ export function BriefPanel() {
           ))}
         </ul>
       )}
-      {m && (
-        <p className="mood" title={m.fearGreed !== null ? `Fear and greed: ${m.fearGreed} of 100` : undefined}>
-          <span className={`mood-dot ${m.label}`} aria-hidden="true" />
-          <span>
-            <strong>Market: {m.fearGreedLabel}</strong> · {m.why.replace(/\.$/, "")} ·{" "}
-            <a href="https://bumpwise.dev" target="_blank" rel="noreferrer">
-              read by Bumpwise Traders
-            </a>
-          </span>
-        </p>
-      )}
+      {m && <MarketLine m={m} />}
     </section>
+  );
+}
+
+/** The market in one line, credited to Bumpwise Traders. bare: on its own, outside the brief's box. */
+function MarketLine({ m, bare = false }: { m: MarketMood; bare?: boolean }) {
+  return (
+    <p className={`mood ${bare ? "mood-bare" : ""}`} title={m.fearGreed !== null ? `Fear and greed: ${m.fearGreed} of 100` : undefined}>
+      <span className={`mood-dot ${m.label}`} aria-hidden="true" />
+      <span>
+        <strong>Market: {m.fearGreedLabel}</strong> · {m.why.replace(/\.$/, "")} ·{" "}
+        <a href="https://bumpwise.dev" target="_blank" rel="noreferrer">
+          read by Bumpwise Traders
+        </a>
+      </span>
+    </p>
   );
 }

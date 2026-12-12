@@ -156,7 +156,9 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
   for (const x of listed) if (x.symbol) seen.set(x.symbol, (seen.get(x.symbol) ?? 0) + 1);
   const dupes = new Set([...seen].filter(([, n]) => n > 1).map(([sym]) => sym));
   const hidden = listed.length - rows.length;
-  const count = listed.length + p.more.count;
+  // The count is of the rows this list can show, so what is shown plus "Show N more" adds up to it; small holdings and
+  // tokens without a price are their own lines under the list.
+  const count = listed.length;
 
   return (
     <section className="holdings-sec holdings" aria-labelledby="holdings-h">

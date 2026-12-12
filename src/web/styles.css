@@ -3063,3 +3063,10 @@
   font-size: 0.8rem;
   text-align: center;
 }
+
+/* The market line on its own, when the brief has nothing else to say. */
+.mood.mood-bare {
+  margin: 0;
+  padding: 0 2px;
+  border-top: 0;
+}

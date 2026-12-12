@@ -188,8 +188,20 @@ function rwaRole(f: Fact): RwaRole {
   return "rest";
 }
 
-/** "Ondo" from "other issuer: Ondo" so the list reads as names. */
-const otherName = (f: Fact) => f.label.replace(/^.*?(other issuer|also issued( by)?|other version|elsewhere)\s*[:\-–]?\s*/i, "").trim() || f.label;
+/**
+ * "Ondo" from "other issuer: Ondo" or "also issued by Ondo", so the list reads as names. A label with no name after
+ * those words ("versions of SpaceX from other issuers that CoinGecko lists") is shown whole, never cut mid-word.
+ */
+export function otherName(f: Pick<Fact, "label">): string {
+  const named = f.label.match(/(?:other issuers?|other versions?|elsewhere)\s*[:\-–]\s*(\S.*)$/i) ?? f.label.match(/also issued(?: by)?\s*[:\-–]?\s*(\S.*)$/i);
+  const name = named?.[1]?.trim();
+  if (name) return name;
+  return f.label.charAt(0).toUpperCase() + f.label.slice(1);
+}
+
+/** One of Chief's own rules (a fact of ours whose label starts with "our "): listed under "What Chief checked", never
+ * as a row of the reader's table. */
+export const isOurRule = (f: Pick<Fact, "label" | "ours">) => !!f.ours && /^our\s/i.test(f.label.trim());
 
 /**
  * A tokenized stock or fund, as a short fact sheet: issuer, what it stands for, premium or discount to the asset,
@@ -201,7 +213,7 @@ export function RwaSheet({ facts, unplaced }: { facts: Fact[]; unplaced: Fact[] 
   const premium = by("premium")[0];
   const others = by("other");
   // Other values show here only when the card's own text did not already carry them.
-  const rows = [...by("issuer"), ...by("represents"), ...by("rest").filter((f) => unplaced.includes(f))];
+  const rows = [...by("issuer"), ...by("represents"), ...by("rest").filter((f) => unplaced.includes(f) && !isOurRule(f))];
   const open = market && /open/i.test(String(market.value)) && !/closed/i.test(String(market.value));
   const prem = premium && typeof premium.value === "number" ? premium.value : null;
   return (
@@ -209,7 +221,7 @@ export function RwaSheet({ facts, unplaced }: { facts: Fact[]; unplaced: Fact[] 
       {market && (
         <p className={`rwa-market ${open ? "is-open" : "is-closed"}`}>
           <span className="rwa-dot" aria-hidden="true" />
-          <span>{market.label.replace(/\s*right now\s*$/i, "")}:</span> <FactChip fact={market} />
+          <span>{market.label.replace(/,?\s*by our own rule.*$/i, "").replace(/\s*right now\s*$/i, "")}:</span> <FactChip fact={market} />
         </p>
       )}
       <dl className="rwa-grid">

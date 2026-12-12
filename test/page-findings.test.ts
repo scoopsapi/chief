@@ -73,3 +73,16 @@ describe("a holding's why line", () => {
     expect(firstSentence("SOL fell 0.4% and $1.5M left the pool.")).toEqual({ lead: "SOL fell 0.4% and $1.5M left the pool.", rest: "" });
   });
 });
+
+describe("the tokenized-stock card's other-issuer label", () => {
+  it("reads as a name when one follows, and whole otherwise: never cut mid-word", async () => {
+    const { otherName, isOurRule } = await import("../src/web/ui/CardParts");
+    expect(otherName({ label: "other issuer: Ondo" })).toBe("Ondo");
+    expect(otherName({ label: "also issued by Backed" })).toBe("Backed");
+    expect(otherName({ label: "versions of SpaceX from other issuers that CoinGecko lists" })).toBe("Versions of SpaceX from other issuers that CoinGecko lists");
+    expect(otherName({ label: "the cheapest version from another issuer that traded at least $1,000 in 24 hours" })).toBe("The cheapest version from another issuer that traded at least $1,000 in 24 hours");
+    expect(isOurRule({ label: "our minimum for this card: a holding worth at least this", ours: true })).toBe(true);
+    expect(isOurRule({ label: "this token's price against Apple's price on CoinGecko", ours: true })).toBe(false);
+    expect(isOurRule({ label: "our minimum", ours: false })).toBe(false);
+  });
+});

@@ -13,7 +13,7 @@ import { errorText } from "../wallet";
 import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
-import { allFacts, CaseFileView, OrderQuote, RwaSheet } from "./CardParts";
+import { allFacts, CaseFileView, isOurRule, OrderQuote, RwaSheet } from "./CardParts";
 import { cardMoney, lamportsUsd, solPriceOf } from "./cardMoney";
 import { money } from "./format";
 import { Details, SheetBusy } from "./kit";
@@ -64,7 +64,7 @@ function actionSummary(card: Card, other = false): string {
 /** Chief's own rules a card used ("our dust rule: …"), as short names. */
 function rulesOf(facts: Fact[]) {
   const clean = (l: string) => l.replace(/\s*\([^)]*\)\s*/g, " ").trim();
-  return facts.filter((f) => f.ours && /^our\s/i.test(f.label)).map((f) => ({ f, name: clean(f.label.split(":")[0]!.replace(/^our\s+/i, "")) }));
+  return facts.filter(isOurRule).map((f) => ({ f, name: clean(f.label.split(":")[0]!.replace(/^our\s+/i, "")) }));
 }
 
 /** The run whose log hash went into this card's receipt memo: the agent's own record if it keeps one, else our best match. */
@@ -336,7 +336,7 @@ function WhyDrawer({ id, card, facts, caseFile, tidy, other }: { id: string; car
   const { focusCall } = useView();
   const now = useNow(5000);
   const rules = rulesOf(facts);
-  const shown = facts.filter((f) => !(f.ours && /^our\s/i.test(f.label)));
+  const shown = facts.filter((f) => !isOurRule(f));
   const caseIds = new Set((caseFile?.sections ?? []).flatMap((x) => x.facts.map((f) => `${f.id}|${f.display}`)));
   const own = shown.filter((f) => !caseIds.has(`${f.id}|${f.display}`));
   const newest = facts.reduce<string | null>((t, f) => (f.asOf && (!t || f.asOf > t) ? f.asOf : t), null);
@@ -353,21 +353,22 @@ function WhyDrawer({ id, card, facts, caseFile, tidy, other }: { id: string; car
           ))}
         </dl>
       )}
-      {caseFile && (
-        <Details summary="What Chief checked" sum={`${caseFile.sections.length}`} className="why-case">
-          <CaseFileView card={card} caseFile={caseFile} />
+      {/* What Chief checked, and its own rules: kept out of the table above, which is about this wallet. */}
+      {(caseFile || rules.length > 0) && (
+        <Details summary="What Chief checked" sum={`${(caseFile?.sections.length ?? 0) + (rules.length > 0 ? 1 : 0)}`} className="why-case">
+          {caseFile && <CaseFileView card={card} caseFile={caseFile} />}
+          {rules.length > 0 && (
+            <p className="why-rules">
+              <span className="why-k">Chief's rules:</span>{" "}
+              {rules.map(({ f, name }, i) => (
+                <span key={f.id}>
+                  {i > 0 ? "; " : ""}
+                  {tidy(name)} <span className="nowrap">{f.display}</span>
+                </span>
+              ))}
+            </p>
+          )}
         </Details>
-      )}
-      {rules.length > 0 && (
-        <p className="why-rules">
-          <span className="why-k">Chief's rules:</span>{" "}
-          {rules.map(({ f, name }, i) => (
-            <span key={f.id}>
-              {i > 0 ? "; " : ""}
-              {tidy(name)} <span className="nowrap">{f.display}</span>
-            </span>
-          ))}
-        </p>
       )}
       {card.simulation && (
         <p className={`why-check ${card.simulation.ok ? "ok" : "bad"}`}>

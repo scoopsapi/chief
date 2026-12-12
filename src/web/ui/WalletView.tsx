@@ -398,12 +398,13 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 </button>
               )}
               <AlertList canAct={canAct} />
-              <Memory />
+              {/* "From the cards you set aside": only the owner set any aside. */}
+              {own && <Memory />}
             </Details>
             {twoColumns && tradingFold}
             <Details card summary={<SumLine icon="coins" t="Get SOL back" />} sum={openChores.length ? (solPrice ? solUsd(cleanupLamports, solPrice) : solUsd(cleanupLamports, null)) : "Nothing to tidy"} className="works-cleanup">
-              {/* What the owner got back: only for the owner (someone else has got nothing back here). */}
-              {canAct && <Counter />}
+              {/* What the owner got back: only on the owner's own wallet (no one else has got anything back here). */}
+              {own && <Counter />}
               {openChores.length > 0 ? (
                 <>
                   <p className="works-p">
@@ -467,7 +468,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
           <AlertList canAct={canAct} compact />
         </Sheet>
         <Sheet open={sheet?.kind === "cleanup"} onClose={close} busy={busy} hash="clean-up" title="Clean up" sub="Close empty accounts and get their SOL back. You pick exactly what goes.">
-          <Counter />
+          {own && <Counter />}
           {chores.length === 0 ? (
             <p className="empty">Nothing to clean up right now.</p>
           ) : (
