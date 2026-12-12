@@ -114,6 +114,8 @@ describe("figures as printed", () => {
   it("money: whole dollars from $10, cents below; percents: whole from 10%, a decimal below, a real minus sign", () => {
     expect([money(152938.4), money(958.5), money(4.06), money(0.004), money(-429)]).toEqual(["$152,938", "$959", "$4.06", "under $0.01", "$429"]);
     expect([signedPct(324.4), signedPct(-75.2), signedPct(6.12), signedPct(0)]).toEqual(["+324%", "−75%", "+6.1%", "0.0%"]);
+    // A fall short of all of it never reads as 100%.
+    expect([signedPct(-99.5), signedPct(-99.96), signedPct(-100), signedPct(-99.4), signedPct(99.7), signedPct(150.2)]).toEqual(["−99.5%", "−99.9%", "−100%", "−99%", "+99.7%", "+150%"]);
   });
 });
 
@@ -134,6 +136,10 @@ describe("rule 1: what is real", () => {
     expect(at(10, 100)).toBe(true); // 10% of $100
     expect(at(9.99, 50)).toBe(false); // over 10% but under $10
     expect(at(10, 101)).toBe(false); // under 10% and under $100
+  });
+  it("a fall short of all of it is never '100%' in a move's line", () => {
+    const p = row("P", 5, { change24hPct: -99.5 });
+    expect(first(input([SOL(20), p], { whys: { [p.mint]: why(p, true) } })).line).toMatch(/^P fell 99\.5% over the last day, costing this wallet \$995\. /);
   });
   it("pools under $1, and several tokens left out: the same words", () => {
     expect(first(input([SOL(500)], { hidden: [row("Z", 1667, { reserveUsd: 0.4, coinListed: false })] })).line).toBe("Chief left out $1,667 of Z from this wallet's total: its pools hold less than $1 in all, far less than it is shown at.");

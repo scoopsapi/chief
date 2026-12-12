@@ -145,10 +145,12 @@ export function money(usd: number): string {
   if (a < 10) return `$${a.toFixed(2)}`;
   return `$${Math.round(a).toLocaleString("en-US")}`;
 }
-/** "+324%", "−75%", "+6.1%": whole percents from 10%, one decimal below. */
+/** "+324%", "−75%", "+6.1%": whole percents from 10%, one decimal below. A move short of 100% never prints as 100%
+ * ("−99.5%", "−99.9%"): a fall of 100% is all of it. */
 export function signedPct(p: number): string {
   const a = Math.abs(p);
-  const t = a >= 10 ? Math.round(a).toLocaleString("en-US") : a.toFixed(1);
+  let t = a >= 10 ? Math.round(a).toLocaleString("en-US") : a.toFixed(1);
+  if (a < 100 && Number(t.replace(/,/g, "")) >= 100) t = (Math.floor(a * 10) / 10).toFixed(1);
   return `${p > 0 ? "+" : p < 0 ? "−" : ""}${t}%`;
 }
 const plainPct = (p: number) => signedPct(p).replace(/^[+−]/, "");
