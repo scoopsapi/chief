@@ -5,7 +5,7 @@
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET } from "../../src/web/config";
-import { headlineOf } from "../../src/web/findings";
+import { headlineOf, type Finding } from "../../src/web/findings";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { ordinaryTrader } from "./support/trading";
@@ -44,9 +44,24 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     ordinaryTrader(world, DEMO_WALLET);
     await fresh(1440, 900);
     await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
-    const s = await chief.waitForState(DEMO_WALLET, (x) => x.status === "idle" && x.trading?.status === "ok" && !!x.lastRun, 60_000);
-    const top = headlineOf(s)!.items[0]!.line;
+    await chief.waitForState(DEMO_WALLET, (x) => x.status === "idle" && x.trading?.status === "ok" && !!x.findings && !!x.lastRun, 60_000);
     await page.goto("about:blank");
+    // In the fake world nothing stands out in the demo (its saved finding is quiet, which the hero skips). Its finding
+    // as a real look would save it, written into its state: the line the hero must show.
+    const at = new Date(Date.now() - 20 * 60_000).toISOString();
+    const finding: Finding = { kind: "added_to_fallers", rule: 2, line: "In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. Those buys are worth $1,366 now.", figures: [], at, usd: 3233 };
+    for (let tries = 1; ; tries++) {
+      try {
+        await chief.patchState(DEMO_WALLET, (x) => ({ ...x, findings: { at, items: [finding] } }));
+        break;
+      } catch (e) {
+        if (tries >= 3 || !/active references/.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+    const s = await chief.state(DEMO_WALLET);
+    const top = headlineOf(s)!.items[0]!.line;
+    expect(top).toBe(finding.line);
 
     // The read itself: no look started, no outside call, cached.
     const mark = world.mark();

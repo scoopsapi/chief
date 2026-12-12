@@ -1,11 +1,14 @@
-// An example's first screen shows a finding, not a shrug: its strongest finding is the headline under the total (here
-// from the trading reading, the adapter's stand-in until the agent saves its own findings), and its habits are open
-// from the start, under the brief on a phone and in the side column on a desktop. The owner's own wallet the same, in
-// the owner's words, with the fold closed and no repeat of the headline in it. No findings: no headline. And what needs a decision is said once, by the page's own status line: the brief never counts
-// cards (it is kept for hours while cards come and go).
+// An example's first screen shows a finding, not a shrug: the agent's own strongest finding is the headline under the
+// total (a quiet one gives way to the status line while cards need the owner), and its habits are open from the start,
+// under the headline on a phone and in the side column on a desktop, with "See all findings" taking the reader to them.
+// The owner's own wallet the same, in the owner's words, with the fold closed and no repeat of the headline in it. A bot:
+// no habits, so none leads. And what needs a decision is said once, by the page's own status line: the brief never
+// counts cards (it is kept for hours while cards come and go).
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
+import type { ChiefState, Finding } from "../../src/core/types";
+import { NEEDS_YOU } from "../../src/core/checkin";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
@@ -45,36 +48,72 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
   const before = (a: string, b: string) => page.evaluate(([x, y]) => !!(document.querySelector(x)!.compareDocumentPosition(document.querySelector(y)!) & Node.DOCUMENT_POSITION_FOLLOWING), [a, b] as const);
 
   const headline = () => page.locator(".hero .headline");
+  const needsOf = (s: ChiefState) => s.cards.filter((c) => c.status === "open" && NEEDS_YOU.has(c.kind)).length;
+  /**
+   * The headline is the agent's own saved finding, as it saved it. A quiet one ("Nothing stands out ...") gives way to
+   * the status line while cards need the owner.
+   */
+  async function agentHeadline(s: ChiefState) {
+    const items = s.findings!.items;
+    const quiet = items.length === 1 && items[0]!.kind === "quiet";
+    if (quiet && needsOf(s) > 0) {
+      await page.locator(".hero-status.has-needs").waitFor({ timeout: 20_000 });
+      expect(await headline().count()).toBe(0);
+      expect(await page.getByText("Nothing stands out", { exact: false }).count()).toBe(0);
+    } else {
+      await headline().locator(".hl-top").waitFor({ timeout: 20_000 });
+      expect(await headline().locator(".hl-top").innerText()).toBe(items[0]!.line);
+    }
+  }
+  /** Writes `patch` into an agent's state with the page away (its live socket keeps the agent from restarting). */
+  async function patch(name: string, f: (s: ChiefState) => ChiefState) {
+    await page.goto("about:blank");
+    await chief.waitForState(name, (s) => s.status === "idle");
+    for (let tries = 1; ; tries++) {
+      try {
+        return await chief.patchState(name, f);
+      } catch (e) {
+        if (tries >= 3 || !/active references/.test((e as Error).message)) throw e;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    }
+  }
 
-  it("on a phone: the demo's first finding is the headline under its total, worded for this wallet, with its habits open above the holdings", async () => {
+  it("on a phone: the agent's own finding is the headline under the demo's total, worded for this wallet; its habits open above the holdings, and See all findings goes to them", async () => {
     await standardWallet(world, DEMO_WALLET);
     ordinaryTrader(world, DEMO_WALLET);
     await fresh(375, 812);
     await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
-    const s = await chief.waitForState(DEMO_WALLET, (x) => x.trading?.status === "ok", 40_000);
-    const findings = s.trading!.findings;
-    expect(findings.length).toBe(2);
-    // The headline: the first finding in big type right under the total, the second under it; inside the first screen.
-    await headline().locator(".hl-top").waitFor({ timeout: 20_000 });
-    expect(await headline().locator(".hl-top").innerText()).toBe(findings[0].line);
-    expect(await headline().locator(".hl-more li").allTextContents()).toEqual([findings[1].line]);
+    const s = await chief.waitForState(DEMO_WALLET, (x) => x.trading?.status === "ok" && !!x.findings && x.status === "idle", 40_000);
+    const habits = s.trading!.findings;
+    expect(habits.length).toBe(2);
+    // What the agent saved, as it saved it (in this fake world its two habits are not headline rules: quiet).
+    await agentHeadline(s);
+    // A finding a real look saves for a trader like this one, written into the demo's state: the headline under the
+    // total, in big type, in this wallet's words, inside the first screen, and nothing needing the owner said above it.
+    const at = new Date(Date.now() - 20 * 60_000).toISOString();
+    const lead: Finding = { kind: "added_to_fallers", rule: 2, line: "In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. Those buys are worth $1,366 now.", figures: [], at, usd: 3233 };
+    await patch(DEMO_WALLET, (x) => ({ ...x, findings: { at, items: [lead] } }));
+    await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
+    await headline().locator(".hl-top").waitFor({ timeout: 30_000 });
+    expect(await headline().locator(".hl-top").innerText()).toBe(lead.line);
     expect(await headline().innerText()).not.toMatch(YOU);
     expect(await before(".holdings-total", ".hero .headline")).toBe(true);
     const box = (await headline().boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(812);
-    // "Nothing needs its owner right now" is a small grey line under it, not a second headline.
-    const status = page.locator(".hero-status");
-    if (!(await status.getAttribute("class"))!.includes("has-needs")) expect(await status.getAttribute("class")).toContain("hero-status-quiet");
-    // The habits: open from the start on an example, in the page's one column above the holdings, every finding in it.
+    // The habits: open from the start on an example, in the page's one column above the holdings, every one in it.
     expect(await page.locator(".wallet-main details.works-trading").count()).toBe(1);
     expect(await page.locator(".wallet-side details.works-trading").count()).toBe(0);
     expect(await before(".hero .headline", "details.works-trading")).toBe(true);
     expect(await before("details.works-trading", ".holdings-sec")).toBe(true);
     await fold().locator('section.trading[data-status="ok"]').waitFor();
     expect(await fold().evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
-    expect(await fold().locator(".trading-line").allTextContents()).toEqual(findings.map((f) => f.line));
+    expect(await fold().locator(".trading-line").allTextContents()).toEqual(habits.map((f) => f.line));
     expect(await peek().count()).toBe(0);
+    // The habits are findings the headline doesn't show: "See all findings" takes the reader to them.
+    await headline().getByRole("button", { name: "See all findings" }).click();
+    await expect.poll(() => fold().evaluate((e) => e.getBoundingClientRect().top), { timeout: 5_000 }).toBeLessThan(812);
     const w = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(w).toBeLessThanOrEqual(375);
   });
@@ -90,22 +129,23 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     await page.locator(".wallet-side details.works-trading section.trading").waitFor({ timeout: 20_000 });
   });
 
-  it("no findings, nothing new: a bot gets its plain line inside the fold, no headline and no peek", async () => {
+  it("a bot: its plain line inside the fold and no peek; the headline is only what the agent saved", async () => {
     const sample = SAMPLE_WALLETS[2].address;
     await standardWallet(world, sample);
     botTrader(world, sample);
     await fresh(375, 812);
     await page.goto(`${chief.url.origin}/?w=${sample}`);
-    await chief.waitForState(sample, (x) => x.trading?.status === "bot", 40_000);
+    const s = await chief.waitForState(sample, (x) => x.trading?.status === "bot" && !!x.findings && x.status === "idle", 40_000);
     await fold().waitFor({ timeout: 20_000 });
     await page.waitForTimeout(1500);
     expect(await peek().count()).toBe(0);
-    // Habits alone never claim "nothing stands out": with no findings saved, there is simply no headline.
-    expect(await headline().count()).toBe(0);
     expect(await fold().locator("summary > span").first().innerText()).toBe("This wallet's trading habits");
+    // A bot's habits are never read, so none can lead: whatever leads is the agent's own finding on the holdings.
+    expect(s.findings!.items.every((f) => !["added_to_fallers", "rebuy_after_loss", "hold_losers"].includes(f.kind))).toBe(true);
+    await agentHeadline(s);
   });
 
-  it("the owner's own wallet: the first finding in the owner's words; what needs a decision is said by the status line only", async () => {
+  it("the owner's own wallet: the agent's finding in the owner's words; what needs a decision is said by the status line only", async () => {
     const k = await newKey();
     await standardWallet(world, k.address);
     ordinaryTrader(world, k.address);
@@ -114,15 +154,16 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     await page.goto(chief.url.href);
     await page.getByRole("button", { name: "Connect Test Wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === k.address && u.searchParams.get("k") === "own");
-    const s = await chief.waitForState(k.address, (x) => x.trading?.status === "ok" && !!x.brief, 40_000);
-    await headline().locator(".hl-top").waitFor({ timeout: 20_000 });
-    expect(await headline().locator(".hl-top").innerText()).toBe(s.trading!.findings[0].line);
+    const s = await chief.waitForState(k.address, (x) => x.trading?.status === "ok" && !!x.brief && !!x.findings && x.status === "idle", 40_000);
+    // The owner's words: "you" and "your wallet", never "this wallet".
+    for (const f of s.findings!.items) expect(f.line).not.toMatch(/\bthis wallet\b/i);
+    expect(s.findings!.items.map((f) => f.line).join(" ")).toMatch(/\byour?\b/i);
+    await agentHeadline(s);
     expect(await fold().locator("summary > span").first().innerText()).toBe("Your trading habits");
-    // The fold no longer repeats the headline's line while closed.
-    expect(await peek().count()).toBe(0);
+    // The fold no longer repeats a headline line while closed.
+    expect(await peek().count()).toBe(s.findings!.items.some((f) => f.line === s.trading!.findings[0]!.line) ? 0 : 1);
     // The status line counts the open cards that need a decision; the brief never mentions cards at all.
-    const needs = s.cards.filter((c) => c.status === "open" && ["revoke", "exit", "trim", "insight", "order"].includes(c.kind)).length;
-    await page.locator(".brief-lines, .brief-wait, .mood-bare").first().waitFor({ timeout: 20_000 }).catch(() => {});
+    const needs = needsOf(s);
     const status = await page.locator(".hero-status").innerText();
     expect(status).toBe(needs ? `${needs} thing${needs > 1 ? "s" : ""} need${needs > 1 ? "" : "s"} you` : "Nothing needs you right now");
     if (await page.locator(".brief-panel").count()) expect(await page.locator(".brief-panel").innerText()).not.toMatch(/\bcards?\b|decision/i);

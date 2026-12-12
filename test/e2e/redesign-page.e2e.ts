@@ -169,10 +169,14 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await page.locator(".h-trade-btn").count()).toBe(0);
     expect(await page.locator(".ro-note").first().textContent()).toBe("Only this wallet's owner can act on this.");
     // It is someone else's wallet in the words too: "What it holds", and the brief never says "your wallet". Since Dec 12
-    // the brief has no line restating the total, and nothing else here is real, so the page says so in its place.
+    // the brief has no line restating the total, and nothing else here is real: a brief with no lines gets no box at
+    // all (only the market line, when there is one), never a box that only says nothing else stands out.
     expect(await page.locator("#holdings-h").textContent()).toBe("What it holds");
-    await expect.poll(() => page.locator(".brief-panel").innerText(), { timeout: 15_000 }).toMatch(/Nothing else stands out\./);
-    expect(await page.locator(".brief-panel").innerText()).not.toMatch(/\b[Yy]our wallet\b/);
+    const brief = (await chief.waitForState(`peek-${owner.address}`, (s) => !!s.brief, 30_000)).brief!;
+    expect(brief.lines).toEqual([]);
+    expect(brief.lines.join(" ")).not.toMatch(/\b[Yy]our wallet\b/);
+    await expect.poll(() => page.locator(".brief-panel").count(), { timeout: 15_000 }).toBe(0);
+    expect(await page.getByText("Nothing else stands out.").count()).toBe(0);
     // Why? and Check now still work for anyone.
     await page.locator(".card-why").first().click();
     await page.locator(".why").first().waitFor();
@@ -399,6 +403,9 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
           ...s,
           portfolio: s.portfolio && { ...s.portfolio, holdings: s.portfolio.holdings.map((h) => (h.mint === fits.mint ? fits : h.mint === gone.mint ? gone : h.mint === older.mint ? older : h.mint === warned.mint ? warned : h)) },
           whys: { ...(s.whys ?? {}), [fits.mint]: good, [gone.mint]: stale, [older.mint]: oldRules, [warned.mint]: withWarning },
+          // What the agent would say of this wallet with JUP's move and its cause: not "nothing stands out" (a quiet
+          // headline hides every row's why line; first-screen.e2e.ts has that case).
+          findings: { at, items: [{ kind: "move_cause", rule: 2, line: "JUP is up 4.2% today. One wallet bought $1,648, 58% of its pool's trading.", figures: [], mint: fits.mint, at }] },
         }));
         break;
       } catch (e) {
