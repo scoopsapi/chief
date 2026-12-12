@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { exit, runDetectors } from "../src/core/detectors";
-import { checkProposal, clampExitThresholds, exitSignals, SWAP_SLIPPAGE_BPS, SWAP_SLIPPAGE_THIN_BPS } from "../src/core/policy";
+import { checkProposal, clampExitThresholds, exitSignals, isListedTokenizedAsset, SWAP_SLIPPAGE_BPS, SWAP_SLIPPAGE_THIN_BPS } from "../src/core/policy";
 import { USDC_MINT } from "../src/core/jupiter";
-import { DEFAULT_THRESHOLDS as T, type Candidate } from "../src/core/types";
+import { DEFAULT_THRESHOLDS as T, type Candidate, type RwaInfo, type WalletSnapshot } from "../src/core/types";
+import type { TokenInfo, TokenMarket } from "../src/core/cg";
 import { addr, info, JUP, market, poolOf, snapshot, WIF, type AccountSpec } from "./support/wallet";
 
 const jupPool = poolOf(JUP); // recorded: about $1.6M
@@ -132,5 +133,95 @@ describe("checkProposal for exit cards", () => {
   it("refuses selling a frozen holding", () => {
     const frozen = snapshot([{ ...holdings[0], state: "frozen" }], { markets: [JUP], pools: [jupPool], info: [info(JUP.mint, { mintAuthority: "yes", top10Pct: 75 })] });
     expect(rules(c, frozen)).toEqual(["unsellable"]);
+  });
+});
+
+// AAPLx (xStocks' tokenized Apple share) as the aapl-5 wallet held it on Dec 12 (chief-eval): $3,187.68 at $341.22,
+// and its GeckoTerminal token info read the same day: mint and freeze authority live, top 10 holders 94.7%, trust
+// score 65. Its issuer keeps both authorities by design, so the only real sign is the holder share: no exit card.
+describe("exit: a tokenized stock, ETF or commodity CoinGecko lists", () => {
+  const AAPLX = "XsbEhLAtcf6HdfpFZ5xEMdqW8nfAvcsP5bdudRLJzJp";
+  const aaplMarket = market(AAPLX, "AAPLx", 341.22, 257_919.65);
+  const aaplInfo = info(AAPLX, { mintAuthority: "yes", freezeAuthority: "yes", top10Pct: 94.6636, gtScore: 65.3 });
+  const aaplHolding: AccountSpec = { label: "aaplx", mint: AAPLX, amount: 934_200_000n, decimals: 8, program: "token-2022" };
+  const listed = (mint: string, kind = "stock"): RwaInfo => ({ mint, rwaId: "apple", name: "Apple", kind, issuer: "xStocks", otherIssuers: [], priceUsd: 341.22, referenceUsd: 340.4, callIds: ["cg-9"] });
+  const withRwa = (s: WalletSnapshot, rwa: Record<string, RwaInfo>): WalletSnapshot => ({ ...s, rwa });
+  const aapl = (extra: AccountSpec[] = [], infos: TokenInfo[] = [], markets: TokenMarket[] = []) =>
+    snapshot([aaplHolding, ...extra], { markets: [aaplMarket, ...markets], info: [aaplInfo, ...infos] });
+
+  it("with no directory lookup in the snapshot, AAPLx still shows two signs: unknown never exempts", () => {
+    const s = aapl();
+    expect(isListedTokenizedAsset(AAPLX, s)).toBe(false);
+    expect(exitSignals(AAPLX, s, T).map((x) => x.code).sort()).toEqual(["authority_live", "top10_concentrated"]);
+    expect(exit(s, T).candidates.map((c) => c.id)).toEqual([`exit:${AAPLX}`]);
+  });
+
+  it("listed by CoinGecko's tokenized-asset directory: no authority sign, so no exit card for AAPLx", () => {
+    const s = withRwa(aapl(), { [AAPLX]: listed(AAPLX) });
+    expect(isListedTokenizedAsset(AAPLX, s)).toBe(true);
+    expect(exitSignals(AAPLX, s, T).map((x) => x.code)).toEqual(["top10_concentrated"]);
+    expect(exit(s, T)).toEqual({ candidates: [], blocks: [] });
+    expect(runDetectors(s, T).candidates.filter((c) => c.kind === "exit")).toEqual([]);
+  });
+
+  it("covers ETFs and commodities too, and a freeze-only or mint-only authority", () => {
+    for (const kind of ["etf", "commodity"]) {
+      expect(exitSignals(AAPLX, withRwa(aapl(), { [AAPLX]: listed(AAPLX, kind) }), T).map((x) => x.code), kind).toEqual(["top10_concentrated"]);
+    }
+    for (const o of [{ mintAuthority: "no" as const }, { freezeAuthority: "no" as const }]) {
+      const s = withRwa(snapshot([aaplHolding], { markets: [aaplMarket], info: [{ ...aaplInfo, ...o }] }), { [AAPLX]: listed(AAPLX) });
+      expect(exitSignals(AAPLX, s, T).map((x) => x.code)).toEqual(["top10_concentrated"]);
+    }
+  });
+
+  it("every other sign still counts on a listed tokenized asset", () => {
+    const pool = { ...jupPool, pool: addr("aaplx-pool"), reserveUsd: 257_919.65, change24hPct: -55 };
+    const s = withRwa(
+      snapshot([aaplHolding], { markets: [{ ...aaplMarket, topPool: pool.pool }], pools: [pool], info: [{ ...aaplInfo, gtScore: 12 }] }),
+      { [AAPLX]: listed(AAPLX) },
+    );
+    const c = exit(s, T).candidates;
+    expect(c).toHaveLength(1);
+    expect(c[0].reasonCodes.sort()).toEqual(["low_gt_score", "pool_down_24h", "top10_concentrated"]);
+    expect(c[0].facts.some((f) => /can still change/.test(f.label))).toBe(false);
+  });
+
+  it("an ordinary memecoin with live mint authority keeps the sign, and its card, beside a listed stock", () => {
+    const meme = addr("meme");
+    const memeHolding: AccountSpec = { label: "meme", mint: meme, amount: 10n ** 12n };
+    const s = withRwa(
+      aapl([memeHolding], [info(meme, { mintAuthority: "yes", top10Pct: 75 })], [market(meme, "MEME", 0.0001, 80_000)]), // $100
+      { [AAPLX]: listed(AAPLX) },
+    );
+    expect(isListedTokenizedAsset(meme, s)).toBe(false);
+    const c = exit(s, T).candidates;
+    expect(c.map((x) => x.id)).toEqual([`exit:${meme}`]);
+    expect(c[0].reasonCodes.sort()).toEqual(["authority_live", "top10_concentrated"]);
+    expect(c[0].facts.find((f) => /can still change/.test(f.label))?.display).toBe("its creator can still mint more");
+  });
+
+  it("does not exempt another kind, a mismatched entry, or a missing kind", () => {
+    const cases: Record<string, RwaInfo>[] = [
+      { [AAPLX]: listed(AAPLX, "bond") },
+      { [AAPLX]: listed(AAPLX, "") },
+      { [AAPLX]: { ...listed(AAPLX), kind: undefined } },
+      { [AAPLX]: listed(addr("someone-else")) }, // keyed by AAPLx but naming another address
+      { [addr("someone-else")]: listed(addr("someone-else")) },
+    ];
+    for (const rwa of cases) {
+      const s = withRwa(aapl(), rwa);
+      expect(isListedTokenizedAsset(AAPLX, s), JSON.stringify(rwa)).toBe(false);
+      expect(exit(s, T).candidates).toHaveLength(1);
+    }
+    // An inherited key is no listing.
+    expect(isListedTokenizedAsset("toString", withRwa(aapl(), {}))).toBe(false);
+  });
+
+  it("a sale card built before the listing was known is refused once the tap's snapshot knows it", () => {
+    const c = exit(aapl(), T).candidates[0];
+    expect(checkProposal(c, aapl(), T).ok).toBe(true);
+    const r = checkProposal(c, withRwa(aapl(), { [AAPLX]: listed(AAPLX) }), T);
+    expect(r.ok).toBe(false);
+    expect(r.blocks.map((b) => b.rule)).toEqual(["signals_gone"]);
   });
 });

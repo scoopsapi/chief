@@ -1,6 +1,7 @@
 // Card C, Exit a decaying position. A holding worth at least our position bar ($5 by default) that shows two or more
-// warning signs: its main pool down more than 40% in 24 hours, a mint or freeze authority still live, a GeckoTerminal
-// trust score under 30, or its top 10 holders owning more than 60%. The card sells the whole holding to USDC through
+// warning signs: its main pool down more than 40% in 24 hours, a mint or freeze authority still live (except on a
+// tokenized stock, ETF or commodity that CoinGecko's tokenized-asset directory lists: its issuer keeps them by design),
+// a GeckoTerminal trust score under 30, or its top 10 holders owning more than 60%. The card sells the whole holding to USDC through
 // Jupiter, within our slippage cap (1%, or 3% for pools under $50k). One candidate per token.
 import { clampExitThresholds, exitSignals, heldUi, holdingValueUsd, swapSlippageCapBps, symbolOf, tokenLabel, unsellable } from "../policy";
 import type { Candidate, Detector, GuardrailBlock } from "../types";
