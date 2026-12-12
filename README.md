@@ -208,12 +208,12 @@ Tests:
 
 ```bash
 npm test             # 1,148 unit tests, no network (9 more need live keys and are skipped)
-npm run test:e2e     # E2E_COUNT_TBD end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
+npm run test:e2e     # 371 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
 npx tsc --noEmit     # type check
 npm run test:chain   # the Danger Zone on a local copy of mainnet (needs Docker: starts Surfpool, builds the guard)
 ```
 
-`npm run test:e2e` takes about E2E_TIME_TBD and can stay silent until the end. Deploying your own copy, and the link
+`npm run test:e2e` takes about 11 minutes and can stay silent until the end. Deploying your own copy, and the link
 preview card: [docs/deploy.md](docs/deploy.md).
 
 ## What's new since Dec 1
