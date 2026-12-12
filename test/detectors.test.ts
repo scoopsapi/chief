@@ -3,6 +3,7 @@ import { TOKEN_2022_PROGRAM_ADDRESS } from "@solana-program/token-2022";
 import { reclaim, revoke, runDetectors } from "../src/core/detectors";
 import { cleanSymbol, formatSol, formatUsd, shortAddress } from "../src/core/detectors/format";
 import { checkProposal } from "../src/core/policy";
+import { templateCard } from "../src/core/templates";
 import { fitsOneTransaction, MAX_PER_TX, programFor } from "../src/core/tx";
 import { DEFAULT_THRESHOLDS as T, type Candidate } from "../src/core/types";
 import { addr, JUP, market, OWNER, poolOf, POOLS_RECORDED, RENT, RENT_2022, snapshot, WIF, WSOL, type AccountSpec } from "./support/wallet";
@@ -378,6 +379,22 @@ describe("reclaim: the total, when one transaction can't hold every account", ()
 
   it("still proposes nothing when this transaction's batch is under reclaimMinSol, whatever the total", () => {
     expect(reclaim(snapshot(empties(359)), { ...T, reclaimMinSol: 0.5 }).candidates).toEqual([]); // batch ≈ 0.035 SOL
+  });
+
+  it("the plain titles: the owner's names this transaction's SOL and the total, someone else's names the total", () => {
+    const c = only(reclaim(many(), T));
+    const total = formatSol(359 * RENT);
+    const batch = formatSol(MAX_PER_TX.closes * RENT);
+    expect(templateCard(c).title).toBe(`Reclaim ${batch} of ${total}`);
+    expect(templateCard(c).title).toBe("Reclaim 0.0347 SOL of 0.7321 SOL");
+    expect(templateCard(only(reclaim(many(), T, "other")), "other").title).toBe(`${total} sits in unused accounts`);
+    expect(templateCard(c).body).toContain(`${359 - MAX_PER_TX.closes} more next run.`);
+    // Everything in one transaction: one figure, as before.
+    const all = only(reclaim(snapshot(empties(3)), T));
+    expect(templateCard(all).title).toBe(`Reclaim ${formatSol(3 * RENT)}`);
+    expect(templateCard(only(reclaim(snapshot(empties(3)), T, "other")), "other").title).toBe(`${formatSol(3 * RENT)} sits in unused accounts`);
+    // A remainder with only one SOL figure (an older card) keeps the plain title.
+    expect(templateCard({ ...all, remainder: 5 }).title).toBe(`Reclaim ${formatSol(3 * RENT)}`);
   });
 
   it("leaves no total without a SOL price", () => {
