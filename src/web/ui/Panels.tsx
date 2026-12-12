@@ -72,7 +72,7 @@ export function Counter() {
             Last clean-up on Solscan ↗
           </a>
         ) : (
-          "The rent in each closed account comes straight back to you."
+          "The small SOL deposit in each closed account comes straight back to you."
         )}
       </p>
     </section>

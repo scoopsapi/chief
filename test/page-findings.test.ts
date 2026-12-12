@@ -86,3 +86,18 @@ describe("the tokenized-stock card's other-issuer label", () => {
     expect(isOurRule({ label: "our minimum", ours: false })).toBe(false);
   });
 });
+
+describe("the market line, in plain words", () => {
+  it("says the mood in a word and SOL against its usual level, nothing else", async () => {
+    const { moodWord, solLevel } = await import("../src/web/ui/BriefPanel");
+    expect(moodWord("Extreme Fear")).toBe("very fearful");
+    expect(moodWord("Fear")).toBe("fearful");
+    expect(moodWord("Neutral")).toBe("calm");
+    expect(moodWord("Greed")).toBe("greedy");
+    expect(moodWord("Extreme Greed")).toBe("very greedy");
+    expect(moodWord("")).toBeNull();
+    expect(solLevel("SOL below its 50-day average, +0.8% over 7 days; 40 of 61 tracked tokens up over 24h")).toBe("SOL is below its usual level.");
+    expect(solLevel("SOL above its 20-day average")).toBe("SOL is above its usual level.");
+    expect(solLevel("40 of 61 tracked tokens up over 24h")).toBeNull();
+  });
+});

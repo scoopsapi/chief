@@ -58,13 +58,35 @@ export function BriefPanel() {
   );
 }
 
-/** The market in one line, credited to Bumpwise Traders. bare: on its own, outside the brief's box. */
+/** The market's mood in a plain word, from its fear-and-greed label ("Extreme Fear" → "very fearful"). */
+export function moodWord(label: string): string | null {
+  const l = label.trim().toLowerCase();
+  if (!l) return null;
+  const very = /extreme/.test(l) ? "very " : "";
+  if (/fear/.test(l)) return `${very}fearful`;
+  if (/greed/.test(l)) return `${very}greedy`;
+  if (/neutral/.test(l)) return "calm";
+  return null;
+}
+
+/** "SOL is below its usual level." from the desk's line ("SOL below its 50-day average, +0.8% over 7 days; ..."). */
+export function solLevel(why: string): string | null {
+  const m = why.match(/\bSOL (?:is |trades |sits )?(below|above) its \d+-day average/i);
+  return m ? `SOL is ${m[1]!.toLowerCase()} its usual level.` : null;
+}
+
+/** The market in one plain line, credited to Bumpwise Traders; the desk's own words stay in the tooltip. bare: on its
+ * own, outside the brief's box. */
 function MarketLine({ m, bare = false }: { m: MarketMood; bare?: boolean }) {
+  const word = moodWord(m.fearGreedLabel);
+  const sol = solLevel(m.why);
+  const tip = [m.fearGreed !== null ? `Fear and greed: ${m.fearGreed} of 100 (${m.fearGreedLabel})` : null, m.why].filter(Boolean).join(". ");
   return (
-    <p className={`mood ${bare ? "mood-bare" : ""}`} title={m.fearGreed !== null ? `Fear and greed: ${m.fearGreed} of 100` : undefined}>
+    <p className={`mood ${bare ? "mood-bare" : ""}`} title={tip || undefined}>
       <span className={`mood-dot ${m.label}`} aria-hidden="true" />
       <span>
-        <strong>Market: {m.fearGreedLabel}</strong> · {m.why.replace(/\.$/, "")} ·{" "}
+        <strong>{word ? `Market mood: ${word}.` : "Market mood today."}</strong>
+        {sol ? ` ${sol}` : ""} ·{" "}
         <a href="https://bumpwise.dev" target="_blank" rel="noreferrer">
           read by Bumpwise Traders
         </a>

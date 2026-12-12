@@ -50,12 +50,12 @@ const STEP_TEXT: Record<SignStep, string> = {
 function actionSummary(card: Card, other = false): string {
   const a = card.action;
   if (other) {
-    if (a.type === "close_accounts") return "It would burn only the dust its owner picks, then close each account. The rent in each would come back to this wallet.";
+    if (a.type === "close_accounts") return "It would burn only the dust its owner picks, then close each account. The small SOL deposit each one holds would come back to this wallet.";
     if (a.type === "revoke") return "It would remove the permission from this wallet's token account. Its tokens wouldn't move.";
     if (a.type === "none") return "Nothing to sign.";
     return `It would sell to USDC through Jupiter, at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% below the quoted price. The USDC would land in this wallet.`;
   }
-  if (a.type === "close_accounts") return "It burns only the dust you pick, then closes each account. The rent in each comes back to you.";
+  if (a.type === "close_accounts") return "It burns only the dust you pick, then closes each account. The small SOL deposit each one holds comes back to you.";
   if (a.type === "revoke") return "It removes the permission from your token account. Your tokens don't move.";
   if (a.type === "none") return "Nothing to sign. \"Got it\" marks it as seen; Chief doesn't learn anything from it.";
   return `It sells to USDC through Jupiter, at most ${(a.maxSlippageBps / 100).toFixed(a.maxSlippageBps % 100 ? 1 : 0)}% below the quoted price. The USDC lands in your own wallet.`;
