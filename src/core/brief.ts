@@ -66,7 +66,7 @@ const endSentence = (t: string) => (/[.!?…]$/.test(t.trim()) ? t.trim() : `${t
 /**
  * One mover as one finished line: what it did, what that did to the wallet, and why (code's verdict, then a headline
  * when the verdict is another answer and the look found one). Code joins it, so the reason is never pasted into a
- * sentence of Claude's that already says the same thing ("though the news shows: It is in the news: ...").
+ * sentence of Claude's that already says the same thing ("though the news shows: In the news: ...").
  * A why explains the last day's move, so it is used only when it cannot contradict the line. What decides:
  * - the look: made with today's rules (whyIsCurrent), still fitting the holding's 24-hour move now (whyHoldsNow: under
  *   12 hours old, not flipped, not drifted far, and the same rule giving the same answer at today's move as at the
@@ -100,7 +100,7 @@ export function moverLine(m: Mover, input: Pick<BriefInput, "whys" | "rows" | "a
       : null;
   if (!why || day === null) return { line: move, why: null };
   const dayWords = m.basis === "since" ? [`Over the last day it ${day < 0 ? "fell" : "rose"} ${pctText(Math.abs(day)).replace(/^\+/, "")}.`] : [];
-  const headline = !why.verdict.includes('"') ? why.also.find((a) => /^It is in the news: "/.test(a)) : undefined;
+  const headline = !why.verdict.includes('"') ? why.also.find((a) => /^In the news: "/.test(a)) : undefined;
   return { line: [move, ...dayWords, endSentence(why.verdict), ...(headline ? [endSentence(headline)] : [])].join(" "), why };
 }
 

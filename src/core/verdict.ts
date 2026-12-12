@@ -247,8 +247,9 @@ export function judge(e: Evidence): { verdicts: Verdict[]; severity: Candidate["
   }
   if (!v.some((x) => x.cause)) {
     const all = ids(e.moveCallIds, e.tradeCallIds, e.sector?.callIds, e.liquidityCallIds, e.newsCallIds, e.holderCallIds);
-    if (e.newsTop) {
-      // Nothing on chain explains it, but there is fresh news: lead with the headline (news, not proof).
+    if (e.newsTop && m !== null && Math.abs(m) >= MOVE_MIN_PCT) {
+      // Nothing on chain explains it, but there is fresh news: lead with the headline (news, not proof). Only for a move
+      // of MOVE_MIN_PCT or more: a headline is never put under a small day (Dec 12).
       const n = v.findIndex((x) => x.code === "news_recent");
       if (n >= 0) v.splice(n, 1);
       v.unshift({ code: "in_the_news", text: `nothing in its trades, holders or sector explains it, but it is in the news: "${e.newsTop.title}" (${e.newsTop.source})`, callIds: e.newsCallIds.length ? e.newsCallIds : all, cause: false });
