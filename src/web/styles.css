@@ -3125,8 +3125,10 @@
   width: 16px;
   height: 16px;
 }
+/* Beside the headline, its top level with the hero's first line: centred on the whole hero column (buttons and
+   examples included), it sat low, beside the empty space under the headline. */
 @media (min-width: 960px) {
   .home-top .real-finding {
-    align-self: center;
+    align-self: start;
   }
 }

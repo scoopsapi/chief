@@ -92,6 +92,10 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     // On the first screen of a desktop.
     const box = (await card.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(900);
+    // Beside the headline, its top level with the hero's first line, never low beside the space under it (Dec 12).
+    const hero = (await page.locator(".home-hero").boundingBox())!;
+    expect(Math.abs(box.y - hero.y)).toBeLessThanOrEqual(4);
+    expect(box.y).toBeLessThan((await page.locator(".home-h").boundingBox())!.y + 40);
     await card.getByRole("button", { name: "See this wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === DEMO_WALLET);
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
