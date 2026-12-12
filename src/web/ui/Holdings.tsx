@@ -1,6 +1,7 @@
 // "What you hold": each holding with its logo, amount, dollar value and 24-hour move, a one-line why under the ones
 // that moved, and "Why?" to ask Chief (the answer opens under the row). Owners get "Trade" on each row (the Trade
-// sheet). A holding a card is about says "Needs you"; one an alert watches, or a note is about, has a small dot.
+// sheet). A holding a card is about says "Needs you" (on someone else's wallet "Needs its owner"); one an alert watches,
+// or a note is about, has a small dot.
 import { useState } from "react";
 import type { Card, HoldingRow, HoldingWhy } from "../../core/types";
 import { askWhy } from "../api";
@@ -31,6 +32,9 @@ function mintOf(c: Card): string | undefined {
 export function paidLine(own: boolean, avgBuyUsd: number, vsBuyPct: number): string {
   return `${own ? "You" : "This wallet"} paid ${money(avgBuyUsd)} on average · ${vsBuyPct >= 0 ? "up" : "down"} ${Math.abs(vsBuyPct).toFixed(1)}% since`;
 }
+
+/** The chip on a holding a card needs a decision about: only the owner's own wallet says "you". */
+export const needsTag = (own: boolean) => (own ? "Needs you" : "Needs its owner");
 
 /** The note under the hidden tokens, once shown: only the owner can sell one. */
 export const hiddenNote = (own: boolean) =>
@@ -186,7 +190,7 @@ export function Holdings({ canAct = false, onTrade }: { canAct?: boolean; onTrad
                 <span className="h-sym">
                   <strong>{sym}</strong>
                   {h.symbol && dupes.has(h.symbol) && <span className="h-mint mono">{shortAddr(h.mint)}</span>}
-                  {marks.get(h.mint) === "needs" && <span className="tag tag-amber">Needs you</span>}
+                  {marks.get(h.mint) === "needs" && <span className="tag tag-amber">{needsTag(kind === "own")}</span>}
                   {marks.get(h.mint) === "note" && <span className="h-dot" role="img" aria-label="Chief has a note about this" title="Chief has a note about this" />}
                   {watched.has(h.mint) && <span className="h-dot h-dot-alert" role="img" aria-label="An alert watches this" title="An alert watches this" />}
                 </span>
