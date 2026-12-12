@@ -1446,42 +1446,6 @@
   color: var(--up);
   font-weight: 700;
 }
-.dz-invite {
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 20px;
-  gap: 14px;
-  align-items: center;
-  color: var(--ink);
-  text-decoration: none;
-}
-.dz-invite:hover {
-  color: var(--ink);
-  border-color: var(--amber);
-}
-.dz-invite > span:nth-child(2) {
-  display: grid;
-  gap: 2px;
-}
-.dz-invite-k {
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--amber);
-}
-.dz-invite-t {
-  font-weight: 700;
-}
-.dz-invite-s {
-  font-size: 0.88rem;
-  color: var(--muted);
-}
-.dz-invite-chev {
-  width: 18px;
-  height: 18px;
-  color: var(--faint);
-}
-
 /* ---------- a wallet: someone else's, read-only ---------- */
 .look-banner {
   display: grid;

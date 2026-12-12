@@ -390,7 +390,6 @@ export function App() {
             setSignInError(null);
             setConnectOpen(true);
           }}
-          onDanger={() => goDanger("home")}
           onHow={goHow}
           signInError={signInError}
           signingIn={signingIn}

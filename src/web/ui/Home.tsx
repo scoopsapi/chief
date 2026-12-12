@@ -1,7 +1,8 @@
 // The signed-out home: connect (one button per wallet found, or "Open in Phantom / Solflare") and "See an example
 // wallet" as equal buttons, the three named examples under them, "look first" (paste any wallet), and a real finding
-// from the default example wallet (with when, and "See this wallet"). The Danger Zone has one opt-in card at the foot, never above the fold,
-// marked as an advanced extra for experienced users: real money, a beta, not part of what a newcomer is offered.
+// from the default example wallet (with when, and "See this wallet"). The Danger Zone is not offered here: a newcomer's
+// page is about watching a wallet. It stays one link away in the footer (/danger), and the one Solana line about its
+// guard program links to /how#how-solana.
 import { useEffect, useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
@@ -21,7 +22,6 @@ type Props = {
   onSignIn: (w: Wallet) => void;
   /** Opens the Connect sheet (on a desktop with no wallet: the QR for your phone). */
   onConnect: () => void;
-  onDanger: () => void;
   /** Opens /how, at a section when one is named. */
   onHow: (section?: string) => void;
   signInError: string | null;
@@ -30,7 +30,7 @@ type Props = {
   notFound?: boolean;
 };
 
-export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, onHow, signInError, signingIn, notFound }: Props) {
+export function Home({ wallets, onOpen, onSignIn, onConnect, onHow, signInError, signingIn, notFound }: Props) {
   const [paste, setPaste] = useState("");
   const [pasteErr, setPasteErr] = useState<string | null>(null);
   const links = inWalletLinks(location.href.replace(/#.*$/, ""));
@@ -176,26 +176,6 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onDanger, onHow, si
           <span>Chief charges no fees</span>
           <span>Prices from CoinGecko</span>
         </p>
-        <a
-          className="c-card dz-invite"
-          href="/danger"
-          onClick={(e) => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-            e.preventDefault();
-            onDanger();
-          }}
-        >
-          <span className="ico ico-amber">
-            <Icon name="warning" />
-          </span>
-          <span>
-            <span className="dz-invite-k">Advanced · for experienced users only</span>
-            <span className="dz-invite-t">Danger Zone: Chief trades for you, with real money</span>
-            {/* The $100 is PLAN_MAX_DEPOSIT_USD (core/follow/contract.ts); home-front.e2e.ts checks the two agree. */}
-            <span className="dz-invite-s">Separate from everything above, and nothing above needs it. From an account you fund, Chief carries out your own rules (open to anyone signed in, at most $100 a plan) or Breakout's trades (invite-only), inside limits the blockchain enforces. A beta, not audited.</span>
-          </span>
-          <Icon name="chevron" className="dz-invite-chev" />
-        </a>
       </section>
     </main>
   );

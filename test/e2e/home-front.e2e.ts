@@ -1,12 +1,11 @@
 // The home page's front door, in Chrome: "See an example wallet" is a button the same size as the connect button, right
 // under it, at a desktop with no wallet (Connect on your phone), a phone (Open in Phantom / Solflare) and a desktop with a
-// wallet found; the three named examples are visible choices, each saying what it shows; the Danger Zone is nowhere above
-// the fold (only its opt-in card lower down, saying it is optional, a beta and real money); and the hero's picture is
-// never made up: with no example finding saved yet, it is a neutral line.
+// wallet found; the three named examples are visible choices, each saying what it shows; the Danger Zone is not on the
+// page at all (Dec 12: judges read its card as noise for a newcomer), only the footer's link to /danger; and the hero's
+// picture is never made up: with no example finding saved yet, it is a neutral line.
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
-import { PLAN_MAX_DEPOSIT_USD } from "../../src/core/follow/contract";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
@@ -121,16 +120,21 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     await exampleBesideConnect("Connect Test Wallet");
   });
 
-  it("the Danger Zone's one card lower down says what it is: advanced, for experienced users, apart from the rest, real money, a beta, not audited, and opens /danger", async () => {
-    await open(1440, 900);
-    const card = page.locator("a.dz-invite");
-    expect(await card.count()).toBe(1);
-    expect(await card.locator(".dz-invite-k").innerText()).toMatch(/^Advanced · for experienced users only$/i);
-    expect(await card.locator(".dz-invite-t").innerText()).toBe("Danger Zone: Chief trades for you, with real money");
-    expect(await card.locator(".dz-invite-s").innerText()).toBe(
-      `Separate from everything above, and nothing above needs it. From an account you fund, Chief carries out your own rules (open to anyone signed in, at most $${PLAN_MAX_DEPOSIT_USD} a plan) or Breakout's trades (invite-only), inside limits the blockchain enforces. A beta, not audited.`,
-    );
-    expect(await card.getAttribute("href")).toBe("/danger");
+  it("no Danger Zone card on the home page: only the footer's link, which still opens /danger", async () => {
+    for (const [w, h] of [
+      [1440, 900],
+      [375, 812],
+    ] as const) {
+      await open(w, h);
+      expect(await page.locator("a.dz-invite").count()).toBe(0);
+      expect(await page.locator("main").getByText("Danger Zone", { exact: false }).count()).toBe(0);
+      expect(await page.locator('main a[href="/danger"]').count()).toBe(0);
+    }
+    const link = page.locator('footer a[href="/danger"]');
+    expect(await link.count()).toBe(1);
+    expect(await link.innerText()).toBe("Danger Zone");
+    await link.click();
+    await page.waitForURL((u) => u.pathname === "/danger");
   });
 
   it("Solana, said plainly: the hero names it, the benefits say how, and one line on the guard opens /how at its Solana section", async () => {
@@ -140,7 +144,7 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     expect(await sign.locator(".benefit-s").innerText()).toBe("Chief reads your wallet straight from Solana. Every action it suggests is a Solana transaction, built and simulated first, that you sign in your own wallet.");
     const line = page.locator("p.home-solana");
     expect(await line.innerText()).toBe("The optional auto-trading for experienced users runs through a guard program on Solana mainnet whose code can no longer be changed. How Chief uses Solana");
-    // Above the Danger Zone card, inside the first two screens of a desktop.
+    // Inside the first two screens of a desktop.
     const box = (await line.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(1800);
     await line.getByRole("link", { name: "How Chief uses Solana" }).click();
