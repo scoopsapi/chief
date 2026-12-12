@@ -1,0 +1,90 @@
+{
+ "note": "One real wallet from the Dec 12 evaluation (chief-eval, label tsla-2; address left out). Its live win-rate line read: All time, all 13 tokens this wallet sold came out ahead, for a net +$22,998.10 ($1,769.08 average win). The record kept the 11 tokens sold with $0 bought and SOL; the two other tokens it sold are not in the record, so they stand here as two bought tokens whose results add up to the rest ($2631.04).",
+ "line": "All time, all 13 tokens this wallet sold came out ahead, for a net +$22,998.10 ($1,769.08 average win).",
+ "tokens": [
+  {
+   "mint": "BjcRmwm8e25RgjkyaFE56fc7bxRgGPw96JUkXRJFEroT",
+   "symbol": "IDLE",
+   "realizedUsd": 11473.57,
+   "boughtUsd": 0,
+   "soldUsd": 11473.57
+  },
+  {
+   "mint": "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
+   "symbol": "PUMP",
+   "realizedUsd": 1504.61,
+   "boughtUsd": 0,
+   "soldUsd": 1504.61
+  },
+  {
+   "mint": "XsP7xzNPvEHS1m6qfanPUGjNmdnmsLKEoNAnHjdxxyZ",
+   "symbol": "MSTRx",
+   "realizedUsd": 1088.98,
+   "boughtUsd": 0,
+   "soldUsd": 1088.98
+  },
+  {
+   "mint": "Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re",
+   "symbol": "GLDx",
+   "realizedUsd": 1050.75,
+   "boughtUsd": 0,
+   "soldUsd": 1050.75
+  },
+  {
+   "mint": "Xs7ZdzSHLU9ftNJsii5fCeJhoRWSC32SQGzGQtePxNu",
+   "symbol": "COINx",
+   "realizedUsd": 909.73,
+   "boughtUsd": 0,
+   "soldUsd": 909.73
+  },
+  {
+   "mint": "XsDoVfqeBukxuZHWhdvWHBhgEHjGNst4MLodqsJHzoB",
+   "symbol": "TSLAx",
+   "realizedUsd": 876.39,
+   "boughtUsd": 0,
+   "soldUsd": 876.39
+  },
+  {
+   "mint": "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh",
+   "symbol": "NVDAx",
+   "realizedUsd": 841.07,
+   "boughtUsd": 0,
+   "soldUsd": 841.07
+  },
+  {
+   "mint": "XsCPL9dNWBMvFtTmwcCA5v3xWPSMEBCszbQdiLLq6aN",
+   "symbol": "GOOGLx",
+   "realizedUsd": 821.09,
+   "boughtUsd": 0,
+   "soldUsd": 821.09
+  },
+  {
+   "mint": "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN",
+   "symbol": "TRUMP",
+   "realizedUsd": 699.18,
+   "boughtUsd": 0,
+   "soldUsd": 699.18
+  },
+  {
+   "mint": "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv",
+   "symbol": "PENGU",
+   "realizedUsd": 651.06,
+   "boughtUsd": 0,
+   "soldUsd": 651.06
+  },
+  {
+   "mint": "XsvNBAYkrDRNhA7wPHQfX3ZUXZyZLdnCQDfHZ56bzpg",
+   "symbol": "HOODx",
+   "realizedUsd": 450.63,
+   "boughtUsd": 0,
+   "soldUsd": 450.63
+  },
+  {
+   "mint": "So11111111111111111111111111111111111111112",
+   "symbol": "SOL",
+   "realizedUsd": 330.76,
+   "boughtUsd": 14708.92,
+   "soldUsd": 11346.24
+  }
+ ]
+}

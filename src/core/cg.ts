@@ -37,6 +37,10 @@ export type PnlEntry = {
   sells: number;
   boughtUsd: Num;
   soldUsd: Num;
+  /** Tokens bought and sold all time (total_buy_token_amount, total_sell_token_amount), so a sale of tokens the wallet
+   * received rather than bought can be told apart (behavior.ts boughtAndSold). Absent in entries saved before Dec 12. */
+  boughtAmount?: Num;
+  soldAmount?: Num;
   symbol?: string; // as CoinGecko lists it (stranger-written: clean before showing)
 };
 
@@ -190,6 +194,8 @@ export function parsePnl(body: JsonApi): { realizedUsd: Num; unrealizedUsd: Num;
         sells: Number(t.total_sell_count ?? 0),
         boughtUsd: num(t.total_buy_usd),
         soldUsd: num(t.total_sell_usd),
+        boughtAmount: num(t.total_buy_token_amount),
+        soldAmount: num(t.total_sell_token_amount),
         ...(typeof t.symbol === "string" && t.symbol ? { symbol: t.symbol } : {}),
       })),
   };
