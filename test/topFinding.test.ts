@@ -121,8 +121,8 @@ describe("rule 1: what is real", () => {
   const dacity = row("DacityCoin", 11448, { reserveUsd: 2.48, coinListed: false });
   it("a holding left out of the total: named with its pools' money, both voices", () => {
     const i = input([SOL(500)], { hidden: [dacity] });
-    expect(first(i).line).toBe("Chief left out $11,448 of DacityCoin from this wallet's total: all its pools together hold about $2.48, so it couldn't be sold near that price.");
-    expect(first({ ...i, viewer: "owner" }).line).toBe("Chief left out $11,448 of DacityCoin from your total: all its pools together hold about $2.48, so it couldn't be sold near that price.");
+    expect(first(i).line).toBe("Chief left out $11,448 of DacityCoin from this wallet's total: its pools hold about $2 in all, far less than it is shown at.");
+    expect(first({ ...i, viewer: "owner" }).line).toBe("Chief left out $11,448 of DacityCoin from your total: its pools hold about $2 in all, far less than it is shown at.");
     expect(first(i)).toMatchObject({ kind: "not_counted", rule: 1, mint: dacity.mint });
   });
   it("threshold: $100 left out, or 10% of the total from $10", () => {
@@ -132,6 +132,12 @@ describe("rule 1: what is real", () => {
     expect(at(10, 100)).toBe(true); // 10% of $100
     expect(at(9.99, 50)).toBe(false); // over 10% but under $10
     expect(at(10, 101)).toBe(false); // under 10% and under $100
+  });
+  it("pools under $1, and several tokens left out: the same words", () => {
+    expect(first(input([SOL(500)], { hidden: [row("Z", 1667, { reserveUsd: 0.4, coinListed: false })] })).line).toBe("Chief left out $1,667 of Z from this wallet's total: its pools hold less than $1 in all, far less than it is shown at.");
+    const two = input([SOL(500)], { hidden: [dacity, row("Q", 200, { reserveUsd: 1.2, coinListed: false })] });
+    expect(first(two).line).toBe("Chief left out $11,648 in 2 tokens from this wallet's total, most of it DacityCoin ($11,448): its pools hold about $2 in all, far less than it is shown at.");
+    for (const f of topFindings(two)) for (const fig of f.figures) expect(f.line).toContain(fig.display);
   });
   it("spam goes by its short address, never its name; several are summed", () => {
     const fake = row("USDC", 300, { mint: mint("fakeusdc"), reserveUsd: 50000 });

@@ -192,11 +192,14 @@ function leftOut(input: FindingInput): Draft | null {
   const spam = spamReason(top);
   // A name that looks like spam is never shown: the token goes by its short address.
   const name = spam ? `a token (${shortAddress(top.mint)})` : symbolOf(top);
-  const why = spam
-    ? `${/^it /.test(spam) ? spam : `it has ${spam}`}, so it is likely spam`
-    : `all its pools together hold ${finite(top.reserveUsd) && top.reserveUsd >= 1 ? `about ${f.add("all the money in its pools together (CoinGecko)", top.reserveUsd, "usd", money(top.reserveUsd), [marketCall(input, top.mint)])}` : "less than $1"}, so it couldn't be sold near that price`;
   const topUsd = f.add(`what CoinGecko's price puts ${spam ? "that token" : name} at`, top.valueUsd as number, "usd", money(top.valueUsd as number), [marketCall(input, top.mint), ...input.callIds.accounts]);
-  if (!spam && !(finite(top.reserveUsd) && top.reserveUsd >= 1)) f.add("all the money in its pools together (CoinGecko)", top.reserveUsd ?? 0, "usd", "less than $1", [marketCall(input, top.mint)]);
+  // The approved form (the same words as the hidden list, spam.ts thinMarketReason): what its pools hold, and that it is
+  // far less than the holding is shown at. Never that it "couldn't be sold": not true of every unlisted token.
+  const poolsHold =
+    finite(top.reserveUsd) && top.reserveUsd >= 1
+      ? `about ${f.add("all the money in its pools together (CoinGecko)", top.reserveUsd, "usd", `$${Math.round(top.reserveUsd).toLocaleString("en-US")}`, [marketCall(input, top.mint)])}`
+      : f.add("all the money in its pools together (CoinGecko)", top.reserveUsd ?? 0, "usd", "less than $1", [marketCall(input, top.mint)]);
+  const why = spam ? `${/^it /.test(spam) ? spam : `it has ${spam}`}, so it is likely spam` : `its pools hold ${poolsHold} in all, far less than it is shown at`;
   let line: string;
   if (hidden.length === 1) {
     line = `Chief left out ${topUsd} of ${name} from ${v.walletS} total: ${why}.`;
