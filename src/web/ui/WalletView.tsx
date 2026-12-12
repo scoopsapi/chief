@@ -196,15 +196,12 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
     d.open = true;
     d.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
-  // Open from the start only when one of its habits is also in the headline: a quiet headline ("Nothing stands out")
-  // never sits beside an open "2 found"; otherwise it stays closed with its count and its first line.
-  const habitsOpen = example && !!reading && reading.findings.some(inHeadline);
+  // Closed from the start, with its count and its first line (when the headline doesn't already say it): open, it would
+  // list the headline's own habit again. "See all findings" opens it.
   // A reading with nothing in it: no fold on someone else's wallet (never "0 found"); the owner's says so in a plain line.
   const noHabits = !!reading && reading.findings.length === 0;
   const tradingFold = showTrading && !(noHabits && !own) && (
     <Details
-      key={habitsOpen ? "habits-open" : "habits"}
-      defaultOpen={habitsOpen}
       card
       className="works-trading"
       summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />}

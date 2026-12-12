@@ -82,12 +82,13 @@ describe.skipIf(!chrome.available)("a wallet's first screen", { timeout: 180_000
     await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
 
-    // The headline: the strongest finding in big type, the next two under it, dollars in bold. Three in all: no "See all".
+    // The headline: the strongest finding in big type, at most one more under it, dollars in bold. The third waits
+    // behind "See all findings".
     await headline().locator(".hl-top").waitFor({ timeout: 20_000 });
     expect(await headline().locator(".hl-top").innerText()).toBe(FINDINGS[0]!.line);
-    expect(await headline().locator(".hl-more li").allTextContents()).toEqual([FINDINGS[1]!.line, FINDINGS[2]!.line]);
+    expect(await headline().locator(".hl-more li").allTextContents()).toEqual([FINDINGS[1]!.line]);
     expect(await headline().locator(".hl-top .hl-usd").allTextContents()).toEqual(["$4,599", "$1,366"]);
-    expect(await headline().getByRole("button", { name: "See all findings" }).count()).toBe(0);
+    expect(await headline().getByRole("button", { name: "See all findings" }).count()).toBe(1);
     const big = await headline().locator(".hl-top").evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     const small = await headline().locator(".hl-more li").first().evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
     expect(big).toBeGreaterThan(small);

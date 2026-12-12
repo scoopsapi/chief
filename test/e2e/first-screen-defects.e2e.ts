@@ -5,6 +5,7 @@ import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET } from "../../src/web/config";
 import type { Card, ChiefState } from "../../src/core/types";
+import type { CaughtItem, Finding } from "../../src/web/findings";
 import { needsOwner } from "../../src/core/checkin";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
@@ -119,6 +120,41 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     expect(await page.locator("#inbox-h").count()).toBe(0);
     expect(await page.locator("section.notes").getByText("JUP fell sharply").count()).toBe(1);
     expect(await page.locator(".holding .tag-amber").count()).toBe(0);
+  });
+
+  it("under the total: the headline and at most one more finding; the habits closed, never repeating the headline; Chief caught this stays", async () => {
+    const at = new Date(Date.now() - 10 * 60_000).toISOString();
+    // The live demo's three findings and its two catches (Dec 12).
+    const items: Finding[] = [
+      { kind: "added_to_fallers", rule: 2, line: "In the last 30 days this wallet put $4,626 into tokens after they had dropped well below its earlier buy. Those buys are worth $1,308 now.", figures: [], at, usd: 3318 },
+      { kind: "move_cause", rule: 2, line: "BEAT rose 5,159% over the last day, adding $182 to this wallet. Its market is brand new: its main trading pool opened about 15 hours ago, and prices in a market that new swing hard.", figures: [], at, usd: 182 },
+      { kind: "hold_losers", rule: 3, line: "In the last 30 days this wallet typically held a losing token 12 hours before selling it, and a winner 2.6 hours. Those 80 losing sales lost $4,178.", figures: [], at, usd: 4178 },
+    ];
+    const fallers = { id: "added_to_fallers" as const, line: "This wallet added to falling tokens: across 19 tokens, it put in $4,626.36 after sharp drops from an earlier buy.", facts: [] };
+    const caught: CaughtItem[] = [
+      { kind: "move", at, runId: "r1", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BEAT", changePct: -14.6, windowMinutes: 15, usd: -31.68, why: "its market is brand new", cause: true },
+    ];
+    await patch((x) => ({ ...x, findings: { at, items }, caught, trading: { ...x.trading!, findings: [...x.trading!.findings.filter((f) => f.id !== fallers.id), fallers] } }) as ChiefState);
+    for (const [w, h] of [
+      [375, 812],
+      [1440, 900],
+    ] as const) {
+      await open(w, h);
+      const headline = page.locator(".hero .headline");
+      await headline.locator(".hl-top").waitFor({ timeout: 20_000 });
+      expect(await headline.locator(".hl-top").innerText()).toBe(items[0]!.line);
+      expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([items[1]!.line]);
+      expect(await page.locator(".hero section.caught .caught-line").count()).toBe(1);
+      // The habits fold is closed and its first screen says nothing the headline says.
+      const fold = page.locator("details.works-trading");
+      await fold.waitFor({ timeout: 20_000 });
+      await page.waitForTimeout(1000);
+      expect(await fold.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
+      expect(await page.locator("body").innerText()).not.toContain(fallers.line);
+      // The rest is one tap away.
+      await headline.getByRole("button", { name: "See all findings" }).click();
+      expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([items[1]!.line, items[2]!.line]);
+    }
   });
 
   it("raised no page errors", () => {

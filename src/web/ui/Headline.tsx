@@ -1,12 +1,12 @@
-// The first thing read under a wallet's total: its strongest finding in big plain type, up to two more under it, and
+// The first thing read under a wallet's total: its strongest finding in big plain type, at most one more under it, and
 // "See all findings" when there are more. A wallet where the agent looked and found nothing says so once.
 import { Fragment, useState, type ReactNode } from "react";
 import { wholeDollars } from "../../core/detectors/format";
 import type { Caught, Headline } from "../findings";
 import { ago, clockDated } from "./format";
 
-/** The finding headline shows at most this many before "See all findings". */
-export const HEADLINE_SHOWN = 3;
+/** The finding headline shows at most this many before "See all findings": the headline and one more line. */
+export const HEADLINE_SHOWN = 2;
 
 /** A sentence with its dollar figures set in bold (whole dollars from $1,000 up), so the amount is what the eye lands on. */
 export function withDollars(line: string): ReactNode {

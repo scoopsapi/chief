@@ -1,7 +1,7 @@
 // An example's first screen shows a finding, not a shrug: the agent's own strongest finding is the headline under the
-// total (a quiet one gives way to the status line while cards need the owner). Its habits are open from the start only
-// when one of them is in the headline (under it on a phone, in the side column on a desktop), with "See all findings"
-// taking the reader to the rest; otherwise closed, with their count and first line.
+// total (a quiet one gives way to the status line while cards need the owner). Its habits stay closed, with their count
+// and first line (never the headline's own), so nothing the headline says is said again; "See all findings" opens them
+// (under the headline on a phone, in the side column on a desktop).
 // The owner's own wallet the same, in the owner's words, with the fold closed and no repeat of the headline in it. A bot:
 // no habits, so none leads. And what needs a decision is said once, by the page's own status line: the brief never
 // counts cards (it is kept for hours while cards come and go).
@@ -80,7 +80,7 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     }
   }
 
-  it("on a phone: the agent's own finding is the headline under the demo's total, worded for this wallet; its habits open only when one of them leads, and See all findings goes to them", async () => {
+  it("on a phone: the agent's own finding is the headline under the demo's total, worded for this wallet; its habits stay closed, and See all findings opens them", async () => {
     await standardWallet(world, DEMO_WALLET);
     ordinaryTrader(world, DEMO_WALLET);
     await fresh(375, 812);
@@ -100,7 +100,8 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
 
     // A habit that is a headline finding: what a real look saves for a trader who added to fallers, written into the
     // demo's state (the reading with that habit, and the finding the agent makes of it). The headline under the total,
-    // in big type, in this wallet's words, inside the first screen; the habits open, since one of them leads.
+    // in big type, in this wallet's words, inside the first screen; the habits closed, so the headline's habit is not
+    // said twice (Dec 12: open, they listed it again under the headline).
     const at = new Date(Date.now() - 20 * 60_000).toISOString();
     const lead: Finding = { kind: "added_to_fallers", rule: 2, line: "In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. Those buys are worth $1,366 now.", figures: [], at, usd: 3233 };
     const fallers = { id: "added_to_fallers" as const, line: "This wallet put money into tokens after they had dropped; those buys are worth less now.", facts: [] };
@@ -113,23 +114,29 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     expect(await before(".holdings-total", ".hero .headline")).toBe(true);
     const box = (await headline().boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(812);
-    // The habits: open from the start, in the page's one column above the holdings, every one in it, no peek.
+    // The habits: closed, in the page's one column above the holdings, with their count and no peek (their first is
+    // the headline's own habit).
     expect(await page.locator(".wallet-main details.works-trading").count()).toBe(1);
     expect(await page.locator(".wallet-side details.works-trading").count()).toBe(0);
     expect(await before(".hero .headline", "details.works-trading")).toBe(true);
     expect(await before("details.works-trading", ".holdings-sec")).toBe(true);
-    await fold().locator('section.trading[data-status="ok"]').waitFor();
-    expect(await fold().evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
-    expect(await fold().locator(".trading-line").allTextContents()).toEqual(all.map((f) => f.line));
+    await fold().waitFor();
+    await page.waitForTimeout(1000);
+    expect(await fold().evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
+    expect(await fold().locator("summary .fold-sum").innerText()).toBe(`${all.length} found`);
     expect(await peek().count()).toBe(0);
-    // Two of them are findings the headline doesn't show: "See all findings" takes the reader to them.
+    expect(await page.locator("main").innerText()).not.toContain(fallers.line);
+    // Two of them are findings the headline doesn't show: "See all findings" opens the habits, every one in them.
     await headline().getByRole("button", { name: "See all findings" }).click();
     await expect.poll(() => fold().evaluate((e) => e.getBoundingClientRect().top), { timeout: 5_000 }).toBeLessThan(812);
+    expect(await fold().evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
+    await fold().locator('section.trading[data-status="ok"]').waitFor();
+    expect(await fold().locator(".trading-line").allTextContents()).toEqual(all.map((f) => f.line));
     const w = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(w).toBeLessThanOrEqual(375);
   });
 
-  it("on a desktop: the headline finding on the first screen, the habits open in the side column", async () => {
+  it("on a desktop: the headline finding on the first screen, the habits closed in the side column", async () => {
     await fresh(1440, 900);
     await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
     await headline().locator(".hl-top").waitFor({ timeout: 30_000 });
@@ -137,8 +144,9 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     expect(box.y + box.height).toBeLessThanOrEqual(900);
     expect(await page.locator(".wallet-side details.works-trading").count()).toBe(1);
     expect(await page.locator(".wallet-main details.works-trading").count()).toBe(0);
-    await page.locator(".wallet-side details.works-trading section.trading").waitFor({ timeout: 20_000 });
-    expect(await page.locator(".wallet-side details.works-trading").evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
+    await page.locator(".wallet-side details.works-trading").waitFor({ timeout: 20_000 });
+    await page.waitForTimeout(1000);
+    expect(await page.locator(".wallet-side details.works-trading").evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
   });
 
   it("a bot: its plain line inside the fold and no peek; the headline is only what the agent saved", async () => {
