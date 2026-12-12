@@ -26,7 +26,7 @@ describe("the last sharp move, per wallet", () => {
     await w.simulateMove(ma, 15);
     await w.simulateMove(mb, -14);
     expect(await w.status(A)).toMatchObject({ tokens: 1, lastEvent: "AAA +15% in 15 min" });
-    expect(await w.status(B)).toMatchObject({ tokens: 1, lastEvent: "BBB -14% in 15 min" });
+    expect(await w.status(B)).toMatchObject({ tokens: 1, lastEvent: "BBB −14% in 15 min" });
     const c = await w.status(C);
     expect(c.tokens).toBe(1);
     expect(c.lastEvent).toBeUndefined();
@@ -34,7 +34,7 @@ describe("the last sharp move, per wallet", () => {
     // A wallet holding both tokens sees the later of the two moves.
     const D = addr("made-up watch wallet:d");
     await w.track(D, [{ mint: ma, symbol: "AAA" }, { mint: mb, symbol: "BBB" }]);
-    expect((await w.status(D)).lastEvent).toBe("BBB -14% in 15 min");
+    expect((await w.status(D)).lastEvent).toBe("BBB −14% in 15 min");
     // Once A no longer holds AAA, its line goes with it.
     await w.track(A, [{ mint: mc, symbol: "CCC" }]);
     expect((await w.status(A)).lastEvent).toBeUndefined();

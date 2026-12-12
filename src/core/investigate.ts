@@ -225,7 +225,7 @@ export function timeWords(ms: number): string {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
 }
 
-const usdSigned = (v: number) => (v < 0 ? `-${formatUsd(-v)}` : `+${formatUsd(v)}`);
+const usdSigned = (v: number) => (v < 0 ? `−${formatUsd(-v)}` : `+${formatUsd(v)}`);
 const categoryWords = (id: string, names: string[], ids: string[]) => cleanName(names[ids.indexOf(id)] || id.replace(/-/g, " "));
 
 /** The pool window that covers at least `minutes` (the 24-hour window for anything longer). */
@@ -505,7 +505,7 @@ export async function investigateWithEvidence(input: InvestigateInput, deps: Inv
         if (biggestBuy) facts.push(...fact({ label: `biggest single buy (wallet ${shortAddress(biggestBuy.wallet)}, ${timeWords(biggestBuy.at)})`, value: biggestBuy.usd, unit: "usd", display: formatUsd(biggestBuy.usd), callIds: c }));
         facts.push(...fact({ label: `sold in these trades`, value: sellUsd, unit: "usd", display: formatUsd(sellUsd), callIds: c }));
         facts.push(...fact({ label: `bought in these trades`, value: buyUsd, unit: "usd", display: formatUsd(buyUsd), callIds: c }));
-        facts.push(...fact({ label: `net buying (+) or selling (-) in these trades`, value: buyUsd - sellUsd, unit: "usd", display: usdSigned(buyUsd - sellUsd), callIds: c, ours: true }));
+        facts.push(...fact({ label: `net buying (+) or selling (−) in these trades`, value: buyUsd - sellUsd, unit: "usd", display: usdSigned(buyUsd - sellUsd), callIds: c, ours: true }));
         facts.push(...fact({ label: `distinct wallets behind these trades`, value: byWallet.size, unit: "count", display: String(byWallet.size), callIds: c }));
         const traders = pool.traders[win.key];
         if (traders !== undefined && poolCall) facts.push(...fact({ label: `distinct traders on its main pool, all sizes, last ${windowWords(win.minutes)}`, value: traders, unit: "count", display: String(traders), callIds: [poolCall] }));

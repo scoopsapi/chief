@@ -543,7 +543,7 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     this.clearStuckRun();
     if (this.state.status === "running") return;
     // This wallet's own token (the watcher wakes only the wallets that hold it).
-    this.setState({ ...this.state, watch: { ...(this.state.watch ?? { tokens: 0, mode: "poll" }), lastEventAt: event.at, lastEvent: `${event.symbol ?? event.mint.slice(0, 4)} ${event.changePct > 0 ? "+" : ""}${event.changePct}% in ${event.windowMinutes} min`, own: true } });
+    this.setState({ ...this.state, watch: { ...(this.state.watch ?? { tokens: 0, mode: "poll" }), lastEventAt: event.at, lastEvent: `${event.symbol ?? event.mint.slice(0, 4)} ${event.changePct > 0 ? "+" : event.changePct < 0 ? "−" : ""}${Math.abs(event.changePct)}% in ${event.windowMinutes} min`, own: true } });
     await this.run("event", event);
   }
 

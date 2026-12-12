@@ -302,7 +302,7 @@ const median = (xs: number[]) => {
 };
 const round5 = (n: number) => Math.round(n / 5) * 5;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-const pctText = (n: number) => `${Math.round(n)}%`;
+const pctText = (n: number) => `${Math.round(n) < 0 ? "−" : ""}${Math.abs(Math.round(n))}%`;
 const signedPct = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(Math.round(n))}%`;
 /** "+$98.00", "−$220.00"; a sum that rounds to nothing has no sign ("under $0.01", "$0.00"). */
 const signedUsd = (n: number) => (Math.abs(n) < 0.01 ? formatUsd(Math.abs(n)) : `${n > 0 ? "+" : "−"}${formatUsd(Math.abs(n))}`);

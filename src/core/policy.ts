@@ -312,7 +312,7 @@ export function exitSignals(mint: string, snapshot: WalletSnapshot, thresholds: 
       label: "change in its main pool over 24 hours",
       value: pool.change24hPct,
       unit: "pct",
-      display: `${Math.round(pool.change24hPct)}%`,
+      display: `−${Math.abs(Math.round(pool.change24hPct))}%`, // a fall (at least the rule's drop), with a real minus sign
       callIds: [snapshot.callIds.pools[topPool!]].filter(Boolean),
       rule: { label: "our rule: a pool down more than this in 24 hours", value: t.exitReserveDropPct, display: `${t.exitReserveDropPct}%` },
     });

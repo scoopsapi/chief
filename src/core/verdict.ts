@@ -61,12 +61,12 @@ export const HOLDERS_GROWING_PCT = 10;
 export const SWING_MIN_PCT = 10;
 export const MOVE_MIN_PCT = 3;
 
-/** "+18%", "-3.1%", "-0.04%", "0%": signed, one decimal under 10, two under 1. */
+/** "+18%", "−3.1%", "−0.04%", "0%": signed with a real minus sign (U+2212), one decimal under 10, two under 1. */
 export function formatPct(v: number, signed = true): string {
   const a = Math.abs(v);
   const r = a < 1 ? Math.round(v * 100) / 100 : a < 10 ? Math.round(v * 10) / 10 : Math.round(v);
   if (r === 0) return "0%";
-  return `${signed && r > 0 ? "+" : ""}${r}%`;
+  return `${r < 0 ? "−" : signed ? "+" : ""}${Math.abs(r)}%`;
 }
 export const plainPct = (v: number) => formatPct(v, false);
 

@@ -201,7 +201,7 @@ export class Watcher extends DurableObject<AppEnv> {
       if (!wallets.length) continue;
       for (const w of wallets) tok.lastWake[w] = now;
       const event: MoveEvent = { mint, symbol: tok.symbol, changePct: Math.round(move.changePct * 10) / 10, windowMinutes: WINDOW_MIN, fromUsd: move.fromUsd, toUsd: move.toUsd, at: new Date(now).toISOString() };
-      tok.lastMove = { at: event.at, text: `${tok.symbol ?? mint.slice(0, 4)} ${event.changePct > 0 ? "+" : ""}${event.changePct}% in ${WINDOW_MIN} min` };
+      tok.lastMove = { at: event.at, text: `${tok.symbol ?? mint.slice(0, 4)} ${event.changePct > 0 ? "+" : event.changePct < 0 ? "−" : ""}${Math.abs(event.changePct)}% in ${WINDOW_MIN} min` };
       out.push({ event, wallets });
     }
     return out;

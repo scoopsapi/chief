@@ -156,9 +156,9 @@ describe("investigate: recorded WIF answers", () => {
     expect(trades.finding).toBe(
       "2 trades over $66.00 on its main pool in the 6 hours before Dec 3, 08:20 UTC, from 2 wallets: $2,359.79 sold, $1,596.87 bought (net selling $762.91). Biggest sell $2,359.79 by FkaL…3MZp. Biggest buy $1,596.87 by MfDu…GVWa.",
     );
-    expect(section(c, "holders").finding).toMatch(/^264,846 holders; -0\.\d+% in 24 hours; -0\.09% in 7 days; top 10 hold 45%\./);
+    expect(section(c, "holders").finding).toMatch(/^264,846 holders; −0\.\d+% in 24 hours; −0\.09% in 7 days; top 10 hold 45%\./);
     expect(section(c, "news").finding).toMatch(/^No CoinGecko news or insights/); // latest article Sep 22, insight 51 h old
-    expect(section(c, "sector").finding).toMatch(/The With Something sector's 13 busiest Solana tokens moved -0\.16% \(median\) in 6 hours while WIF \(EKpQ…zcjm\) moved -18%/);
+    expect(section(c, "sector").finding).toMatch(/The With Something sector's 13 busiest Solana tokens moved −0\.16% \(median\) in 6 hours while WIF \(EKpQ…zcjm\) moved −18%/);
     expect(section(c, "liquidity").finding).toMatch(/^Its main pool holds \$3,774,339\.82; \$216,570\.27 traded in 24 hours\. CoinGecko tracks liquidity changes only/);
 
     // The trades request asks for our token's side and drops trades under 0.1% of the window's volume.
@@ -184,7 +184,7 @@ describe("investigate: recorded WIF answers", () => {
     expect(urls.some((u) => /\/tokens\/[^/]+\/pools\?page=1$/.test(u))).toBe(true);
     expect(urls.some((u) => /\/pools\/EP2ib6/.test(u) && !u.includes("/trades"))).toBe(false);
     expect(section(c, "price").status).toBe("ok");
-    expect(section(c, "price").finding).toBe("On its main pool: -0.56% in 1 hour, -3.1% in 24 hours.");
+    expect(section(c, "price").finding).toBe("On its main pool: −0.56% in 1 hour, −3.1% in 24 hours.");
     // 24 h moved more (-3.1%): judged against the sector's 24 h median, which fell over twice as far (-20%).
     expect(c.reasonCodes).toEqual(["no_clear_cause", "sector_moved_more"]);
     expect(c.facts.find((f) => f.label === "context (our rules)")!.display).toBe("its sector moved further: the With Something sector fell 20% in 24 hours");
@@ -280,7 +280,7 @@ describe("investigate: a fresh pump.fun token on PumpSwap", () => {
     const chart = { data: { attributes: { token_holders_list: [["2026-12-02T08:00:00Z", 1000], ["2026-12-03T08:00:00Z", 500]] } } };
     const { c } = await run(FRESH, snapshotFor(FRESH, { topPool: FRESH_POOL }), moveTrigger(-55, 60), { info: fx("fresh-info"), pool: pumpPool("2026-12-03T06:00:00Z"), holders: chart });
     expect(section(c, "holders").status).toBe("ok");
-    expect(section(c, "holders").finding).toMatch(/-50% in 24 hours.*we treat it as unknown/);
+    expect(section(c, "holders").finding).toMatch(/−50% in 24 hours.*we treat it as unknown/);
     expect(c.reasonCodes).not.toContain("holders_falling");
     const old = await run(FRESH, snapshotFor(FRESH, { topPool: FRESH_POOL }), moveTrigger(-55, 60), { info: fx("fresh-info"), pool: pumpPool("2026-11-01T06:00:00Z"), holders: chart });
     expect(old.c.reasonCodes).toContain("holders_falling");
@@ -581,7 +581,11 @@ describe("judge: the verdict rules", () => {
 describe("helpers", () => {
   it("formats", () => {
     expect(formatPct(18.04)).toBe("+18%");
-    expect(formatPct(-3.119)).toBe("-3.1%");
+    expect(formatPct(-3.119)).toBe("−3.1%"); // a real minus sign (U+2212), as everywhere on the page
+    expect(formatPct(-0.04)).toBe("−0.04%");
+    expect(formatPct(-22, false)).toBe("−22%");
+    expect(formatPct(18)).toBe("+18%");
+    expect(formatPct(0.001)).toBe("0%");
     expect(formatPct(0.04)).toBe("+0.04%");
     expect(formatPct(-0.004)).toBe("0%");
     expect(formatPrice(0.1332223)).toBe("$0.1332");
@@ -845,7 +849,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
   });
   it("sixth review, pinned: a cause leads the why, the context line that led the case file goes under it", async () => {
     const leaving = (await why(DOGE1, -6, aloneButLeaving(), -0.5)).w;
-    expect(leaving.verdict).toBe("Holders are leaving: -10% holders in 24 hours");
+    expect(leaving.verdict).toBe("Holders are leaving: −10% holders in 24 hours");
     expect(leaving.also).toEqual(["It moved alone: the Doge sector moved +6% in 24 hours"]);
     expect(leaving.basis!.answer).toBe("holders_falling");
     const sold = (await why(DOGE1, -10, furtherButSold(), -0.5)).w;
@@ -970,7 +974,7 @@ describe("why it moved: one answer, strongest first (ZEC and DOGE-1 on the examp
     const { w } = await why(ZEC, -8.6, { ...zecRoutes(-8.4), pool: pulled(ZEC_POOL, ZEC, "-8.6", 3_000_000), liquidity: removed(4_500_000), holders: leaving });
     expect(w.verdict).toBe("ZEC here is Zcash on Solana, so it follows Zcash's price: Zcash itself fell 8.4% over the day.");
     // Warnings first, then the headline as context (Dec 12: never a bare count of news items).
-    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Holders are leaving: -10% holders in 24 hours", `In the news: "${HEADLINE}" (Crypto.news)`]);
+    expect(w.also).toEqual(["Liquidity was pulled: about 60% of its main pool removed in 24 hours", "Holders are leaving: −10% holders in 24 hours", `In the news: "${HEADLINE}" (Crypto.news)`]);
   });
   it("a tokenized-stock answer keeps liquidity pulled under it and drops the competing explanations", async () => {
     const STOCK = "STKxK7Qd2wVhpmGgBdTnXy4zP5rUsRj8bNfcm3kTaHv9";

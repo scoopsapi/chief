@@ -44,7 +44,7 @@ describe("exit: which holdings get a card", () => {
     const s = snapshot(holdings.slice(0, 1), { markets: [thinJup], pools: [thinPool], info: [info(JUP.mint, { gtScore: 12 })] });
     const c = exit(s, T).candidates[0];
     expect(c.reasonCodes.sort()).toEqual(["low_gt_score", "pool_down_24h"]);
-    expect(fact(c, /main pool/)).toMatchObject({ value: -55, display: "-55%", callIds: ["cg-3"] });
+    expect(fact(c, /main pool/)).toMatchObject({ value: -55, display: "−55%", callIds: ["cg-3"] });
     if (c.action.type !== "swap_to_usdc") throw new Error();
     expect(c.action.maxSlippageBps).toBe(SWAP_SLIPPAGE_THIN_BPS);
   });

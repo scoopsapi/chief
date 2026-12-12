@@ -70,8 +70,11 @@ export function formatPrice(usd: number): string {
   return `$${Number(usd.toPrecision(2)).toFixed(Math.min(20, Math.max(2, 1 - Math.floor(Math.log10(usd)))))}`;
 }
 
-const signedUsd = (usd: number) => (usd < 0 ? `-${formatUsd(-usd)}` : formatUsd(usd));
-const pct = (v: number) => `${Math.round(v * 10) / 10}%`;
+const signedUsd = (usd: number) => (usd < 0 ? `−${formatUsd(-usd)}` : formatUsd(usd));
+const pct = (v: number) => {
+  const r = Math.round(v * 10) / 10;
+  return `${r < 0 ? "−" : ""}${Math.abs(r)}%`;
+};
 const signedPct = (v: number) => `${v > 0 ? "+" : ""}${pct(v)}`;
 const finite = (v: number | null | undefined): v is number => typeof v === "number" && Number.isFinite(v);
 

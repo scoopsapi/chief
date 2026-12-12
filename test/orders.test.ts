@@ -255,9 +255,9 @@ describe("evaluateOrders: every rule", () => {
     expect(c).toMatchObject({ id: `order:${o.id}`, kind: "order", orderId: o.id, reasonCodes: ["order_drawdown_from_cost"], subject: { mint: WIF.mint } });
     expect(c.action).toEqual({ type: "swap_to_usdc", mint: WIF.mint, amountRaw: "1000000000", decimals: 6, maxSlippageBps: 100 });
     expect(c.facts[0]).toMatchObject({ label: "your standing order", unit: "text", display: o.understood });
-    expect(fact(c, /change in .* from your average buy/)).toMatchObject({ display: "-73.1%", callIds: ["cg-5", "cg-2"], ours: true });
+    expect(fact(c, /change in .* from your average buy/)).toMatchObject({ display: "−73.1%", callIds: ["cg-5", "cg-2"], ours: true });
     expect(fact(c, /average buy price for/)).toMatchObject({ display: "$0.50", callIds: ["cg-5"] });
-    expect(fact(c, /unrealized loss/)).toMatchObject({ display: "-$365.30", callIds: ["cg-5"] });
+    expect(fact(c, /unrealized loss/)).toMatchObject({ display: "−$365.30", callIds: ["cg-5"] });
     expect(fact(c, /line: a fall/)).toMatchObject({ display: "60%", ours: true });
     expect(c.facts.every((f) => f.ours || f.callIds.length > 0)).toBe(true);
     expect(r.updates).toEqual([{ id: o.id, lastTrippedAt: AS_OF, lastTrip: { level: expect.closeTo(73.06, 1), mints: [WIF.mint] } }]);
