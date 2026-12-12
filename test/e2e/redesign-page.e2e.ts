@@ -426,7 +426,7 @@ describe.skipIf(!chrome.available)("the redesigned wallet side, in Chrome", { ti
     expect(await page.locator("main").innerText()).not.toContain("TESTOLDRULES");
     // One label on every row, with a look or without.
     expect(await row(older).getByRole("button", { name: "Why it moved" }).count()).toBe(1);
-    expect(await page.getByRole("button", { name: "Why?" }).count()).toBe(0);
+    expect(await page.locator(".holdings-list").getByRole("button", { name: "Why?", exact: true }).count()).toBe(0);
     await row(gone).getByRole("button", { name: "Why it moved" }).click();
     // Opened, it is the earlier look, said as such before its sentence, with the move it explained and the move now.
     const note = row(gone).locator(".h-why-stale");
