@@ -27,6 +27,8 @@ import { solPriceOf } from "./cardMoney";
 import { isSpam } from "../../core/spam";
 import { hiddenName, splitHoldings } from "./spam";
 import { tradingIsCurrent } from "../../core/tradingFresh";
+import { headlineOf } from "../findings";
+import { HeadlineFindings } from "./Headline";
 
 /** "at 7:00 PM" or "tomorrow at 7:00 PM", in the reader's own time. */
 const startsPhrase = (iso: string, now: number) => {
@@ -173,6 +175,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const noDataKeys = source === "live" && limitsView?.noDataKeys === true;
   // The owner's own trading, or (read-only) an example wallet's; under ?mock=1 only when the sample carries one.
   const showTrading = !!state && (own || ((kind === "demo" || kind === "sample") && (source !== "mock" || !!state.trading)));
+  // The first thing read under the total: the wallet's strongest findings (findings.ts), never during a first look.
+  const headline = p ? headlineOf(state) : null;
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
   const firstFinding = reading?.findings[0]?.line ?? null;
   const tradingFold = showTrading && (
@@ -182,7 +186,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
       summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />}
       sum={reading ? `${reading.findings.length} found` : undefined}
       peek={
-        firstFinding && reading ? (
+        // Not when the headline under the total already says it.
+        firstFinding && reading && !headline?.items.some((f) => f.line === firstFinding) ? (
           <>
             {firstFinding} <span className="fold-peek-more">{reading.findings.length > 1 ? `See all ${reading.findings.length}` : "See more"}</span>
           </>
@@ -284,7 +289,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"}
               </p>
             )}
-            <p className={`hero-status brief-h ${needs.length ? "has-needs" : ""}`}>{status}</p>
+            {headline && <HeadlineFindings headline={headline} />}
+            <p className={`hero-status brief-h ${needs.length ? "has-needs" : headline ? "hero-status-quiet" : ""}`}>{status}</p>
             {state && (
               <p className="brief-sub">
                 {state.lastRun && !own && <span className="saved-look">Chief's look from {madeAt(state.lastRun.startedAt, now)}</span>}

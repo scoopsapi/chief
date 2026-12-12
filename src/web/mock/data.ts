@@ -380,6 +380,8 @@ export function initialState(wallet: string, now = Date.now()): LiveState {
       s === "demo"
         ? mockBrief(now, total)
         : { ...mockBrief(now, total), since: null, lines: [`This wallet is ${money(total)}, ${pctText(portfolio.change24hPct ?? 0)} over 24 hours.`, "Biggest moves today: MOSSY +23%, KELPY −31%."] },
+    findings: mockFindings(s, now),
+    caught: mockCaught(s, now, movedAt),
     lastSeenAt: s === "demo" ? iso(now - 15 * 3600_000) : null,
     nextRunAt: s === "demo" ? iso(Date.parse(first.startedAt) + 4 * 3600_000) : null,
     orders: s === "demo" ? demoOrders(now, Date.parse(first.finishedAt!)) : [],
@@ -390,6 +392,56 @@ export function initialState(wallet: string, now = Date.now()): LiveState {
           ? { tokens: 11, mode: "poll", lastEventAt: iso(movedAt), lastEvent: "KELPY −31% in 1 h" }
           : { tokens: 0, mode: "off" },
   };
+}
+
+/**
+ * Each example's headline findings (the shape core/topFinding.ts saves), strongest first, in plain sentences with their
+ * dollar figures. Made up, but consistent with the sample holdings (mockPortfolio) and the cards.
+ */
+function mockFindings(s: Scenario, now: number): LiveState["findings"] {
+  const at = iso(now - 20 * 60_000);
+  const items: Record<Scenario, [string, string, number | null][]> = {
+    demo: [
+      ["paid_vs_now", "It paid $48.20 for its PIXL. It is worth $17.35 now (−64%).", -30.85],
+      ["move_cause", "MOSSY is up 23% today (+$69). One wallet bought $1,648, 58% of its pool's trading.", 69.4],
+      ["habit_fallers", "In the last 30 days it put $1,140 into tokens after they had dropped. Those buys are worth $412 now.", -728],
+    ],
+    dusty: [
+      ["paid_vs_now", "It bought its JUP at $0.59 on average. JUP is down 13% since.", -91],
+      ["housekeeping", "About 0.0632 SOL ($9.63) sits in 31 empty token accounts. Closing them gives it back.", 9.63],
+    ],
+    approval: [
+      ["habit_rebuy", "49 times this wallet bought a token back within a day of selling it at a loss, putting $1,630 back in.", 1630],
+      ["habit_fallers", "In the last 30 days it put $2,174 into tokens after they had dropped. Those buys are worth $219 now.", -1955],
+      ["habit_hold", "It held losing tokens 12 hours on average, and winners 2.6 hours.", null],
+      ["concentration", "One token took 64% of its buys in the last 30 days: BONK.", null],
+    ],
+    decaying: [
+      ["paid_vs_now", "It paid $396 for its KELPY. It is worth $109 now (−72%).", -287],
+      ["move_cause", "KELPY fell 31% in an hour (−$49). Its main pool lost most of its money.", -49],
+    ],
+    pasted: [],
+  };
+  return { at, items: items[s].map(([kind, line, usd], i) => ({ id: `${kind}-${i}`, kind, line, usd })) };
+}
+
+/** What Chief caught on each example over the last days, newest first (the shape core saves). The stocks example has
+ * none, so its strip stays hidden. */
+function mockCaught(s: Scenario, now: number, movedAt: number): LiveState["caught"] {
+  const h = 3600_000;
+  if (s === "demo")
+    return [
+      { at: iso(movedAt), line: "MOSSY +23% in 15 min: one wallet bought $1,648, 58% of the pool's trading" },
+      { at: iso(now - 9 * h), line: "KELPY −18% in 1 h: its main pool lost 40% of its money" },
+      { at: iso(now - 26 * h), line: "BONK +9% in 30 min: the whole meme sector rose with it" },
+    ];
+  if (s === "decaying") return [{ at: iso(movedAt), line: "KELPY −31% in 1 h: its pool is draining" }];
+  if (s === "approval")
+    return [
+      { at: iso(now - 5 * h), line: "BONK −12% in 1 h: two large holders sold" },
+      { at: iso(now - 30 * h), line: "WIF +11% in 30 min: it moved with its sector" },
+    ];
+  return null;
 }
 
 /** A pasted wallet starts with no run at all: the page shows the first run arriving live. */

@@ -1566,6 +1566,53 @@
   margin-right: 8px;
   vertical-align: 2px;
 }
+/* The headline finding: the first thing read under the total, in big plain type with its dollars in bold. */
+.headline {
+  margin: 14px 0 0;
+  max-width: 40em;
+}
+.hl-top {
+  margin: 0;
+  font-size: 1.32rem;
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.headline-quiet .hl-top {
+  font-size: 1.08rem;
+  color: var(--ink-2);
+}
+.hl-usd {
+  font-weight: 750;
+  white-space: nowrap;
+}
+.hl-more {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.hl-more li {
+  font-size: 1rem;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+.hl-more .hl-usd {
+  font-weight: 650;
+}
+.hl-all {
+  margin-top: 6px;
+  font-size: 0.92rem;
+}
+/* "Nothing needs its owner right now" under a headline finding: a small grey line, not a second headline. */
+.hero-status.hero-status-quiet {
+  margin-top: 10px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: var(--muted);
+}
 .brief-sub {
   margin: 2px 0 0;
   font-size: 0.88rem;
