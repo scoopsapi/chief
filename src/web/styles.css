@@ -3070,3 +3070,19 @@
   padding: 0 2px;
   border-top: 0;
 }
+
+/* An example's activity: one plain line of proof, the check-ins behind a fold. */
+.activity-proof {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+}
+.activity-line {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  font-size: 0.92rem;
+  color: var(--ink-2);
+}

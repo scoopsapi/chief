@@ -198,7 +198,7 @@ export function WatchStatus() {
  * The check-ins. `mine`: the reader is this wallet's owner; on anyone else's wallet a stored line never says "you"
  * (core/checkin.ts checkInLineForOther).
  */
-export function Timeline({ mine = true }: { mine?: boolean }) {
+export function Timeline({ mine = true, chart = true }: { mine?: boolean; chart?: boolean }) {
   const { state } = useChief();
   const now = useNow(30_000);
   const [all, setAll] = useState(false);
@@ -232,6 +232,8 @@ export function Timeline({ mine = true }: { mine?: boolean }) {
         {scheduled > 0 ? `${scheduled} regular check${scheduled > 1 ? "s" : ""}` : `${runs.length} check-in${runs.length > 1 ? "s" : ""}`}
         {woke > 0 && scheduled > 0 ? ` and ${woke} wake-up${woke > 1 ? "s" : ""} on a sharp move` : ""} since {clockDated(new Date(t0).toISOString(), now)}. Each one looks at every holding.
       </p>
+      {chart && (
+      <>
       <div className="strip" role="img" aria-label={`${runs.length} runs, ${runs.filter((r) => r.cards > 0).length} found something`}>
         {runs.map((r) => {
           const x = ((Date.parse(r.at) - t0) / span) * 100;
@@ -251,6 +253,8 @@ export function Timeline({ mine = true }: { mine?: boolean }) {
         <span>{clockDated(new Date(t0).toISOString(), now)}</span>
         <span>now</span>
       </div>
+      </>
+      )}
       <ol className="runs">
         {shown.map((r) => {
           const ev = r.trigger === "event" ? eventOf(r.runId) : undefined;

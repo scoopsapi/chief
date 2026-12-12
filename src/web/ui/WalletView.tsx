@@ -16,7 +16,7 @@ import { AlertForm, AlertList } from "./Orders";
 import { TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
-import { ago, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
+import { ago, clockDated, eventText, money, movePct, shortAddr, solUsd, toneOf } from "./format";
 import { isDemoWallet, sampleFor, solscanAccount } from "../config";
 import { localTime, madeAt, refreshLimits, useLimits } from "../limits";
 import { errorText, plainError } from "../wallet";
@@ -182,8 +182,12 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const caught = p ? caughtOf(state, own) : [];
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
   const firstFinding = reading?.findings[0]?.line ?? null;
+  // On an example, its habits are open from the start when it has some: they are what the example is for.
+  const habitsOpen = example && !!reading && reading.findings.length > 0;
   const tradingFold = showTrading && (
     <Details
+      key={habitsOpen ? "habits-open" : "habits"}
+      defaultOpen={habitsOpen}
       card
       className="works-trading"
       summary={<SumLine icon="activity" t={own ? "Your trading habits" : "This wallet's trading habits"} />}
@@ -390,6 +394,8 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
             <h2 id="works-h" className="works-h">
               Chief works for you
             </h2>
+            {/* An example has no alerts of its own (only its owner could set one): no fold that always says "None yet". */}
+            {!(example && !(state?.orders ?? []).some((o) => o.active)) && (
             <Details card summary={<SumLine icon="bell" t="Alerts" />} sum={alertsSum(state)} className="works-alerts">
               {canAct && (
                 <button type="button" className="btn btn-small" onClick={() => setSheet({ kind: "alerts" })}>
@@ -401,6 +407,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               {/* "From the cards you set aside": only the owner set any aside. */}
               {own && <Memory />}
             </Details>
+            )}
             {twoColumns && tradingFold}
             <Details card summary={<SumLine icon="coins" t="Get SOL back" />} sum={openChores.length ? (solPrice ? solUsd(cleanupLamports, solPrice) : solUsd(cleanupLamports, null)) : "Nothing to tidy"} className="works-cleanup">
               {/* What the owner got back: only on the owner's own wallet (no one else has got anything back here). */}
@@ -422,9 +429,14 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
                 <p className="works-p muted">Nothing to clean up right now. Chief checks again on every look.</p>
               )}
             </Details>
-            <Details card summary={<SumLine icon="pulse" t="Activity" />} sum={state?.timeline?.length ? `${state.timeline.length} check-in${state.timeline.length === 1 ? "" : "s"}` : undefined}>
-              <Timeline mine={canAct} />
-            </Details>
+            {example ? (
+              // On an example: one plain line of proof that Chief keeps checking, the check-ins behind a small fold.
+              <ActivityProof />
+            ) : (
+              <Details card summary={<SumLine icon="pulse" t="Activity" />} sum={state?.timeline?.length ? `${state.timeline.length} check-in${state.timeline.length === 1 ? "" : "s"}` : undefined}>
+                <Timeline mine={canAct} />
+              </Details>
+            )}
             {INSIDE && (
               <Details card summary={<SumLine icon="spark" t="Inside Chief: the run console" />} defaultOpen>
                 <Console />
@@ -492,6 +504,33 @@ function SumLine({ icon, t }: { icon: "bell" | "activity" | "coins" | "pulse" | 
       </span>
       {t}
     </span>
+  );
+}
+
+/** An example's activity in one plain line: how many times Chief checked it since when, and how often it woke on a
+ * sharp move, with the check-ins themselves (no chart) behind a fold. */
+function ActivityProof() {
+  const { state } = useChief();
+  const now = useNow(60_000);
+  const runs = state?.timeline ?? [];
+  if (!runs.length) return null;
+  const checked = checkedOf(state)!;
+  const woke = runs.filter((r) => r.trigger === "event").length;
+  return (
+    <section className="c-card activity-proof" aria-label="Activity">
+      <p className="activity-line">
+        <span className="ico ico-cobalt">
+          <Icon name="pulse" />
+        </span>
+        <span>
+          Chief checked this wallet {checked.count === 1 ? "once" : `${checked.count} times`} since {clockDated(checked.since, now)}
+          {woke > 0 ? `, and woke ${woke === 1 ? "once" : `${woke} times`} on a sharp move` : ""}.
+        </span>
+      </p>
+      <Details summary="See each check">
+        <Timeline mine={false} chart={false} />
+      </Details>
+    </section>
   );
 }
 
