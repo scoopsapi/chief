@@ -57,5 +57,16 @@ describe("a holding priced by an empty market", () => {
     expect(s.watch!.tokens).toBe(watchedBefore - 1);
     // The check-in line compares the same holdings: never "−94.2% since the last check".
     expect(s.lastRun!.headline).toMatch(/^Watched 2 holdings · \$710\.00, unchanged since the last check · /);
+
+    // The same empty market for a token CoinGecko lists as a coin (a tokenized stock's case): it counts again, and the
+    // check-in line reads no gain either.
+    world.addMarket({ mint: DAC, symbol: "DacityCoin", priceUsd: DAC_PRICE, reserveUsd: 2.48, change24hPct: 900, coinId: "dacity-listed" });
+    await chief.purgeCache();
+    const listed = await chief.tick(key.address);
+    expect(listed.lastRun!.stage).toBe("done");
+    expect(listed.portfolio!.valueUsd).toBe(12_158);
+    expect(listed.portfolio!.hidden).toEqual([]);
+    expect(listed.portfolio!.holdings.map((h) => h.mint)).toContain(DAC);
+    expect(listed.lastRun!.headline).toMatch(/^Watched 3 holdings · \$12,158\.00, unchanged since the last check · /);
   });
 });

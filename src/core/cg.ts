@@ -83,6 +83,12 @@ export type TokenMarket = {
   marketCapUsd: Num;
   fdvUsd: Num;
   coinId: string | null;
+  /**
+   * Whether CoinGecko lists the token as a coin (core/spam.ts thinMarketReason): true with a coin id, false only when
+   * tokens/multi says so (its coingecko_coin_id present and null), null when unknown (the field absent or not a usable
+   * id). Absent in markets parsed before the field existed: unknown too.
+   */
+  coinListed?: boolean | null;
   topPool: string | null;
   /** The token's logo, for the page only: an https image on CoinGecko's or GeckoTerminal's own hosts, else null. */
   imageUrl?: string | null;
@@ -189,6 +195,19 @@ export function parsePnl(body: JsonApi): { realizedUsd: Num; unrealizedUsd: Num;
   };
 }
 
+/**
+ * Whether tokens/multi says CoinGecko lists the token as a coin. Its answer names the field for every token it returns:
+ * a coin id ("usd-coin") when listed, null when not (checked on GeckoTerminal's public API, Dec 12: DacityCoin null,
+ * USDC "usd-coin"). Only that null means "not listed": a missing field or anything that is not a non-empty string is
+ * unknown (null), and a token the lookup did not return has no market at all.
+ */
+export function coinListed(a: Record<string, unknown>): boolean | null {
+  if (!Object.hasOwn(a, "coingecko_coin_id")) return null;
+  const v = a.coingecko_coin_id;
+  if (v === null) return false;
+  return typeof v === "string" && v.length > 0 ? true : null;
+}
+
 export function parseTokensMulti(body: JsonApi): TokenMarket[] {
   const list = (body.data as unknown[] | undefined) ?? [];
   return list.map((t) => {
@@ -205,6 +224,7 @@ export function parseTokensMulti(body: JsonApi): TokenMarket[] {
       marketCapUsd: num(a.market_cap_usd),
       fdvUsd: num(a.fdv_usd),
       coinId: (a.coingecko_coin_id as string | null) ?? null,
+      coinListed: coinListed(a),
       topPool: top ? top.replace(/^solana_/, "") : null,
       imageUrl: logoUrl(a.image_url),
     };

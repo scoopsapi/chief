@@ -10,7 +10,8 @@ import { rwa } from "../src/core/detectors/rwa";
 import { buildPortfolio, comparableThenUsd, holdingRows, thinMarketMints, toStored, type StoredSnapshot } from "../src/core/portfolio";
 import { hiddenReason, isHidden, KNOWN_TICKERS, THIN_MARKET_MIN_USD, THIN_MARKET_MULTIPLE, thinMarketReason } from "../src/core/spam";
 import { DEFAULT_THRESHOLDS as T, type WalletSnapshot } from "../src/core/types";
-import { splitHoldings } from "../src/web/ui/spam";
+import { hiddenLine, splitHoldings } from "../src/web/ui/spam";
+import { coinListed, parseTokensMulti } from "../src/core/cg";
 import { addr, info, JUP, market, snapshot } from "./support/wallet";
 
 const DAC = "ByVao5RJdXiRYFv6tSiREyyHD56Wd63n4VmwCBDTezLj";
@@ -28,7 +29,7 @@ function dec12(): WalletSnapshot {
       { label: "jup", mint: JUP.mint, amount: 13_580_000_000n, decimals: 6 },
       { label: "dac", mint: DAC, amount: 7_700_000_000_000n, decimals: 6 },
     ],
-    { markets: [{ ...JUP, priceUsd: 0.5, reserveUsd: 5_000_000 }, market(DAC, "DacityCoin", 11_448 / 7_700_000, 2.48)], info: [info(DAC, { top10Pct: 99.8, mintAuthority: "yes" })] },
+    { markets: [{ ...JUP, priceUsd: 0.5, reserveUsd: 5_000_000 }, { ...market(DAC, "DacityCoin", 11_448 / 7_700_000, 2.48), coinListed: false }], info: [info(DAC, { top10Pct: 99.8, mintAuthority: "yes" })] },
   );
   s.solChange24hPct = 1;
   s.prices = {
@@ -40,35 +41,35 @@ function dec12(): WalletSnapshot {
 
 describe("the rule", () => {
   it("the Dec 12 case: $11,448 against a $2.48 reserve is not counted, with the reason in plain words", () => {
-    expect(thinMarketReason({ mint: DAC, valueUsd: 11_448, reserveUsd: 2.48 })).toBe("its market holds about $2, so its price is not real money");
-    expect(isHidden({ mint: DAC, symbol: "DacityCoin", valueUsd: 11_448, reserveUsd: 2.48 })).toBe(true);
+    expect(thinMarketReason({ mint: DAC, valueUsd: 11_448, reserveUsd: 2.48, coinListed: false })).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
+    expect(isHidden({ mint: DAC, symbol: "DacityCoin", valueUsd: 11_448, reserveUsd: 2.48, coinListed: false })).toBe(true);
   });
 
   it("boundaries: more than 50 times the reserve, at least $1, and a known reserve", () => {
     expect(THIN_MARKET_MULTIPLE).toBe(50);
     expect(THIN_MARKET_MIN_USD).toBe(1);
     const m = addr("mint:thin");
-    expect(thinMarketReason({ mint: m, valueUsd: 100, reserveUsd: 2 })).toBeNull(); // exactly 50 times: counted
-    expect(thinMarketReason({ mint: m, valueUsd: 100.01, reserveUsd: 2 })).toBe("its market holds about $2, so its price is not real money"); // just over
-    expect(thinMarketReason({ mint: m, valueUsd: 0.99, reserveUsd: 0 })).toBeNull(); // under $1: never caught
-    expect(thinMarketReason({ mint: m, valueUsd: 1, reserveUsd: 0 })).toBe("its market holds less than $1, so its price is not real money"); // a known $0 reserve
-    expect(thinMarketReason({ mint: m, valueUsd: 1_000_000, reserveUsd: null })).toBeNull(); // unknown: never caught
-    expect(thinMarketReason({ mint: m, valueUsd: 1_000_000 })).toBeNull(); // absent (a row from before the field): unknown
-    expect(thinMarketReason({ mint: m, valueUsd: null, reserveUsd: 0 })).toBeNull(); // no value: nothing to count anyway
-    expect(thinMarketReason({ mint: m, valueUsd: 5_000_000, reserveUsd: 12_345.6 })).toBe("its market holds about $12,346, so its price is not real money");
+    expect(thinMarketReason({ mint: m, valueUsd: 100, reserveUsd: 2, coinListed: false })).toBeNull(); // exactly 50 times: counted
+    expect(thinMarketReason({ mint: m, valueUsd: 100.01, reserveUsd: 2, coinListed: false })).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page"); // just over
+    expect(thinMarketReason({ mint: m, valueUsd: 0.99, reserveUsd: 0, coinListed: false })).toBeNull(); // under $1: never caught
+    expect(thinMarketReason({ mint: m, valueUsd: 1, reserveUsd: 0, coinListed: false })).toBe("its pools hold less than $1 in all, so it can't be sold near this price, and it has no CoinGecko coin page"); // a known $0 reserve
+    expect(thinMarketReason({ mint: m, valueUsd: 1_000_000, reserveUsd: null, coinListed: false })).toBeNull(); // unknown: never caught
+    expect(thinMarketReason({ mint: m, valueUsd: 1_000_000, coinListed: false })).toBeNull(); // absent (a row from before the field): unknown
+    expect(thinMarketReason({ mint: m, valueUsd: null, reserveUsd: 0, coinListed: false })).toBeNull(); // no value: nothing to count anyway
+    expect(thinMarketReason({ mint: m, valueUsd: 5_000_000, reserveUsd: 12_345.6, coinListed: false })).toBe("its pools hold about $12,346 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
   });
 
   it("SOL, USDC and USDT are never caught, by mint", () => {
-    for (const mint of [SOL, USDC, USDT]) expect(thinMarketReason({ mint, valueUsd: 1_000_000, reserveUsd: 0 }), mint).toBeNull();
+    for (const mint of [SOL, USDC, USDT]) expect(thinMarketReason({ mint, valueUsd: 1_000_000, reserveUsd: 0, coinListed: false }), mint).toBeNull();
   });
 
   it("a real thin market still counts: $801,000 against a $292,000 reserve", () => {
-    expect(thinMarketReason({ mint: addr("mint:spyx"), valueUsd: 801_000, reserveUsd: 292_000 })).toBeNull();
+    expect(thinMarketReason({ mint: addr("mint:spyx"), valueUsd: 801_000, reserveUsd: 292_000, coinListed: false })).toBeNull();
   });
 
   it("a name that looks like spam gives its own reason first", () => {
-    expect(hiddenReason({ mint: addr("mint:x"), symbol: "VISIT-SOLGIFT.COM", valueUsd: 500, reserveUsd: 1 })).toBe("a web address in its name");
-    expect(hiddenReason({ mint: addr("mint:y"), symbol: "OK", valueUsd: 500, reserveUsd: 100 })).toBeNull();
+    expect(hiddenReason({ mint: addr("mint:x"), symbol: "VISIT-SOLGIFT.COM", valueUsd: 500, reserveUsd: 1, coinListed: false })).toBe("a web address in its name");
+    expect(hiddenReason({ mint: addr("mint:y"), symbol: "OK", valueUsd: 500, reserveUsd: 100, coinListed: false })).toBeNull();
   });
 });
 
@@ -82,7 +83,7 @@ describe("the wallet without it", () => {
     expect(p.holdings.map((h) => h.symbol)).toEqual(["JUP", "SOL"]);
     expect(p.more).toEqual({ count: 0, valueUsd: 0 });
     expect(p.hidden!.map((h) => [h.mint, h.valueUsd])).toEqual([[DAC, 11_448]]);
-    expect(hiddenReason(p.hidden![0])).toBe("its market holds about $2, so its price is not real money");
+    expect(hiddenReason(p.hidden![0])).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
     // 24 hours ago: SOL 210 / 1.01 and JUP 6,790 / 1.02; DacityCoin's +900% is in neither side.
     expect(p.change24hPct).toBe(Math.round(((7000 / (210 / 1.01 + 6790 / 1.02) - 1) * 100) * 100) / 100);
     // The page's own split agrees.
@@ -171,5 +172,78 @@ describe("no card on what it is 'worth'", () => {
     expect(wide.hits.map((h) => h.mint)).toEqual([JUP.mint]);
     const named = readOrder({ type: "price_above", mint: DAC, usd: 0.001 }, s);
     expect(named.hits.map((h) => h.mint)).toEqual([DAC]);
+  });
+});
+
+describe("only a token CoinGecko does not list", () => {
+  // tokens/multi as CoinGecko answers it: coingecko_coin_id is named for every token, a coin id or null.
+  const body = (tokens: { mint: string; symbol: string; priceUsd: number; reserveUsd: number; coinId?: string | null; noField?: boolean }[]) => ({
+    data: tokens.map((t) => ({
+      id: `solana_${t.mint}`,
+      type: "token",
+      attributes: {
+        address: t.mint,
+        symbol: t.symbol,
+        name: t.symbol,
+        price_usd: String(t.priceUsd),
+        total_reserve_in_usd: String(t.reserveUsd),
+        ...(t.noField ? {} : { coingecko_coin_id: t.coinId ?? null }),
+      },
+      relationships: { top_pools: { data: [] } },
+    })),
+  });
+
+  it("the parse: a coin id is listed, a null is not, and a missing or unusable field is unknown", () => {
+    const [listed, notListed, missing, empty, odd] = parseTokensMulti(
+      body([
+        { mint: addr("mint:l1"), symbol: "A", priceUsd: 1, reserveUsd: 1, coinId: "netflix-xstock" },
+        { mint: addr("mint:l2"), symbol: "B", priceUsd: 1, reserveUsd: 1, coinId: null },
+        { mint: addr("mint:l3"), symbol: "C", priceUsd: 1, reserveUsd: 1, noField: true },
+        { mint: addr("mint:l4"), symbol: "D", priceUsd: 1, reserveUsd: 1, coinId: "" },
+        { mint: addr("mint:l5"), symbol: "E", priceUsd: 1, reserveUsd: 1, coinId: 7 as unknown as string },
+      ]) as never,
+    );
+    expect([listed.coinListed, notListed.coinListed, missing.coinListed, empty.coinListed, odd.coinListed]).toEqual([true, false, null, null, null]);
+    expect(coinListed({ coingecko_coin_id: null })).toBe(false);
+    expect(coinListed({})).toBeNull();
+  });
+
+  it("the rule needs 'not listed': listed, unknown or absent never catches DacityCoin's own numbers", () => {
+    for (const coinListed of [true, null, undefined]) expect(thinMarketReason({ mint: DAC, valueUsd: 11_448, reserveUsd: 2.48, coinListed }), String(coinListed)).toBeNull();
+  });
+
+  // Dec 12, the tokenized-stocks example and the main example, as the lead measured them: holding value and CoinGecko's
+  // total reserve. Every stock is listed on CoinGecko and caught by the reserve rule alone; DacityCoin is not listed.
+  const DEC12: { symbol: string; valueUsd: number; reserveUsd: number; coinId: string | null }[] = [
+    { symbol: "NFLXx", valueUsd: 646_258, reserveUsd: 8_906, coinId: "netflix-xstock" },
+    { symbol: "CRWDx", valueUsd: 317_970, reserveUsd: 0.07, coinId: "crowdstrike-xstock" },
+    { symbol: "VTIx", valueUsd: 181_181, reserveUsd: 625, coinId: "vanguard-xstock" },
+    { symbol: "JNJx", valueUsd: 153_133, reserveUsd: 16, coinId: "johnson-johnson-xstock" },
+    { symbol: "LLYx", valueUsd: 131_988, reserveUsd: 1_555, coinId: "eli-lilly-xstock" },
+    { symbol: "GSx", valueUsd: 66_006, reserveUsd: 311, coinId: "goldman-sachs-xstock" },
+    { symbol: "HONx", valueUsd: 49_503, reserveUsd: 0.11, coinId: "honeywell-xstock" },
+    { symbol: "OPENx", valueUsd: 15_012, reserveUsd: 0.02, coinId: "opendoor-xstock" },
+    { symbol: "DacityCoin", valueUsd: 11_448, reserveUsd: 2.48, coinId: null },
+  ];
+
+  it("the Dec 12 holdings through the parse and the page: the eight listed stocks count, only DacityCoin does not", () => {
+    const mint = (sym: string) => (sym === "DacityCoin" ? DAC : addr(`mint:dec12-${sym}`));
+    // One whole token each, priced at the holding's value.
+    const markets = parseTokensMulti(body(DEC12.map((t) => ({ mint: mint(t.symbol), symbol: t.symbol, priceUsd: t.valueUsd, reserveUsd: t.reserveUsd, coinId: t.coinId }))) as never);
+    const s = snapshot(
+      DEC12.map((t) => ({ label: t.symbol, mint: mint(t.symbol), amount: 1_000_000n, decimals: 6 })),
+      { markets },
+    );
+    for (const t of DEC12.slice(0, 8)) expect(t.valueUsd > THIN_MARKET_MULTIPLE * t.reserveUsd, t.symbol).toBe(true); // the old rule caught each
+    const p = buildPortfolio(s);
+    expect(p.hidden!.map((h) => h.mint)).toEqual([DAC]);
+    expect(hiddenLine(p.hidden![0])).toBe("its pools hold about $2 in all, so it can't be sold near this price, and it has no CoinGecko coin page");
+    const stocks = DEC12.slice(0, 8).reduce((n, t) => n + t.valueUsd, 0);
+    expect(p.valueUsd).toBe(Math.round((stocks + 210) * 100) / 100);
+    expect(p.holdings.map((h) => h.symbol)).toEqual(["NFLXx", "CRWDx", "VTIx", "JNJx", "LLYx", "GSx", "HONx", "OPENx", "SOL"]);
+    expect(thinMarketMints(s)).toEqual(new Set([DAC]));
+    // A token the lookup did not return has no market, so nothing about its listing is known: never caught.
+    const lost = { ...s, markets: Object.fromEntries(Object.entries(s.markets).filter(([m]) => m !== DAC)) };
+    expect(holdingRows(lost).find((r) => r.mint === DAC)?.coinListed).toBeUndefined();
   });
 });

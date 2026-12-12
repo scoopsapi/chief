@@ -37,15 +37,20 @@ export const isSpam = (t: { mint: string; symbol?: string | null; name?: string 
 // ------------------------------------------------------------------------------------- priced by an empty market
 
 /**
- * A holding whose price is set by a market with almost no money in it. Its "value" is the amount times a price nobody
- * could sell even a small part of it near, so it is not real money (Dec 12: 7.7M DacityCoin shown at $11,448, with
- * $2.48 in all its pools together, no trades in 24 hours). Such a holding is not counted, like spam: out of the total,
- * the day change, the list and the summary, and shown apart with the hidden tokens. The rule, ours: CoinGecko's
- * reserve for the token is known, and the holding is worth at least THIN_MARKET_MIN_USD and more than
- * THIN_MARKET_MULTIPLE times that reserve. The reserve is the token's total across all its pools
- * (total_reserve_in_usd on tokens/multi, TokenMarket.reserveUsd), never one pool's own claim (that token's top pool
- * claimed $5.8M). Deliberately conservative: an unknown reserve never catches a holding, and SOL, USDC and USDT (by
- * mint) never are. A real thin market still counts: $801,000 of a token with $292,000 in its pools is under 3 times.
+ * A holding whose price is set by a market with almost no money in it, for a token CoinGecko does not list as a coin.
+ * Its "value" is the amount times a price nobody could sell it near, so it is not counted, like spam: out of the total,
+ * the day change, the list and the summary, and shown apart with the hidden tokens (Dec 12: 7.7M DacityCoin shown at
+ * $11,448, with $2.48 in all its pools together, no trades in 24 hours, no CoinGecko coin page). The rule, ours, and
+ * every part must hold:
+ * - CoinGecko's reserve for the token is known: total_reserve_in_usd on tokens/multi (TokenMarket.reserveUsd), the
+ *   token's total across all its pools, never one pool's own claim (DacityCoin's top pool claimed $5.8M);
+ * - the holding is worth at least THIN_MARKET_MIN_USD and more than THIN_MARKET_MULTIPLE times that reserve;
+ * - CoinGecko does not list the token as a coin: tokens/multi says so (TokenMarket.coinListed false). Unknown never
+ *   counts as not listed. A listed token keeps counting however thin its onchain pools: tokenized stocks are priced
+ *   from their stock, and on Dec 12 the tokenized-stocks example held $646,258 of NFLXx with $8,906 in its pools, and
+ *   $317,970 of CRWDx with $0.07, all real.
+ * Deliberately conservative: SOL, USDC and USDT (by mint) are never caught, and a real thin market still counts
+ * ($801,000 of a token with $292,000 in its pools is under 3 times).
  */
 export const THIN_MARKET_MULTIPLE = 50;
 /** Holdings worth less than this are never caught: a few cents against an empty pool tell nothing. */
@@ -53,14 +58,20 @@ export const THIN_MARKET_MIN_USD = 1;
 const NEVER_THIN = new Set([...KNOWN_TICKERS.SOL, ...KNOWN_TICKERS.USDC, ...KNOWN_TICKERS.USDT]);
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 
-/** Why a holding's price is not real money ("its market holds about $2, ..."), or null when it counts. */
-export function thinMarketReason(t: { mint: string; valueUsd?: number | null; reserveUsd?: number | null }): string | null {
-  if (NEVER_THIN.has(t.mint) || !finite(t.valueUsd) || !finite(t.reserveUsd) || t.reserveUsd < 0) return null;
+type Priced = { mint: string; valueUsd?: number | null; reserveUsd?: number | null; coinListed?: boolean | null };
+
+/**
+ * Why a holding is not counted ("its pools hold about $2 in all, ..."), or null when it counts. Every caught holding is
+ * worth more than 50 times what its pools hold, so selling it could bring back less than a fiftieth of its shown value.
+ */
+export function thinMarketReason(t: Priced): string | null {
+  if (NEVER_THIN.has(t.mint) || t.coinListed !== false || !finite(t.valueUsd) || !finite(t.reserveUsd) || t.reserveUsd < 0) return null;
   if (t.valueUsd < THIN_MARKET_MIN_USD || !(t.valueUsd > THIN_MARKET_MULTIPLE * t.reserveUsd)) return null;
   const holds = t.reserveUsd < 1 ? "less than $1" : `about $${Math.round(t.reserveUsd).toLocaleString("en-US")}`;
-  return `its market holds ${holds}, so its price is not real money`;
+  return `its pools hold ${holds} in all, so it can't be sold near this price, and it has no CoinGecko coin page`;
 }
 
+type Named = Priced & { symbol?: string | null; name?: string | null };
 /** Why Chief does not count a holding (a name that looks like spam, or a market with almost no money), or null. */
-export const hiddenReason = (t: { mint: string; symbol?: string | null; name?: string | null; valueUsd?: number | null; reserveUsd?: number | null }) => spamReason(t) ?? thinMarketReason(t);
-export const isHidden = (t: { mint: string; symbol?: string | null; name?: string | null; valueUsd?: number | null; reserveUsd?: number | null }) => hiddenReason(t) !== null;
+export const hiddenReason = (t: Named) => spamReason(t) ?? thinMarketReason(t);
+export const isHidden = (t: Named) => hiddenReason(t) !== null;

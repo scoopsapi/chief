@@ -188,6 +188,7 @@ export type HoldingRow = {
   uiScale?: number; // that account's raw-to-shown multiplier, only when above 1 (scaled or interest-bearing Token-2022)
   imageUrl?: string; // the token's logo (CoinGecko's or GeckoTerminal's own host), for the page only
   reserveUsd?: number; // CoinGecko's total reserve across the token's pools, when known (core/spam.ts thinMarketReason)
+  coinListed?: boolean; // whether CoinGecko lists the token as a coin, when known (TokenMarket.coinListed; same use)
 };
 
 /** The wallet at the end of a run: what it holds and what that is worth. */

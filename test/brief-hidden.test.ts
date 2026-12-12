@@ -19,7 +19,7 @@ function wallet(): WalletSnapshot {
       { label: "fake", mint: FAKE, amount: 500_000_000n, decimals: 6 },
       { label: "dac", mint: DAC, amount: 7_700_000_000_000n, decimals: 6 },
     ],
-    { markets: [market(TOK, "TOK", 1, 900_000), market(FAKE, "USDC", 1, 2_000_000), market(DAC, "DacityCoin", 11_448 / 7_700_000, 2.48)] },
+    { markets: [market(TOK, "TOK", 1, 900_000), market(FAKE, "USDC", 1, 2_000_000), { ...market(DAC, "DacityCoin", 11_448 / 7_700_000, 2.48), coinListed: false }] },
   );
   s.solChange24hPct = 1;
   s.prices = {

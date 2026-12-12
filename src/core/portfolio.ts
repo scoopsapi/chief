@@ -88,6 +88,7 @@ export function holdingRows(s: WalletSnapshot): HoldingRow[] {
       maxSellRaw: String(a.amountRaw),
       ...(m?.imageUrl ? { imageUrl: m.imageUrl } : {}),
       ...(finite(m?.reserveUsd) ? { reserveUsd: m.reserveUsd } : {}),
+      ...(typeof m?.coinListed === "boolean" ? { coinListed: m.coinListed } : {}),
     });
     setScale(rows.get(a.mint)!, a);
   }
@@ -133,9 +134,10 @@ export function buildPortfolio(s: WalletSnapshot): Portfolio {
 }
 
 /**
- * The holdings a snapshot prices by a market with almost no money in it (core/spam.ts thinMarketReason), by mint. The
- * page does not count them, and no card is raised on what they are "worth": the exit and tokenized-stock cards skip
- * them, and a standing order's wallet value and its wide scopes (any token, a category) leave them out.
+ * The holdings a snapshot prices by a market with almost no money in it, of tokens CoinGecko does not list as a coin
+ * (core/spam.ts thinMarketReason), by mint. The page does not count them, and no card is raised on what they are
+ * "worth": the exit and tokenized-stock cards skip them, and a standing order's wallet value and its wide scopes (any
+ * token, a category) leave them out.
  */
 export function thinMarketMints(s: WalletSnapshot): Set<string> {
   return new Set(holdingRows(s).filter((r) => thinMarketReason(r) !== null).map((r) => r.mint));
