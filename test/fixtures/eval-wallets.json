@@ -14,7 +14,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": null
 },
 {
 "symbol": "cbBTC",
@@ -24,7 +25,13 @@
 "avgBuy": 63653.684706592765,
 "vsBuyPct": -25.6,
 "reserveUsd": 8263500.74,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 356.8941159497714,
+"s": 1597.3557979676975,
+"r": 1240.461682017926,
+"ab": 63653.684706592765
+}
 },
 {
 "symbol": "HYPE",
@@ -34,7 +41,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 3537407.76,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 0,
+"s": 719.2815266080579,
+"r": 719.2815266080579,
+"ab": 0
+}
 },
 {
 "symbol": "MET",
@@ -44,7 +57,13 @@
 "avgBuy": 0.1598697810288704,
 "vsBuyPct": 2.56,
 "reserveUsd": 2867075.63,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 395.9491106604783,
+"s": 207.5901595274329,
+"r": 109.66691581315273,
+"ab": 0.1598697810288704
+}
 },
 {
 "symbol": "MSTRx",
@@ -54,7 +73,8 @@
 "avgBuy": 62.3066585256926,
 "vsBuyPct": -0.44,
 "reserveUsd": 855181,
-"listed": true
+"listed": true,
+"pnl": null
 }
 ],
 "hidden": [],
@@ -126,7 +146,13 @@
 "avgBuy": 0.07218829669714145,
 "vsBuyPct": -23.99,
 "reserveUsd": 4162860.84,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 151.3312429177808,
+"s": 124.02564927160775,
+"r": 4.194085874552478,
+"ab": 0.07218829669714145
+}
 },
 {
 "symbol": "SOL",
@@ -136,7 +162,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 3126.44343827644,
+"s": 3530.169949258395,
+"r": 403.726510981955,
+"ab": 68.25543492241172
+}
 },
 {
 "symbol": "MPLX",
@@ -146,7 +178,13 @@
 "avgBuy": 0.044978400708649675,
 "vsBuyPct": -6.64,
 "reserveUsd": 1217187.24,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 34.65666299432246,
+"s": 34.64981504733155,
+"r": -0.006847587163708828,
+"ab": 0.044978400708649675
+}
 }
 ],
 "hidden": [],
@@ -203,7 +241,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 13913818.78,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "SOL",
@@ -213,7 +252,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1464.8048543850134,
+"s": 1998.4333225994562,
+"r": 533.6284682144428,
+"ab": 69.1050685184482
+}
 },
 {
 "symbol": "USDT",
@@ -223,7 +268,13 @@
 "avgBuy": 0.9998596549121861,
 "vsBuyPct": -0.12,
 "reserveUsd": 91699772.7,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 96.78389194959027,
+"s": 470.83771723573756,
+"r": 374.0538252861473,
+"ab": 0.9998596549121861
+}
 }
 ],
 "hidden": [],
@@ -276,7 +327,13 @@
 "avgBuy": 1.0003251905985564,
 "vsBuyPct": -0.06,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 193.7172197370256,
+"s": 375.1543227906112,
+"r": 181.4371030535856,
+"ab": 1.0003251905985564
+}
 },
 {
 "symbol": "MCDx",
@@ -286,7 +343,13 @@
 "avgBuy": 257.192417100544,
 "vsBuyPct": 12.01,
 "reserveUsd": 406023.24,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 259.0119917253502,
+"s": 254.04651947508086,
+"r": -0.6622933304900077,
+"ab": 257.192417100544
+}
 },
 {
 "symbol": "SOL",
@@ -296,7 +359,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1062.359558424769,
+"s": 947.1635151062968,
+"r": 7.3740054628067275,
+"ab": 84.06887617089924
+}
 }
 ],
 "hidden": [],
@@ -367,7 +436,13 @@
 "avgBuy": 0.0005102508041668453,
 "vsBuyPct": -2.23,
 "reserveUsd": 50207.41,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 27.701386476955644,
+"s": 0,
+"r": 0,
+"ab": 0.0005102508041668453
+}
 },
 {
 "symbol": "ignite",
@@ -377,7 +452,13 @@
 "avgBuy": 1.2918575736227225e-05,
 "vsBuyPct": -3.99,
 "reserveUsd": 3133.51,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 28.111473759129627,
+"s": 0,
+"r": 0,
+"ab": 1.2918575736227225e-05
+}
 },
 {
 "symbol": "SOL",
@@ -387,7 +468,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 8050.074766405606,
+"s": 8408.675214743116,
+"r": 358.60044833751,
+"ab": 98.6178397245787
+}
 },
 {
 "symbol": "wXMR",
@@ -397,7 +484,13 @@
 "avgBuy": 535.6722718268517,
 "vsBuyPct": -37.81,
 "reserveUsd": 585508.57,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 125.36141024401942,
+"s": 123.9914464816938,
+"r": -0.40309440196657603,
+"ab": 535.6722718268517
+}
 },
 {
 "symbol": "monky",
@@ -407,7 +500,13 @@
 "avgBuy": 3.738235381373034e-05,
 "vsBuyPct": -96.67,
 "reserveUsd": 564.01,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 7.2297436741584225,
+"s": 0,
+"r": 0,
+"ab": 3.738235381373034e-05
+}
 },
 {
 "symbol": "PUMP",
@@ -417,7 +516,13 @@
 "avgBuy": 0.004477430660287747,
 "vsBuyPct": -47.83,
 "reserveUsd": 13913818.78,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 195.71931062623077,
+"s": 192.25988722055877,
+"r": -0.519307431701456,
+"ab": 0.004477430660287747
+}
 }
 ],
 "hidden": [],
@@ -523,7 +628,13 @@
 "avgBuy": 0.9994154584921651,
 "vsBuyPct": -0.08,
 "reserveUsd": 91699772.7,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 3881.227668378894,
+"s": 3939.0215832376875,
+"r": 57.7939148587935,
+"ab": 0.9994154584921651
+}
 },
 {
 "symbol": "SOL",
@@ -533,7 +644,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 9839.09766795113,
+"s": 9875.037090026604,
+"r": 35.939422075474,
+"ab": 120.86603144440195
+}
 },
 {
 "symbol": "USDC",
@@ -543,7 +660,13 @@
 "avgBuy": 1.000218534759286,
 "vsBuyPct": -0.05,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 12018.91396460297,
+"s": 12070.341272819396,
+"r": 51.427308216426,
+"ab": 1.000218534759286
+}
 }
 ],
 "hidden": [],
@@ -609,7 +732,13 @@
 "avgBuy": 0.0005223987382285469,
 "vsBuyPct": 414.69,
 "reserveUsd": 325324.6,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 2854.7499728851776,
+"s": 3030.08979583673,
+"r": 177.03502847239662,
+"ab": 0.0005223987382285469
+}
 },
 {
 "symbol": "SOL",
@@ -619,7 +748,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 15968.71078210718,
+"s": 18163.06376039551,
+"r": 2194.35297828833,
+"ab": 78.88135875449784
+}
 },
 {
 "symbol": "USDC",
@@ -629,7 +764,13 @@
 "avgBuy": 1.001249791615999,
 "vsBuyPct": 0,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 1702.8836625154331,
+"s": 1027.7331722615731,
+"r": -0.5680059406301091,
+"ab": 1.001249791615999
+}
 },
 {
 "symbol": "Snowball",
@@ -639,7 +780,13 @@
 "avgBuy": 0.0006411390708368016,
 "vsBuyPct": -92.23,
 "reserveUsd": 9926.86,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 53.79240775330695,
+"s": 51.93540022873671,
+"r": -1.85700752457024,
+"ab": 0.0006411390708368016
+}
 },
 {
 "symbol": "GIFTER",
@@ -649,7 +796,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 4190.5,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "PUMP",
@@ -659,7 +807,13 @@
 "avgBuy": 0.002362016327081824,
 "vsBuyPct": -1.11,
 "reserveUsd": 13913818.78,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 326.83984280014334,
+"s": 510.21102595255576,
+"r": 183.3711831524124,
+"ab": 0.002362016327081824
+}
 }
 ],
 "hidden": [],
@@ -746,7 +900,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 248550.4161219823,
+"s": 318573.38795293646,
+"r": 70022.97183095416,
+"ab": 86.34637740668616
+}
 },
 {
 "symbol": "USDC",
@@ -756,7 +916,13 @@
 "avgBuy": 1.0010496053925713,
 "vsBuyPct": -0.13,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 50933.80638110631,
+"s": 562323.966725359,
+"r": 511390.1603442527,
+"ab": 1.0010496053925713
+}
 }
 ],
 "hidden": [],
@@ -805,7 +971,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1863.7064527099367,
+"s": 1887.9714496419103,
+"r": 47.94406967071671,
+"ab": 65.05533102167975
+}
 },
 {
 "symbol": "Capi",
@@ -815,7 +987,13 @@
 "avgBuy": 0.0001494422681298173,
 "vsBuyPct": -41.27,
 "reserveUsd": 2313.88,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 9.947874722599567,
+"s": 0,
+"r": 0,
+"ab": 0.0001494422681298173
+}
 },
 {
 "symbol": "2027",
@@ -825,7 +1003,13 @@
 "avgBuy": 1.615598482928416e-05,
 "vsBuyPct": -92.15,
 "reserveUsd": 498.73,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 6.323131466205595,
+"s": 0,
+"r": 0,
+"ab": 1.615598482928416e-05
+}
 },
 {
 "symbol": "doge64",
@@ -835,7 +1019,13 @@
 "avgBuy": 8.206346845932183e-05,
 "vsBuyPct": -95.9,
 "reserveUsd": 1993.32,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 7.652523189736709,
+"s": 0,
+"r": 0,
+"ab": 8.206346845932183e-05
+}
 },
 {
 "symbol": "401K",
@@ -845,7 +1035,13 @@
 "avgBuy": 1.9172671583233437e-05,
 "vsBuyPct": -90.67,
 "reserveUsd": 1341.39,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 2.8227737849317003,
+"s": 0,
+"r": 0,
+"ab": 1.9172671583233437e-05
+}
 },
 {
 "symbol": "D33P",
@@ -855,7 +1051,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 417.45,
-"listed": false
+"listed": false,
+"pnl": null
 }
 ],
 "hidden": [],
@@ -947,7 +1144,13 @@
 "avgBuy": 4.98258511406815e-06,
 "vsBuyPct": 3.83,
 "reserveUsd": 1650.33,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 99.21366186987608,
+"s": 0,
+"r": 0,
+"ab": 4.98258511406815e-06
+}
 },
 {
 "symbol": "LITTLEBIRD",
@@ -957,7 +1160,13 @@
 "avgBuy": 3.269504619106635e-06,
 "vsBuyPct": 0,
 "reserveUsd": 2420.55,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 47.04020749614471,
+"s": 0,
+"r": 0,
+"ab": 3.269504619106635e-06
+}
 },
 {
 "symbol": "Milwaukee",
@@ -967,7 +1176,13 @@
 "avgBuy": 3.2614146620994182e-06,
 "vsBuyPct": -0.07,
 "reserveUsd": 1846.72,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 37.90998851337954,
+"s": 0,
+"r": 0,
+"ab": 3.2614146620994182e-06
+}
 },
 {
 "symbol": "PUMP",
@@ -977,7 +1192,13 @@
 "avgBuy": 0.003282350910587548,
 "vsBuyPct": -28.85,
 "reserveUsd": 13913818.78,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 7124.020178391355,
+"s": 7601.122260957712,
+"r": 477.102082566357,
+"ab": 0.003282350910587548
+}
 },
 {
 "symbol": "NVDAx",
@@ -987,7 +1208,13 @@
 "avgBuy": 210.10826765038115,
 "vsBuyPct": -39.19,
 "reserveUsd": 3960052.04,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 621.4456464699824,
+"s": 567.0873527211701,
+"r": -4.309142892917112,
+"ab": 210.10826765038115
+}
 },
 {
 "symbol": "AVGOx",
@@ -997,7 +1224,13 @@
 "avgBuy": 346.6061130738222,
 "vsBuyPct": 0.63,
 "reserveUsd": 220961.73,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 180.69216856029195,
+"s": 179.86082338714468,
+"r": -0.20237292399676246,
+"ab": 346.6061130738222
+}
 }
 ],
 "hidden": [],
@@ -1118,7 +1351,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 0,
+"s": 926.7905196709339,
+"r": 926.7905196709339,
+"ab": 0
+}
 },
 {
 "symbol": "USDC",
@@ -1128,7 +1367,13 @@
 "avgBuy": 0.9991377513254975,
 "vsBuyPct": 0.21,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 225.86920550441718,
+"s": 1249.6738150760368,
+"r": 1023.8046095716196,
+"ab": 0.9991377513254975
+}
 }
 ],
 "hidden": [
@@ -1180,7 +1425,13 @@
 "avgBuy": 1.414365657171103e-05,
 "vsBuyPct": -45.11,
 "reserveUsd": 2932.07,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 991.0900156484676,
+"s": 913.5857714122448,
+"r": 53.64835856627891,
+"ab": 1.414365657171103e-05
+}
 },
 {
 "symbol": "Christmax",
@@ -1190,7 +1441,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 7617.66,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "ELON",
@@ -1200,7 +1452,13 @@
 "avgBuy": 0.0001645089956100496,
 "vsBuyPct": -77.62,
 "reserveUsd": 9428,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 313.43393276689636,
+"s": 287.4467021928216,
+"r": 134.9118860764247,
+"ab": 0.0001645089956100496
+}
 },
 {
 "symbol": "SOL",
@@ -1210,7 +1468,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 28885.831763584865,
+"s": 30353.255802903772,
+"r": 1467.424039318907,
+"ab": 93.06535225910281
+}
 },
 {
 "symbol": "Blip",
@@ -1220,7 +1484,13 @@
 "avgBuy": 6.584248102168841e-05,
 "vsBuyPct": -47.49,
 "reserveUsd": 9821.29,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 102.23049647922815,
+"s": 62.85810865252146,
+"r": 24.790134997534427,
+"ab": 6.584248102168841e-05
+}
 },
 {
 "symbol": "Jesus",
@@ -1230,7 +1500,13 @@
 "avgBuy": 9.987651473587566e-05,
 "vsBuyPct": -25.54,
 "reserveUsd": 12892.81,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 87.30554613713325,
+"s": 57.268119693210934,
+"r": 14.631776615055227,
+"ab": 9.987651473587566e-05
+}
 }
 ],
 "hidden": [],
@@ -1311,7 +1587,13 @@
 "avgBuy": 1.0014027220569366,
 "vsBuyPct": -0.02,
 "reserveUsd": 296401525.55,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 4426.375340623001,
+"s": 3670.873161237503,
+"r": -6.241194911698644,
+"ab": 1.0014027220569366
+}
 },
 {
 "symbol": "RAY",
@@ -1321,7 +1603,13 @@
 "avgBuy": 1.2780834651748085,
 "vsBuyPct": -10.86,
 "reserveUsd": 6601014.04,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 3927.74821566275,
+"s": 4040.453038339717,
+"r": 112.704822676967,
+"ab": 1.2780834651748085
+}
 },
 {
 "symbol": "SOL",
@@ -1331,7 +1619,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 6384.062891635396,
+"s": 6694.654755060253,
+"r": 310.591863424857,
+"ab": 68.81442782107894
+}
 },
 {
 "symbol": "JUP",
@@ -1341,7 +1635,13 @@
 "avgBuy": 0.23476371132958096,
 "vsBuyPct": -16.32,
 "reserveUsd": 3059215.13,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 2655.338447205513,
+"s": 2157.8934449191092,
+"r": -24.91089363382202,
+"ab": 0.23476371132958096
+}
 }
 ],
 "hidden": [],
@@ -1435,7 +1735,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 224494.4490915907,
+"s": 260235.6470931526,
+"r": 35741.1980015619,
+"ab": 78.85958862052601
+}
 },
 {
 "symbol": "USDC",
@@ -1445,7 +1751,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 296401525.55,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "HIGGSFIELD",
@@ -1455,7 +1762,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 249709.81,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "Hanami",
@@ -1465,7 +1773,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 324.66,
-"listed": false
+"listed": false,
+"pnl": null
 }
 ],
 "hidden": [],
@@ -1538,7 +1847,13 @@
 "avgBuy": 0.0006350867177718122,
 "vsBuyPct": -4.02,
 "reserveUsd": 57234.6,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 385.8701000286709,
+"s": 299.71563947098286,
+"r": 34.098219180103136,
+"ab": 0.0006350867177718122
+}
 },
 {
 "symbol": "Punch",
@@ -1548,7 +1863,13 @@
 "avgBuy": 0.0025680141222181275,
 "vsBuyPct": 4.76,
 "reserveUsd": 325324.6,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 527.3590114814531,
+"s": 537.7746926360493,
+"r": 67.38191105273039,
+"ab": 0.0025680141222181275
+}
 },
 {
 "symbol": "SOL",
@@ -1558,7 +1879,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 41674.75059122451,
+"s": 44965.171472236885,
+"r": 3290.420881012375,
+"ab": 76.96923895893383
+}
 },
 {
 "symbol": "ANT",
@@ -1568,7 +1895,13 @@
 "avgBuy": 121.3792299440772,
 "vsBuyPct": -0.11,
 "reserveUsd": 2609128.37,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 1383.2648933902112,
+"s": 1380.915386998119,
+"r": -0.46715729411945084,
+"ab": 121.3792299440772
+}
 },
 {
 "symbol": "WBTC",
@@ -1578,7 +1911,13 @@
 "avgBuy": 46978.854932651775,
 "vsBuyPct": 1.19,
 "reserveUsd": 4520046.28,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 1443.2914280691673,
+"s": 1447.9145521286946,
+"r": 4.6231240595273,
+"ab": 46978.854932651775
+}
 },
 {
 "symbol": "NVDAx",
@@ -1588,7 +1927,13 @@
 "avgBuy": 156.85180304665857,
 "vsBuyPct": -18.55,
 "reserveUsd": 3960052.04,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 305.07887913064616,
+"s": 305.1360621162555,
+"r": 0.05718298560934,
+"ab": 156.85180304665857
+}
 }
 ],
 "hidden": [
@@ -1701,7 +2046,13 @@
 "avgBuy": 134.09897325053484,
 "vsBuyPct": 7.96,
 "reserveUsd": 1795917.3,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 207.47343373366462,
+"s": 0,
+"r": 0,
+"ab": 134.09897325053484
+}
 },
 {
 "symbol": "GOOGLx",
@@ -1711,7 +2062,13 @@
 "avgBuy": 273.596227438372,
 "vsBuyPct": -0.86,
 "reserveUsd": 1254791.64,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 276.28215169871953,
+"s": 0,
+"r": 0,
+"ab": 273.596227438372
+}
 },
 {
 "symbol": "QQQx",
@@ -1721,7 +2078,13 @@
 "avgBuy": 637.8188902997206,
 "vsBuyPct": 1.43,
 "reserveUsd": 1777112.54,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 14.671161140185395,
+"s": 0,
+"r": 0,
+"ab": 637.8188902997206
+}
 },
 {
 "symbol": "SPYx",
@@ -1731,7 +2094,13 @@
 "avgBuy": 724.8157493885994,
 "vsBuyPct": -1.19,
 "reserveUsd": 2621945.16,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 61.624414865618235,
+"s": 0,
+"r": 0,
+"ab": 724.8157493885994
+}
 },
 {
 "symbol": "CRCLx",
@@ -1741,7 +2110,13 @@
 "avgBuy": 45.16952744408913,
 "vsBuyPct": -0.08,
 "reserveUsd": 2382473.45,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 40.37967170724488,
+"s": 0,
+"r": 0,
+"ab": 45.16952744408913
+}
 },
 {
 "symbol": "HOODx",
@@ -1751,7 +2126,13 @@
 "avgBuy": 68.30152779869404,
 "vsBuyPct": -0.65,
 "reserveUsd": 414787.9,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 25.199084387232098,
+"s": 5.39870176857677,
+"r": 0.13948412807732974,
+"ab": 68.30152779869404
+}
 }
 ],
 "hidden": [],
@@ -1852,7 +2233,13 @@
 "avgBuy": 0.0027115554464908816,
 "vsBuyPct": -0.8,
 "reserveUsd": 325324.6,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 923.4496495775859,
+"s": 0,
+"r": 0,
+"ab": 0.0027115554464908816
+}
 },
 {
 "symbol": "SOL",
@@ -1862,7 +2249,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 52856.79667033093,
+"s": 60197.929109399854,
+"r": 7341.132439068924,
+"ab": 91.93207331758826
+}
 },
 {
 "symbol": "ANTHRP",
@@ -1872,7 +2265,13 @@
 "avgBuy": 819.2077272799272,
 "vsBuyPct": -3.22,
 "reserveUsd": 2375175.23,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 219.93731395917752,
+"s": 216.02314362510955,
+"r": -0.004915974734553809,
+"ab": 819.2077272799272
+}
 },
 {
 "symbol": "PIPI",
@@ -1882,7 +2281,13 @@
 "avgBuy": 0.001346236243821614,
 "vsBuyPct": -99.21,
 "reserveUsd": 7604.18,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 11.193729835364792,
+"s": 0,
+"r": 0,
+"ab": 0.001346236243821614
+}
 },
 {
 "symbol": "WBTC",
@@ -1892,7 +2297,13 @@
 "avgBuy": 48583.626282448095,
 "vsBuyPct": -2.23,
 "reserveUsd": 4520046.28,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 2806.0367298151496,
+"s": 2743.1833709283364,
+"r": -0.2601581295581256,
+"ab": 48583.626282448095
+}
 },
 {
 "symbol": "SPCX",
@@ -1902,7 +2313,13 @@
 "avgBuy": 165.0119819142646,
 "vsBuyPct": -12.69,
 "reserveUsd": 3701285.42,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 7.047496735576326,
+"s": 3.4423658500190624,
+"r": -0.4519169231575817,
+"ab": 165.0119819142646
+}
 }
 ],
 "hidden": [],
@@ -2008,7 +2425,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 1301733.78,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "USDC",
@@ -2018,7 +2436,13 @@
 "avgBuy": 1.0007874064067661,
 "vsBuyPct": 0.05,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 917.6583618516046,
+"s": 801.3720070493996,
+"r": 1.65191663308613,
+"ab": 1.0007874064067661
+}
 },
 {
 "symbol": "SOL",
@@ -2028,7 +2452,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1537.7482444648035,
+"s": 1062.8488812965688,
+"r": 203.9953657579631,
+"ab": 60.67517190829342
+}
 }
 ],
 "hidden": [],
@@ -2081,7 +2511,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 2994.96,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "WSB",
@@ -2091,7 +2522,13 @@
 "avgBuy": 2.2565366763341206e-05,
 "vsBuyPct": -10.65,
 "reserveUsd": 8505.36,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 1872.573379164023,
+"s": 1884.160442619842,
+"r": 444.24162145495507,
+"ab": 2.2565366763341206e-05
+}
 },
 {
 "symbol": "BROK",
@@ -2101,7 +2538,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 3095.88,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "SOL",
@@ -2111,7 +2549,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 648779.4685802055,
+"s": 674183.4370796934,
+"r": 25403.9684994879,
+"ab": 85.48116690961976
+}
 },
 {
 "symbol": "ASTRA",
@@ -2121,7 +2565,13 @@
 "avgBuy": 7.180078162672034e-05,
 "vsBuyPct": -3.57,
 "reserveUsd": 12550.83,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 861.7164946720494,
+"s": 1154.9355036309214,
+"r": 293.219008958872,
+"ab": 7.180078162672034e-05
+}
 },
 {
 "symbol": "BIZCAT",
@@ -2131,7 +2581,13 @@
 "avgBuy": 2.8836284080662168e-05,
 "vsBuyPct": 96.6,
 "reserveUsd": 9464.53,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 1760.9113348969315,
+"s": 2469.537010006913,
+"r": 966.3866309500543,
+"ab": 2.8836284080662168e-05
+}
 }
 ],
 "hidden": [],
@@ -2234,7 +2690,13 @@
 "avgBuy": 321.4550148299927,
 "vsBuyPct": 9.58,
 "reserveUsd": 2006366.68,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 102.28948020981876,
+"s": 49.90016392088364,
+"r": 11.719833146073801,
+"ab": 321.4550148299927
+}
 },
 {
 "symbol": "NVDAx",
@@ -2244,7 +2706,13 @@
 "avgBuy": 163.19101041448224,
 "vsBuyPct": -21.71,
 "reserveUsd": 3960052.04,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 336.0929760645757,
+"s": 42.85177691166423,
+"r": 10.082844142234844,
+"ab": 163.19101041448224
+}
 },
 {
 "symbol": "USDC",
@@ -2254,7 +2722,13 @@
 "avgBuy": 1.001224873386419,
 "vsBuyPct": 0,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 953.6812096612281,
+"s": 1204.545593301722,
+"r": 250.8643836404939,
+"ab": 1.001224873386419
+}
 }
 ],
 "hidden": [],
@@ -2322,7 +2796,13 @@
 "avgBuy": 0.9800217527587787,
 "vsBuyPct": -11.06,
 "reserveUsd": 84625.25,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 43383.243513447465,
+"s": 41102.87388455593,
+"r": 838.6298738250684,
+"ab": 0.9800217527587787
+}
 },
 {
 "symbol": "LEAN",
@@ -2332,7 +2812,13 @@
 "avgBuy": 0.00026534225867642594,
 "vsBuyPct": 162.48,
 "reserveUsd": 72098,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 100.3877959075313,
+"s": 319.6639667056423,
+"r": 244.37311977499382,
+"ab": 0.00026534225867642594
+}
 },
 {
 "symbol": "SOL",
@@ -2342,7 +2828,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1510.989272564883,
+"s": 2144.083010753423,
+"r": 633.09373818854,
+"ab": 87.11991245822327
+}
 },
 {
 "symbol": "PRIME",
@@ -2352,7 +2844,13 @@
 "avgBuy": 1.0523541095208229,
 "vsBuyPct": 2.38,
 "reserveUsd": 2206992.87,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 82599.42238033934,
+"s": 86297.8913439354,
+"r": 3698.46896359606,
+"ab": 1.0523541095208229
+}
 },
 {
 "symbol": "sUSD.infra",
@@ -2362,7 +2860,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 367416.45,
-"listed": true
+"listed": true,
+"pnl": null
 }
 ],
 "hidden": [],
@@ -2427,7 +2926,13 @@
 "avgBuy": 5.36689939930843e-06,
 "vsBuyPct": 1968.15,
 "reserveUsd": 2162.6,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 92.67649024906578,
+"s": 89.40874442329861,
+"r": 43.07049929876839,
+"ab": 5.36689939930843e-06
+}
 },
 {
 "symbol": "114514",
@@ -2437,7 +2942,13 @@
 "avgBuy": 0.00037149241578061015,
 "vsBuyPct": -25.61,
 "reserveUsd": 41619.07,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 273.24161817095285,
+"s": 89.59113598701654,
+"r": 2.0957257063687327,
+"ab": 0.00037149241578061015
+}
 },
 {
 "symbol": "PCAT",
@@ -2447,7 +2958,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 3884.47,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "DODO",
@@ -2457,7 +2969,13 @@
 "avgBuy": 2.9726479764442918e-06,
 "vsBuyPct": 12.31,
 "reserveUsd": 1646.4,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 160.66557267988358,
+"s": 265.47504234157236,
+"r": 195.6133655726943,
+"ab": 2.9726479764442918e-06
+}
 },
 {
 "symbol": "GOAT",
@@ -2467,7 +2985,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 1712.32,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "BOBO",
@@ -2477,7 +2996,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 1743.65,
-"listed": false
+"listed": false,
+"pnl": null
 }
 ],
 "hidden": [],
@@ -2541,7 +3061,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1066589.6085871044,
+"s": 1109626.202515202,
+"r": 43036.5939280976,
+"ab": 97.51009444241971
+}
 },
 {
 "symbol": "MAGA",
@@ -2551,7 +3077,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 562.93,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "jam",
@@ -2561,7 +3088,13 @@
 "avgBuy": 0.0023747138277044662,
 "vsBuyPct": -98.51,
 "reserveUsd": 52336.82,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 1232.28666603008,
+"s": 0,
+"r": 0,
+"ab": 0.0023747138277044662
+}
 }
 ],
 "hidden": [],
@@ -2638,7 +3171,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1438.329566276914,
+"s": 1372.0949992704507,
+"r": -14.25841428843635,
+"ab": 57.86594757374701
+}
 }
 ],
 "hidden": [],
@@ -2675,7 +3214,13 @@
 "avgBuy": 61.36659612117742,
 "vsBuyPct": -26.46,
 "reserveUsd": 2382473.45,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 16300.180074701937,
+"s": 10053.072709534277,
+"r": -168.29739640943083,
+"ab": 61.36659612117742
+}
 },
 {
 "symbol": "SOL",
@@ -2685,7 +3230,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 594.0599537552656,
+"s": 3734.3926719792685,
+"r": 3140.3327182240027,
+"ab": 94.45261432747198
+}
 },
 {
 "symbol": "USDC",
@@ -2695,7 +3246,13 @@
 "avgBuy": 1.0006632004017164,
 "vsBuyPct": -0.09,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 10817.837130022852,
+"s": 13689.700849098912,
+"r": 2871.86371907606,
+"ab": 1.0006632004017164
+}
 }
 ],
 "hidden": [],
@@ -2746,7 +3303,13 @@
 "avgBuy": 653.4154439466545,
 "vsBuyPct": 5.61,
 "reserveUsd": 704266.25,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 75110.92889876672,
+"s": 67141.17751245061,
+"r": -9.879013834949728,
+"ab": 653.4154439466545
+}
 },
 {
 "symbol": "USDC",
@@ -2756,7 +3319,13 @@
 "avgBuy": 1.0003198974950924,
 "vsBuyPct": 0.09,
 "reserveUsd": 296417221.98,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 424169.9014796828,
+"s": 441239.7691465752,
+"r": 17069.8676668924,
+"ab": 1.0003198974950924
+}
 },
 {
 "symbol": "AAPLx",
@@ -2766,7 +3335,13 @@
 "avgBuy": 348.80724051875137,
 "vsBuyPct": -2.18,
 "reserveUsd": 465461.27,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 60311.83430513362,
+"s": 56992.52653178446,
+"r": -83.34508300724416,
+"ab": 348.80724051875137
+}
 },
 {
 "symbol": "NVDAx",
@@ -2776,7 +3351,13 @@
 "avgBuy": 176.9848301321616,
 "vsBuyPct": -27.81,
 "reserveUsd": 3960052.04,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 169364.73446423476,
+"s": 164817.51834933477,
+"r": -672.1023469858633,
+"ab": 176.9848301321616
+}
 },
 {
 "symbol": "SPYx",
@@ -2786,7 +3367,13 @@
 "avgBuy": 751.3731045105218,
 "vsBuyPct": -4.7,
 "reserveUsd": 2621945.16,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 136375.9114475113,
+"s": 135243.3854550286,
+"r": -215.66824385666803,
+"ab": 751.3731045105218
+}
 },
 {
 "symbol": "SOL",
@@ -2796,7 +3383,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 20132.76323427239,
+"s": 20118.376291788907,
+"r": -4.5336835764574275,
+"ab": 90.23459661616766
+}
 }
 ],
 "hidden": [],
@@ -2899,7 +3492,13 @@
 "avgBuy": 0.2895988926760207,
 "vsBuyPct": -3.33,
 "reserveUsd": 445246.81,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 8879.523978526286,
+"s": 3262.866707764666,
+"r": 144.62192523242743,
+"ab": 0.2895988926760207
+}
 },
 {
 "symbol": "PUMP",
@@ -2909,7 +3508,13 @@
 "avgBuy": 0.002884409629486257,
 "vsBuyPct": -19.04,
 "reserveUsd": 13913818.78,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 2173.6794165573037,
+"s": 309.4811000363866,
+"r": -11.766829590787644,
+"ab": 0.002884409629486257
+}
 },
 {
 "symbol": "RAY",
@@ -2919,7 +3524,13 @@
 "avgBuy": 0.988419003375189,
 "vsBuyPct": 15.01,
 "reserveUsd": 6601014.04,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 9924.007454474486,
+"s": 10977.851643792781,
+"r": 1053.844189318295,
+"ab": 0.988419003375189
+}
 },
 {
 "symbol": "GEOD(SOL)",
@@ -2929,7 +3540,13 @@
 "avgBuy": 0.18605478642258652,
 "vsBuyPct": 0.51,
 "reserveUsd": 417833.87,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 2110.8162631959285,
+"s": 49.31069446622462,
+"r": -1.482262227141504,
+"ab": 0.18605478642258652
+}
 },
 {
 "symbol": "GRIFFAIN",
@@ -2939,7 +3556,13 @@
 "avgBuy": 0.01160018147118039,
 "vsBuyPct": -27.67,
 "reserveUsd": 883147.63,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 2658.216382693369,
+"s": 200.70285203720485,
+"r": -1.6855140904794097,
+"ab": 0.01160018147118039
+}
 },
 {
 "symbol": "VIRTUAL",
@@ -2949,7 +3572,13 @@
 "avgBuy": 0.511642285641657,
 "vsBuyPct": -48.91,
 "reserveUsd": 1371212.52,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 3235.919189669484,
+"s": 1027.81770130483,
+"r": 25.524700097559222,
+"ab": 0.511642285641657
+}
 }
 ],
 "hidden": [],
@@ -3030,7 +3659,13 @@
 "avgBuy": 0.0412252122669294,
 "vsBuyPct": -63.16,
 "reserveUsd": 338237.25,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 64698.14741882963,
+"s": 2930.0143321373653,
+"r": -4038.989835889499,
+"ab": 0.0412252122669294
+}
 },
 {
 "symbol": "SOL",
@@ -3040,7 +3675,13 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": {
+"b": 1176661.245924481,
+"s": 977453.9129360573,
+"r": 48935.86970485726,
+"ab": 115.14160645931145
+}
 },
 {
 "symbol": "wXMR",
@@ -3050,7 +3691,13 @@
 "avgBuy": 567.6750504123869,
 "vsBuyPct": -41.33,
 "reserveUsd": 585508.57,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 14600.003674293259,
+"s": 14542.56698037698,
+"r": -57.436693916279,
+"ab": 567.6750504123869
+}
 },
 {
 "symbol": "GRINCH",
@@ -3060,7 +3707,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 9780.16,
-"listed": false
+"listed": false,
+"pnl": null
 },
 {
 "symbol": "NUMMUS",
@@ -3070,7 +3718,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 31259.43,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "CHICKS",
@@ -3080,7 +3729,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 5281.95,
-"listed": false
+"listed": false,
+"pnl": null
 }
 ],
 "hidden": [],
@@ -3145,7 +3795,13 @@
 "avgBuy": 2.125301553255479e-05,
 "vsBuyPct": -74.67,
 "reserveUsd": 344644.64,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 189194.6970412853,
+"s": 65568.40052678216,
+"r": 5738.26877964743,
+"ab": 2.125301553255479e-05
+}
 },
 {
 "symbol": "ZEUS",
@@ -3155,7 +3811,13 @@
 "avgBuy": 0.02100152452703572,
 "vsBuyPct": -81.22,
 "reserveUsd": 66153.18,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 34174.59250640694,
+"s": 19308.191345863637,
+"r": -6644.0644085712065,
+"ab": 0.02100152452703572
+}
 },
 {
 "symbol": "Bonk",
@@ -3165,7 +3827,13 @@
 "avgBuy": 2.368612340144013e-06,
 "vsBuyPct": -19.65,
 "reserveUsd": 1301733.78,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 700.9125714693955,
+"s": 611.3441963026178,
+"r": 102.13940832198143,
+"ab": 2.368612340144013e-06
+}
 },
 {
 "symbol": "SKR",
@@ -3175,7 +3843,13 @@
 "avgBuy": 0.018002188666421122,
 "vsBuyPct": -53.05,
 "reserveUsd": 494019.41,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 4435.330758860164,
+"s": 4805.180956275266,
+"r": 862.4990834628658,
+"ab": 0.018002188666421122
+}
 },
 {
 "symbol": "CASHCAT",
@@ -3185,7 +3859,13 @@
 "avgBuy": 0.04627707382283976,
 "vsBuyPct": 21.13,
 "reserveUsd": 18743.57,
-"listed": false
+"listed": false,
+"pnl": {
+"b": 158.91902282323446,
+"s": 0,
+"r": 0,
+"ab": 0.04627707382283976
+}
 },
 {
 "symbol": "FWOG",
@@ -3195,7 +3875,13 @@
 "avgBuy": 0.016864083061575913,
 "vsBuyPct": -84.59,
 "reserveUsd": 2174935.62,
-"listed": true
+"listed": true,
+"pnl": {
+"b": 1595.2566487095073,
+"s": 1246.995326894017,
+"r": 574.0181337051163,
+"ab": 0.016864083061575913
+}
 }
 ],
 "hidden": [],
@@ -3280,7 +3966,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": null,
-"listed": null
+"listed": null,
+"pnl": null
 },
 {
 "symbol": "NVDAx",
@@ -3290,7 +3977,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 3959950.81,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "SPCXx",
@@ -3300,7 +3988,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 1796685.26,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "TSLAx",
@@ -3310,7 +3999,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 2006335.41,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "SPYx",
@@ -3320,7 +4010,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 2621835.51,
-"listed": true
+"listed": true,
+"pnl": null
 },
 {
 "symbol": "GLDx",
@@ -3330,7 +4021,8 @@
 "avgBuy": null,
 "vsBuyPct": null,
 "reserveUsd": 1188215.96,
-"listed": true
+"listed": true,
+"pnl": null
 }
 ],
 "hidden": [],

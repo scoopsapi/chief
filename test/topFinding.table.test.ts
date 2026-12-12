@@ -14,7 +14,7 @@ type Rec = {
   label: string;
   asOf: string;
   totalUsd: number;
-  top: { symbol: string; valueUsd: number; sharePct: number; ch24: number | null; avgBuy: number | null; vsBuyPct: number | null; reserveUsd: number | null; listed: boolean | null }[];
+  top: { symbol: string; valueUsd: number; sharePct: number; ch24: number | null; avgBuy: number | null; vsBuyPct: number | null; reserveUsd: number | null; listed: boolean | null; pnl: { b: number; s: number; r: number; ab: number } | null }[];
   hidden: { symbol: string; valueUsd: number; reserveUsd: number | null; reason: string }[];
   rwa: { mint: string; name: string; valueUsd: number }[];
   whys: { mint: string; symbol: string | null; valueUsd: number | null; change24hPct: number | null; answer: string; verdict: string }[];
@@ -33,11 +33,17 @@ const num = (display: string) => Number(display.replace("−", "-").replace(/[^\
 function toInput(w: Rec): FindingInput {
   const whyBySymbol = new Map(w.whys.filter((x) => x.symbol).map((x) => [x.symbol as string, x]));
   const rwaByValue = (v: number) => w.rwa.find((r) => Math.abs((r.valueUsd ?? -1) - v) < 0.01 && v > 0);
+  const bought: NonNullable<FindingInput["bought"]> = {};
   const rows: HoldingRow[] = w.top.map((t) => {
     const mint = t.symbol === "SOL" ? WSOL : (whyBySymbol.get(t.symbol)?.mint ?? rwaByValue(t.valueUsd)?.mint ?? fakeMint(w.label, t.symbol));
-    // Priced at $1, so the amount is the value and the average buy price comes from how far today's price is from it.
-    const avg = t.avgBuy !== null && t.vsBuyPct !== null ? 1 / (1 + t.vsBuyPct / 100) : null;
-    return { mint, symbol: t.symbol, name: null, amount: t.valueUsd, priceUsd: 1, valueUsd: t.valueUsd, change24hPct: t.ch24, avgBuyUsd: avg, vsBuyPct: t.vsBuyPct, ...(t.symbol === "SOL" ? { native: true } : {}), ...(t.reserveUsd !== null ? { reserveUsd: t.reserveUsd } : {}), ...(t.listed !== null ? { coinListed: t.listed } : {}) };
+    const base = { mint, symbol: t.symbol, name: null, valueUsd: t.valueUsd, change24hPct: t.ch24, vsBuyPct: t.vsBuyPct, ...(t.symbol === "SOL" ? { native: true } : {}), ...(t.reserveUsd !== null ? { reserveUsd: t.reserveUsd } : {}), ...(t.listed !== null ? { coinListed: t.listed } : {}) };
+    if (t.avgBuy === null || t.vsBuyPct === null || !(t.avgBuy > 0)) return { ...base, amount: t.valueUsd, priceUsd: 1, avgBuyUsd: null };
+    // The real price now (its average buy price moved by vsBuyPct) and the amount held at it.
+    const price = t.avgBuy * (1 + t.vsBuyPct / 100);
+    // The token amounts bought and sold, from the record's dollars: bought $ / average buy price, and (sold $ − realized
+    // result) / average buy price (CoinGecko's realized result is the sales against the average buy price).
+    if (t.pnl && t.pnl.ab > 0) bought[mint] = { boughtAmount: t.pnl.b / t.pnl.ab, soldAmount: (t.pnl.s - t.pnl.r) / t.pnl.ab, sells: t.pnl.s > 0 ? 1 : 0 };
+    return { ...base, amount: t.valueUsd / price, priceUsd: price, avgBuyUsd: t.avgBuy };
   });
   // The rest of the total, past the six kept: ten equal rows with no buy price (never one big token of its own).
   const rest = Math.round((w.totalUsd - rows.reduce((s, r) => s + (r.valueUsd ?? 0), 0)) * 100) / 100;
@@ -92,6 +98,7 @@ function toInput(w: Rec): FindingInput {
     trading,
     whys,
     rwa,
+    bought,
     hasCause: (why) => !FILLER.has(answers.get(why.mint) ?? "no_clear_cause"),
   };
 }
@@ -180,8 +187,12 @@ describe("the evaluation's 30 live wallets", () => {
 
   it("the lines on the report's examples", () => {
     // The record kept six holdings: the rest of the wallet has no buy price here, so the line says how many had one.
-    expect(headline("bonk-3").line).toMatch(/^This wallet paid about \$148,21\d for 6 of the tokens it holds now \(the ones CoinGecko has a buy price for\), at its average buy prices\. They are worth \$37,72\d \(−75%\)\.$/);
-    expect(headline("crcl-4").line).toMatch(/^This wallet paid about \$15,35\d for its CRCLx, at its average buy price\. It is worth \$11,28\d now \(−26%\)\.$/);
+    expect(headline("bonk-3").line).toBe("This wallet paid about $139,352 for what it bought and still holds of 6 tokens, at its average buy prices. That is worth $35,032 now (−75%).");
+    // Only the 99 CRCLx it bought and still holds, of about 250 held (Dec 12 review: "paid about $15,350" counted received ones).
+    expect(headline("crcl-4").line).toBe("This wallet paid about $6,079 for the 99 CRCLx it bought and still holds, at its average buy price. They are worth $4,470 now (−26%).");
+    expect(headline("nvda-3").line).toBe("This wallet paid about $57,729 for the 1,400,336 SI it bought and still holds, at its average buy price. They are worth $21,267 now (−63%).");
+    // TSLAx: 0.2 of the 2.9 held were bought, $64 paid against $70 now, under the bar: NVDAx's bought part is the line.
+    expect(headline("aapl-3").line).toBe("This wallet paid about $303 for the 1.86 NVDAx it bought and still holds, at its average buy price. They are worth $237 now (−22%).");
     expect(headline("tsla-4").line).toBe("STONKS is 24% of this wallet ($958), but all its pools together hold only $2,163: selling it would move its price a lot.");
     expect(headline("spy-2").line).toBe("Nothing stands out in this wallet today. It holds $5,844, all in SOL.");
     expect(headline("punch-1").kind).toBe("added_to_fallers");
