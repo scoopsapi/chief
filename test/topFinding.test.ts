@@ -308,8 +308,8 @@ describe("rule 2b: a sharp move the watcher caught", () => {
 describe("rule 2c: added to fallers", () => {
   it("what went in against what it is worth now, over the window read", () => {
     const i = input([SOL(518)], { trading: readingWith([fallers(4599, 1366)]) });
-    expect(first(i).line).toBe("In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. Those buys are worth $1,366 now.");
-    expect(first({ ...i, viewer: "owner" }).line).toBe("In the last 30 days you put $4,599 into tokens after they had dropped well below your earlier buy. Those buys are worth $1,366 now.");
+    expect(first(i).line).toBe("In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. At today's prices those buys would be worth $1,366.");
+    expect(first({ ...i, viewer: "owner" }).line).toBe("In the last 30 days you put $4,599 into tokens after they had dropped well below your earlier buy. At today's prices those buys would be worth $1,366.");
     const partial = input([SOL(518)], { trading: readingWith([fallers(4599, 1366)], { window: { from: "x", to: AT, days: 11.6, complete: false } }) });
     expect(first(partial).line).toMatch(/^In the last 12 days /);
   });

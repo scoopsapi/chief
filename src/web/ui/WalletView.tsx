@@ -12,7 +12,7 @@ import { Counter, Memory, Timeline, WatchStatus } from "./Panels";
 import { Holdings } from "./Holdings";
 import { BriefPanel } from "./BriefPanel";
 import { isInformation, needsOwner } from "../../core/checkin";
-import { AlertForm, AlertList } from "./Orders";
+import { AlertForm, AlertList, ORDER_EXAMPLES } from "./Orders";
 import { TRADING_WORDS, TradingPanel } from "./TradingPanel";
 import { TradePanel } from "./TradePanel";
 import { INSIDE, useNow } from "./shared";
@@ -415,8 +415,23 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
             <h2 id="works-h" className="works-h">
               Chief works for you
             </h2>
-            {/* An example has no alerts of its own (only its owner could set one): no fold that always says "None yet". */}
-            {!(example && !(state?.orders ?? []).some((o) => o.active)) && (
+            {/* An example has no alerts of its own (only its owner could set one), so it never says "None yet": it says
+                what alerts are, in the alert sheet's own examples, and how to set one. */}
+            {example && !(state?.orders ?? []).some((o) => o.active) ? (
+              <Details card summary={<SumLine icon="bell" t="Alerts" />} sum="On your own wallet" className="works-alerts works-alerts-example">
+                <p className="works-p">On your own wallet you tell Chief what to watch for, in your own words. It checks every 4 hours, and right away on a sharp move.</p>
+                <ul className="works-examples">
+                  {ORDER_EXAMPLES.map((x) => (
+                    <li key={x}>{x}</li>
+                  ))}
+                </ul>
+                {!me && (
+                  <button type="button" className="btn btn-small btn-primary" onClick={onConnect}>
+                    Connect yours
+                  </button>
+                )}
+              </Details>
+            ) : (
             <Details card summary={<SumLine icon="bell" t="Alerts" />} sum={alertsSum(state)} className="works-alerts">
               {canAct && (
                 <button type="button" className="btn btn-small" onClick={() => setSheet({ kind: "alerts" })}>

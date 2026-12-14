@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { needsOwner } from "../../src/core/checkin";
 import type { ChiefState } from "../../src/core/types";
 import { DEMO_WALLET } from "../../src/web/config";
+import { ORDER_EXAMPLES } from "../../src/web/ui/Orders";
 import type { CaughtItem, Finding } from "../../src/web/findings";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
@@ -133,13 +134,24 @@ describe.skipIf(!chrome.available)("a wallet's first screen", { timeout: 180_000
     if (process.env.CAPTURE) await page.screenshot({ path: `${process.env.CAPTURE}/first-screen-375.png` });
   });
 
-  it("on a desktop: the headline and the strip on the first screen; the side column has no Alerts and one line of activity", async () => {
+  it("on a desktop: the headline and the strip on the first screen; the side column says what alerts are (never None yet) and has one line of activity", async () => {
     await fresh(1440, 900);
     await page.goto(`${chief.url.origin}/?w=${DEMO_WALLET}`);
     await strip().waitFor({ timeout: 30_000 });
     const b = (await strip().boundingBox())!;
     expect(b.y + b.height).toBeLessThanOrEqual(900);
-    expect(await page.locator("details.works-alerts").count()).toBe(0);
+    // An example has no alerts of its own: the fold says what alerts are, in the alert sheet's own examples, and how
+    // to set one; it never reads "None yet" and offers no Add an alert here.
+    const alerts = page.locator("details.works-alerts");
+    expect(await alerts.count()).toBe(1);
+    expect(await alerts.locator("summary").innerText()).toMatch(/Alerts\s+On your own wallet/);
+    expect(await alerts.locator("summary").innerText()).not.toMatch(/None yet/);
+    await alerts.locator("summary").click();
+    expect(await alerts.locator(".works-p").innerText()).toBe("On your own wallet you tell Chief what to watch for, in your own words. It checks every 4 hours, and right away on a sharp move.");
+    expect(await alerts.locator(".works-examples li").allInnerTexts()).toEqual([...ORDER_EXAMPLES]);
+    expect(await alerts.getByRole("button", { name: "Add an alert" }).count()).toBe(0);
+    await alerts.getByRole("button", { name: "Connect yours" }).waitFor();
+    await alerts.locator("summary").click();
     await page.locator(".activity-proof .activity-line").waitFor();
     expect(await page.locator(".activity-proof .activity-line").innerText()).toMatch(/^Chief (first checked this wallet at .+|checked this wallet \d+ times since .+)\.$/);
     expect(await page.locator(".activity-proof .strip").count()).toBe(0);

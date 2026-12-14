@@ -196,6 +196,6 @@ describe("the evaluation's 30 live wallets", () => {
     expect(headline("tsla-4").line).toBe("STONKS is 24% of this wallet ($958), but all its trading pools (where it's bought and sold) together hold only $2,163: selling it would move its price a lot.");
     expect(headline("spy-2").line).toBe("Nothing stands out in this wallet today. It holds $5,844, all in SOL.");
     expect(headline("punch-1").kind).toBe("added_to_fallers");
-    expect(headline("punch-1").line).toBe("In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. Those buys are worth $1,366 now.");
+    expect(headline("punch-1").line).toBe("In the last 30 days this wallet put $4,599 into tokens after they had dropped well below its earlier buy. At today's prices those buys would be worth $1,366.");
   });
 });

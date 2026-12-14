@@ -3436,3 +3436,18 @@
 .rf-home {
   z-index: 1;
 }
+/* Alerts on an example wallet: what an alert is, in the alert sheet's own examples. */
+.works-examples {
+  margin: 10px 0 12px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.works-examples li {
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  font-size: 0.9rem;
+}

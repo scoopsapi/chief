@@ -404,7 +404,7 @@ function mockFindings(s: Scenario, now: number): LiveState["findings"] {
   const items: Record<Scenario, [FindingKind, string, number | null][]> = {
     // The demo: an active memecoin trader whose habits cost it.
     demo: [
-      ["added_to_fallers", "In the last 30 days it put $2,174 into tokens after they had dropped. Those buys are worth $219 now.", -1955],
+      ["added_to_fallers", "In the last 30 days it put $2,174 into tokens after they had dropped. At today's prices those buys would be worth $219.", -1955],
       ["rebuy_after_loss", "49 times this wallet bought a token back within a day of selling it at a loss, putting $1,630 back in.", 1630],
       ["move_cause", "MOSSY is up 23% today (+$69). One wallet bought $1,648, 58% of the trading on its main market.", 69.4],
       ["hold_losers", "It held losing tokens 12 hours on average, and winners 2.6 hours.", null],

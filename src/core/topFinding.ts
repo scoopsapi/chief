@@ -400,7 +400,7 @@ function addedToFallers(input: FindingInput): Draft | null {
   const f = new Figures(input.at);
   const a = f.add(inF.label, put, "usd", money(put), inF.callIds, true);
   const b = f.add(nowF.label, worth, "usd", money(worth), nowF.callIds, true);
-  return { kind: "added_to_fallers", rule: 2, line: `In the last ${daysOf(t)} days ${v.you} put ${a} into tokens after they had dropped well below ${v.your} earlier buy. Those buys are worth ${b} now.`, figures: f.list, usd: put - worth };
+  return { kind: "added_to_fallers", rule: 2, line: `In the last ${daysOf(t)} days ${v.you} put ${a} into tokens after they had dropped well below ${v.your} earlier buy. At today's prices those buys would be worth ${b}.`, figures: f.list, usd: put - worth };
 }
 
 /** Rule 3: buying the same token again soon after selling it at a loss, after at least a quarter of losing sales. Ranks
