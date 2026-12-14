@@ -11,18 +11,18 @@
 // default example opened on a $26 wallet. The default is now 48FZ…2E6Q, from the same Dec 12 evaluation set: about
 // $27,000 across some 25 priced tokens, none more than a quarter of it, with a real trading history, so its first screen
 // stays steady and its headline (what it paid against what that is worth now) agrees with its total. The active trader
-// stays as a sample, so every listed agent keeps its history and keeps checking.
+// is no longer listed (four examples, as before, so the examples' daily checks cost no more); its agent stays as it is,
+// like the earlier ones above.
 export const DEMO_WALLET = "48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q"; // a spread of well-known tokens, read-only
 /** What the demo shows, in the page's label for it ("Example: a mixed portfolio"): plain words. */
 export const DEMO_TITLE = "A mixed portfolio";
 /** Under ?mock=1 the demo's made-up data is an active trader's, so it keeps that name there. */
 export const MOCK_DEMO_TITLE = "An active trader";
 
-// The scenario keys name the mock data used under ?mock=1; a sample with none is not offered there.
-export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; scenario?: "dusty" | "approval" | "decaying" }[] = [
+// The scenario keys name the mock data used under ?mock=1.
+export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; scenario: "dusty" | "approval" | "decaying" }[] = [
   { address: "845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv", title: "A tokenized stock", blurb: "A company's shares, held as a token: what it paid against what it's worth now", scenario: "decaying" },
   { address: "9K2hYKANAxrFUWcGvqjd1vwdreVAJC7rCB2whzBsmKoX", title: "One big bet", blurb: "Most of the wallet in one token, and what that cost", scenario: "approval" },
-  { address: "2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15", title: "An active trader", blurb: "Trading habits, in dollars" },
   { address: "D7MimX4E2NxPftz53TqjFfQ5c751FZQ3wEGszkRsYNH6", title: "Dusty and thin", blurb: "SOL stuck in empty accounts, and a token that's hard to sell", scenario: "dusty" },
 ];
 
@@ -31,7 +31,7 @@ export const SAMPLE_WALLETS: { address: string; title: string; blurb: string; sc
  * plainly fake), never a real wallet's.
  */
 export const MOCK_DEMO_WALLET = "MockDemoWa11et11111111111111111111111111111";
-export const MOCK_SAMPLE_ADDRESS: Record<NonNullable<(typeof SAMPLE_WALLETS)[number]["scenario"]>, string> = {
+export const MOCK_SAMPLE_ADDRESS: Record<(typeof SAMPLE_WALLETS)[number]["scenario"], string> = {
   dusty: "MockSamp1eStocks111111111111111111111111111",
   approval: "MockSamp1eMemes1111111111111111111111111111",
   decaying: "MockSamp1eBigBet111111111111111111111111111",
@@ -39,7 +39,7 @@ export const MOCK_SAMPLE_ADDRESS: Record<NonNullable<(typeof SAMPLE_WALLETS)[num
 const pageMock = () => typeof location !== "undefined" && new URLSearchParams(location.search).get("mock") === "1";
 /** The examples the page offers: the real demo and samples, or under ?mock=1 the made-up ones. */
 export function exampleWallets(mock = pageMock()): { demo: string; samples: typeof SAMPLE_WALLETS } {
-  return mock ? { demo: MOCK_DEMO_WALLET, samples: SAMPLE_WALLETS.flatMap((s) => (s.scenario ? [{ ...s, address: MOCK_SAMPLE_ADDRESS[s.scenario] }] : [])) } : { demo: DEMO_WALLET, samples: SAMPLE_WALLETS };
+  return mock ? { demo: MOCK_DEMO_WALLET, samples: SAMPLE_WALLETS.map((s) => ({ ...s, address: MOCK_SAMPLE_ADDRESS[s.scenario] })) } : { demo: DEMO_WALLET, samples: SAMPLE_WALLETS };
 }
 /** The demo's title: its own, or under ?mock=1 the made-up demo's. */
 export const demoTitle = (mock = pageMock()) => (mock ? MOCK_DEMO_TITLE : DEMO_TITLE);
@@ -47,7 +47,7 @@ export const demoTitle = (mock = pageMock()) => (mock ? MOCK_DEMO_TITLE : DEMO_T
 export const isDemoWallet = (address: string | null | undefined, mock = pageMock()) => address === DEMO_WALLET || (mock && address === MOCK_DEMO_WALLET);
 /** The sample with this address (made-up ones only under ?mock=1). */
 export const sampleFor = (address: string | null | undefined, mock = pageMock()) =>
-  SAMPLE_WALLETS.find((s) => s.address === address || (mock && !!s.scenario && MOCK_SAMPLE_ADDRESS[s.scenario] === address));
+  SAMPLE_WALLETS.find((s) => s.address === address || (mock && MOCK_SAMPLE_ADDRESS[s.scenario] === address));
 
 export const COINGECKO_API_URL = "https://www.coingecko.com/en/api";
 /** Phantom's and Solflare's official marks (Phantom's dapp icon from its "Logos and assets" page; Solflare's own site

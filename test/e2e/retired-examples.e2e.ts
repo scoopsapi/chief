@@ -37,8 +37,8 @@ const unlisted = [...RETIRED_EXAMPLES].filter((a) => !isListedExample(a));
 const listed = [...RETIRED_EXAMPLES].filter((a) => isListedExample(a));
 
 describe("retired example wallets", { timeout: 120_000 }, () => {
-  it("the four addresses", () => {
-    expect(RETIRED_EXAMPLES.size).toBe(4);
+  it("the five addresses", () => {
+    expect(RETIRED_EXAMPLES.size).toBe(5);
   });
 
   // Runs once the page lists other examples (the page branch); today all four are still listed.
