@@ -8,7 +8,8 @@ Connect your own (one free sign-in signature that can't move funds) and Chief ke
 once when something in it moves sharply. A beta, built for the CoinGecko API × Superteam "Long Tail" hackathon
 (Consumer Apps).
 
-**Live:** https://chief.bumpwise.trade · **Demo video:** https://youtu.be/R8Xa3Zh64KQ  
+**Live:** https://chief.bumpwise.trade · **Demo video (2 min, Dec 13):** https://youtu.be/YhCCHfM6blU  
+*The video linked in the submission form is an earlier cut; this one shows the site as it is now.*  
 **No wallet?** [See an example](https://chief.bumpwise.trade/?w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q): a real
 wallet holding a spread of well-known Solana tokens, read-only. On Dec 13 it opened with: *"This wallet paid about
 $26,153 for what it bought and still holds of 22 tokens, at its average buy prices. That is worth $21,101 now (−19%)."*
@@ -240,6 +241,9 @@ and their rules, the owner's controls, the pages and their routes).
   any sign-in. An example wallet says what alerts are and how to set one.
 - A new default example: a mixed portfolio that holds its tokens. The Dec 12 default, an active trader, sold nearly
   everything within a day.
+- The Danger Zone frames its two accounts apart: "Your own rules" (Set your plan) and "Copy a trader" (Follow
+  Breakout), each in its own panel, with both offered side by side before any sign-in.
+- A new demo video, recorded on the live site that day.
 
 **Dec 12** (live that day), most of it from Chief's own evaluation of 50 real wallets:
 - Every wallet now opens with its strongest real finding, in dollars (`src/core/topFinding.ts`).
