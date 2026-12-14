@@ -177,7 +177,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onHow, onDanger, si
             ))}
           </ul>
           <p className="home-plan-g">
-            It trades from a separate account your wallet owns, holding at most ${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key can only buy and sell; only your wallet can take money out. Chief charges no fee. Not audited: you can lose what you put in.
+            It trades from a separate account your wallet owns, holding at most ${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key trades inside that account and can't take money out; only your wallet can. Chief charges no fee. Not audited: you can lose what you put in.
           </p>
           <p className="home-solana">
             Every swap passes a guard program on Solana mainnet whose code can no longer be changed.{" "}

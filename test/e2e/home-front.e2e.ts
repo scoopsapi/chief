@@ -140,7 +140,7 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     expect(await sec.locator("h2").innerText()).toBe("Set your plan: your own rules, carried out for you");
     expect(await sec.locator(".home-plan-rules li").allInnerTexts()).toEqual([...PLAN_EXAMPLES]);
     expect(await sec.locator(".home-plan-g").innerText()).toBe(
-      `It trades from a separate account your wallet owns, holding at most $${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key can only buy and sell; only your wallet can take money out. Chief charges no fee. Not audited: you can lose what you put in.`,
+      `It trades from a separate account your wallet owns, holding at most $${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key trades inside that account and can't take money out; only your wallet can. Chief charges no fee. Not audited: you can lose what you put in.`,
     );
     const go = sec.locator("a.home-plan-go");
     expect(await go.getAttribute("href")).toBe("/danger");

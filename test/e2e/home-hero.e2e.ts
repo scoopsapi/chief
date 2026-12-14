@@ -84,6 +84,8 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     expect(sent.change24hPct).toBe(saved.change24hPct);
     expect(sent.holdings.map((h) => [h.mint, h.valueUsd])).toEqual(saved.holdings.map((h) => [h.mint, h.valueUsd]));
     expect(JSON.stringify(sent)).not.toMatch(/callIds|maxSellRaw|avgBuyUsd":\d/);
+    // Hidden rows are never sent: an empty list when the agent split them off, nothing otherwise.
+    expect((sent as { hidden?: unknown[] }).hidden ?? []).toEqual([]);
     // A look reads the wallet's accounts from Helius and writes a run; the read did neither. (The price watch may poll
     // CoinGecko on its own meanwhile, so that service is not counted here.)
     expect(world.since(mark, "helius")).toEqual([]);
@@ -115,7 +117,12 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     const screen = page.locator(".rf-phone .screen");
     expect(await screen.locator(".rf-acct").innerText()).toBe(shortAddr(DEMO_WALLET));
     expect(await screen.locator(".rf-kick").innerText()).toBe("Example: an active trader");
-    expect(await screen.locator(".rf-total").innerText()).toBe(money(split.totalUsd));
+    const phoneTotal = await screen.locator(".rf-total").innerText();
+    expect(phoneTotal).toBe(money(split.totalUsd));
+    // Today's change, in dollars and percent, when the saved look has one.
+    const chgLine = (await screen.locator(".rf-chg").innerText()).trim();
+    if (split.changePct !== null) expect(chgLine).toMatch(/^[−+-]?\$[\d,.]+ \([−+-]?[\d.]+%\) today$/);
+    else expect(chgLine).toBe("");
     const shown = split.shown.filter((h) => h.valueUsd !== null).slice(0, 4);
     expect(shown.length).toBeGreaterThan(0);
     const listed = screen.locator(".rf-hold");
@@ -125,6 +132,8 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     await card.getByRole("button", { name: "See this wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === DEMO_WALLET);
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
+    // The wallet's own page says the same total the phone showed.
+    expect(await page.locator(".holdings-total").innerText()).toBe(phoneTotal);
   });
 
   it("on a phone: the same card, inside the page's width", async () => {
@@ -135,6 +144,18 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     await card.getByRole("button", { name: "See this wallet" }).waitFor();
     const w = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(w).toBeLessThanOrEqual(375);
+    // The button is whole and above the screen's bottom fade (64px), here and on the narrowest phone.
+    for (const width of [375, 320]) {
+      if (width !== 375) {
+        await fresh(width, 640);
+        await page.goto(chief.url.href);
+        await page.locator("figure.real-finding .rf-line").waitFor({ timeout: 20_000 });
+      }
+      const btn = (await page.locator("figure.real-finding").getByRole("button", { name: "See this wallet" }).boundingBox())!;
+      const scr = (await page.locator(".rf-phone .screen").boundingBox())!;
+      expect(btn.y + btn.height).toBeLessThanOrEqual(scr.y + scr.height - 64);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
   });
 
   it("raised no page errors", () => {

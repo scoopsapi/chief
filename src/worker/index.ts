@@ -467,7 +467,9 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 export type ExampleFinding = { wallet: string; line: string; at: string | null; portfolio: ExamplePortfolio | null };
 export type ExamplePortfolio = Pick<Portfolio, "asOf" | "valueUsd" | "change24hPct"> & { holdings: HoldingRow[]; hidden?: HoldingRow[] };
 
-/** The fields the home page's picture uses (and the spam split needs): never the trade-only ones or the call ids. */
+/** The fields the home page's picture uses (and the spam split needs): never the trade-only ones or the call ids.
+ * Hidden rows are never sent: when the agent already split them off (Portfolio.hidden), an empty list says so, and
+ * the total and change it saved already leave them out. */
 const slimRow = (h: HoldingRow): HoldingRow => ({
   mint: h.mint,
   symbol: h.symbol,
@@ -484,7 +486,7 @@ const slimRow = (h: HoldingRow): HoldingRow => ({
   ...(h.coinListed !== undefined ? { coinListed: h.coinListed } : {}),
 });
 const examplePortfolio = (p: Portfolio | null | undefined): ExamplePortfolio | null =>
-  p ? { asOf: p.asOf, valueUsd: p.valueUsd, change24hPct: p.change24hPct, holdings: p.holdings.map(slimRow), ...(p.hidden ? { hidden: p.hidden.map(slimRow) } : {}) } : null;
+  p ? { asOf: p.asOf, valueUsd: p.valueUsd, change24hPct: p.change24hPct, holdings: p.holdings.map(slimRow), ...(p.hidden ? { hidden: [] } : {}) } : null;
 /** Kept this long per Worker instance (and by browsers and Cloudflare's cache, by the response's own header). */
 const EXAMPLE_FINDING_TTL_S = 300;
 /** A failed read, or no example with a finding saved yet (a fresh deploy): kept only this long, so the real one shows soon. */

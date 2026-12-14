@@ -3273,8 +3273,15 @@
 .rf-phone .rf-k {
   font-size: 0.72rem;
 }
+/* Seven lines at most inside the picture, so a long finding never pushes the button under the screen's fade; the
+   wallet's own page has the whole line. */
 .rf-phone .rf-line {
   font-size: 1.04rem;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 7;
+  line-clamp: 7;
+  overflow: hidden;
 }
 .rf-phone .rf-at {
   font-size: 0.8rem;
