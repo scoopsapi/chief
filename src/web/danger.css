@@ -1087,6 +1087,19 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* The exact rule is a list of label and value rows, one to a line. .dz-facts' columns (above) are for short tiles and
+   would otherwise win here, squeezing each row into a quarter of the sheet with a word to a line. */
+.dz-facts.dz-exact {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.dz-facts.dz-exact div {
+  grid-template-columns: 100px minmax(0, 1fr);
+  gap: 10px;
+}
+.dz-facts.dz-exact dd {
+  overflow-wrap: break-word;
+}
 .dz-steps {
   list-style: none;
   margin: 0;
