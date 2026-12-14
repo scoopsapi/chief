@@ -143,11 +143,11 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
       `It trades from a separate account your wallet owns, holding at most $${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key trades inside that account and can't take money out; only your wallet can. Chief charges no fee. Not audited: you can lose what you put in.`,
     );
     const go = sec.locator("a.home-plan-go");
-    expect(await go.getAttribute("href")).toBe("/danger");
+    expect(await go.getAttribute("href")).toBe("/danger/plan");
     expect(await go.innerText()).toBe("Set your plan in the Danger Zone");
     expect(await page.locator('footer a[href="/danger"]').innerText()).toBe("Danger Zone");
     await go.click();
-    await page.waitForURL((u) => u.pathname === "/danger");
+    await page.waitForURL((u) => u.pathname === "/danger/plan");
   });
 
   it("Solana, said plainly: the hero names it, the benefits say how, and one line on the guard opens /how at its Solana section", async () => {

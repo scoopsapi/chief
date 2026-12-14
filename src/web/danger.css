@@ -1371,13 +1371,135 @@
   height: 18px;
 }
 
+/* "Each account is separate": above the two panels, as the line that explains them. */
 .dz-closing {
-  margin: 8px 0 0;
-  padding-top: 16px;
-  border-top: 1px solid var(--rule);
-  color: var(--muted);
-  font-size: 0.88rem;
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--ink-2);
+  font-size: 0.9rem;
   line-height: 1.45;
+}
+
+/* ---------- the two panels: each account framed apart from the other ---------- */
+.dz-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.dz-panel > * {
+  min-width: 0;
+}
+.dz-panel-h {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--rule));
+}
+.dz-panel-breakout .dz-panel-h {
+  background: color-mix(in srgb, var(--amber) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--amber) 30%, var(--rule));
+}
+.dz-panel-h .ico {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: none;
+}
+.dz-panel-h .ico svg {
+  width: 16px;
+  height: 16px;
+}
+.dz-panel-breakout .dz-panel-h .ico {
+  background: color-mix(in srgb, var(--amber) 18%, transparent);
+  color: var(--amber);
+}
+.dz-panel-k {
+  font-size: 0.8rem;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.dz-panel-tag {
+  margin-left: auto;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-align: right;
+}
+/* Inside a panel the chapter needs no rule of its own above it, and a jump to it keeps the panel's header in view. */
+.dz-panel > .dz-chapter {
+  padding-top: 0;
+  border-top: 0;
+  scroll-margin-top: 136px;
+}
+.dz-chapters {
+  gap: 40px;
+}
+
+/* Signed out: the two things as doors, side by side. */
+.dz-door {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 14px 44px 14px 16px;
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color 0.15s, transform 0.12s;
+}
+.dz-door:hover {
+  border-color: var(--accent);
+  text-decoration: none;
+  color: var(--ink);
+}
+.dz-door:active {
+  transform: translateY(1px);
+}
+.dz-door:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dz-door-k {
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.dz-door-breakout .dz-door-k {
+  color: var(--amber);
+}
+.dz-door-t {
+  font: 700 1.08rem / 1.25 var(--display);
+}
+.dz-door-s {
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+.dz-door-tag {
+  justify-self: start;
+  margin-top: 4px;
+}
+@media (min-width: 1000px) {
+  .dz-panel {
+    padding: 18px 20px 22px;
+    border: 1px solid var(--rule);
+    border-radius: 18px;
+  }
+  .dz-panel-plan {
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--rule));
+  }
+  .dz-panel-breakout {
+    border-color: color-mix(in srgb, var(--amber) 30%, var(--rule));
+  }
 }
 
 /* ---------- small phones ---------- */

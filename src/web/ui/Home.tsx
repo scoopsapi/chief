@@ -190,7 +190,7 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onHow, onDanger, si
             </p>
             <a
               className="btn home-plan-go"
-              href="/danger"
+              href="/danger/plan"
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey) return;
                 e.preventDefault();

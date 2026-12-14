@@ -111,6 +111,61 @@ function PlanDoor({ facts }: { facts: PlansPublic | null | undefined }) {
   return <p className="dz-na">Sign in with your wallet to set a plan.</p>;
 }
 
+/** The same door in a few words, for the signed-out tile and the plan panel's tag. Null until the facts have answered. */
+function planDoorTag(facts: PlansPublic | null | undefined): string | null {
+  if (facts === undefined) return null;
+  if (facts && !facts.open) return "Not open yet";
+  if (facts && facts.taken !== null && facts.taken >= facts.cap) return "Full for now";
+  return "Open to anyone signed in";
+}
+
+const PANEL: Record<"plan" | "breakout", { label: string; icon: "receipt" | "activity" }> = {
+  plan: { label: "Your own rules", icon: "receipt" },
+  breakout: { label: "Copy a trader", icon: "activity" },
+};
+
+/**
+ * One of the two separate things the Danger Zone holds, framed apart from the other: a labelled header (what kind of
+ * thing it is, and who can use it when that is worth saying), then its chapter, whatever state that is in.
+ */
+function Panel({ kind, tag, children }: { kind: "plan" | "breakout"; tag?: string | null; children: ReactNode }) {
+  return (
+    <div className={`dz-panel dz-panel-${kind}`}>
+      <p className="dz-panel-h">
+        <span className="ico ico-cobalt">
+          <Icon name={PANEL[kind].icon} />
+        </span>
+        <span className="dz-panel-k">{PANEL[kind].label}</span>
+        {tag && <span className="dz-panel-tag">{tag}</span>}
+      </p>
+      {children}
+    </div>
+  );
+}
+
+/** Signed out: the two things side by side, each with what it is and who can use it; a tap goes to its panel. */
+function Door({ id, title, line, tag, onOpen }: { id: "plan" | "breakout"; title: string; line: string; tag: string | null; onOpen: (s: DangerSub) => void }) {
+  return (
+    <a
+      className={`c-card dz-door dz-door-${id}`}
+      href={DANGER_PATH[id]}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        onOpen(id);
+      }}
+    >
+      <span className="dz-door-k">{PANEL[id].label}</span>
+      <span className="dz-door-t">{title}</span>
+      <span className="dz-door-s">{line}</span>
+      {tag && <span className="pill dz-door-tag">{tag}</span>}
+      <span className="dz-card-open" aria-hidden="true">
+        <Icon name="chevron" />
+      </span>
+    </a>
+  );
+}
+
 function Loading({ id, title, error, retry }: { id: string; title: string; error: string | null; retry: () => void }) {
   return (
     <section id={id} className="dz-chapter" aria-label={title} aria-busy={!error}>
@@ -430,7 +485,11 @@ export function DangerZone({
             Danger Zone
           </h1>
           <p className="dz-na">Sign in with your wallet to use the Danger Zone.</p>
-          <p className="dz-small muted">Breakout's public record is below; following it is invite-only for now.</p>
+          <p className="dz-small muted">Two separate things live here. Both are shown below; Breakout's public record needs no sign-in.</p>
+          <div className="dz-cards dz-doors">
+            <Door id="plan" title="Set your plan" line="Rules you write, carried out for you from an account your wallet owns." tag={planDoorTag(plansFacts)} onOpen={onOpen} />
+            <Door id="breakout" title="Follow Breakout" line="Each new trade of Breakout, an AI trader by Bumpwise Traders, copied into an account your wallet owns." tag="Invite-only for now" onOpen={onOpen} />
+          </div>
         </section>
       ) : fState === undefined || pState === undefined ? (
         <section className="dz-overview" aria-busy="true">
@@ -442,11 +501,27 @@ export function DangerZone({
       ) : (
         <Overview follow={fState ?? null} plan={pState ?? null} onOpen={onOpen} />
       )}
-      <div className="dz-chapters">
-        {breakout}
-        {planNode}
-      </div>
+      {/* Said before the two panels, where it explains them. */}
       <p className="dz-closing">Each account is separate: its own money, its own key, its own limits. Your wallet owns both and is the only one that can take money out.</p>
+      <div className="dz-chapters">
+        {signedOut ? (
+          <>
+            <Panel kind="plan" tag={planDoorTag(plansFacts)}>
+              {planNode}
+            </Panel>
+            <Panel kind="breakout" tag="Invite-only for now">
+              {breakout}
+            </Panel>
+          </>
+        ) : (
+          <>
+            <Panel kind="breakout" tag={fState && !fState.allowed ? "Invite-only for now" : null}>
+              {breakout}
+            </Panel>
+            <Panel kind="plan">{planNode}</Panel>
+          </>
+        )}
+      </div>
 
       {sheet?.kind === "setup" && sheet.feature === "breakout" && fState && followActions && (
         <SetupSheet feature="breakout" open onClose={close} state={fState} actions={followActions} reload={() => void follow.reload()} />

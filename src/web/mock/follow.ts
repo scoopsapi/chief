@@ -145,7 +145,7 @@ function journal(now: number): JournalEntry[] {
     j(424, "SELL_PART", "sell", "landed", now - 6 * H + 30_000, "MOSSY", 2.4, "Breakout sold half; so did the copy.", sig("sell-part-424")),
     j(424, "BUY", "buy", "landed", now - 20 * H + 35_000, "MOSSY", 5, null, sig("buy-424")),
     j(421, "SELL_ALL", "sell", "landed", now - 1.7 * D + 50_000, "PIXL", 4.26, null, sig("sell-421")),
-    j(421, "SELL_ALL", "sell", "failed", now - 1.7 * D + 20_000, "PIXL", null, "Solana refused the first try: the price moved past the slippage limit, so nothing changed hands. Tried again 30 s later.", sig("sell-421-try1")),
+    j(421, "SELL_ALL", "sell", "failed", now - 1.7 * D + 20_000, "PIXL", null, "Solana refused the first try: the price moved further than the limit allows, so nothing changed hands. Tried again 30 s later.", sig("sell-421-try1")),
     j(421, "BUY", "buy", "landed", now - 2.8 * D + 30_000, "PIXL", 5, null, sig("buy-421")),
     j(418, "BUY", "buy", "skipped", now - 3.9 * D + 10_000, "KELPY", null, "Skipped: the $15 daily limit was already used by the two buys before it."),
     j(415, "SELL_ALL", "sell", "landed", now - 4.6 * D + 45_000, "ZAPR", 3.82, null, sig("sell-415")),
