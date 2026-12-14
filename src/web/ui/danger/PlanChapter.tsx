@@ -93,7 +93,8 @@ export function PlanBetaFacts({ facts }: { facts: PlansPublic | null | undefined
   );
 }
 
-const EXAMPLES = ["Sell all of JUP if it trades at or under $0.18.", "Take profit: sell half of a token when it's up 40% from what the plan paid.", "Buy $5 of JTO every Monday at 9:00 AM."];
+/** Sample plan rules: shown before a plan exists, on /danger signed out, and on the home page. */
+export const PLAN_EXAMPLES = ["Sell all of JUP if it trades at or under $0.18.", "Take profit: sell half of a token when it's up 40% from what the plan paid.", "Buy $5 of JTO every Monday at 9:00 AM."];
 
 export function PlanChapter({
   state,
@@ -161,7 +162,7 @@ export function PlanChapter({
             <>
               <p className="dz-small muted">Rules like these, written in a form or in your own words:</p>
               <ul className="c-card flush dz-examples">
-                {EXAMPLES.map((e) => (
+                {PLAN_EXAMPLES.map((e) => (
                   <li key={e}>{e}</li>
                 ))}
               </ul>

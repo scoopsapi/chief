@@ -9,6 +9,7 @@ import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PLAN_ACCOUNT_CAP_DEFAULT, PLAN_MAX_DEPOSIT_USD, PLANS_PUBLIC_TTL_S, type PlansPublic } from "../../src/core/follow/contract";
+import { PLAN_EXAMPLES } from "../../src/web/ui/danger/PlanChapter";
 import { PUBLIC_RECORD_PER_NETWORK_HOUR } from "../../src/core/follow/publicRecord";
 import { shardName, windowOf } from "../../src/worker/limits";
 import { SAFE_CLAIM } from "./support/danger-page";
@@ -137,6 +138,8 @@ describe.skipIf(!chrome.available)("the beta's facts on the Danger Zone page, ph
   it("open, signed out: how to start, and the facts (7 accounts at most, 2 taken)", async () => {
     await signedOut(chiefs.open);
     expect(await plan().locator(".dz-na").innerText()).toBe("Sign in with your wallet to set a plan.");
+    // What a plan is, before any sign-in: the plan page's own sample rules.
+    expect(await plan().locator(".dz-examples li").allInnerTexts()).toEqual([...PLAN_EXAMPLES]);
     expect(await block().locator(".dz-beta-h").innerText()).toBe("A beta, built for a hackathon");
     expect(await blockLines()).toEqual(["Open to at most 7 plan accounts, 2 taken so far.", ...common]);
     expect(await block().innerText()).not.toMatch(SAFE_CLAIM);

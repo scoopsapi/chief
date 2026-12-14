@@ -23,6 +23,7 @@ No wallet, no sign-in, no key. The examples are real public wallets, so their fi
 | [A tokenized stock](https://chief.bumpwise.trade/?w=845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv) | What it paid for the stock tokens it bought against what they're worth now, and a card with the issuer, the price against CoinGecko's price for the stock, and whether the US market is open. |
 | [The run console](https://chief.bumpwise.trade/?inside=1&w=2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15) | Every CoinGecko, Helius and Claude call behind that look, with its status, time and cost (on Dec 12: "63 calls · CoinGecko 20 cr · Helius 3 cr"). Turn on **Sources** in the header to trace a number to its call. |
 | [Any wallet](https://chief.bumpwise.trade): paste an address | Yours or anyone's, read-only, in about 25 seconds; three a day without signing in. |
+| [Set your plan](https://chief.bumpwise.trade/danger?mock=1) (optional, real money; this link shows sample data) | Chief carrying out your own rules, written in a form or in your own words, from an account your wallet owns (at most $100 during the beta). The sample shows a running plan: each rule written out exactly as Chief reads it, what it has done, and every trade tied to the rule behind it. The real page is [/danger](https://chief.bumpwise.trade/danger). |
 
 **Chief's own check (Dec 12, 2026).** We ran Chief's code on 50 public Solana wallets: the four example wallets of
 the time and 46 found through recent trades in CoinGecko pools. 13 traded like bots and 7 were nearly empty, which left

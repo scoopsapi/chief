@@ -1,20 +1,24 @@
 // The signed-out home: connect (one button per wallet found, or "Open in Phantom / Solflare") and "See an example
 // wallet" as equal buttons, the three named examples under them, "look first" (paste any wallet), and a real finding
-// from the default example wallet (with when, and "See this wallet"). The Danger Zone is not offered here: a newcomer's
-// page is about watching a wallet. It stays one link away in the footer (/danger), and the one Solana line about its
-// guard program links to /how#how-solana.
+// from the default example wallet (with when, and "See this wallet"), shown in a phone frame. Below the first screen,
+// after the benefits: "Set your plan", the one way Chief acts for you (sample rules, its limits, the guard, a link to
+// /danger). The first screen stays about watching a wallet.
 import { useEffect, useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
-import { exampleWallets, WALLET_LOGO, walletLogo } from "../config";
-import { isAddress } from "./format";
+import { DEMO_TITLE, exampleWallets, sampleFor, WALLET_LOGO, walletLogo } from "../config";
+import { isAddress, money, shortAddr } from "./format";
 import { LimitNote } from "./Limits";
 import { Icon } from "./icons";
-import { ChiefMark, Skeleton } from "./kit";
+import { Change, ChiefMark, Skeleton, TokenLogo } from "./kit";
 import { withDollars } from "./Headline";
 import { madeAt } from "../limits";
 import { initialState } from "../mock/data";
 import { isTouch } from "./Chrome";
+import { splitHoldings } from "./spam";
+import type { HoldingRow, Portfolio } from "../../core/types";
+import { PLAN_EXAMPLES } from "./danger/PlanChapter";
+import { PLAN_MAX_DEPOSIT_USD } from "../../core/follow/contract";
 
 type Props = {
   wallets: Wallet[];
@@ -24,13 +28,14 @@ type Props = {
   onConnect: () => void;
   /** Opens /how, at a section when one is named. */
   onHow: (section?: string) => void;
+  onDanger: () => void;
   signInError: string | null;
   signingIn: string | null;
   /** The address asked for a page that doesn't exist. */
   notFound?: boolean;
 };
 
-export function Home({ wallets, onOpen, onSignIn, onConnect, onHow, signInError, signingIn, notFound }: Props) {
+export function Home({ wallets, onOpen, onSignIn, onConnect, onHow, onDanger, signInError, signingIn, notFound }: Props) {
   const [paste, setPaste] = useState("");
   const [pasteErr, setPasteErr] = useState<string | null>(null);
   const links = inWalletLinks(location.href.replace(/#.*$/, ""));
@@ -157,20 +162,49 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onHow, signInError,
             Chief reads your wallet straight from Solana. Every action it suggests is a Solana transaction, built and simulated first, that you sign in your own wallet.
           </Benefit>
         </div>
-        {/* Exact to README "How Solana is used": the swap guard is on mainnet with its upgrade authority removed. */}
-        <p className="home-solana">
-          The optional auto-trading for experienced users runs through a guard program on Solana mainnet whose code can no longer be changed.{" "}
+        {/* Set your plan: the one way Chief acts for you, below the first screen and apart from it. The $100 is
+            PLAN_MAX_DEPOSIT_USD; the rules are the plan page's own samples. Exact to README "How Solana is used": the
+            swap guard is on mainnet with its upgrade authority removed. */}
+        <section className="c-card home-plan" aria-labelledby="home-plan-h">
+          <p className="home-plan-k">Optional · real money · a beta</p>
+          <h2 id="home-plan-h" className="home-plan-h">
+            Set your plan: your own rules, carried out for you
+          </h2>
+          <p className="home-plan-s">Write rules in a form or in your own words. Chief shows you how it read each one, and nothing runs until you turn it on.</p>
+          <ul className="home-plan-rules">
+            {PLAN_EXAMPLES.map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+          <p className="home-plan-g">
+            It trades from a separate account your wallet owns, holding at most ${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key can only buy and sell; only your wallet can take money out. Chief charges no fee. Not audited: you can lose what you put in.
+          </p>
+          <p className="home-solana">
+            Every swap passes a guard program on Solana mainnet whose code can no longer be changed.{" "}
+            <a
+              href="/how#how-solana"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                e.preventDefault();
+                onHow("how-solana");
+              }}
+            >
+              How Chief uses Solana
+            </a>
+          </p>
           <a
-            href="/how#how-solana"
+            className="btn home-plan-go"
+            href="/danger"
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey) return;
               e.preventDefault();
-              onHow("how-solana");
+              onDanger();
             }}
           >
-            How Chief uses Solana
+            Set your plan in the Danger Zone
+            <Icon name="chevron" />
           </a>
-        </p>
+        </section>
         <p className="trust">
           <span>Only your wallet can take money out</span>
           <span>Chief charges no fees</span>
@@ -196,13 +230,18 @@ function Benefit({ icon, title, children }: { icon: "eye" | "spark" | "shield"; 
 }
 
 /** The home page's real finding, as GET /api/public/example-finding answers it (worker/index.ts exampleFinding). */
-type ExampleFinding = { wallet: string; line: string; at: string | null };
+type ExamplePortfolio = Pick<Portfolio, "asOf" | "valueUsd" | "change24hPct"> & { holdings: HoldingRow[]; hidden?: HoldingRow[] };
+type ExampleFinding = { wallet: string; line: string; at: string | null; portfolio?: ExamplePortfolio | null };
+
+/** How many holdings the phone lists: what fits under the finding. */
+const PHONE_ROWS = 4;
 
 /** Under ?mock=1 the hero shows the sample demo's own finding, said to be sample data. */
 function mockFinding(): ExampleFinding | null {
   const demo = exampleWallets(true).demo;
   const f = initialState(demo).findings;
-  return f?.items[0] ? { wallet: demo, line: f.items[0].line, at: f.at } : null;
+  const s = initialState(demo);
+  return f?.items[0] ? { wallet: demo, line: f.items[0].line, at: f.at, portfolio: s.portfolio ?? null } : null;
 }
 
 /**
@@ -224,19 +263,54 @@ function RealFinding({ onOpen }: { onOpen: (address: string, kind: "demo" | "sam
     };
   }, [mock]);
   const { demo } = exampleWallets();
-  // A phone frame around the real card: the look of the app, with nothing in it made up.
+  // The wallet as its own page shows it: the same split (hidden tokens out of the total and its change, never listed).
+  const split = f?.portfolio ? splitHoldings({ ...f.portfolio, more: { count: 0, valueUsd: 0 }, unpriced: 0, callIds: [] }) : null;
+  const total = split?.totalUsd ?? null;
+  const chg = split?.changePct ?? null;
+  const today = total !== null && chg !== null ? total - total / (1 + chg / 100) : null;
+  const rows = (split?.shown ?? []).filter((h) => h.valueUsd !== null).slice(0, PHONE_ROWS);
+  const title = f ? (f.wallet === demo ? DEMO_TITLE : (sampleFor(f.wallet)?.title ?? "An example wallet")) : null;
+  // A phone frame around the real wallet: the look of the app, with nothing in it made up.
   return (
     <div className="rf-phone">
       <div className="phone">
         <div className="screen">
           <span className="rf-notch" aria-hidden="true" />
+          {/* A phone's status bar: decoration only, so the frame reads as a phone. */}
+          <div className="rf-status" aria-hidden="true">
+            <span className="rf-time">9:41</span>
+            <span className="rf-sys">
+              <svg viewBox="0 0 18 12" width="17" height="11">
+                <rect x="0" y="8" width="3" height="4" rx="1" />
+                <rect x="5" y="5.5" width="3" height="6.5" rx="1" />
+                <rect x="10" y="3" width="3" height="9" rx="1" />
+                <rect x="15" y="0" width="3" height="12" rx="1" />
+              </svg>
+              <svg viewBox="0 0 16 12" width="15" height="11">
+                <path d="M8 11.5 5.6 9a3.4 3.4 0 0 1 4.8 0zM3.4 6.8a6.5 6.5 0 0 1 9.2 0l-1.4 1.4a4.5 4.5 0 0 0-6.4 0zM1 4.4a9.9 9.9 0 0 1 14 0l-1.4 1.4a7.9 7.9 0 0 0-11.2 0z" />
+              </svg>
+              <span className="rf-batt">
+                <span />
+              </span>
+            </span>
+          </div>
           <div className="pv-top" aria-hidden="true">
             <span className="pv-brand">
               <ChiefMark size={22} />
               <span>chief</span>
             </span>
-            <span className="rf-tag">{mock ? "Sample" : "Example wallet"}</span>
+            {f ? <span className="rf-acct">{shortAddr(f.wallet)}</span> : <span className="rf-tag">{mock ? "Sample" : "Example wallet"}</span>}
           </div>
+          {f && total !== null && (
+            <div className="rf-wallet">
+              <p className="rf-kick">
+                Example: {title!.toLowerCase()}
+                {mock ? " (sample data)" : ""}
+              </p>
+              <p className="rf-total">{money(total)}</p>
+              <p className="rf-chg">{chg !== null ? <Change usd={today} pct={chg} suffix="today" /> : " "}</p>
+            </div>
+          )}
           <figure className="c-card real-finding" aria-busy={f === undefined}>
             {f === undefined ? (
               <Skeleton kind="lines" count={3} label="Loading a finding from an example wallet" />
@@ -261,16 +335,34 @@ function RealFinding({ onOpen }: { onOpen: (address: string, kind: "demo" | "sam
               </>
             )}
           </figure>
-          {/* Blank rows where the holdings list would be: shapes only, no numbers. */}
-          <div className="rf-rows" aria-hidden="true">
-            {[0, 1, 2, 3].map((i) => (
-              <span key={i} className="rf-row">
-                <span className="rf-dot" />
-                <span className="rf-bar" />
-                <span className="rf-bar rf-bar-s" />
-              </span>
-            ))}
-          </div>
+          {rows.length > 0 ? (
+            <div className="rf-holds">
+              <p className="rf-holds-h">What it holds</p>
+              <ul>
+                {rows.map((h) => (
+                  <li key={h.mint} className="rf-hold">
+                    <TokenLogo symbol={h.symbol} mint={h.mint} src={h.imageUrl} size="sm" />
+                    <span className="rf-hold-n">{h.symbol ?? shortAddr(h.mint)}</span>
+                    <span className="rf-hold-v">
+                      {money(h.valueUsd)}
+                      {h.change24hPct !== null && <Change pct={h.change24hPct} />}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            /* Blank rows where the holdings list would be: shapes only, no numbers. */
+            <div className="rf-rows" aria-hidden="true">
+              {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                <span key={i} className="rf-row">
+                  <span className="rf-dot" />
+                  <span className="rf-bar" />
+                  <span className="rf-bar rf-bar-s" />
+                </span>
+              ))}
+            </div>
+          )}
           <span className="rf-home" aria-hidden="true" />
         </div>
       </div>

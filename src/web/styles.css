@@ -3109,40 +3109,130 @@
   }
 }
 
-/* The real finding inside a phone frame: the picture of the app the home page had, with a real finding in it. */
+/* The real finding inside a phone frame: the picture of the app the home page had, with a real finding in it. A
+   phone's proportions (about 9 by 19.5), a bezel with a lit edge, side buttons, the island, a status bar and the home
+   bar; everything but the card is decoration. */
 .rf-phone {
   display: grid;
   justify-items: center;
+  padding: 0 6px;
 }
 .rf-phone .phone {
-  width: min(360px, 100%);
+  position: relative;
+  width: min(310px, 84vw);
+  aspect-ratio: 9 / 19.5;
+  padding: 11px;
+  border-radius: 50px;
+  background: linear-gradient(145deg, #2c2c2a, #111110 45%, #1d1d1b);
+  box-shadow:
+    inset 0 0 0 1.5px #4a4a47,
+    inset 0 0 0 4px #141413,
+    0 30px 60px -18px rgba(20, 20, 19, 0.45),
+    0 12px 24px -12px rgba(20, 20, 19, 0.3);
+}
+/* Side buttons: power on the right, the action button and volume on the left. */
+.rf-phone .phone::before,
+.rf-phone .phone::after {
+  content: "";
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: #2a2a28;
+}
+.rf-phone .phone::before {
+  right: -3px;
+  top: 27%;
+  height: 74px;
+}
+.rf-phone .phone::after {
+  left: -3px;
+  top: 19%;
+  height: 26px;
+  box-shadow:
+    0 46px 0 0 #2a2a28,
+    0 46px 0 0 #2a2a28,
+    0 100px 0 0 #2a2a28;
 }
 .rf-phone .screen {
   position: relative;
-  gap: 14px;
-  padding: 30px 14px 26px;
-  grid-template-rows: auto auto 1fr;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 40px;
+  overflow: hidden;
+  gap: 12px;
+  padding: 12px 12px 26px;
+  grid-template-rows: auto auto auto 1fr;
+  align-content: start;
 }
 .rf-notch {
   position: absolute;
-  top: 9px;
+  top: 10px;
   left: 50%;
-  width: 84px;
-  height: 20px;
-  margin-left: -42px;
+  width: 92px;
+  height: 26px;
+  margin-left: -46px;
   border-radius: 999px;
-  background: #141413;
+  background: #0c0c0b;
+}
+.rf-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 26px;
+  padding: 0 14px 0 20px;
+  color: var(--ink);
+}
+.rf-time {
+  font: 650 0.82rem / 1 var(--display);
+  letter-spacing: -0.01em;
+}
+.rf-sys {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.rf-sys svg {
+  fill: currentColor;
+}
+.rf-batt {
+  position: relative;
+  display: inline-block;
+  width: 22px;
+  height: 11px;
+  border: 1px solid currentColor;
+  border-radius: 3.5px;
+  opacity: 0.9;
+}
+.rf-batt::after {
+  content: "";
+  position: absolute;
+  right: -3.5px;
+  top: 3px;
+  width: 1.5px;
+  height: 4px;
+  border-radius: 0 1px 1px 0;
+  background: currentColor;
+}
+.rf-batt > span {
+  position: absolute;
+  inset: 1.5px;
+  right: 5px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.rf-phone .pv-top {
+  padding: 0 4px;
 }
 .rf-home {
   position: absolute;
-  bottom: 9px;
+  bottom: 8px;
   left: 50%;
-  width: 110px;
-  height: 4px;
-  margin-left: -55px;
+  width: 116px;
+  height: 5px;
+  margin-left: -58px;
   border-radius: 999px;
   background: var(--ink);
-  opacity: 0.25;
+  opacity: 0.3;
 }
 .rf-rows {
   display: grid;
@@ -3177,16 +3267,165 @@
 }
 .rf-phone .real-finding {
   max-width: none;
-  padding: 18px 16px 16px;
+  padding: 16px 14px 14px;
+  gap: 8px;
+}
+.rf-phone .rf-k {
+  font-size: 0.72rem;
 }
 .rf-phone .rf-line {
-  font-size: 1.12rem;
+  font-size: 1.04rem;
+}
+.rf-phone .rf-at {
+  font-size: 0.8rem;
 }
 @media (min-width: 960px) {
   .home-top .rf-phone {
     align-self: start;
   }
-  .rf-phone .screen {
-    min-height: 540px;
-  }
+}
+
+/* Set your plan on the home page: below the first screen, the one way Chief acts for you. */
+.home-plan {
+  display: grid;
+  gap: 10px;
+  padding: 22px 22px 20px;
+}
+.home-plan-k {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+.home-plan-h {
+  margin: 0;
+  font: 750 1.35rem / 1.25 var(--display);
+  letter-spacing: -0.02em;
+}
+.home-plan-s,
+.home-plan-g {
+  margin: 0;
+  color: var(--ink-2);
+}
+.home-plan-g {
+  font-size: 0.92rem;
+}
+.home-plan-rules {
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.home-plan-rules li {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  font-size: 0.95rem;
+}
+.home-plan-go {
+  justify-self: start;
+  margin-top: 4px;
+}
+.home-plan-go svg {
+  width: 16px;
+  height: 16px;
+}
+.rf-phone .rf-go {
+  white-space: nowrap;
+}
+/* The example wallet inside the phone: its header, total and today's change, and its largest holdings. */
+.rf-acct {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--card);
+  font: 600 0.7rem var(--mono);
+  color: var(--ink-2);
+}
+.rf-wallet {
+  display: grid;
+  gap: 2px;
+  padding: 2px 4px 0;
+}
+.rf-kick {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+.rf-total {
+  margin: 0;
+  font: 800 2rem / 1.1 var(--display);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.rf-chg {
+  margin: 0;
+  font-size: 0.8rem;
+}
+.rf-holds {
+  display: grid;
+  gap: 6px;
+  padding: 2px 4px 0;
+}
+.rf-holds-h {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.rf-holds ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+}
+.rf-hold {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 0;
+  border-top: 1px solid var(--rule);
+}
+.rf-hold:first-child {
+  border-top: 0;
+}
+.rf-hold-n {
+  font-weight: 650;
+  font-size: 0.9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rf-hold-v {
+  display: grid;
+  justify-items: end;
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.rf-hold-v .chg {
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+/* The list runs on past the bottom of the screen, as a scrolling list does: it fades out under the home bar. */
+.rf-phone .screen::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 64px;
+  background: linear-gradient(to bottom, transparent, var(--bg) 70%);
+  pointer-events: none;
+}
+.rf-home {
+  z-index: 1;
 }

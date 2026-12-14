@@ -1,11 +1,15 @@
 // The home page's hero is a real finding, never made-up numbers: the default example wallet's headline finding, said
 // to be from a real wallet Chief watches, with when Chief made it and "See this wallet". The Worker serves it from the
 // example agents' saved state only (GET /api/public/example-finding): it starts no look, calls no outside service, and
-// is cached for minutes. (home-front.e2e.ts has the neutral line shown before any example has a finding.)
+// is cached for minutes. The card sits in a phone picture of that wallet as its own page shows it: the same total, the
+// same change today and its largest holdings, from the same saved state, never made up. (home-front.e2e.ts has the
+// neutral line shown before any example has a finding.)
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET } from "../../src/web/config";
 import { headlineOf, type Finding } from "../../src/web/findings";
+import { money, shortAddr } from "../../src/web/ui/format";
+import { splitHoldings } from "../../src/web/ui/spam";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { ordinaryTrader } from "./support/trading";
@@ -71,8 +75,15 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     const maxAge = Number(r.headers.get("cache-control")?.match(/^public, max-age=(\d+)$/)?.[1]);
     expect(maxAge).toBeGreaterThan(290);
     expect(maxAge).toBeLessThanOrEqual(300);
-    const body = (await r.json()) as { finding: { wallet: string; line: string; at: string | null } | null };
-    expect(body.finding).toEqual({ wallet: DEMO_WALLET, line: top, at: expect.any(String) });
+    const body = (await r.json()) as { finding: { wallet: string; line: string; at: string | null; portfolio: { valueUsd: number | null; change24hPct: number | null; holdings: { mint: string; valueUsd: number | null }[] } | null } | null };
+    expect(body.finding).toEqual({ wallet: DEMO_WALLET, line: top, at: expect.any(String), portfolio: expect.any(Object) });
+    // The portfolio is the saved one: the same total, change and holdings, and nothing the picture has no use for.
+    const saved = s.portfolio!;
+    const sent = body.finding!.portfolio!;
+    expect(sent.valueUsd).toBe(saved.valueUsd);
+    expect(sent.change24hPct).toBe(saved.change24hPct);
+    expect(sent.holdings.map((h) => [h.mint, h.valueUsd])).toEqual(saved.holdings.map((h) => [h.mint, h.valueUsd]));
+    expect(JSON.stringify(sent)).not.toMatch(/callIds|maxSellRaw|avgBuyUsd":\d/);
     // A look reads the wallet's accounts from Helius and writes a run; the read did neither. (The price watch may poll
     // CoinGecko on its own meanwhile, so that service is not counted here.)
     expect(world.since(mark, "helius")).toEqual([]);
@@ -92,10 +103,25 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     // On the first screen of a desktop.
     const box = (await card.boundingBox())!;
     expect(box.y + box.height).toBeLessThanOrEqual(900);
-    // Beside the headline, its top level with the hero's first line, never low beside the space under it (Dec 12).
+    // The phone it sits in is beside the headline, its top level with the hero's first line, never low beside the
+    // space under it (Dec 12).
+    const phone = (await page.locator(".rf-phone .phone").boundingBox())!;
     const hero = (await page.locator(".home-hero").boundingBox())!;
-    expect(Math.abs(box.y - hero.y)).toBeLessThanOrEqual(4);
-    expect(box.y).toBeLessThan((await page.locator(".home-h").boundingBox())!.y + 40);
+    expect(Math.abs(phone.y - hero.y)).toBeLessThanOrEqual(4);
+    expect(phone.y).toBeLessThan((await page.locator(".home-h").boundingBox())!.y + 40);
+    // The phone shows this wallet as its own page does: the same total and change (hidden tokens left out), its short
+    // address, and its largest holdings with their values.
+    const split = splitHoldings(saved);
+    const screen = page.locator(".rf-phone .screen");
+    expect(await screen.locator(".rf-acct").innerText()).toBe(shortAddr(DEMO_WALLET));
+    expect(await screen.locator(".rf-kick").innerText()).toBe("Example: an active trader");
+    expect(await screen.locator(".rf-total").innerText()).toBe(money(split.totalUsd));
+    const shown = split.shown.filter((h) => h.valueUsd !== null).slice(0, 4);
+    expect(shown.length).toBeGreaterThan(0);
+    const listed = screen.locator(".rf-hold");
+    expect(await listed.count()).toBe(shown.length);
+    expect(await listed.locator(".rf-hold-n").allInnerTexts()).toEqual(shown.map((h) => h.symbol ?? shortAddr(h.mint)));
+    for (let i = 0; i < shown.length; i++) expect(await listed.nth(i).locator(".rf-hold-v").innerText()).toContain(money(shown[i]!.valueUsd));
     await card.getByRole("button", { name: "See this wallet" }).click();
     await page.waitForURL((u) => u.searchParams.get("w") === DEMO_WALLET);
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });

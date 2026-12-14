@@ -6,7 +6,7 @@ import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { headlineOf } from "../web/findings";
-import type { ChiefState } from "../core/types";
+import type { ChiefState, HoldingRow, Portfolio } from "../core/types";
 import { heliusRpcUrl, noDataKeys, type AppEnv } from "./env";
 import { createSolanaRpc, getBase58Encoder, type Signature } from "@solana/kit";
 import { MEMO_PROGRAM } from "../core/solana";
@@ -462,8 +462,29 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
     return new Response("Not found", { status: 404 });
 }
 
-/** The home page's real finding: which example it is from, its line, and when the agent made it. */
-export type ExampleFinding = { wallet: string; line: string; at: string | null };
+/** The home page's real finding: which example it is from, its line, and when the agent made it, with that wallet's
+ * saved portfolio (its total, today's change and its holdings, hidden ones apart) for the phone picture around it. */
+export type ExampleFinding = { wallet: string; line: string; at: string | null; portfolio: ExamplePortfolio | null };
+export type ExamplePortfolio = Pick<Portfolio, "asOf" | "valueUsd" | "change24hPct"> & { holdings: HoldingRow[]; hidden?: HoldingRow[] };
+
+/** The fields the home page's picture uses (and the spam split needs): never the trade-only ones or the call ids. */
+const slimRow = (h: HoldingRow): HoldingRow => ({
+  mint: h.mint,
+  symbol: h.symbol,
+  name: h.name,
+  amount: h.amount,
+  priceUsd: h.priceUsd,
+  valueUsd: h.valueUsd,
+  change24hPct: h.change24hPct,
+  avgBuyUsd: null,
+  vsBuyPct: null,
+  ...(h.native ? { native: true } : {}),
+  ...(h.imageUrl ? { imageUrl: h.imageUrl } : {}),
+  ...(h.reserveUsd !== undefined ? { reserveUsd: h.reserveUsd } : {}),
+  ...(h.coinListed !== undefined ? { coinListed: h.coinListed } : {}),
+});
+const examplePortfolio = (p: Portfolio | null | undefined): ExamplePortfolio | null =>
+  p ? { asOf: p.asOf, valueUsd: p.valueUsd, change24hPct: p.change24hPct, holdings: p.holdings.map(slimRow), ...(p.hidden ? { hidden: p.hidden.map(slimRow) } : {}) } : null;
 /** Kept this long per Worker instance (and by browsers and Cloudflare's cache, by the response's own header). */
 const EXAMPLE_FINDING_TTL_S = 300;
 /** A failed read, or no example with a finding saved yet (a fresh deploy): kept only this long, so the real one shows soon. */
@@ -490,7 +511,7 @@ async function exampleFinding(env: AppEnv): Promise<Response> {
         const h = headlineOf(saved);
         const top = h && !h.quiet ? h.items[0] : undefined;
         if (top) {
-          finding = { wallet, line: top.line, at: top.at ?? h?.at ?? null };
+          finding = { wallet, line: top.line, at: top.at ?? h?.at ?? null, portfolio: examplePortfolio(saved.portfolio) };
           break;
         }
       }

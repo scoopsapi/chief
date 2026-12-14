@@ -21,7 +21,7 @@ import { Icon } from "../icons";
 import { BreakoutChapter, breakoutState, PublicBreakout } from "./Breakout";
 import { money, signedMoney, signedPct } from "./parts";
 import { planValue } from "./Plan";
-import { PlanBetaFacts, PlanChapter, planState } from "./PlanChapter";
+import { PlanBetaFacts, PlanChapter, planState, PLAN_EXAMPLES } from "./PlanChapter";
 import { ManageSheet, RuleSheet, SetupSheet, type Feature, type ManageStart } from "./Sheets";
 
 export type DangerSub = "home" | "breakout" | "plan";
@@ -386,6 +386,14 @@ export function DangerZone({
           Set your plan
         </h2>
         <p className="dz-ch-line">Your own rules (stop-losses, take-profits, dip buys, weekly buys), carried out from an account your wallet owns.</p>
+        <div className="dz-intro">
+          <p className="dz-small muted">Rules like these, written in a form or in your own words:</p>
+          <ul className="c-card flush dz-examples">
+            {PLAN_EXAMPLES.map((e) => (
+              <li key={e}>{e}</li>
+            ))}
+          </ul>
+        </div>
         <PlanDoor facts={plansFacts} />
         <PlanBetaFacts facts={plansFacts} />
       </section>

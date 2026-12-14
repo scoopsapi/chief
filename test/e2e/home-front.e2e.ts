@@ -1,11 +1,13 @@
 // The home page's front door, in Chrome: "See an example wallet" is a button the same size as the connect button, right
 // under it, at a desktop with no wallet (Connect on your phone), a phone (Open in Phantom / Solflare) and a desktop with a
-// wallet found; the three named examples are visible choices, each saying what it shows; the Danger Zone is not on the
-// page at all (Dec 12: judges read its card as noise for a newcomer), only the footer's link to /danger; and the hero's
-// picture is never made up: with no example finding saved yet, it is a neutral line.
+// wallet found; the three named examples are visible choices, each saying what it shows; "Set your plan" sits below the
+// first screen (Dec 13: plans had no place a judge would find them), never on it; and the hero's picture is never made
+// up: with no example finding saved yet, it is a neutral line.
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../../src/web/config";
+import { PLAN_MAX_DEPOSIT_USD } from "../../src/core/follow/contract";
+import { PLAN_EXAMPLES } from "../../src/web/ui/danger/PlanChapter";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
 import { installWallet } from "./support/fake-wallet";
@@ -120,20 +122,31 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     await exampleBesideConnect("Connect Test Wallet");
   });
 
-  it("no Danger Zone card on the home page: only the footer's link, which still opens /danger", async () => {
+  it("Set your plan, below the first screen: what it is, the sample rules, its limits and risk, and a button to /danger", async () => {
     for (const [w, h] of [
       [1440, 900],
       [375, 812],
     ] as const) {
       await open(w, h);
       expect(await page.locator("a.dz-invite").count()).toBe(0);
-      expect(await page.locator("main").getByText("Danger Zone", { exact: false }).count()).toBe(0);
-      expect(await page.locator('main a[href="/danger"]').count()).toBe(0);
+      const sec = page.locator("section.home-plan");
+      expect(await sec.count()).toBe(1);
+      // Never on the first screen: it starts below the fold.
+      const top = await sec.evaluate((e) => e.getBoundingClientRect().top + scrollY);
+      expect(top).toBeGreaterThan(h);
     }
-    const link = page.locator('footer a[href="/danger"]');
-    expect(await link.count()).toBe(1);
-    expect(await link.innerText()).toBe("Danger Zone");
-    await link.click();
+    const sec = page.locator("section.home-plan");
+    expect(await sec.locator(".home-plan-k").innerText()).toMatch(/^optional · real money · a beta$/i);
+    expect(await sec.locator("h2").innerText()).toBe("Set your plan: your own rules, carried out for you");
+    expect(await sec.locator(".home-plan-rules li").allInnerTexts()).toEqual([...PLAN_EXAMPLES]);
+    expect(await sec.locator(".home-plan-g").innerText()).toBe(
+      `It trades from a separate account your wallet owns, holding at most $${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key can only buy and sell; only your wallet can take money out. Chief charges no fee. Not audited: you can lose what you put in.`,
+    );
+    const go = sec.locator("a.home-plan-go");
+    expect(await go.getAttribute("href")).toBe("/danger");
+    expect(await go.innerText()).toBe("Set your plan in the Danger Zone");
+    expect(await page.locator('footer a[href="/danger"]').innerText()).toBe("Danger Zone");
+    await go.click();
     await page.waitForURL((u) => u.pathname === "/danger");
   });
 
@@ -143,10 +156,10 @@ describe.skipIf(!chrome.available)("the home page's front door", { timeout: 120_
     const sign = page.locator(".benefit", { hasText: "On Solana, and you sign" });
     expect(await sign.locator(".benefit-s").innerText()).toBe("Chief reads your wallet straight from Solana. Every action it suggests is a Solana transaction, built and simulated first, that you sign in your own wallet.");
     const line = page.locator("p.home-solana");
-    expect(await line.innerText()).toBe("The optional auto-trading for experienced users runs through a guard program on Solana mainnet whose code can no longer be changed. How Chief uses Solana");
-    // Inside the first two screens of a desktop.
+    expect(await line.innerText()).toBe("Every swap passes a guard program on Solana mainnet whose code can no longer be changed. How Chief uses Solana");
+    // Inside the first three screens of a desktop, in the Set your plan section.
     const box = (await line.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(1800);
+    expect(box.y + box.height).toBeLessThanOrEqual(2700);
     await line.getByRole("link", { name: "How Chief uses Solana" }).click();
     await page.waitForURL((u) => u.pathname === "/how" && u.hash === "#how-solana");
     const sec = page.locator("section#how-solana");
