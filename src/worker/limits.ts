@@ -85,7 +85,7 @@ export const LABELS: Record<LimitKey, string> = {
   wallet_sign_ins: "Sign-ins of your wallet",
   run_now: "Run now on your wallet",
   why: "Why? on different holdings",
-  order_preview: "Different orders read",
+  order_preview: "Different alerts read",
   receipt: "Receipt checks",
   trade_quote: "Trade quotes",
   card_build: "Cards built to sign",

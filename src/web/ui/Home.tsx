@@ -166,44 +166,49 @@ export function Home({ wallets, onOpen, onSignIn, onConnect, onHow, onDanger, si
             PLAN_MAX_DEPOSIT_USD; the rules are the plan page's own samples. Exact to README "How Solana is used": the
             swap guard is on mainnet with its upgrade authority removed. */}
         <section className="c-card home-plan" aria-labelledby="home-plan-h">
-          <p className="home-plan-k">Optional · real money · a beta</p>
-          <h2 id="home-plan-h" className="home-plan-h">
-            Set your plan: your own rules, carried out for you
-          </h2>
-          <p className="home-plan-s">Write rules in a form or in your own words. Chief shows you how it read each one, and nothing runs until you turn it on.</p>
-          <ul className="home-plan-rules">
-            {PLAN_EXAMPLES.map((e) => (
-              <li key={e}>{e}</li>
-            ))}
-          </ul>
-          <p className="home-plan-g">
-            It trades from a separate account your wallet owns, holding at most ${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key trades inside that account and can't take money out; only your wallet can. Chief charges no fee. Not audited: you can lose what you put in.
-          </p>
-          <p className="home-solana">
-            Every swap passes a guard program on Solana mainnet whose code can no longer be changed.{" "}
+          <div className="home-plan-text">
+            <p className="home-plan-k">Optional · real money · a beta</p>
+            <h2 id="home-plan-h" className="home-plan-h">
+              Set your plan: your own rules, carried out for you
+            </h2>
+            <p className="home-plan-s">Write rules in a form or in your own words. Chief shows you how it read each one, and nothing runs until you turn it on.</p>
+            <p className="home-plan-g">
+              It trades from a separate account your wallet owns, holding at most ${PLAN_MAX_DEPOSIT_USD} during the beta. Its trading key trades inside that account and can't take money out; only your wallet can. Chief charges no fee. Not audited: you can lose what you put in.
+            </p>
+            <p className="home-solana">
+              Every swap passes a guard program on Solana mainnet whose code can no longer be changed.{" "}
+              <a
+                href="/how#how-solana"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+                  e.preventDefault();
+                  onHow("how-solana");
+                }}
+              >
+                How Chief uses Solana
+              </a>
+            </p>
             <a
-              href="/how#how-solana"
+              className="btn home-plan-go"
+              href="/danger"
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey) return;
                 e.preventDefault();
-                onHow("how-solana");
+                onDanger();
               }}
             >
-              How Chief uses Solana
+              Set your plan in the Danger Zone
+              <Icon name="chevron" />
             </a>
-          </p>
-          <a
-            className="btn home-plan-go"
-            href="/danger"
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-              e.preventDefault();
-              onDanger();
-            }}
-          >
-            Set your plan in the Danger Zone
-            <Icon name="chevron" />
-          </a>
+          </div>
+          <div className="home-plan-side">
+            <p className="home-plan-rules-h">Rules like these</p>
+            <ul className="home-plan-rules">
+              {PLAN_EXAMPLES.map((e) => (
+                <li key={e}>{e}</li>
+              ))}
+            </ul>
+          </div>
         </section>
         <p className="trust">
           <span>Only your wallet can take money out</span>

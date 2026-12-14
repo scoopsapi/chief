@@ -1446,6 +1446,12 @@
   color: var(--up);
   font-weight: 700;
 }
+@media (max-width: 599px) {
+  .trust {
+    flex-direction: column;
+    gap: 6px;
+  }
+}
 /* ---------- a wallet: someone else's, read-only ---------- */
 .look-banner {
   display: grid;
@@ -3062,6 +3068,15 @@
   font-size: 0.92rem;
   color: var(--ink-2);
 }
+.activity-line .ico {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.activity-line .ico svg {
+  width: 17px;
+  height: 17px;
+}
 
 /* The home page's real finding: from the default example wallet, with when, and a way in. */
 .real-finding {
@@ -3267,16 +3282,18 @@
 }
 .rf-phone .real-finding {
   max-width: none;
-  padding: 16px 14px 14px;
-  gap: 8px;
+  padding: 14px 14px 12px;
+  gap: 7px;
 }
 .rf-phone .rf-k {
-  font-size: 0.72rem;
+  font-size: 0.64rem;
+  letter-spacing: 0.03em;
 }
 /* Seven lines at most inside the picture, so a long finding never pushes the button under the screen's fade; the
    wallet's own page has the whole line. */
 .rf-phone .rf-line {
-  font-size: 1.04rem;
+  font-size: 1rem;
+  line-height: 1.36;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 7;
@@ -3292,11 +3309,18 @@
   }
 }
 
-/* Set your plan on the home page: below the first screen, the one way Chief acts for you. */
+/* Set your plan on the home page: below the first screen, the one way Chief acts for you. On a desktop the words sit
+   beside the sample rules; on a phone the rules follow the words. */
 .home-plan {
   display: grid;
-  gap: 10px;
+  gap: 18px;
+  margin-top: 14px;
   padding: 22px 22px 20px;
+}
+.home-plan-text {
+  display: grid;
+  gap: 10px;
+  align-content: start;
 }
 .home-plan-k {
   margin: 0;
@@ -3310,6 +3334,7 @@
   margin: 0;
   font: 750 1.35rem / 1.25 var(--display);
   letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 .home-plan-s,
 .home-plan-g {
@@ -3319,19 +3344,44 @@
 .home-plan-g {
   font-size: 0.92rem;
 }
+.home-plan-side {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.home-plan-rules-h {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
 .home-plan-rules {
-  margin: 2px 0;
+  margin: 0;
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .home-plan-rules li {
-  padding: 9px 12px;
-  border-radius: 10px;
+  position: relative;
+  padding: 11px 14px 11px 34px;
+  border-radius: 12px;
   background: var(--bg);
   border: 1px solid var(--rule);
   font-size: 0.95rem;
+  line-height: 1.4;
+}
+.home-plan-rules li::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 1.1em;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 .home-plan-go {
   justify-self: start;
@@ -3341,8 +3391,20 @@
   width: 16px;
   height: 16px;
 }
+@media (min-width: 960px) {
+  .home-plan {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 44px;
+    align-items: center;
+    padding: 30px 32px;
+  }
+}
 .rf-phone .rf-go {
   white-space: nowrap;
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 0.9rem;
+  margin-top: 2px;
 }
 /* The example wallet inside the phone: its header, total and today's change, and its largest holdings. */
 .rf-acct {

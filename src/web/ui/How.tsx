@@ -28,7 +28,7 @@ export function How({ me, onDanger }: { me: string | null; onOpen?: (wallet: str
           Chief looks at your wallet every 4 hours. Between looks it keeps an eye on prices, and a move of {MOVE_PCT}% or more within {WINDOW_MIN} minutes wakes it at once.
         </Step>
         <Step icon="spark" t="It explains">
-          When something moves, it checks the trades, the biggest holders, the news, the token's sector and its liquidity, and tells you why in a sentence.
+          When something moves, it checks the trades, the biggest holders, the news, the token's sector and the money in its market, and tells you why in a sentence.
         </Step>
         <Step icon="bell" t="It suggests">
           Only when something needs you: an old permission that can still move your tokens, a position falling apart, SOL stuck in empty accounts, or one of your own alerts.

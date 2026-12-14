@@ -141,7 +141,7 @@ export function kelpyInsightCard(wallet: string, at: number, movedAt: number): C
         id: "liquidity",
         title: "Liquidity",
         status: "ok",
-        finding: "Its main pool lost 46% of its liquidity in 24 hours.",
+        finding: "The money in its main market fell 46% in 24 hours.",
         facts: [fact("f5", "pool liquidity lost in 24 hours", -46, "pct", "46%", ["cg-6", "cg-8"], at)],
       },
       {
@@ -164,8 +164,8 @@ export function kelpyInsightCard(wallet: string, at: number, movedAt: number): C
     body: "Your $109.20 of KELPY can exit to USDC now with at most 1% slippage; Jupiter quotes 0.4% price impact.",
     facts: [
       fact("f1", "your position", 109.2, "usd", "$109.20", ["cg-4", "cg-2"], at),
-      fact("f2", "our slippage cap", 1, "pct", "1%", [], at, true),
-      fact("f3", "price impact Jupiter quotes", 0.4, "pct", "0.4%", ["jup-1"], at),
+      fact("f2", "the most the price may move against you (our limit)", 1, "pct", "1%", [], at, true),
+      fact("f3", "how far this sale moves the price (Jupiter's quote)", 0.4, "pct", "0.4%", ["jup-1"], at),
     ],
     action: { type: "swap_to_usdc", mint: KELPY_MINT, amountRaw: "52000000000", decimals: 6, maxSlippageBps: 100 },
     sale: { mint: KELPY_MINT, symbol: "KELPY", amount: 52_000, usd: 109.2 },

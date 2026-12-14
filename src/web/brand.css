@@ -555,6 +555,18 @@ h4 {
 .foot-links button:hover {
   text-decoration: underline;
 }
+/* On a phone the three links stack, one to a line: side by side they wrapped two and one. */
+@media (max-width: 419px) {
+  .foot-links {
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+  }
+  .foot-links a,
+  .foot-links button {
+    min-height: 40px;
+  }
+}
 /* "Powered by CoinGecko API" with CoinGecko's own logo, unaltered (their attribution guide). */
 .cg-powered {
   display: inline-flex;
@@ -1058,6 +1070,12 @@ details.fold > summary .fold-sum {
   font-size: 0.86rem;
   margin-left: auto;
   text-align: right;
+}
+/* With a value, the title takes the free space, so the value sits flush right beside the chevron (the chevron's own
+   auto margin would otherwise share that space and leave the value mid-row). */
+details.fold > summary:not(.has-peek) > span:first-child:not(:only-child) {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .fold-in {
   padding: 4px 0 12px;

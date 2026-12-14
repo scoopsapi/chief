@@ -31,7 +31,7 @@ export const RULE_TYPES = ["max_share", "drawdown_from_cost", "gain_from_cost", 
 export const SUPPORTED_ORDERS =
   "I can keep orders like these: keep a token or a category (such as meme coins) under a share of your wallet; flag a token that falls or rises a set percent from what you paid; keep at least some SOL for fees; or flag a token you hold going under or over a price.";
 
-const TRY_LATER = "I couldn't read your order right now. Please try again later.";
+const TRY_LATER = "I couldn't read your alert right now. Please try again later.";
 
 export const ORDER_PROMPT = `You turn one standing order, written by the owner of a Solana wallet, into exactly one rule from a fixed list, or you refuse.
 
