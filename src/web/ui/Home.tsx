@@ -10,7 +10,7 @@ import { exampleWallets, WALLET_LOGO, walletLogo } from "../config";
 import { isAddress } from "./format";
 import { LimitNote } from "./Limits";
 import { Icon } from "./icons";
-import { Skeleton } from "./kit";
+import { ChiefMark, Skeleton } from "./kit";
 import { withDollars } from "./Headline";
 import { madeAt } from "../limits";
 import { initialState } from "../mock/data";
@@ -224,30 +224,56 @@ function RealFinding({ onOpen }: { onOpen: (address: string, kind: "demo" | "sam
     };
   }, [mock]);
   const { demo } = exampleWallets();
+  // A phone frame around the real card: the look of the app, with nothing in it made up.
   return (
-    <figure className="c-card real-finding" aria-busy={f === undefined}>
-      {f === undefined ? (
-        <Skeleton kind="lines" count={3} label="Loading a finding from an example wallet" />
-      ) : f ? (
-        <>
-          <figcaption className="rf-k">{mock ? "From a sample wallet (sample data)" : "From a real wallet Chief watches"}</figcaption>
-          <p className="rf-line">{withDollars(f.line)}</p>
-          {f.at && <p className="rf-at">Chief's look from {madeAt(f.at)}</p>}
-          <button type="button" className="btn btn-primary rf-go" onClick={() => onOpen(f.wallet, f.wallet === demo ? "demo" : "sample")}>
-            See this wallet
-            <Icon name="chevron" />
-          </button>
-        </>
-      ) : (
-        <>
-          <figcaption className="rf-k">What Chief does</figcaption>
-          <p className="rf-line">Chief reads every holding, every 4 hours, and says plainly what changed and why.</p>
-          <button type="button" className="btn rf-go" onClick={() => onOpen(demo, "demo")}>
-            Open the example wallet
-            <Icon name="chevron" />
-          </button>
-        </>
-      )}
-    </figure>
+    <div className="rf-phone">
+      <div className="phone">
+        <div className="screen">
+          <span className="rf-notch" aria-hidden="true" />
+          <div className="pv-top" aria-hidden="true">
+            <span className="pv-brand">
+              <ChiefMark size={22} />
+              <span>chief</span>
+            </span>
+            <span className="rf-tag">{mock ? "Sample" : "Example wallet"}</span>
+          </div>
+          <figure className="c-card real-finding" aria-busy={f === undefined}>
+            {f === undefined ? (
+              <Skeleton kind="lines" count={3} label="Loading a finding from an example wallet" />
+            ) : f ? (
+              <>
+                <figcaption className="rf-k">{mock ? "From a sample wallet (sample data)" : "From a real wallet Chief watches"}</figcaption>
+                <p className="rf-line">{withDollars(f.line)}</p>
+                {f.at && <p className="rf-at">Chief's look from {madeAt(f.at)}</p>}
+                <button type="button" className="btn btn-primary rf-go" onClick={() => onOpen(f.wallet, f.wallet === demo ? "demo" : "sample")}>
+                  See this wallet
+                  <Icon name="chevron" />
+                </button>
+              </>
+            ) : (
+              <>
+                <figcaption className="rf-k">What Chief does</figcaption>
+                <p className="rf-line">Chief reads every holding, every 4 hours, and says plainly what changed and why.</p>
+                <button type="button" className="btn rf-go" onClick={() => onOpen(demo, "demo")}>
+                  Open the example wallet
+                  <Icon name="chevron" />
+                </button>
+              </>
+            )}
+          </figure>
+          {/* Blank rows where the holdings list would be: shapes only, no numbers. */}
+          <div className="rf-rows" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <span key={i} className="rf-row">
+                <span className="rf-dot" />
+                <span className="rf-bar" />
+                <span className="rf-bar rf-bar-s" />
+              </span>
+            ))}
+          </div>
+          <span className="rf-home" aria-hidden="true" />
+        </div>
+      </div>
+    </div>
   );
 }
