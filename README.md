@@ -9,9 +9,9 @@ once when something in it moves sharply. A beta, built for the CoinGecko API × 
 (Consumer Apps).
 
 **Live:** https://chief.bumpwise.trade · **Demo video:** https://youtu.be/R8Xa3Zh64KQ  
-**No wallet?** [See an example](https://chief.bumpwise.trade/?w=2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15): a real,
-active memecoin trader's wallet, read-only. On Dec 12 it opened with: *"In the last 30 days this wallet put $4,626 into
-tokens after they had dropped well below its earlier buy. Those buys are worth $1,308 now."*
+**No wallet?** [See an example](https://chief.bumpwise.trade/?w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q): a real
+wallet holding a spread of well-known Solana tokens, read-only. On Dec 13 it opened with: *"This wallet paid about
+$26,153 for what it bought and still holds of 22 tokens, at its average buy prices. That is worth $21,101 now (−19%)."*
 
 ## Judges: 2 minutes
 
@@ -19,9 +19,9 @@ No wallet, no sign-in, no key. The examples are real public wallets, so their fi
 
 | Open | What to look for |
 |---|---|
-| [The default example](https://chief.bumpwise.trade/?w=2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15) | The line under the total: the wallet's strongest finding, in dollars. Then **Why it moved** on a holding that has a line under it: the cause, and everything Chief checked. |
+| [The default example](https://chief.bumpwise.trade/?w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | The line under the total: the wallet's strongest finding, in dollars. Then tap **Why it moved** on a holding: the cause when Chief found one, and everything it checked. Its trading habits are beside it, in dollars. |
 | [A tokenized stock](https://chief.bumpwise.trade/?w=845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv) | What it paid for the stock tokens it bought against what they're worth now, and a card with the issuer, the price against CoinGecko's price for the stock, and whether the US market is open. |
-| [The run console](https://chief.bumpwise.trade/?inside=1&w=2yhkZpKMvDtv2HBu8cc8qnhHuxeUtANXFKFtefChwN15) | Every CoinGecko, Helius and Claude call behind that look, with its status, time and cost (on Dec 12: "63 calls · CoinGecko 20 cr · Helius 3 cr"). Turn on **Sources** in the header to trace a number to its call. |
+| [The run console](https://chief.bumpwise.trade/?inside=1&w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | Every CoinGecko, Helius and Claude call behind that look, with its status, time and cost (on Dec 13: "70 calls · CoinGecko 20 cr · Helius 3 cr · Claude $0.012"). Turn on **Sources** in the header to trace a number to its call. |
 | [Any wallet](https://chief.bumpwise.trade): paste an address | Yours or anyone's, read-only, in about 25 seconds; three a day without signing in. |
 | [Chief acting, with sample data](https://chief.bumpwise.trade/?mock=1): tap **See an example wallet** | What Chief does once a wallet is yours, shown on made-up holdings with every signature simulated and nothing sent: tap **Trade** on a holding for a swap that is quoted and checked before you would sign, open **Alerts** for alerts written in plain words beside what Chief read each one as, and open the cards that need the owner. |
 | [Set your plan](https://chief.bumpwise.trade/danger?mock=1) (optional, real money; this link shows sample data) | Chief carrying out your own rules, written in a form or in your own words, from an account your wallet owns (at most $100 during the beta). The sample shows a running plan: each rule written out exactly as Chief reads it, what it has done, and every trade tied to the rule behind it. The real page is [/danger](https://chief.bumpwise.trade/danger). |
@@ -51,17 +51,17 @@ rule on those 30 wallets' records.
 
 ## Screenshots
 
-From the live site, signed out, Dec 12, 2026 (wallet addresses blurred).
+From the live site, signed out, Dec 13, 2026 (wallet addresses blurred).
 
-![The home page: "Know what's happening in your wallet, and why", the buttons to connect on a phone or see an example wallet, the sample wallets by what Chief finds in them, and beside the headline a card "From a real wallet Chief watches" with that wallet's finding: it put $4,626 into tokens after they had dropped well below its earlier buy, and those buys are worth $1,308 now](docs/screenshots/2-home.png)
+![The home page: "Know what's happening in your wallet, and why", the buttons to connect on a phone or see an example wallet, the sample wallets by what Chief finds in them, and beside the headline a phone showing the default example as its own page does: its total, today's change, the card "From a real wallet Chief watches" with its finding (it paid about $26,153 for what it still holds of 22 tokens, worth $21,101 now), and its largest holdings](docs/screenshots/2-home.png)
 
 <p>
-<img src="docs/screenshots/1-phone-example.png" alt="The default example on a phone: an active trader's wallet, read-only, then its strongest finding in large type: in the last 30 days it put $4,626 into tokens after they had dropped well below its earlier buy, and those buys are worth $1,308 now; then a token's move with its cause, a costly habit in dollars, and Chief caught this: two sharp moves caught within 15 minutes, each with its cause" width="320" />
+<img src="docs/screenshots/1-phone-example.png" alt="The default example on a phone: a mixed portfolio, read-only, its total and today's change, then its strongest finding in large type: it paid about $26,153 for what it bought and still holds of 22 tokens, and that is worth $21,101 now; then a card on the tokenized stock it holds while the US market is closed" width="320" />
 &nbsp;
 <img src="docs/screenshots/4-run-console.png" alt="The run console with ?inside=1: the look's five stages, then each call with its source (Helius, CoinGecko, Bumpwise), endpoint, status, time and age" width="300" />
 </p>
 
-![Why a holding moved: RAGEPROMPT, up 237% over the day. "Its market is brand new: its main trading pool opened about 2 hours ago, and prices in a market that new swing hard", then "It is trading very heavily: $808,797 changed hands in 24 hours, 22 times the $37,346 in its main trading pool", and What Chief checked: recent trades, holders, news, tokens like it and the money in its market](docs/screenshots/3-why.png)
+![Why a holding moved, on the One big bet example: WEN, up 7.9% over the day. "One wallet bought $2,939 net, 43% of the trading on its main market in 24 hours", "It moved alone: CoinGecko's Cat category moved +0.83%", what this wallet paid on average, and What Chief checked: recent trades, holders, news, its sector and its pool](docs/screenshots/3-why.png)
 
 ## What it does
 
@@ -122,7 +122,7 @@ The Danger Zone uses the same client and the same daily budget:
 | `/onchain/networks/solana/tokens/multi/{addresses}`, `/onchain/simple/.../token_price/{addresses}`, `/tokens/{address}/info`, `/pools/{pool}/ohlcv/hour` | The plan form's market panel: a token's name, logo, price and 7-day chart |
 
 Answers every wallet can share (token details, pools, the tokenized-stock directory) are cached in one Durable Object.
-On Dec 12 the default example's look made 63 calls and spent 20 CoinGecko credits; a cached answer costs none.
+On Dec 13 the default example's look made 70 calls and spent 20 CoinGecko credits; a cached answer costs none.
 
 ## How Solana is used
 
@@ -191,7 +191,7 @@ laptop on Dec 12:
 
 ```bash
 npm install                 # about 10 s
-npm test                    # about 14 s: 1,151 unit tests, no network
+npm test                    # about 14 s: 1,161 unit tests, no network
 cp .env.example .dev.vars   # leave it empty to try it; add keys for real data
 npm run dev                 # http://localhost:5173
 ```
@@ -217,7 +217,7 @@ For real data, each feature needs its key in `.dev.vars` ([.env.example](.env.ex
 Tests:
 
 ```bash
-npm test             # 1,151 unit tests, no network (9 more need live keys and are skipped)
+npm test             # 1,161 unit tests, no network (9 more need live keys and are skipped)
 npm run test:e2e     # 372 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
 npx tsc --noEmit     # type check
 npm run test:chain   # the Danger Zone on a local copy of mainnet (needs Docker: starts Surfpool, builds the guard)
@@ -232,6 +232,14 @@ This repository's first commit is Dec 2, 2026, and its whole history is here. Bu
 side (the agent, the brief, the why, the cards and their transactions, the Trade tab, standing orders, "Your
 trading", the watcher, limits and receipts, and the page), and the Danger Zone's app side (setup, the desks, plans
 and their rules, the owner's controls, the pages and their routes).
+
+**Dec 13** (live that day):
+- The home page shows the default example inside a phone, as that wallet's own page shows it: its total, today's
+  change, its strongest finding and its largest holdings, all from Chief's saved look, nothing made up.
+- Set your plan has a section on the home page, below the first screen, and its sample rules show on `/danger` before
+  any sign-in. An example wallet says what alerts are and how to set one.
+- A new default example: a mixed portfolio that holds its tokens. The Dec 12 default, an active trader, sold nearly
+  everything within a day.
 
 **Dec 12** (live that day), most of it from Chief's own evaluation of 50 real wallets:
 - Every wallet now opens with its strongest real finding, in dollars (`src/core/topFinding.ts`).
