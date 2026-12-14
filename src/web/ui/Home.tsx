@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import type { Wallet } from "../wallet";
 import { inWalletLinks } from "../wallet";
-import { DEMO_TITLE, exampleWallets, sampleFor, WALLET_LOGO, walletLogo } from "../config";
+import { demoTitle, exampleWallets, sampleFor, WALLET_LOGO, walletLogo } from "../config";
 import { isAddress, money, shortAddr } from "./format";
 import { LimitNote } from "./Limits";
 import { Icon } from "./icons";
@@ -269,7 +269,7 @@ function RealFinding({ onOpen }: { onOpen: (address: string, kind: "demo" | "sam
   const chg = split?.changePct ?? null;
   const today = total !== null && chg !== null ? total - total / (1 + chg / 100) : null;
   const rows = (split?.shown ?? []).filter((h) => h.valueUsd !== null).slice(0, PHONE_ROWS);
-  const title = f ? (f.wallet === demo ? DEMO_TITLE : (sampleFor(f.wallet)?.title ?? "An example wallet")) : null;
+  const title = f ? (f.wallet === demo ? demoTitle() : (sampleFor(f.wallet)?.title ?? "An example wallet")) : null;
   // A phone frame around the real wallet: the look of the app, with nothing in it made up.
   return (
     <div className="rf-phone">

@@ -116,7 +116,7 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     const split = splitHoldings(saved);
     const screen = page.locator(".rf-phone .screen");
     expect(await screen.locator(".rf-acct").innerText()).toBe(shortAddr(DEMO_WALLET));
-    expect(await screen.locator(".rf-kick").innerText()).toBe("Example: an active trader");
+    expect(await screen.locator(".rf-kick").innerText()).toBe("Example: one big bet");
     const phoneTotal = await screen.locator(".rf-total").innerText();
     expect(phoneTotal).toBe(money(split.totalUsd));
     // Today's change, in dollars and percent, when the saved look has one.
