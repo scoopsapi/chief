@@ -1,6 +1,17 @@
-# What changed, Dec 12 and Dec 13
+# What changed, Dec 12 to Dec 15
 
 Moved here from the README's "What's new since Dec 1".
+
+**Dec 15** (live that day), from an outside review of the code and the README:
+- Today's change in dollars is the sum of each holding's own change, so a holding with no 24-hour change adds nothing
+  to it, and a line under the total says how many holdings worth $1 or more were left out. Before, the day's percent
+  was applied to the whole total.
+- In sample data, a clean-up gives back only the accounts you picked, its receipt says it was simulated, and no made-up
+  signature links to a block explorer.
+- The Trade tab shows the token's price and how old that price is, and after a quote, the price that trade gives per
+  token.
+- The README's judges' table links each feature directly; the Danger Zone walkthroughs and the builder's real trades on
+  chain are in `docs/`.
 
 **Dec 13** (live that day):
 - The home page shows the default example inside a phone, as that wallet's own page shows it: its total, today's

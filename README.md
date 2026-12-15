@@ -68,7 +68,7 @@ copied 9 Breakout trades with real money ([on chain](docs/real-trades.md)).
 - More in `docs/`: [every feature, other services and how it's built](docs/features.md),
   [every CoinGecko endpoint](docs/coingecko.md), [Solana in full](docs/solana.md),
   [Set your plan](docs/set-your-plan.md) and [Follow Breakout](docs/follow-breakout.md) step by step,
-  [real trades on chain](docs/real-trades.md), [Dec 12 and 13 changes](docs/changelog.md),
+  [real trades on chain](docs/real-trades.md), [Dec 12 to 15 changes](docs/changelog.md),
   [limits in full](docs/limits.md), [deploying your own copy](docs/deploy.md),
   [HTTPS and browser protections](docs/security-headers.md), [receipts and the run fingerprint](docs/receipts.md),
   [the full shutdown plan](docs/shutdown.md)
@@ -204,7 +204,7 @@ laptop on Dec 12:
 
 ```bash
 npm install                 # about 10 s
-npm test                    # about 14 s: 1,161 unit tests, no network
+npm test                    # about 14 s: 1,186 unit tests, no network
 cp .env.example .dev.vars   # leave it empty to try it; add keys for real data
 npm run dev                 # http://localhost:5173
 ```
@@ -230,8 +230,8 @@ For real data, each feature needs its key in `.dev.vars` ([.env.example](.env.ex
 Tests:
 
 ```bash
-npm test             # 1,161 unit tests, no network (9 more need live keys and are skipped)
-npm run test:e2e     # 372 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
+npm test             # 1,186 unit tests, no network (9 more need live keys and are skipped)
+npm run test:e2e     # 387 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
 npx tsc --noEmit     # type check
 npm run test:chain   # the Danger Zone on a local copy of mainnet (needs Docker: starts Surfpool, builds the guard)
 ```
@@ -255,7 +255,7 @@ side (the agent, the brief, the why, the cards and their transactions, the Trade
 trading", the watcher, limits and receipts, and the page), and the Danger Zone's app side (setup, the desks, plans
 and their rules, the owner's controls, the pages and their routes).
 
-What changed on Dec 12 and 13, day by day: [docs/changelog.md](docs/changelog.md).
+What changed on Dec 12, 13 and 15, day by day: [docs/changelog.md](docs/changelog.md).
 
 Reused from the author's earlier private project of Nov 2026, "the follow build": a no-money test of following a trader
 from a Squads account, run only on a local copy of mainnet and never live.
