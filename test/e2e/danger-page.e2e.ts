@@ -235,7 +235,9 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
       if (n < 4) await expect.poll(() => steps.locator(".dz-step-status").nth(n - 1).textContent()).toBe("Confirmed");
     }
     await setup.getByText("Done: your follow account is set up on Solana").waitFor();
-    expect(await setup.locator('a[href^="https://solscan.io/tx/"]').count()).toBe(4);
+    // Sample data: the four made-up signatures are shown, never linked to Solscan, and the receipt says it was simulated.
+    expect(await setup.locator('a[href*="solscan.io/tx/"]').count()).toBe(0);
+    await setup.getByText("Sample data: signing is simulated and nothing is sent. Made-up signatures:", { exact: false }).waitFor();
     await setup.getByRole("button", { name: "Go to the account" }).click();
     await expect.poll(() => d.chapter("breakout").locator(".dz-ch-pill").textContent()).toBe("Following");
     // The setup's deposit is what was put in.
@@ -297,7 +299,8 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await sure().getByText("Both permissions freeze on chain", { exact: false }).waitFor();
     await sure().getByRole("button", { name: "Yes, stop all trading and sign" }).click();
     await controls.getByText("Done: all trading is stopped (the stop flag is raised)").waitFor();
-    expect(await controls.locator('.trade.done a[href^="https://solscan.io/tx/"]').count()).toBe(1);
+    expect(await controls.locator(".trade.done a").count()).toBe(0); // a made-up signature: no Solscan link
+    await controls.locator(".trade.done").getByText("Sample data: signing is simulated and nothing is sent. Made-up signature:", { exact: false }).waitFor();
     await d.chapter("breakout").getByRole("heading", { name: "Stopped" }).waitFor();
     await controls.getByRole("button", { name: "Resume trading" }).waitFor();
 
@@ -358,25 +361,26 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     // Totals: Breakout's 4 closed trades lost $40 on $1,000 (−4.0%); the 3 closed copies lost $1.21 on $15 (−8.1%).
     expect(await results.getByLabel("Breakout's total").textContent()).toMatch(/−\$40\.00.*−4\.0% on 4 closed trades of 6/);
     expect(await results.getByLabel("Your total").textContent()).toMatch(/−\$1\.21.*−8\.1% on 3 closed copies · 2 open · 1 missed/);
-    // A missed copy says why; a closed copy's numbers link to its transactions.
+    // A missed copy says why; a closed copy's numbers are shown (sample signatures are made up, so they aren't linked).
     await results.locator("tr.dz-missed").getByText("the $15 daily limit was already used", { exact: false }).waitFor();
     const glint = results.locator("tbody tr", { hasText: "GLINT" });
     expect(await glint.textContent()).toMatch(/\+\$41\.00 \(\+16\.4%\)/);
     // realizedUsd is proceeds: $5.71 came back on $5.00, so the result is +$0.71, never +$5.71.
-    const result = glint.locator("a", { hasText: "+$0.71 (+14.2%)" });
-    expect(await result.getAttribute("href")).toMatch(/^https:\/\/solscan\.io\/tx\//);
+    await glint.getByText("+$0.71 (+14.2%)").waitFor();
     expect(await glint.locator(".dz-back").textContent()).toMatch(/^\$5\.71 back: /);
     expect(await glint.textContent()).not.toContain("+$5.71");
-    expect(new Set(await glint.locator('a[href^="https://solscan.io/tx/"]').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href))).size).toBe(2); // the buy and the sale
+    expect(await glint.locator('a[href*="/tx/"]').count()).toBe(0);
+    expect(new Set(await glint.locator('span.mono[title$="(made up: sample data)"]').evaluateAll((ss) => ss.map((x) => x.getAttribute("title")))).size).toBe(2); // the buy and the sale
     // An open copy partly sold: no result yet, only what came back so far.
     const mossy = results.locator("tbody tr", { hasText: "MOSSY" });
     expect(await mossy.locator("td").nth(4).textContent()).toMatch(/^open\$2\.40 back so far: /);
-    // Every on-chain link goes to Solscan.
+    // Every on-chain link goes to Solscan; under sample data no made-up signature is linked at all.
     await d.fold("breakout", "All activity");
     await d.fold("breakout", "Account details");
     const hrefs = await page.locator(".danger a[href*='solscan']").evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).href));
-    expect(hrefs.length).toBeGreaterThan(20);
-    expect(hrefs.every((h) => /^https:\/\/solscan\.io\/(tx|account)\/[1-9A-HJ-NP-Za-km-z]{32,88}$/.test(h))).toBe(true);
+    expect(hrefs.length).toBeGreaterThan(0);
+    expect(hrefs.every((h) => /^https:\/\/solscan\.io\/account\/[1-9A-HJ-NP-Za-km-z]{32,88}$/.test(h))).toBe(true);
+    expect(await page.locator('.danger span.mono[title$="(made up: sample data)"]').count()).toBeGreaterThan(20);
   });
 
   it("the journal: newest first, a note is plain words (never an outcome), an unknown says to check Solscan", async () => {
@@ -396,7 +400,8 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     const first = page.locator(".dz-log-row").first();
     expect(await first.textContent()).toContain("Sell part TUNDR");
     await first.locator(".dz-pill-unknown").getByText("we couldn't confirm it went out, check Solscan").waitFor();
-    expect(await first.locator('a[href^="https://solscan.io/tx/"]').count()).toBe(1);
+    expect(await first.locator("a").count()).toBe(0); // its made-up signature is shown, not linked
+    expect(await first.locator('span.mono[title$="(made up: sample data)"]').count()).toBe(1);
     const note = page.locator(".dz-log-row").nth(1);
     expect(await note.textContent()).toMatch(/Note\s*Today's \$15 of buys is used up/);
     expect(await note.locator(".dz-pill, a").count()).toBe(0); // no outcome pill, no transaction
@@ -468,7 +473,8 @@ describe.skipIf(!chrome.available)("the Danger Zone page", () => {
     await controls.getByRole("button", { name: "Review" }).click();
     await sure().getByRole("button", { name: "Yes, add $25.00 and sign" }).click();
     await controls.getByText("Done: $25.00 of USDC added to the account").waitFor();
-    expect(await controls.locator('.trade.done a[href^="https://solscan.io/tx/"]').count()).toBe(1);
+    expect(await controls.locator(".trade.done a").count()).toBe(0); // a made-up signature: no Solscan link
+    await controls.locator(".trade.done").getByText("Sample data: signing is simulated and nothing is sent. Made-up signature:", { exact: false }).waitFor();
     await d.closeSheet();
     // Put in grows; the gain doesn't move; the chart marks it; the activity says so in plain words.
     await expect.poll(() => b.locator(".dz-value-flow").textContent()).toMatch(/^Put in \$75\.00/);

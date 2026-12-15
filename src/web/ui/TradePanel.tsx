@@ -44,7 +44,7 @@ function toRaw(text: string, decimals: number): string | null {
 }
 
 export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () => void; onBusy?: (busy: boolean) => void }) {
-  const { state, actions } = useChief();
+  const { state, actions, source } = useChief();
   const [side, setSide] = useState<"sell" | "buy">("sell");
   const [quote, setQuote] = useState<"SOL" | "USDC">("USDC");
   const [amount, setAmount] = useState("");
@@ -162,7 +162,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
   if (result && result.ok !== false) {
     return (
       <div className={`trade done${result.unknown ? " unknown" : ""}`} role="status">
-        <p className="trade-h">{result.unknown ? "We couldn't confirm it went out" : result.confirmed === false ? "Sent: waiting for Solana to confirm" : "Done: confirmed on Solana"}</p>
+        <p className="trade-h">{result.unknown ? "We couldn't confirm it went out" : result.confirmed === false ? "Sent: waiting for Solana to confirm" : source === "mock" ? "Done: simulated" : "Done: confirmed on Solana"}</p>
         <p className="trade-line">
           {result.unknown ? (
             <>It may have gone through. Check it on Solscan or in your wallet's activity before trading again. </>
@@ -173,9 +173,13 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
               {paren(getUsd)}.{" "}
             </>
           )}
-          <a href={result.solscan} target="_blank" rel="noreferrer">
-            View on Solscan ↗
-          </a>
+          {source === "mock" ? (
+            "Sample data: signing is simulated and nothing is sent."
+          ) : (
+            <a href={result.solscan} target="_blank" rel="noreferrer">
+              View on Solscan ↗
+            </a>
+          )}
         </p>
         <div className="card-actions">
           <button className="btn btn-block" onClick={onClose}>

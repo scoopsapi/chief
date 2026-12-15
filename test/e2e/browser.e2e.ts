@@ -293,6 +293,27 @@ describe.skipIf(!chrome.available)("the page, in Chrome, with a test wallet", ()
     expect(await page.locator("article.card").count()).toBe(0);
   });
 
+  it("sample data: the cleanup confirms only the accounts picked, says it was simulated, and links to no explorer", async () => {
+    await page.goto(`${chief.url.origin}/?mock=1`);
+    await page.getByRole("button", { name: /See an example wallet/ }).first().click();
+    await page.getByText("Mock mode is on (?mock=1)").waitFor();
+    await page.locator("details.fold summary", { hasText: "Get SOL back" }).click();
+    await page.getByRole("button", { name: "Review and get it back" }).click();
+    await page.getByRole("button", { name: "Review and pick" }).click();
+    // The reviewer's case: the five dust burns stay unticked, so 15 of the 20 accounts close.
+    await page.getByRole("button", { name: "Review 15 of 20" }).click();
+    const sum = (await page.locator(".confirm-sum strong").first().innerText()).trim();
+    expect(sum).toBe("0.0306 SOL");
+    await page.getByRole("button", { name: "Yes, close them" }).click();
+    const card = page.locator('article[aria-label^="Signed:"]').first();
+    await card.waitFor({ timeout: 20_000 });
+    const line = await card.locator(".done-line").innerText();
+    expect(line).toMatch(/^Simulated: \+0\.0306 SOL( \(\$[\d.,]+\))? back in your wallet\. Sample data: signing is simulated and nothing is sent\.$/);
+    expect(line).not.toContain("Confirmed on Solana");
+    expect(await card.locator("a").count()).toBe(0); // no Solscan link, no receipt page for a made-up run
+    expect(await page.locator('a[href*="solscan.io/tx/"]').count()).toBe(0);
+  });
+
   it("raised no page errors", () => {
     expect(errors).toEqual([]);
   });

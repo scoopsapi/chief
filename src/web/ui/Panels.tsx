@@ -40,7 +40,7 @@ function useTicker(target: number, duration = 1400) {
 }
 
 export function Counter() {
-  const { state } = useChief();
+  const { state, source } = useChief();
   const { sources } = useView();
   const lamports = state?.reclaimedLamports ?? 0;
   const shown = useTicker(lamports);
@@ -68,7 +68,9 @@ export function Counter() {
       {solPrice !== null && lamports > 0 && <p className="counter-usd">{money((lamports / LAMPORTS) * solPrice)} at today's price</p>}
       {sources && <span className="fact-src">our sum of your signed clean-ups (simulateTransaction + confirmed signature)</span>}
       <p className="counter-sub">
-        {lastSigned?.signature ? (
+        {lastSigned?.signature && source === "mock" ? (
+          "Sample data: signing is simulated and nothing is sent."
+        ) : lastSigned?.signature ? (
           <a href={solscanTx(lastSigned.signature)} target="_blank" rel="noreferrer">
             Last clean-up on Solscan ↗
           </a>
