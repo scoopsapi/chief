@@ -197,6 +197,11 @@ export type Portfolio = {
   asOf: string;
   valueUsd: number | null; // everything CoinGecko could price, SOL included
   change24hPct: number | null; // the priced holdings' value against 24 hours ago, from each one's 24-hour change
+  /** The same change in dollars: the sum of each counted holding's own, so a holding without a 24-hour change adds
+   * nothing (null when change24hPct is). Absent in looks stored before Dec 15. */
+  change24hUsd?: number | null;
+  /** How many counted holdings have no 24-hour change, so are left out of the change. Absent before Dec 15. */
+  noChange24h?: number;
   holdings: HoldingRow[]; // priced holdings, largest first (at most PORTFOLIO_ROWS)
   more: { count: number; valueUsd: number }; // priced holdings past the list
   unpriced: number; // tokens held that CoinGecko has no price for

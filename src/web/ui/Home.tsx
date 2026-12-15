@@ -235,7 +235,7 @@ function Benefit({ icon, title, children }: { icon: "eye" | "spark" | "shield"; 
 }
 
 /** The home page's real finding, as GET /api/public/example-finding answers it (worker/index.ts exampleFinding). */
-type ExamplePortfolio = Pick<Portfolio, "asOf" | "valueUsd" | "change24hPct"> & { holdings: HoldingRow[]; hidden?: HoldingRow[] };
+type ExamplePortfolio = Pick<Portfolio, "asOf" | "valueUsd" | "change24hPct" | "change24hUsd" | "noChange24h"> & { holdings: HoldingRow[]; hidden?: HoldingRow[] };
 type ExampleFinding = { wallet: string; line: string; at: string | null; portfolio?: ExamplePortfolio | null };
 
 /** How many holdings the phone lists: what fits under the finding. */
@@ -272,7 +272,7 @@ function RealFinding({ onOpen }: { onOpen: (address: string, kind: "demo" | "sam
   const split = f?.portfolio ? splitHoldings({ ...f.portfolio, more: { count: 0, valueUsd: 0 }, unpriced: 0, callIds: [] }) : null;
   const total = split?.totalUsd ?? null;
   const chg = split?.changePct ?? null;
-  const today = total !== null && chg !== null ? total - total / (1 + chg / 100) : null;
+  const today = split?.todayUsd ?? null;
   const rows = (split?.shown ?? []).filter((h) => h.valueUsd !== null).slice(0, PHONE_ROWS);
   const title = f ? (f.wallet === demo ? demoTitle() : (sampleFor(f.wallet)?.title ?? "An example wallet")) : null;
   // A phone frame around the real wallet: the look of the app, with nothing in it made up.
