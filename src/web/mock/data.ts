@@ -8,6 +8,7 @@ import type { CaughtItem, Finding, FindingKind } from "../findings";
 import { isDemoWallet, sampleFor } from "../config";
 import { money } from "../ui/format";
 import { decayingFeatureCalls, demoEvent, demoFeatureCalls, demoOrders, insightCard, KELPY_MINT, kelpyInsightCard, MOSSY, orderCard, PIXL_MINT, rwaCard, TSLAX_MINT } from "./features";
+import { mockWhys } from "./whys";
 
 export type Scenario = "demo" | "dusty" | "approval" | "decaying" | "pasted";
 
@@ -377,6 +378,8 @@ export function initialState(wallet: string, now = Date.now()): LiveState {
     timeline: timeline(now, event ? [first, event] : [first], s === "demo"),
     reclaimedLamports: 0,
     portfolio,
+    // "Why it moved" for every sample holding, answered at the holdings' look (the page never asks in mock mode).
+    whys: mockWhys(Date.parse(portfolio.asOf)),
     brief:
       s === "demo"
         ? mockBrief(now, total)
