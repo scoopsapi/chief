@@ -9,7 +9,8 @@ Moved here from the README's "What's new since Dec 1".
 - In sample data, a clean-up gives back only the accounts you picked, its receipt says it was simulated, and no made-up
   signature links to a block explorer.
 - The Trade tab shows the token's price and how old that price is, and after a quote, the price that trade gives per
-  token.
+  token. On your own wallet the price is read fresh when the tab opens (the watcher's, else one CoinGecko call); if
+  that fails, the last look's price is shown with its age.
 - The README's judges' table links each feature directly; the Danger Zone walkthroughs and the builder's real trades on
   chain are in `docs/`.
 

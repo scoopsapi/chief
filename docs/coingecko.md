@@ -9,7 +9,7 @@ and the run console lists each call under "Data by CoinGecko API".
 | Endpoint | What for |
 |---|---|
 | `/onchain/networks/solana/tokens/multi/{addresses}` | Price, liquidity and top pool of every token the wallet holds |
-| `/onchain/simple/networks/solana/token_price/{addresses}` | Price and 24-hour change for the holdings view, and the watcher's minute-by-minute checks (up to 100 tokens a call) |
+| `/onchain/simple/networks/solana/token_price/{addresses}` | Price and 24-hour change for the holdings view, the watcher's minute-by-minute checks (up to 100 tokens a call), and the Trade tab's fresh price when the watcher has none |
 | WebSocket `stream.coingecko.com/v1` (`OnchainSimpleTokenPrice`) | Live prices while the page is open |
 | `/onchain/wallets/{address}/pnl` | What the wallet paid for what it holds: the headline "paid against now" finding, "paid on average" in a holding's answer, standing orders like "tell me if it's down 50% from what I paid", and the all-time win rate in "Your trading" (only tokens bought and then sold, and only when CoinGecko's answer covers every token; otherwise that line is left out) |
 | `/onchain/wallets/{address}/pnl` with `sort=unrealized_pnl_usd_desc` | A second page, held tokens first, when the first page (best realized first) was partial and left out a token the wallet still holds: a busy wallet's holdings still get their buy price |
