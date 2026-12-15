@@ -2,7 +2,7 @@
 // 24-hour change. Also the compact record each run stores, so a later visit can say what changed since.
 import { heldUi, uiScale } from "./policy";
 import { cleanSymbol } from "./sanitize";
-import type { HoldingRow, Portfolio, WalletSnapshot } from "./types";
+import { DEFAULT_THRESHOLDS, type HoldingRow, type Portfolio, type WalletSnapshot } from "./types";
 import { hiddenReason, isSpam, thinMarketReason } from "./spam";
 
 export const WSOL = "So11111111111111111111111111111111111111112";
@@ -110,13 +110,14 @@ export function buildPortfolio(s: WalletSnapshot): Portfolio {
 
   // 24 hours ago, from each holding's own 24-hour change (holdings without one are left out of both sides).
   // The dollar change is each holding's own, summed before rounding: a holding without a change adds nothing to it.
+  // Those without one are counted for the page's line only when worth at least the dust rule's $1 (dust changes nothing).
   let now = 0;
   let then = 0;
   let usd = 0;
   let noChange = 0;
   for (const r of priced) {
     if (!finite(r.change24hPct) || r.change24hPct <= -100) {
-      noChange++;
+      if ((r.valueUsd as number) >= DEFAULT_THRESHOLDS.dustUsd) noChange++;
       continue;
     }
     now += r.valueUsd as number;
