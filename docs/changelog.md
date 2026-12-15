@@ -11,8 +11,12 @@ Moved here from the README's "What's new since Dec 1".
 - The Trade tab shows the token's price and how old that price is, and after a quote, the price that trade gives per
   token. On your own wallet the price is read fresh when the tab opens (the watcher's, else one CoinGecko call); if
   that fails, the last look's price is shown with its age.
-- The README's judges' table links each feature directly; the Danger Zone walkthroughs and the builder's real trades on
-  chain are in `docs/`.
+- In sample data, every holding answers "Why it moved": made-up numbers, judged by the same rules as a real wallet's.
+- A wallet's page shows all three of its findings under the total, and the link that opens the trading habits reads
+  "See trading habits".
+- A card whose figures are from an earlier look says how old they are on its face, not only under "Why?".
+- The README is a short page with three things to try first; everything else, the Danger Zone walkthroughs and the
+  builder's real trades on chain included, is in `docs/`.
 
 **Dec 13** (live that day):
 - The home page shows the default example inside a phone, as that wallet's own page shows it: its total, today's

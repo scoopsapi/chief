@@ -114,10 +114,10 @@ account are needed to try it: `npm run dev` runs the Worker and its Durable Obje
 
 ```bash
 npm install                 # about 10 s
-npm test                    # about 14 s: 1,204 unit tests, no network
+npm test                    # about 14 s: 1,213 unit tests, no network
 cp .env.example .dev.vars   # leave it empty to try it; add keys for real data
 npm run dev                 # http://localhost:5173
-npm run test:e2e            # 388 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
+npm run test:e2e            # 395 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
 ```
 
 Keys for real data, the other tests, and deploying your own copy: [docs/run-it-yourself.md](docs/run-it-yourself.md).
