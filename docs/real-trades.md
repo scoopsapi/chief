@@ -3,15 +3,16 @@
 Every Danger Zone trade is a public Solana transaction. The ones below are the builder's own Follow Breakout account,
 the account the signed-out [Danger Zone page](https://chief.bumpwise.trade/danger/breakout) shows ("The builder's own
 account follows Breakout live, with real money"): a Squads smart account whose money sits at
-[`EHKd…TsPB`](https://solscan.io/account/EHKdBj5vVsuMtMZrETTYqJQR2HdrFQxVAaV3s3LETsPB). $50 went in on Dec 4.
+[`EHKd…TsPB`](https://solscan.io/account/EHKdBj5vVsuMtMZrETTYqJQR2HdrFQxVAaV3s3LETsPB). $10 went in on Dec 4 at
+19:19 UTC, and $40 more on Dec 6 at 07:12 UTC, after the first copy below had bought and sold.
 
 Each trade below was read from mainnet on Dec 15, 2026, finalized and without error. In each one:
 
 - the only signer is the account's trading key, not the owner's wallet: Chief made the trade on its own;
 - Squads runs the swap through the account's permission, the [swap guard](../programs/swap-guard/README.md) checks it
   before and after, and Jupiter makes the swap (all three programs show in the transaction's log);
-- the memo reads `chief-follow:v1 trade=<id>`, where `<id>` is Breakout's own trade number in Bumpwise Traders'
-  public file (`bumpwise.dev/data/site.json`).
+- the memo reads `chief-follow:v1 trade=<id> t=<ticket>`, where `<id>` is Breakout's own trade number in Bumpwise
+  Traders' public file (`bumpwise.dev/data/site.json`) and `<ticket>` is a short id of Chief's own.
 
 Amounts are the USDC that left or came back to the account, before Solana's network fees (paid in SOL). Breakout's
 result is its own published one, on paper and before fees.
@@ -29,7 +30,7 @@ result is its own published one, on paper and before fees.
 | HYPE | [Dec 13, 06:06](https://solscan.io/tx/4U6dpndqu9hDJzdfGK9zHXg8ARjjaYejUDRMtHo3ECRVbHxLyJZifsvBG3xB4dnwdZUHkp5DNtN2sxvBDrqFsfWn) | $10.00 | [Dec 13, 18:06](https://solscan.io/tx/aGFjnDC1yXRKRupSXvP8VqxeSvU2XX27HAWfuco3oKq76vcFaNC7paHDzLKKtLr5RABYMzhhrRhPz168t6h72K1) | $9.94 | −0.6% | Time limit, −0.7% |
 
 In all: $80 of buys and $80.05 back, which is the "Put in $50.00 · now worth $50.05" the Danger Zone page shows.
-Each copy bought about two minutes after Breakout's own entry and sold about a minute after Breakout closed. Breakout
-published 18 trades over the same days; these are the 9 the account copied.
+Each copy bought 1.6 to 2.2 minutes after Breakout's own entry and sold 1.2 to 4.6 minutes after Breakout closed.
+Breakout opened 16 trades from Dec 6 to Dec 13 (UTC), the days these copies span; these are the 9 the account copied.
 
 No plan account's trades are listed: plans belong to the people who set them up, and Chief does not publish them.
