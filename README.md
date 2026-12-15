@@ -26,8 +26,8 @@ No wallet, no sign-in, no key. The examples are real public wallets, so their fi
 | [The run console](https://chief.bumpwise.trade/?inside=1&w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | Every CoinGecko, Helius and Claude call behind that look, with its status, time and cost (on Dec 13: "70 calls · CoinGecko 20 cr · Helius 3 cr · Claude $0.012"). Turn on **Sources** in the header to trace a number to its call. |
 | [Any wallet](https://chief.bumpwise.trade): paste an address | Yours or anyone's, read-only, in about 25 seconds; three a day without signing in. |
 | [Chief acting, with sample data](https://chief.bumpwise.trade/?mock=1): tap **See an example wallet** | What Chief does once a wallet is yours, shown on made-up holdings with every signature simulated and nothing sent: tap **Trade** on a holding for a swap that is quoted and checked before you would sign, open **Alerts** for alerts written in plain words beside what Chief read each one as, and open the cards that need the owner. |
-| [Memory](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | Tap **Not this one** on a card and pick why: Not now, Too small, Holding long term, Wrong. Code turns the answer into a rule for later cards (Holding long term: no exit or trim cards for that token for 30 days). **Got it** keeps an information card away until something on it changes. [More](docs/features.md) |
-| [Always watching](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | **Chief caught this**: the sharp moves the watcher caught between checks, each with its cause. Chief checks a connected wallet every 4 hours, reads prices every minute, and on a 12% move within 15 minutes looks into it at once (trades, holders, news, sector, pool). **Alerts**, your standing orders in plain words, are checked on every run. |
+| [Memory](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | Tap **Not this one** on a card: the sample asks what Chief should remember (Not now, Too small, Holding long term, Wrong). On a real wallet, code turns the answer into a rule for later cards (Holding long term: no exit or trim cards for that token for 30 days), and **Got it** keeps an information card away until something on it changes. [More](docs/features.md) |
+| [Always watching](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | **Chief caught this**: sharp moves Chief caught, with a cause where it found one (on the sample, "MOSSY +23% in 15 min" names the one wallet that bought; "BONK +9% in 30 min" gives none). On a real connected wallet Chief checks every 4 hours, reads prices every minute, and on a 12% move within 15 minutes looks into it at once (trades, holders, news, sector, pool). **Alerts**, your standing orders in plain words, are checked on every run. |
 | [CoinGecko changing a decision](docs/coingecko.md#where-coingeckos-data-changes-a-decision) | A trade from the Trade tab or a card, or a Danger Zone buy, is refused when Jupiter's quote is more than 10% from CoinGecko's price; an exit card needs warning signs read from CoinGecko; a token with no CoinGecko coin page and a near-empty market is left out of the total. The sample plan below shows a buy not made for this reason. |
 | [Set your plan](https://chief.bumpwise.trade/danger/plan?mock=1&plan=running) (optional, real money; this link shows sample data) | Chief carrying out your own rules, written in a form or in your own words, from an account your wallet owns (at most $100 during the beta). The sample shows a running plan: each rule written out exactly as Chief reads it, what it has done, and every trade tied to the rule behind it. Under **Latest**, a buy it skipped says why: "LUMEN's quote was 14% from CoinGecko's price, more than the 10% allowed, so nothing was bought." The real page is [/danger](https://chief.bumpwise.trade/danger). [Step by step](docs/set-your-plan.md) |
 | [Follow Breakout](https://chief.bumpwise.trade/danger/breakout) (invite-only, real money) | Breakout, an AI trader by Bumpwise Traders, and its public record on paper. Chief copies each new Breakout trade that clears its checks into an account your wallet owns; the builder's own account has done so with real money since Dec 4. [Step by step](docs/follow-breakout.md) |
@@ -137,7 +137,8 @@ flowchart LR
   W --> J["Jupiter: swap quotes"]
   B["Bumpwise Traders: market read, Breakout's trades"] --> W
   W -- "Danger Zone swaps, by the trading key" --> S["Squads smart account your wallet owns"]
-  S --> G["Swap guard"] --> JS["Jupiter swap"]
+  S -- "checks before and after" --> G["Swap guard"]
+  S -- "in between" --> JS["Jupiter swap"]
 ```
 
 ## How the CoinGecko API is used
@@ -193,8 +194,7 @@ program checks every swap, and the per-swap and daily limits and a stop flag liv
 [How Solana is used](#how-solana-is-used)). Only your wallet can take money out. Chief charges no fee. Not audited: you
 can lose what you put in.
 
-Step by step: [Set your plan](docs/set-your-plan.md) · [Follow Breakout](docs/follow-breakout.md) ·
-[the builder's real trades on chain](docs/real-trades.md).
+Step by step: [Set your plan](docs/set-your-plan.md) · [Follow Breakout](docs/follow-breakout.md) · [Real trades](docs/real-trades.md).
 
 ## Run it yourself
 
