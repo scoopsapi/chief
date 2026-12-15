@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { USDC_MINT } from "../../core/jupiter";
 import type { HoldingRow } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
-import type { SignResult, SignStep, TradeQuoteView } from "../live/types";
+import type { SignResult, SignStep, TradePriceView, TradeQuoteView } from "../live/types";
 import { errorText } from "../wallet";
 import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
@@ -13,6 +13,7 @@ import { LimitNote } from "./Limits";
 import { Details } from "./kit";
 import { ago, money, usd } from "./format";
 import { feeLine, solPriceOf } from "./cardMoney";
+import { useNow } from "./shared";
 
 const QUOTE_LIFE_S = 60;
 const KEEP_SOL = 0.012; // a buy leaves this much SOL for fees and the wrapped account's rent
@@ -69,6 +70,28 @@ export function tradePriceLine(o: { side: "sell" | "buy"; quote: "SOL" | "USDC";
   return `This trade's price: ${price} per${NB}${o.symbol ?? "token"}.`;
 }
 
+/** A price for one token and when it was read. */
+export type PriceAt = { priceUsd: number | null; at: string | null };
+const usable = (p: PriceAt | null | undefined): p is { priceUsd: number; at: string } =>
+  !!p && p.priceUsd != null && Number.isFinite(p.priceUsd) && p.priceUsd > 0 && !!p.at && Number.isFinite(Date.parse(p.at));
+
+/**
+ * The price the Trade tab shows and counts in: the newest of the wallet's last look and a fresh one (the Trade tab's
+ * price route, or the price a quote read). Without a usable fresh one, the last look's, exactly as before: a fresh
+ * price that failed, was refused or has not come yet changes nothing.
+ */
+export function freshestPrice(look: PriceAt, fresh: PriceAt | null | undefined): PriceAt {
+  if (!usable(fresh)) return look;
+  if (!usable(look)) return fresh;
+  return Date.parse(fresh.at) >= Date.parse(look.at) ? fresh : look;
+}
+
+/** A fresh price from the route or a quote, kept only when usable and not older than the one already kept. */
+export function keepNewer(prev: PriceAt | null, next: PriceAt | null | undefined): PriceAt | null {
+  if (!usable(next)) return prev;
+  return usable(prev) && Date.parse(prev.at) > Date.parse(next.at) ? prev : { priceUsd: next.priceUsd, at: next.at };
+}
+
 /** A typed amount in raw units, never more precise than the token allows. */
 function toRaw(text: string, decimals: number): string | null {
   const t = text.trim();
@@ -98,6 +121,21 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [q]);
+  // A fresh price for the top line and the dollar figures, asked for once when the tab opens (your own wallet, live
+  // only: sample data never asks). Until it comes, or if it fails or is refused, the last look's price is shown.
+  const [fresh, setFresh] = useState<PriceAt | null>(null);
+  const askPrice = source === "live" ? actions.tradePrice : undefined;
+  useEffect(() => {
+    if (!askPrice) return;
+    let open = true;
+    askPrice(h.mint)
+      .then((p: TradePriceView | null) => open && setFresh((prev) => keepNewer(prev, p)))
+      .catch(() => {});
+    return () => {
+      open = false;
+    };
+  }, [askPrice, h.mint]);
+  const ageNow = useNow(30_000);
 
   const decimals = h.decimals ?? 6;
   const sym = h.symbol ?? "tokens";
@@ -117,9 +155,12 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
   const left = q ? Math.max(0, QUOTE_LIFE_S - Math.floor((now - gotAt) / 1000)) : 0;
   // A signature under way: the sheet around this panel must not close.
   useEffect(() => onBusy?.(step !== null), [step, onBusy]);
-  const solPrice = solPriceOf(holdings);
+  const shown = freshestPrice({ priceUsd: h.priceUsd, at: state?.portfolio?.asOf ?? null }, fresh);
+  // SOL's price: the one the quote read, once there is a quote; before that, the last look's.
+  const quotedSol = q?.quote.solUsd;
+  const solPrice = quotedSol != null && Number.isFinite(quotedSol) && quotedSol > 0 ? quotedSol : solPriceOf(holdings);
   /** Dollars for an amount of this token, of SOL or of USDC. */
-  const usdOf = (n: number, what: "token" | "SOL" | "USDC") => (what === "USDC" ? n : what === "SOL" ? (solPrice ? n * solPrice : null) : h.priceUsd != null ? n * h.priceUsd : null);
+  const usdOf = (n: number, what: "token" | "SOL" | "USDC") => (what === "USDC" ? n : what === "SOL" ? (solPrice ? n * solPrice : null) : shown.priceUsd != null ? n * shown.priceUsd : null);
   const paren = (v: number | null) => (v === null ? "" : ` (${money(v)})`);
 
   const reset = () => {
@@ -154,6 +195,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
     setBusy(true);
     try {
       const v = await actions.quoteTrade({ mint: h.mint, side, quote, amountRaw: raw });
+      setFresh((prev) => keepNewer(prev, { priceUsd: v.quote.tokenPriceUsd ?? null, at: v.quote.tokenPriceAt ?? null }));
       setQ(v);
       setGotAt(Date.now());
       setNow(Date.now());
@@ -228,7 +270,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
 
   return (
     <div className="trade" aria-label={`Trade ${sym}`}>
-      <p className="trade-price">{priceLine(h, state?.portfolio?.asOf)}</p>
+      <p className="trade-price">{priceLine({ symbol: h.symbol, priceUsd: shown.priceUsd }, shown.at, Math.max(ageNow, now))}</p>
       <div className="seg trade-tabs" role="tablist" aria-label="Sell or buy">
         {(["sell", "buy"] as const).map((s) => (
           <button key={s} role="tab" aria-selected={side === s} onClick={() => (setSide(s), setAmount(""), reset())}>

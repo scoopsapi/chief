@@ -11,7 +11,7 @@ import type { SharedCache } from "./sharedCache";
 import type { Budget, BudgetKind } from "./budget";
 import { signedInAs } from "./signedIn";
 
-export type LimitKey = "looks" | "looked" | "network_looks" | "sign_ins" | "wallet_sign_ins" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets";
+export type LimitKey = "looks" | "looked" | "network_looks" | "sign_ins" | "wallet_sign_ins" | "run_now" | "why" | "order_preview" | "receipt" | "trade_quote" | "card_build" | "new_wallets" | "trade_price";
 export type LimitWindow = "hour" | "day";
 export type Who = "wallet" | "visitor";
 export type Rule = { limit: number; window: LimitWindow };
@@ -90,6 +90,7 @@ export const LABELS: Record<LimitKey, string> = {
   trade_quote: "Trade quotes",
   card_build: "Cards built to sign",
   new_wallets: "New wallets signed in from your network",
+  trade_price: "Trade tab prices",
 };
 
 /** network: the visitor key (an IPv6 /64); creation: the creation key (an IPv6 /48). See networkKeys. */
@@ -261,6 +262,16 @@ export async function takeSignIn(env: AppEnv, network: string, walletId: string,
 /** One new wallet from this network today (signing in a wallet that never had an agent). */
 export function takeNewWallet(env: AppEnv, network: string, now = Date.now()): Promise<Taken> {
   return takeRule(env, "new_wallets", NEW_WALLETS_PER_NETWORK, network, shardName(network), now);
+}
+
+/**
+ * The Trade tab's fresh price (GET /api/trade/price), per signed-in wallet an hour. Not in LIMITS: nobody needs to see
+ * it, since the tab asks once when it opens and after a refusal shows the last look's price. It only stops a script
+ * reading prices over and over.
+ */
+export const TRADE_PRICES_PER_WALLET: Rule = { limit: 120, window: "hour" };
+export function takeTradePrice(env: AppEnv, walletId: string, now = Date.now()): Promise<Taken> {
+  return takeRule(env, "trade_price", TRADE_PRICES_PER_WALLET, walletId, shardName(walletId), now);
 }
 
 /** One new hourly agent today, for everyone together (in the global object). Not shown to anyone. */

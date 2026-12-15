@@ -76,11 +76,22 @@ export async function quoteTrade(env: AppEnv, agent: AgentStub, owner: string, b
     // A SOL trade closes your wrapped SOL account, so any wrapped SOL already in it comes back as SOL too: say so.
     const wsolHeld = quote === "SOL" ? BigInt(built.context.wsolHeldRaw ?? "0") : 0n;
     const alsoUnwraps = wsolHeld > 0n ? { alsoUnwrapsUi: Number(wsolHeld) / 1e9 } : {};
-    return { status: 200, body: { tradeId: id, transaction: built.wire, quote: { ...q, inUi: stored.inUi, outUi: stored.outUi, minOutUi: stored.minOutUi, symbol: stored.symbol, ...alsoUnwraps } } };
+    return { status: 200, body: { tradeId: id, transaction: built.wire, quote: { ...q, inUi: stored.inUi, outUi: stored.outUi, minOutUi: stored.minOutUi, symbol: stored.symbol, ...alsoUnwraps, ...quotePrices(snapshot, action.mint, log) } } };
   } catch (e) {
     if (e instanceof SwapRefused) return { status: 422, body: { error: e.reasons.join(" ") } };
     throw e;
   }
+}
+
+/**
+ * For the page only: CoinGecko's price for the token that this quote read (per token as wallets show it, the price the
+ * checks used) and when CoinGecko gave it (a cached answer keeps its own time), and SOL's price. Never sent back.
+ */
+function quotePrices(snapshot: WalletSnapshot, mint: string, log: CallLog): { tokenPriceUsd: number | null; tokenPriceAt: string | null; solUsd: number | null } {
+  const ok = (n: number | null | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null);
+  const tokenPriceUsd = ok(snapshot.markets[mint]?.priceUsd);
+  const call = log.records.find((r) => r.source === "coingecko" && r.path === "/onchain/networks/solana/tokens/multi/{addresses}" && r.status === 200);
+  return { tokenPriceUsd: tokenPriceUsd !== null && call ? tokenPriceUsd : null, tokenPriceAt: tokenPriceUsd !== null && call ? call.at : null, solUsd: ok(snapshot.solUsd) };
 }
 
 export async function submitTrade(env: AppEnv, agent: AgentStub, owner: string, body: { tradeId?: unknown; signedTransaction?: unknown }) {

@@ -1,7 +1,7 @@
 // The page's calls to the Worker. The page calls only these; the mock in mock/store.ts implements the same
 // ChiefActions. Routes: /api/cards/:id/{build,submit,reject}, /api/agent/run-now, /api/peek, and the rest below.
 // For a card the page sends only its id: the server rebuilds, re-simulates and policy-checks the transaction itself.
-import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenChangeStep, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradeQuoteView, TradeRequest } from "./live/types";
+import type { ChiefActions, DangerActions, FollowActions, PlanActions, TokenChangeStep, TokenCheck, FollowFail, FollowSent, FollowSetupStepDone, FollowStep, OrderPreview, RuleDraft, RulePreview, RejectReason, RunNowResult, SignResult, SignStep, TradePriceView, TradeQuoteView, TradeRequest } from "./live/types";
 import type { BreakoutPublic, FollowRule, FollowSettings, FollowSetupProgress, FollowState, MarketPanel, PlanState, PlansPublic } from "../core/follow/contract";
 import type { ReceiptCard, OrderRule, RunSummary, StandingOrder } from "../core/types";
 import { post, signatureOf, signTransaction, type Signer } from "./wallet";
@@ -184,6 +184,28 @@ export async function quoteTrade(t: TradeRequest): Promise<TradeQuoteView> {
   return post<TradeQuoteView>("/api/trade/quote", t);
 }
 
+const TRADE_PRICE_TIMEOUT_MS = 8_000;
+const priceAsks = new Map<string, { at: number; answer: Promise<TradePriceView | null> }>();
+/**
+ * The Trade tab's fresh price for one of your own tokens, or null (refused, failed or slow: the tab keeps the last
+ * look's price). Asks made within a few seconds of each other for one token (the tab mounting twice) share one request.
+ */
+export function tradePrice(mint: string): Promise<TradePriceView | null> {
+  const asked = priceAsks.get(mint);
+  if (asked && Date.now() - asked.at < 5_000) return asked.answer;
+  const answer = (async () => {
+    try {
+      const r = await fetch(`/api/trade/price?mint=${encodeURIComponent(mint)}`, { cache: "no-store", signal: AbortSignal.timeout(TRADE_PRICE_TIMEOUT_MS) });
+      if (!r.ok) return null;
+      return (await r.json()) as TradePriceView;
+    } catch {
+      return null;
+    }
+  })();
+  priceAsks.set(mint, { at: Date.now(), answer });
+  return answer;
+}
+
 export async function signTrade(q: TradeQuoteView, signer: Signer, onStep: (s: SignStep) => void): Promise<SignResult> {
   onStep("wallet");
   const signedTransaction = await signTransaction(signer, q.transaction);
@@ -195,6 +217,7 @@ export async function signTrade(q: TradeQuoteView, signer: Signer, onStep: (s: S
 export function liveActions(wallet: string, getSigner: () => Promise<Signer>): ChiefActions {
   return {
     quoteTrade,
+    tradePrice,
     async signTrade(q, onStep) {
       onStep("connect");
       const signer = await getSigner();

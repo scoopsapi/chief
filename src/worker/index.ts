@@ -1,9 +1,11 @@
 import { getAgentByName, routeAgentRequest } from "agents";
-import { budgetStub, watcherStub, type ChiefAgent as ChiefAgentClass } from "./agent";
+import { budgetStub, watcherStub, workersCache, type ChiefAgent as ChiefAgentClass } from "./agent";
 import { CallLog } from "../core/calls";
-import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersRefusal, networkKeys, networkOf, personFor, recordLookOthers, statusFor, take, takeLook, takeNewAgent, takeNewWallet, takeSignIn, TX_BUILD_RPC_CREDITS, windowOf, type Person, type Taken } from "./limits";
+import { budgetRefusal, budgetView, dataBudgetRefusal, limitRefusal, lookOthersRefusal, networkKeys, networkOf, personFor, recordLookOthers, statusFor, take, takeLook, takeNewAgent, takeNewWallet, takeSignIn, takeTradePrice, TX_BUILD_RPC_CREDITS, windowOf, type Person, type Taken } from "./limits";
 import { buildCard, submitCard } from "./cards";
 import { quoteTrade, submitTrade } from "./trades";
+import { tradePriceAnswer } from "./tradePrice";
+import { CoinGecko } from "../core/cg";
 import { DEMO_WALLET, SAMPLE_WALLETS } from "../web/config";
 import { headlineOf } from "../web/findings";
 import type { ChiefState, HoldingRow, Portfolio } from "../core/types";
@@ -370,6 +372,28 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
       const reason = body?.reason;
       if (reason !== "not_now" && reason !== "too_small" && reason !== "holding" && reason !== "wrong") return json({ error: "unknown reason" }, 400);
       return json(await agent.rejectCard(cardId, reason));
+    }
+
+    // The Trade tab's fresh price for one of your own tokens: the watcher's, else CoinGecko's (cached 60 s). Read only,
+    // display only, owner only (src/worker/tradePrice.ts).
+    if (path === "/api/trade/price" && request.method === "GET") {
+      const owner = await signedInAs(env, request);
+      const log = new CallLog(1);
+      const r = await tradePriceAnswer(owner, url.searchParams.get("mint"), {
+        take: async () => {
+          const t = await takeTradePrice(env, `w:${owner}`);
+          return t.ok ? null : limitRefusal(t.status);
+        },
+        held: async (mint) => (await agentFor(env, owner!)).heldInLastLook(mint),
+        watched: (mint, maxAgeMs) => watcherStub(env).priceFor(owner!, mint, maxAgeMs),
+        budgetFull: async () => (await dataBudgetRefusal(env)) !== null,
+        cg: new CoinGecko(env.COINGECKO_API_KEY, log, workersCache(env)),
+        log,
+        record: async (credits) => {
+          if (credits > 0) await budgetStub(env).record("coingecko_credits", credits);
+        },
+      });
+      return "refused" in r ? r.refused : json(r.body, r.status, { "cache-control": "no-store" });
     }
 
     // The Trade tab: quote (build and check, keep it server-side) and submit (check the signed bytes, send). Owner only.

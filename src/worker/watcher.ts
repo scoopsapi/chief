@@ -123,6 +123,18 @@ export class Watcher extends DurableObject<AppEnv> {
     return { visited: s.visited?.[wallet] ?? null, isPublic: s.publicWallets?.[wallet] === true };
   }
 
+  /**
+   * The latest price this watcher has for a token, if `wallet` is one of the wallets it watches that token for and the
+   * price is younger than `maxAgeMs`; null otherwise. Read only: the Trade tab's price (GET /api/trade/price).
+   */
+  async priceFor(wallet: string, mint: string, maxAgeMs: number): Promise<{ priceUsd: number; at: number } | null> {
+    const t = (await this.load()).tokens[mint];
+    if (!t || !t.wallets.includes(wallet)) return null;
+    const last = t.history[t.history.length - 1];
+    if (!last || !(last[1] > 0) || Date.now() - last[0] > maxAgeMs) return null;
+    return { priceUsd: last[1], at: last[0] };
+  }
+
   async status(wallet: string) {
     return this.statusFor(await this.load(), wallet);
   }

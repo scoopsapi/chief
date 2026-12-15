@@ -135,10 +135,84 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
     // 100 shown × $10.00 = $1,000.00, the row's value: no gap between the shown amount and the price.
     expect(plain(await panel().locator(".trade-price").innerText())).toMatch(/^XSTK price \$10\.00 \((just now|\d+ s ago)\)$/);
     await panel().getByPlaceholder("Amount of XSTK").fill("50");
+    const answered = page.waitForResponse((r) => r.url().endsWith("/api/trade/quote"));
     await panel().getByRole("button", { name: "Get quote" }).click();
+    // The quote also says CoinGecko's price it read (per shown token, the price the checks used), when, and SOL's.
+    const body = (await (await answered).json()) as { quote: { tokenPriceUsd?: number; tokenPriceAt?: string; solUsd?: number } };
+    expect(body.quote.tokenPriceUsd).toBe(10);
+    expect(Date.now() - Date.parse(body.quote.tokenPriceAt!)).toBeLessThan(5 * 60_000);
+    expect(body.quote.solUsd).toBeGreaterThan(0);
     // 500 USDC for 50 shown XSTK: $10.00 each.
     await panel().locator(".trade-rate").waitFor({ timeout: 20_000 });
     expect(plain(await panel().locator(".trade-rate").innerText())).toBe("This trade's price: $10.00 per XSTK.");
+  });
+
+  it("your own wallet, live: the tab asks for a fresh price once, shows it with its age, and falls back to the last look's when it fails, is slow or is refused", { timeout: 150_000 }, async () => {
+    await fresh(1280, 900);
+    const key = await newKey();
+    await standardWallet(world, key.address);
+    const { mint } = await addScaledHolding(world, key.address); // 100 shown at $10.00: the row is $1,000.00
+    await installWallet(page, [key]);
+    await page.goto(chief.url.href);
+    await page.getByRole("button", { name: "Connect Test Wallet" }).click();
+    await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 20_000 });
+
+    // The real route: your own token's price; another token, or signed out, gets none.
+    const asked = await page.evaluate(async (m) => {
+      const r = await fetch(`/api/trade/price?mint=${m}`, { cache: "no-store" });
+      const other = await fetch(`/api/trade/price?mint=${"1".repeat(32)}`, { cache: "no-store" });
+      return { status: r.status, body: (await r.json()) as { priceUsd: number; at: string; source: string }, other: other.status };
+    }, mint);
+    expect(asked.status).toBe(200);
+    expect(asked.body.priceUsd).toBe(10); // per shown token, as the row: 100 × $10.00 = $1,000.00
+    expect(["watch", "coingecko"]).toContain(asked.body.source);
+    expect(Date.now() - Date.parse(asked.body.at)).toBeLessThan(5 * 60_000);
+    expect(asked.other).toBe(403);
+    const signedOut = await fetch(`${chief.url.origin}/api/trade/price?mint=${mint}`);
+    expect(signedOut.status).toBe(401);
+
+    const x = page.locator(".holdings .holding").filter({ has: page.locator(".h-trade-btn") }).filter({ hasText: /\bXSTK\b/ });
+    const top = panel().locator(".trade-price");
+    const openTab = async () => {
+      await page.waitForTimeout(5_100); // asks for one token within 5 s share one answer: each opening here asks afresh
+      await x.locator(".h-trade-btn").click();
+      await top.waitFor();
+    };
+    const closeTab = async () => {
+      await panel().getByRole("button", { name: "Cancel" }).click();
+      await top.waitFor({ state: "detached" });
+    };
+    let calls = 0;
+
+    // A fresh price of $12.00 (made up by this test, in place of the route's answer): the line and the dollars follow it.
+    await page.route("**/api/trade/price?*", (r) => (calls++, r.fulfill({ json: { priceUsd: 12, at: new Date().toISOString(), source: "coingecko" } })));
+    await openTab();
+    await expect.poll(async () => plain(await top.innerText())).toMatch(/^XSTK price \$12\.00 \((just now|\d+ s ago)\)$/);
+    expect(calls).toBe(1); // asked once when the tab opened
+    await panel().getByPlaceholder("Amount of XSTK").fill("50");
+    expect(plain(await panel().locator(".trade-usd").innerText())).toBe("≈ $600.00");
+    await closeTab();
+    await page.unroute("**/api/trade/price?*");
+
+    // Refused or failed: the last look's price and its age, as before.
+    for (const status of [429, 403, 500]) {
+      await page.route("**/api/trade/price?*", (r) => r.fulfill({ status, json: { error: "no" } }));
+      await openTab();
+      await page.waitForTimeout(300);
+      expect(plain(await top.innerText())).toMatch(/^XSTK price \$10\.00 \((just now|\d+ (s|min) ago)\)$/);
+      await closeTab();
+      await page.unroute("**/api/trade/price?*");
+    }
+
+    // Slow: until it answers, the last look's price, and Get quote works.
+    await page.route("**/api/trade/price?*", () => {}); // never answered
+    await openTab();
+    expect(plain(await top.innerText())).toMatch(/^XSTK price \$10\.00 /);
+    await panel().getByPlaceholder("Amount of XSTK").fill("50");
+    expect(await panel().getByRole("button", { name: "Get quote" }).isEnabled()).toBe(true);
+    expect(plain(await panel().locator(".trade-usd").innerText())).toBe("≈ $500.00");
+    await closeTab();
+    await page.unroute("**/api/trade/price?*");
   });
 
   it("raised no page errors", () => {

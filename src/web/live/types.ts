@@ -19,7 +19,14 @@ export type SignStep = "connect" | "build" | "wallet" | "send" | "confirm";
 export type SignResult = { signature: string; solscan: string; confirmed?: boolean; ok?: boolean; runId?: string; lamports?: number; unknown?: boolean };
 export type RunNowResult = { started: boolean; reason?: string };
 export type TradeRequest = { mint: string; side: "sell" | "buy"; quote: "SOL" | "USDC"; amountRaw: string };
-export type TradeQuoteView = { tradeId: string; transaction: string; quote: { inUi: number; outUi: number; minOutUi: number; priceImpactPct: number; gapPct: number | null; route: string[]; symbol: string | null } };
+/**
+ * tokenPriceUsd and tokenPriceAt: CoinGecko's price for the token that the quote itself read (the same price the cap
+ * check used), and when CoinGecko gave it; solUsd: SOL's price it read. Display only; absent from older servers and
+ * from sample data.
+ */
+export type TradeQuoteView = { tradeId: string; transaction: string; quote: { inUi: number; outUi: number; minOutUi: number; priceImpactPct: number; gapPct: number | null; route: string[]; symbol: string | null; tokenPriceUsd?: number | null; tokenPriceAt?: string | null; solUsd?: number | null } };
+/** The Trade tab's fresh price for one of your own tokens (GET /api/trade/price): per token as the wallet shows it, and when it was read. */
+export type TradePriceView = { priceUsd: number | null; at: string | null; source: "watch" | "coingecko" | null };
 export type RejectReason = "not_now" | "too_small" | "holding" | "wrong";
 
 export const REJECT_REASONS: { id: RejectReason; label: string }[] = [
@@ -49,6 +56,8 @@ export interface ChiefActions {
   /** The Trade tab: a checked quote (the transaction stays server-side under its id), then sign and send it. */
   quoteTrade(t: TradeRequest): Promise<TradeQuoteView>;
   signTrade(q: TradeQuoteView, onStep: (s: SignStep) => void): Promise<SignResult>;
+  /** The Trade tab's fresh price for one of your own tokens; null when there is none. Live only: sample data has none, so it never asks. */
+  tradePrice?(mint: string): Promise<TradePriceView | null>;
 }
 
 /** How the wallet on screen was reached; decides the agent instance name and whether actions are allowed. */

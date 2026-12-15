@@ -1208,6 +1208,12 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
     return whyIsSaved(known) ? known : null;
   }
 
+  /** Whether the last look shows this wallet holding this token (listed or hidden). Read only: the Trade tab's price route asks. */
+  heldInLastLook(mint: string): boolean {
+    const p = this.state.portfolio;
+    return !!p && [...p.holdings, ...(p.hidden ?? [])].some((h) => !h.native && h.mint === mint);
+  }
+
   /** The look the page shows now: the last run's id and when it started. */
   lastLook(): { runId: string; at: string } | null {
     const r = this.state.lastRun;
