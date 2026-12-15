@@ -11,7 +11,7 @@ import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details } from "./kit";
-import { money } from "./format";
+import { ago, money, tokenAmount, usd } from "./format";
 import { feeLine, solPriceOf } from "./cardMoney";
 
 const QUOTE_LIFE_S = 60;
@@ -32,6 +32,39 @@ function tokenRaw(text: string, decimals: number, scale: number): string | null 
   if (!shown || scale === 1) return shown;
   const raw = BigInt(Math.floor(Number(shown) / scale));
   return raw > 0n ? raw.toString() : null;
+}
+
+const NB = "\u00a0"; // keeps a number with its unit on one line
+
+/** A dollar price for one token ("$0.2744", "$0.00000123", "$251.10"), or null when there is none: never "$0". */
+const perToken = (n: number | null | undefined) => (n != null && Number.isFinite(n) && n > 0 ? usd(n) : null);
+
+/**
+ * The line at the top of the Trade tab: the token's price and what the wallet holds of it, the very figures the
+ * wallet's row shows (price, amount and value from the wallet's last look, `asOf`, so it says how old the price is).
+ * "NOS price $0.2744 (6 min ago) · You hold 20,797 NOS, worth $5,706.00"; with no price, "No price for NOS right now".
+ */
+export function holdingLine(h: Pick<HoldingRow, "symbol" | "priceUsd" | "amount" | "valueUsd">, asOf: string | null | undefined, now = Date.now()): string {
+  const price = perToken(h.priceUsd);
+  const when = asOf && Number.isFinite(Date.parse(asOf)) ? ` (${ago(asOf, now).replace(/ /g, NB)})` : "";
+  const head = price ? `${h.symbol ? `${h.symbol} price` : "Price"} ${price}${when}` : `No price for ${h.symbol ?? "this token"} right now`;
+  const worth = price && h.valueUsd != null && Number.isFinite(h.valueUsd) ? `, worth ${money(h.valueUsd)}` : "";
+  return `${head} · You hold ${tokenAmount(h.amount)}${NB}${h.symbol ?? "tokens"}${worth}`;
+}
+
+/**
+ * After a quote: the price this trade gives for one token (sell: what you get for each token sold; buy: what you pay
+ * for each token you get), with the quote's own gap to CoinGecko's price. In dollars against USDC, or against SOL when
+ * SOL's dollar price is known; otherwise in SOL, never a made-up dollar figure. Null when the quote has no amounts.
+ */
+export function tradePriceLine(o: { side: "sell" | "buy"; quote: "SOL" | "USDC"; inUi: number; outUi: number; gapPct: number | null; symbol: string | null; solPrice: number | null }): string | null {
+  const tokens = o.side === "sell" ? o.inUi : o.outUi;
+  const other = o.side === "sell" ? o.outUi : o.inUi; // the USDC or SOL on the other side
+  if (!(tokens > 0) || !(other > 0)) return null;
+  const dollars = o.quote === "USDC" ? other : o.solPrice != null && o.solPrice > 0 ? other * o.solPrice : null;
+  const price = (dollars !== null ? perToken(dollars / tokens) : null) ?? `${(other / tokens).toLocaleString("en-US", { maximumSignificantDigits: 4 })}${NB}SOL`;
+  const gap = o.gapPct === null || !Number.isFinite(o.gapPct) ? "" : o.gapPct < 0.05 ? ", the same as CoinGecko's price" : `, ${o.gapPct.toFixed(1)}% away from CoinGecko's price`;
+  return `This trade's price: ${price} per${NB}${o.symbol ?? "token"}${gap}.`;
 }
 
 /** A typed amount in raw units, never more precise than the token allows. */
@@ -158,6 +191,9 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
   const leastUsd = q ? usdOf(q.quote.minOutUi, side === "sell" ? quote : "token") : null;
   const typedUsd = typed > 0 ? usdOf(typed, side === "sell" ? "token" : quote) : null;
   const maxUsd = side === "sell" ? usdOf(maxSell, "token") : usdOf(spendable, quote);
+  // The quote's gap to CoinGecko leaves out a scaled token's scale (2× shown reads as a 100% gap), so a scaled token's
+  // line gives its price alone.
+  const rateLine = q ? tradePriceLine({ side, quote, inUi: q.quote.inUi, outUi: q.quote.outUi, gapPct: scale === 1 ? q.quote.gapPct : null, symbol: h.symbol ?? null, solPrice }) : null;
 
   if (result && result.ok !== false) {
     return (
@@ -192,6 +228,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
 
   return (
     <div className="trade" aria-label={`Trade ${sym}`}>
+      <p className="trade-price">{holdingLine(h, state?.portfolio?.asOf)}</p>
       <div className="seg trade-tabs" role="tablist" aria-label="Sell or buy">
         {(["sell", "buy"] as const).map((s) => (
           <button key={s} role="tab" aria-selected={side === s} onClick={() => (setSide(s), setAmount(""), reset())}>
@@ -254,6 +291,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
             You {side === "sell" ? "sell" : "spend"} <strong>{give}</strong>
             {paren(giveUsd)} · you get about <strong>{getUsd !== null ? money(getUsd) : get}</strong> · {feeLine(solPrice).replace(/^Network fee at most/, "fee at most")}
           </p>
+          {rateLine && <p className="trade-rate">{rateLine}</p>}
           <dl className="facts trade-facts">
             <div>
               <dt>You get about</dt>
