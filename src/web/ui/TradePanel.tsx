@@ -36,8 +36,12 @@ function tokenRaw(text: string, decimals: number, scale: number): string | null 
 
 const NB = "\u00a0"; // keeps a number with its unit on one line
 
-/** A dollar price for one token ("$0.2744", "$0.00000123", "$251.10"), or null when there is none: never "$0". */
-const perToken = (n: number | null | undefined) => (n != null && Number.isFinite(n) && n > 0 ? usd(n) : null);
+/**
+ * A dollar price for one token ("$0.2744", "$0.00000123", "$251.10"), or null when there is none: never "$0". Under
+ * $0.000001, where usd() would write "$1.23e-7", plain digits with the same three significant digits: "$0.000000123".
+ */
+export const perToken = (n: number | null | undefined): string | null =>
+  n != null && Number.isFinite(n) && n > 0 ? (n < 1e-6 ? `$${n.toLocaleString("en-US", { maximumSignificantDigits: 3, maximumFractionDigits: 20 })}` : usd(n)) : null;
 
 /**
  * The line at the top of the Trade tab: the token's price, the very price the wallet's row is valued at (from the
@@ -52,17 +56,17 @@ export function priceLine(h: Pick<HoldingRow, "symbol" | "priceUsd">, asOf: stri
 
 /**
  * After a quote: the price this trade gives for one token (sell: what you get for each token sold; buy: what you pay
- * for each token you get), with the quote's own gap to CoinGecko's price. In dollars against USDC, or against SOL when
- * SOL's dollar price is known; otherwise in SOL, never a made-up dollar figure. Null when the quote has no amounts.
+ * for each token you get). In dollars against USDC, or against SOL when SOL's dollar price is known; otherwise in SOL,
+ * never a made-up dollar figure. Null when the quote has no amounts. No gap to CoinGecko here: the quote's gapPct has no
+ * direction, and on a buy it is measured against the trade's own price (Details keeps its own row for it).
  */
-export function tradePriceLine(o: { side: "sell" | "buy"; quote: "SOL" | "USDC"; inUi: number; outUi: number; gapPct: number | null; symbol: string | null; solPrice: number | null }): string | null {
+export function tradePriceLine(o: { side: "sell" | "buy"; quote: "SOL" | "USDC"; inUi: number; outUi: number; symbol: string | null; solPrice: number | null }): string | null {
   const tokens = o.side === "sell" ? o.inUi : o.outUi;
   const other = o.side === "sell" ? o.outUi : o.inUi; // the USDC or SOL on the other side
   if (!(tokens > 0) || !(other > 0)) return null;
   const dollars = o.quote === "USDC" ? other : o.solPrice != null && o.solPrice > 0 ? other * o.solPrice : null;
   const price = (dollars !== null ? perToken(dollars / tokens) : null) ?? `${(other / tokens).toLocaleString("en-US", { maximumSignificantDigits: 4 })}${NB}SOL`;
-  const gap = o.gapPct === null || !Number.isFinite(o.gapPct) ? "" : o.gapPct < 0.05 ? ", the same as CoinGecko's price" : `, ${o.gapPct.toFixed(1)}% away from CoinGecko's price`;
-  return `This trade's price: ${price} per${NB}${o.symbol ?? "token"}${gap}.`;
+  return `This trade's price: ${price} per${NB}${o.symbol ?? "token"}.`;
 }
 
 /** A typed amount in raw units, never more precise than the token allows. */
@@ -189,9 +193,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
   const leastUsd = q ? usdOf(q.quote.minOutUi, side === "sell" ? quote : "token") : null;
   const typedUsd = typed > 0 ? usdOf(typed, side === "sell" ? "token" : quote) : null;
   const maxUsd = side === "sell" ? usdOf(maxSell, "token") : usdOf(spendable, quote);
-  // The quote's gap to CoinGecko leaves out a scaled token's scale (2× shown reads as a 100% gap), so a scaled token's
-  // line gives its price alone.
-  const rateLine = q ? tradePriceLine({ side, quote, inUi: q.quote.inUi, outUi: q.quote.outUi, gapPct: scale === 1 ? q.quote.gapPct : null, symbol: h.symbol ?? null, solPrice }) : null;
+  const rateLine = q ? tradePriceLine({ side, quote, inUi: q.quote.inUi, outUi: q.quote.outUi, symbol: h.symbol ?? null, solPrice }) : null;
 
   if (result && result.ok !== false) {
     return (

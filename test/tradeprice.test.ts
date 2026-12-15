@@ -1,8 +1,8 @@
-// The Trade tab's two price lines: the token's price and what you hold of it (the same figures as the wallet's row),
-// and, once quoted, the price this trade gives per token. Never "$0" or a made-up dollar figure.
+// The Trade tab's two price lines: the token's price and its age (the price the wallet's row is valued at), and, once
+// quoted, the price this trade gives per token. Never "$0", a made-up dollar figure or a price in exponent form.
 import { describe, expect, it } from "vitest";
 import { holdingRows } from "../src/core/portfolio";
-import { priceLine, tradePriceLine } from "../src/web/ui/TradePanel";
+import { perToken, priceLine, tradePriceLine } from "../src/web/ui/TradePanel";
 import { usd } from "../src/web/ui/format";
 import { addr, market, snapshot } from "./support/wallet";
 
@@ -63,42 +63,61 @@ describe("the line at the top of the Trade tab", () => {
 });
 
 describe("the price this trade gives per token", () => {
-  const base = { symbol: "NOS", gapPct: 0.5, solPrice: 140 } as const;
+  const base = { symbol: "NOS", solPrice: 140 } as const;
 
-  it("a sale for USDC: dollars received divided by tokens sold, with the quote's own gap", () => {
-    expect(plain(tradePriceLine({ ...base, side: "sell", quote: "USDC", inUi: 1000, outUi: 273.1 }))).toBe("This trade's price: $0.2731 per NOS, 0.5% away from CoinGecko's price.");
+  it("a sale for USDC: dollars received divided by tokens sold, and nothing else (no gap words)", () => {
+    expect(plain(tradePriceLine({ ...base, side: "sell", quote: "USDC", inUi: 1000, outUi: 273.1 }))).toBe("This trade's price: $0.2731 per NOS.");
   });
 
   it("a buy with USDC: dollars spent divided by tokens received", () => {
-    expect(plain(tradePriceLine({ ...base, side: "buy", quote: "USDC", inUi: 100, outUi: 362.1 }))).toBe("This trade's price: $0.2762 per NOS, 0.5% away from CoinGecko's price.");
+    expect(plain(tradePriceLine({ ...base, side: "buy", quote: "USDC", inUi: 100, outUi: 362.1 }))).toBe("This trade's price: $0.2762 per NOS.");
   });
 
   it("against SOL with SOL's price known: in dollars at that price", () => {
     // 1000 NOS for 1.95 SOL at $140 = $273 → $0.273 each
-    expect(plain(tradePriceLine({ ...base, side: "sell", quote: "SOL", inUi: 1000, outUi: 1.95 }))).toBe("This trade's price: $0.2730 per NOS, 0.5% away from CoinGecko's price.");
+    expect(plain(tradePriceLine({ ...base, side: "sell", quote: "SOL", inUi: 1000, outUi: 1.95 }))).toBe("This trade's price: $0.2730 per NOS.");
   });
 
   it("against SOL with no SOL price: in SOL, never a dollar figure", () => {
     for (const solPrice of [null, 0]) {
       const line = tradePriceLine({ ...base, solPrice, side: "sell", quote: "SOL", inUi: 1000, outUi: 1.95 });
-      expect(plain(line)).toBe("This trade's price: 0.00195 SOL per NOS, 0.5% away from CoinGecko's price.");
+      expect(plain(line)).toBe("This trade's price: 0.00195 SOL per NOS.");
       expect(line).not.toContain("$");
     }
   });
 
-  it("a very small price keeps its digits, in dollars and in SOL", () => {
-    expect(plain(tradePriceLine({ ...base, symbol: "TINY", side: "sell", quote: "USDC", inUi: 1_000_000, outUi: 1.23 }))).toBe("This trade's price: $0.00000123 per TINY, 0.5% away from CoinGecko's price.");
+  it("a very small price keeps its digits, in dollars and in SOL, never in exponent form", () => {
+    expect(plain(tradePriceLine({ ...base, symbol: "TINY", side: "sell", quote: "USDC", inUi: 1_000_000, outUi: 1.23 }))).toBe("This trade's price: $0.00000123 per TINY.");
+    expect(plain(tradePriceLine({ ...base, symbol: "DUST", side: "sell", quote: "USDC", inUi: 10_000_000, outUi: 1.234 }))).toBe("This trade's price: $0.000000123 per DUST.");
     const sol = plain(tradePriceLine({ ...base, symbol: "TINY", solPrice: null, side: "buy", quote: "SOL", inUi: 0.01, outUi: 1_000_000 }));
-    expect(sol).toBe("This trade's price: 0.00000001 SOL per TINY, 0.5% away from CoinGecko's price.");
+    expect(sol).toBe("This trade's price: 0.00000001 SOL per TINY.");
   });
 
   it("a scaled token: the quote's shown amounts give the shown price (50 shown sold for 500 USDC is $10.00 each)", () => {
-    expect(plain(tradePriceLine({ ...base, symbol: "XSTK", gapPct: 0, side: "sell", quote: "USDC", inUi: 50, outUi: 500 }))).toBe("This trade's price: $10.00 per XSTK, the same as CoinGecko's price.");
+    expect(plain(tradePriceLine({ ...base, symbol: "XSTK", side: "sell", quote: "USDC", inUi: 50, outUi: 500 }))).toBe("This trade's price: $10.00 per XSTK.");
   });
 
-  it("no gap known: the price alone; no amounts: no line", () => {
-    expect(plain(tradePriceLine({ ...base, gapPct: null, side: "sell", quote: "USDC", inUi: 1000, outUi: 273.1 }))).toBe("This trade's price: $0.2731 per NOS.");
+  it("no amounts: no line", () => {
     expect(tradePriceLine({ ...base, side: "sell", quote: "USDC", inUi: 0, outUi: 1 })).toBeNull();
     expect(tradePriceLine({ ...base, side: "buy", quote: "USDC", inUi: 1, outUi: 0 })).toBeNull();
+  });
+});
+
+describe("a price for one token, in the two new lines", () => {
+  it("under $0.000001: plain digits, never exponent form (the shared usd() would write $1.23e-7)", () => {
+    expect(perToken(0.0000001234)).toBe("$0.000000123");
+    expect(perToken(0.00000001)).toBe("$0.00000001");
+    expect(usd(0.0000001234)).toBe("$1.23e-7"); // why the helper exists; usd() itself is left as it is
+    expect(plain(priceLine({ symbol: "DUST", priceUsd: 0.0000001234 }, SIX_MIN_AGO, NOW))).toBe("DUST price $0.000000123 (6 min ago)");
+  });
+
+  it("a normal price is the shared usd()'s own figure", () => {
+    for (const n of [0.2744, 0.52, 0.00000123, 0.000001, 1.81, 251.1, 98_000]) expect(perToken(n)).toBe(usd(n));
+    expect(perToken(0.2744)).toBe("$0.2744");
+    expect(perToken(251.1)).toBe("$251.10");
+  });
+
+  it("no price, zero or not a number: none", () => {
+    for (const n of [null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) expect(perToken(n)).toBeNull();
   });
 });

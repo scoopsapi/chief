@@ -92,7 +92,7 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
       await panel().getByRole("button", { name: "Get quote" }).click();
       const rate = panel().locator(".trade-rate");
       await rate.waitFor({ timeout: 20_000 });
-      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}, 0\\.6% away from CoinGecko's price\\.$`));
+      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}\\.$`));
       expect(plain(await top.innerText())).toBe(line); // the top line stays as it was
       if (width < 600) {
         expect(await numbersWrapped(".trade-rate")).toEqual([]);
@@ -106,7 +106,7 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
       await panel().getByPlaceholder("Amount of SOL to spend").fill("0.01");
       await panel().getByRole("button", { name: "Get quote" }).click();
       await rate.waitFor({ timeout: 20_000 });
-      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}, 0\\.6% away from CoinGecko's price\\.$`));
+      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}\\.$`));
       if (width < 600) {
         expect(await numbersWrapped(".trade-price")).toEqual([]);
         expect(await numbersWrapped(".trade-rate")).toEqual([]);
@@ -136,7 +136,7 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
     expect(plain(await panel().locator(".trade-price").innerText())).toMatch(/^XSTK price \$10\.00 \((just now|\d+ s ago)\)$/);
     await panel().getByPlaceholder("Amount of XSTK").fill("50");
     await panel().getByRole("button", { name: "Get quote" }).click();
-    // 500 USDC for 50 shown XSTK: $10.00 each. No gap words: the quote's gapPct leaves out the scale (it reads 100% here).
+    // 500 USDC for 50 shown XSTK: $10.00 each.
     await panel().locator(".trade-rate").waitFor({ timeout: 20_000 });
     expect(plain(await panel().locator(".trade-rate").innerText())).toBe("This trade's price: $10.00 per XSTK.");
   });
