@@ -9,7 +9,7 @@ import { buildPortfolio } from "../src/core/portfolio";
 import type { Portfolio, WalletSnapshot } from "../src/core/types";
 import { pct, signedMoney } from "../src/web/ui/format";
 import { leftOutLine, splitHoldings } from "../src/web/ui/spam";
-import { JUP, WIF, snapshot } from "./support/wallet";
+import { addr, JUP, WIF, snapshot } from "./support/wallet";
 
 /** The hero's line as WalletView and the home phone render it (kit.tsx Change, with the suffix "today"). */
 const todayLine = (p: Portfolio) => {
@@ -68,6 +68,26 @@ describe("the reviewer's case: JUP $110 after +10%, WIF $990 with no 24-hour cha
   it("two holdings without a change: the line says so in the plural", () => {
     expect(leftOutLine(2)).toBe("2 holdings have no 24-hour change and are left out of today's move");
     expect(leftOutLine(0)).toBeNull();
+  });
+});
+
+describe("dust without a 24-hour change", () => {
+  it("seven holdings worth a cent each with no change: no line, the stored percent, and they add nothing to the dollar figure", () => {
+    const dust = Array.from({ length: 7 }, (_, i) => addr(`mint:dust-${i}`));
+    const s = snapshot(
+      [{ label: "jup", mint: JUP.mint, amount: 1_000_000_000n, decimals: 6 }, ...dust.map((mint, i) => ({ label: `dust${i}`, mint, amount: 1_000_000n, decimals: 6 }))],
+      { markets: [{ ...JUP, priceUsd: 0.11 }, ...dust.map((mint, i) => ({ ...WIF, mint, symbol: `DST${i}`, priceUsd: 0.01 }))], solUsd: 140 },
+    );
+    s.solLamports = 0;
+    s.prices = { [JUP.mint]: { priceUsd: 0.11, change24hPct: 10, marketCapUsd: null, volume24hUsd: null } };
+    const p = buildPortfolio(s);
+    expect(leftOutLine(splitHoldings(p).leftOut)).toBeNull();
+    expect(p.valueUsd).toBe(110.07); // the seven cents are counted in the total, as before
+    expect(p.change24hUsd).toBe(10);
+    expect(p.noChange24h).toBe(0);
+    const split = splitHoldings(p);
+    expect(split.changePct).toBe(p.change24hPct);
+    expect(todayLine(p)).toBe("+$10.00 (+10.0%) today");
   });
 });
 

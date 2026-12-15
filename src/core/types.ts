@@ -200,7 +200,8 @@ export type Portfolio = {
   /** The same change in dollars: the sum of each counted holding's own, so a holding without a 24-hour change adds
    * nothing (null when change24hPct is). Absent in looks stored before Dec 15. */
   change24hUsd?: number | null;
-  /** How many counted holdings have no 24-hour change, so are left out of the change. Absent before Dec 15. */
+  /** How many counted holdings worth at least the dust rule's $1 (DEFAULT_THRESHOLDS.dustUsd) have no 24-hour change,
+   * so are left out of the change; dust without one is left out too but not counted. Absent before Dec 15. */
   noChange24h?: number;
   holdings: HoldingRow[]; // priced holdings, largest first (at most PORTFOLIO_ROWS)
   more: { count: number; valueUsd: number }; // priced holdings past the list
