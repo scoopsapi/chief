@@ -39,7 +39,20 @@ export function toRaw(text: string, decimals: number): string | null {
   return raw > 0n ? raw.toString() : null;
 }
 
+/** Sample data (?mock=1): addresses and signatures are made up. */
+const sampleData = () => typeof location !== "undefined" && new URLSearchParams(location.search).get("mock") === "1";
+const noArrow = (c: ReactNode): ReactNode => (typeof c === "string" ? c.replace(/\s*↗$/, "") : Array.isArray(c) ? c.map(noArrow) : c);
+
 export function Tx({ sig, children }: { sig: string; children?: ReactNode }) {
+  // A made-up signature is on no block explorer: under sample data it is shown, never linked.
+  if (sampleData()) {
+    const shown = noArrow(children);
+    return (
+      <span className="mono" title={`${sig} (made up: sample data)`}>
+        {shown === undefined || shown === "Solscan" ? `${sig.slice(0, 6)}…` : shown}
+      </span>
+    );
+  }
   return (
     <a href={solscanTx(sig)} target="_blank" rel="noreferrer" className="mono" title={sig}>
       {children ?? `${sig.slice(0, 6)}… ↗`}
@@ -138,7 +151,8 @@ export function Failure({ error }: { error: unknown }) {
 export function Sent({ sent, what, onClose }: { sent: FollowSent; what: string; onClose?: () => void }) {
   const caution = sent.unknown || sent.pending || sent.failed;
   const head = sent.failed ? "It reached Solana but failed: nothing changed" : sent.unknown ? "We couldn't confirm it went out" : sent.pending ? "Sent: waiting for Solana to confirm" : `Done: ${what}`;
-  const lead = sent.failed ? "See the reason on Solscan: " : sent.unknown ? "It may have gone through. Check each transaction on Solscan before trying again: " : sent.pending ? "Check it on Solscan before doing it again: " : "On Solscan: ";
+  // Under sample data a success says it was simulated; the sample caution states keep their own words.
+  const lead = sent.failed ? "See the reason on Solscan: " : sent.unknown ? "It may have gone through. Check each transaction on Solscan before trying again: " : sent.pending ? "Check it on Solscan before doing it again: " : sampleData() ? `Sample data: signing is simulated and nothing is sent.${sent.signatures.length ? ` Made-up signature${sent.signatures.length > 1 ? "s" : ""}: ` : ""}` : "On Solscan: ";
   return (
     <div className={`trade done${caution ? " unknown" : ""}`} role="status">
       <p className="trade-h">{head}</p>

@@ -80,7 +80,8 @@ export const sameAsHeading = (kicker: string, heading: string | undefined) => !!
 export function CardView({ card: given, canAct, index, heading }: { card: Card; canAct: boolean; index: number; heading?: string }) {
   // Big dollar figures read as whole dollars wherever the card shows them (display only).
   const card = useMemo(() => cardForDisplay(given), [given]);
-  const { actions, state, agentName } = useChief();
+  const { actions, state, agentName, source } = useChief();
+  const sample = source === "mock"; // ?mock=1: the signature is made up, so nothing links to Solana
   const [signedFrom, setSignedFrom] = useState<string | null>(null);
   const [why, setWhy] = useState(false);
   const [rejecting, setRejecting] = useState(false);
@@ -205,6 +206,11 @@ export function CardView({ card: given, canAct, index, heading }: { card: Card; 
             <>We couldn't confirm whether it went out. Check it on Solscan or in your wallet's activity before signing again. </>
           ) : pending ? (
             <>Sent to Solana; it has not confirmed yet. This usually takes a few seconds. </>
+          ) : sample ? (
+            <strong>
+              {card.kind === "reclaim" && back ? `Simulated: +${sol(back)} SOL${lamportsUsd(back, solPrice) !== null ? ` (${money(lamportsUsd(back, solPrice))})` : ""} back in ${canAct ? "your" : "this"} wallet. ` : ""}
+              Sample data: signing is simulated and nothing is sent.{" "}
+            </strong>
           ) : card.kind === "reclaim" && back ? (
             <strong>
               Confirmed on Solana: +{sol(back)} SOL{lamportsUsd(back, solPrice) !== null ? ` (${money(lamportsUsd(back, solPrice))})` : ""} back in {canAct ? "your" : "this"} wallet.{" "}
@@ -214,13 +220,13 @@ export function CardView({ card: given, canAct, index, heading }: { card: Card; 
           )}
         </p>
         <p className="done-links">
-          {signature && runId && (
+          {signature && runId && !sample && (
             <a className="btn btn-small" href={`/r/${encodeURIComponent(agentName)}/${encodeURIComponent(runId)}?tx=${encodeURIComponent(signature)}`}>
               <Icon name="receipt" />
               Receipt
             </a>
           )}
-          {signature && (
+          {signature && !sample && (
             <a className="btn btn-small btn-ghost" href={result?.solscan ?? solscanTx(signature)} target="_blank" rel="noreferrer">
               View on Solscan ↗
             </a>

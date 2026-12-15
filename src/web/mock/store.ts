@@ -6,7 +6,6 @@ import type { Card, MemoryRule, RunSummary } from "../../core/types";
 import { DEFAULT_THRESHOLDS } from "../../core/types";
 import type { ChiefActions, LiveState, RejectReason, SignStep } from "../live/types";
 import { blocksFor, cardsFor, emptyState, finishedCalls, initialState, runFor, scenarioFor, scriptFor } from "./data";
-import { solscanTx } from "../config";
 import { understandOrder } from "./features";
 
 const states = new Map<string, LiveState>();
@@ -31,6 +30,9 @@ function set(wallet: string, next: LiveState) {
   listeners.get(wallet)?.forEach((l) => l());
 }
 const patch = (wallet: string, f: (s: LiveState) => Partial<LiveState>) => set(wallet, { ...get(wallet), ...f(get(wallet)) });
+
+/** The sample state for one wallet, read outside React (the tests use it). */
+export const mockStateOf = (wallet: string): LiveState => get(wallet);
 
 export function useMockState(wallet: string): LiveState {
   return useSyncExternalStore(
@@ -179,7 +181,7 @@ export function mockActions(wallet: string): ChiefActions {
       await sleep(1100);
       return { signature: `5mock${Math.random().toString(36).slice(2, 10)}Trade`, solscan: "#", confirmed: true, ok: true };
     },
-    async signCard(cardId: string, onStep: (s: SignStep) => void, _accounts?: string[]) {
+    async signCard(cardId: string, onStep: (s: SignStep) => void, accounts?: string[]) {
       onStep("build");
       await sleep(700);
       onStep("wallet");
@@ -189,15 +191,17 @@ export function mockActions(wallet: string): ChiefActions {
       onStep("confirm");
       await sleep(1100);
       const signature = `5mock${Math.random().toString(36).slice(2, 10)}Sig${Date.now().toString(36)}`;
-      patch(wallet, (st) => {
-        const card = st.cards.find((c) => c.id === cardId);
-        const gain = card?.kind === "reclaim" ? (card.simulation?.solChangeLamports ?? 0) : 0;
-        return {
-          cards: st.cards.map((c) => (c.id === cardId ? { ...c, status: "signed", signature, updatedAt: iso(Date.now()) } : c)),
-          reclaimedLamports: st.reclaimedLamports + Math.max(0, gain),
-        };
-      });
-      return { signature, solscan: solscanTx(signature) };
+      // A cleanup gives back only the accounts that were picked: the same sum the picker showed before the click.
+      const card = get(wallet).cards.find((c) => c.id === cardId);
+      const closing = card?.action.type === "close_accounts" ? card.action.accounts.filter((a) => !accounts || accounts.includes(a.account)) : [];
+      const gain = card?.kind === "reclaim" ? closing.reduce((n, a) => n + a.lamports, 0) : 0;
+      patch(wallet, (st) => ({
+        // The signed card keeps the picked sum too, so it reads the same once the page draws it again.
+        cards: st.cards.map((c) => (c.id === cardId ? { ...c, status: "signed", signature, updatedAt: iso(Date.now()), ...(c.kind === "reclaim" && c.simulation ? { simulation: { ...c.simulation, solChangeLamports: gain } } : {}) } : c)),
+        reclaimedLamports: st.reclaimedLamports + gain,
+      }));
+      // A made-up signature is on no block explorer, so there is no link to give (as for a sample trade).
+      return { signature, solscan: "#", ...(card?.kind === "reclaim" ? { lamports: gain } : {}) };
     },
     async rejectCard(cardId, reason, text) {
       await sleep(350);
