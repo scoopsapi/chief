@@ -10,7 +10,7 @@ import { cleanName, cleanSymbol, cleanText } from "./sanitize";
 import { DECIDE_MODEL, RunSpend, TAG_MODEL, estimateTokens, formatUsd, usageUsd, worstCaseUsd, type ClaudeBudget, type PricedModel } from "./costs";
 import { templateCard, templateHeadline, tokenLabel } from "./templates";
 import { materialKey } from "./checkin";
-import type { Candidate, Card, CardKind, CardViewer, Fact, MemoryRule } from "./types";
+import type { Candidate, Card, CardFill, CardKind, CardViewer, Fact, MemoryRule } from "./types";
 
 // ----------------------------------------------------------------------------------------------- types
 
@@ -270,7 +270,7 @@ export function dataBlock(ctx: Ctx): string {
 
 // ----------------------------------------------------------------------------------------------- validator
 
-const PLACEHOLDER = /\{([^{}]*)\}/g;
+export const PLACEHOLDER = /\{([^{}]*)\}/g;
 const NUMBER_WORDS = /\b(zero|hundreds?|thousands?|millions?|billions?|percent|dozens?)\b/i;
 const MARKUP = /[<>`]|\*\*|^\s*#|\]\(/m;
 /**
@@ -367,7 +367,7 @@ export function otherVoice(text: unknown, ctx: Pick<Ctx, "viewer">, where: strin
   return out;
 }
 
-type Validated = { cards: { entry: Entry; title: string; body: string }[]; headline: string; leftOut: LeftOut[] };
+type Validated = { cards: { entry: Entry; title: string; body: string; fill: CardFill }[]; headline: string; leftOut: LeftOut[] };
 
 export function validateInbox(raw: SubmitInput, ctx: Ctx): { ok: true; value: Validated } | { ok: false, reasons: string[] } {
   const reasons: string[] = [];
@@ -375,9 +375,10 @@ export function validateInbox(raw: SubmitInput, ctx: Ctx): { ok: true; value: Va
   const memValues = Object.fromEntries([...ctx.memoryIds].map(([id, r]) => [id, cleanText(r.why, 120)]));
   const forEntry = (e: Entry) => {
     const allowed = new Set<string>(["token", ...memKeys, ...e.c.facts.map((f) => f.id)]);
-    const values: Record<string, string> = { ...memValues, token: tokenLabel(e.c) || "this token" };
+    const fixed: Record<string, string> = { ...memValues, token: tokenLabel(e.c) || "this token" };
+    const values: Record<string, string> = { ...fixed };
     for (const f of e.c.facts) values[f.id] = f.display;
-    return { allowed, values };
+    return { allowed, values, fixed };
   };
 
   const rawCards = Array.isArray(raw.cards) ? (raw.cards as Record<string, unknown>[]) : null;
@@ -400,10 +401,10 @@ export function validateInbox(raw: SubmitInput, ctx: Ctx): { ok: true; value: Va
       continue;
     }
     seen.add(id);
-    const { allowed, values } = forEntry(e);
+    const { allowed, values, fixed } = forEntry(e);
     const errs = [...checkText(rc.title, allowed, `${id} title`, LIMITS.title), ...checkText(rc.body, allowed, `${id} body`, LIMITS.body), ...otherVoice(rc.title, ctx, `${id} title`), ...otherVoice(rc.body, ctx, `${id} body`)];
     reasons.push(...errs);
-    if (!errs.length) cards.push({ entry: e, title: fill(rc.title as string, values), body: fill(rc.body as string, values) });
+    if (!errs.length) cards.push({ entry: e, title: fill(rc.title as string, values), body: fill(rc.body as string, values), fill: { title: rc.title as string, body: rc.body as string, fixed } });
   }
 
   const headAllowed = new Set<string>(["cards", ...memKeys, ...ctx.runFacts.map((f) => f.id)]);
@@ -525,8 +526,8 @@ async function runLookup(tool: string, e: Entry, input: DecideInput<unknown>): P
 
 // ----------------------------------------------------------------------------------------------- the loop
 
-function makeCard(c: Candidate, title: string, body: string, wording: Card["wording"], at: string): Card {
-  return { id: crypto.randomUUID(), candidateId: c.id, kind: c.kind, title, body, facts: c.facts, action: c.action, severity: c.severity, status: "open", wording, createdAt: at, updatedAt: at, ...(c.caseFile ? { caseFile: c.caseFile } : {}), ...(c.orderId ? { orderId: c.orderId } : {}) };
+function makeCard(c: Candidate, title: string, body: string, wording: Card["wording"], at: string, fill?: CardFill): Card {
+  return { id: crypto.randomUUID(), candidateId: c.id, kind: c.kind, title, body, facts: c.facts, action: c.action, severity: c.severity, status: "open", wording, ...(fill ? { fill } : {}), createdAt: at, updatedAt: at, ...(c.caseFile ? { caseFile: c.caseFile } : {}), ...(c.orderId ? { orderId: c.orderId } : {}) };
 }
 
 const SEVERITY = { high: 0, medium: 1, low: 2 } as const;
@@ -635,7 +636,7 @@ export async function decide<T>(input: DecideInput<T>): Promise<DecideResult> {
         const worded = new Map(v.value.cards.map((c) => [c.entry.short, c]));
         const cards = entries.map((e) => {
           const w = worded.get(e.short);
-          if (w) return makeCard(e.c, w.title, w.body, "claude", at);
+          if (w) return makeCard(e.c, w.title, w.body, "claude", at, w.fill);
           const t = templateCard(e.c, ctx.viewer);
           return makeCard(e.c, t.title, t.body, "template", at);
         });

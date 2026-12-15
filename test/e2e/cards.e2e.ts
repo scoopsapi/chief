@@ -275,4 +275,43 @@ describe("Claude decides, and never decides the transaction", () => {
     expect(next.lastRun!.skipped.map((s) => s.reason)).toContain("nothing changed since the last decision, so Claude was not asked");
     expect(open(next).map((c) => c.id).sort()).toEqual(open(state).map((c) => c.id).sort());
   });
+
+  // Dec 15, live on an example: a kept card said "worth $101.98" above a sale line of $94.85, the first from the look
+  // that made the card and the second from the latest. A kept card's words and facts now follow each look.
+  it("a kept card shows the next run's figures: its sentence, its facts and its sale line agree after a price move", async () => {
+    const { key, state } = await owner();
+    const worth = (c: Card) => c.facts.find((f) => /is worth now, at CoinGecko's price$/.test(f.label))!;
+    const card = open(state, "exit")[0];
+    expect(card.body).toContain(worth(card).display);
+    expect(card.sale!.usd).toBeCloseTo(worth(card).value as number, 6);
+    const m = world.markets.get(JUP_MINT)!;
+    const was = m.priceUsd!;
+    m.priceUsd = was * 0.9;
+    try {
+      const before = world.claudeRequests.length;
+      await chief.purgeCache();
+      const next = await chief.tick(key.address);
+      expect(world.claudeRequests.length).toBe(before); // Claude was not asked again
+      expect(next.lastRun!.skipped.map((s) => s.reason)).toContain("nothing changed since the last decision, so Claude was not asked");
+      const kept = open(next, "exit")[0];
+      expect(kept.id).toBe(card.id);
+      expect(kept.title).toBe(card.title);
+      expect(kept.action).toEqual(card.action);
+      expect(worth(kept).value as number).toBeCloseTo((worth(card).value as number) * 0.9, 6);
+      expect(worth(kept).display).not.toBe(worth(card).display);
+      expect(kept.body).toBe(card.body.replace(worth(card).display, worth(kept).display));
+      expect(kept.body).not.toContain(worth(card).display);
+      expect(kept.sale!.usd).toBeCloseTo(worth(kept).value as number, 6);
+      // Every fact of every kept card is tied to a call of this run, and is as new as this run.
+      const callIds = new Set(next.lastRun!.calls.map((c) => c.id));
+      for (const c of open(next)) {
+        for (const f of c.facts) {
+          if (!f.ours) for (const id of f.callIds) expect(callIds.has(id), `${c.kind} fact "${f.label}" cites ${id}`).toBe(true);
+          expect(Date.parse(f.asOf)).toBeGreaterThanOrEqual(Date.parse(next.lastRun!.startedAt) - 60_000);
+        }
+      }
+    } finally {
+      m.priceUsd = was;
+    }
+  });
 });

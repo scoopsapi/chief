@@ -116,6 +116,13 @@ export type CardStatus = "open" | "signed" | "rejected" | "expired" | "failed";
 /** What a sale or a permission is about, in tokens and dollars, for the card's face. Never used to build anything. */
 export type CardSale = { mint: string; symbol: string | null; amount: number; usd: number | null };
 
+/**
+ * A card's wording before its numbers were filled in, kept so each later look can fill it again with that look's
+ * figures (core/cardRefresh.ts): the title and body with their {f1}-style blanks, and the values that are not facts
+ * (the token's name, the memory rules' words).
+ */
+export type CardFill = { title: string; body: string; fixed: Record<string, string> };
+
 export type Card = {
   id: string;
   candidateId: string;
@@ -127,6 +134,7 @@ export type Card = {
   severity: Candidate["severity"];
   status: CardStatus;
   wording: "claude" | "template"; // the page labels template wording
+  fill?: CardFill; // Claude's wording with its blanks, so a kept card shows each look's figures
   simulation?: { ok: boolean; unitsConsumed: number | null; at: string; solChangeLamports?: number };
   caseFile?: CaseFile; // insight cards
   orderId?: string; // order cards

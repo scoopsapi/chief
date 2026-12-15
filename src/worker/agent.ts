@@ -8,6 +8,7 @@ import { CallLog, type CallRecord, type JsonCache } from "../core/calls";
 import { CoinGecko } from "../core/cg";
 import type { ClaudeBudget } from "../core/costs";
 import { decide, decideFingerprintText } from "../core/decide";
+import { canRefresh, refreshCards } from "../core/cardRefresh";
 import { runDetectors } from "../core/detectors";
 import { Helius } from "../core/helius";
 import { look } from "../core/look";
@@ -923,8 +924,10 @@ export class ChiefAgent extends Agent<AppEnv, ChiefState> {
       const fingerprint = await sha256(decideFingerprintText(detected.candidates, this.state.memory, viewer));
       const openCards = this.state.cards.filter((c) => c.status === "open");
       let cards: Card[];
-      if (fingerprint === this.kvGet("decideFingerprint") && this.state.lastRun?.stage === "done") {
-        cards = openCards;
+      // Cards worded by Claude before their blanks were kept (Card.fill, Dec 15) can't follow a look's figures: they are
+      // decided once more, and from then on a kept card is filled again from each look (core/cardRefresh.ts).
+      if (fingerprint === this.kvGet("decideFingerprint") && this.state.lastRun?.stage === "done" && canRefresh(openCards)) {
+        cards = refreshCards(openCards, detected.candidates, viewer);
         run.skipped.push({ reason: "nothing changed since the last decision, so Claude was not asked", count: 1 });
       } else if (!detected.candidates.length) {
         cards = [];
