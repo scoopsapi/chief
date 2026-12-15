@@ -191,4 +191,14 @@ describe("the Trade tab's choice of price", () => {
     expect(keepNewer(route, null)).toBe(route);
     expect(keepNewer(route, { priceUsd: null, at: null })).toBe(route);
   });
+
+  it("a fresh price dated well ahead of this device's clock is not used and does not block a later one", () => {
+    const ahead = { priceUsd: 0.3, at: new Date(Date.now() + 10 * 60_000).toISOString() };
+    const route = { priceUsd: 0.28, at: "2026-12-15T13:59:00.000Z" };
+    expect(freshestPrice(LOOK, ahead)).toBe(LOOK);
+    expect(keepNewer(null, ahead)).toBe(null);
+    expect(keepNewer(route, ahead)).toBe(route);
+    const soon = { priceUsd: 0.3, at: new Date(Date.now() + 30_000).toISOString() };
+    expect(freshestPrice(LOOK, soon)).toBe(soon); // a little ahead (clocks differ by seconds) is still used
+  });
 });

@@ -267,9 +267,10 @@ export function takeNewWallet(env: AppEnv, network: string, now = Date.now()): P
 /**
  * The Trade tab's fresh price (GET /api/trade/price), per signed-in wallet an hour. Not in LIMITS: nobody needs to see
  * it, since the tab asks once when it opens and after a refusal shows the last look's price. It only stops a script
- * reading prices over and over.
+ * reading prices over and over: each ask can cost one CoinGecko credit from the day's shared budget, so it is kept at
+ * the Trade quote's own hourly number.
  */
-export const TRADE_PRICES_PER_WALLET: Rule = { limit: 120, window: "hour" };
+export const TRADE_PRICES_PER_WALLET: Rule = { limit: 30, window: "hour" };
 export function takeTradePrice(env: AppEnv, walletId: string, now = Date.now()): Promise<Taken> {
   return takeRule(env, "trade_price", TRADE_PRICES_PER_WALLET, walletId, shardName(walletId), now);
 }

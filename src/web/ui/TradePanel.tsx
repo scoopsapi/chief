@@ -72,8 +72,10 @@ export function tradePriceLine(o: { side: "sell" | "buy"; quote: "SOL" | "USDC";
 
 /** A price for one token and when it was read. */
 export type PriceAt = { priceUsd: number | null; at: string | null };
+/** A time further ahead of this device's clock than this is not believed: that price is not used. */
+const AHEAD_ALLOWED_MS = 2 * 60_000;
 const usable = (p: PriceAt | null | undefined): p is { priceUsd: number; at: string } =>
-  !!p && p.priceUsd != null && Number.isFinite(p.priceUsd) && p.priceUsd > 0 && !!p.at && Number.isFinite(Date.parse(p.at));
+  !!p && p.priceUsd != null && Number.isFinite(p.priceUsd) && p.priceUsd > 0 && !!p.at && Number.isFinite(Date.parse(p.at)) && Date.parse(p.at) <= Date.now() + AHEAD_ALLOWED_MS;
 
 /**
  * The price the Trade tab shows and counts in: the newest of the wallet's last look and a fresh one (the Trade tab's
