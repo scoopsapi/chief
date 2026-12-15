@@ -21,11 +21,27 @@ No wallet, no sign-in, no key. The examples are real public wallets, so their fi
 | Open | What to look for |
 |---|---|
 | [The default example](https://chief.bumpwise.trade/?w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | The line under the total: the wallet's strongest finding, in dollars. Then tap **Why it moved** on a holding: the cause when Chief found one, and everything it checked. Its trading habits are beside it, in dollars. |
+| [Costly trading habits](https://chief.bumpwise.trade/?w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | Open **This wallet's trading habits**: habits such as holding losers longer than winners, buying back after a losing sale or adding to tokens that kept falling, each with its dollar figures and SOL's own move over the same days. On your own wallet most come with an alert you can turn on, such as "Tell me if any single token grows past 30% of my wallet". Examples are read-only. |
 | [A tokenized stock](https://chief.bumpwise.trade/?w=845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv) | What it paid for the stock tokens it bought against what they're worth now, and a card with the issuer, the price against CoinGecko's price for the stock, and whether the US market is open. |
 | [The run console](https://chief.bumpwise.trade/?inside=1&w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | Every CoinGecko, Helius and Claude call behind that look, with its status, time and cost (on Dec 13: "70 calls · CoinGecko 20 cr · Helius 3 cr · Claude $0.012"). Turn on **Sources** in the header to trace a number to its call. |
 | [Any wallet](https://chief.bumpwise.trade): paste an address | Yours or anyone's, read-only, in about 25 seconds; three a day without signing in. |
 | [Chief acting, with sample data](https://chief.bumpwise.trade/?mock=1): tap **See an example wallet** | What Chief does once a wallet is yours, shown on made-up holdings with every signature simulated and nothing sent: tap **Trade** on a holding for a swap that is quoted and checked before you would sign, open **Alerts** for alerts written in plain words beside what Chief read each one as, and open the cards that need the owner. |
-| [Set your plan](https://chief.bumpwise.trade/danger?mock=1) (optional, real money; this link shows sample data) | Chief carrying out your own rules, written in a form or in your own words, from an account your wallet owns (at most $100 during the beta). The sample shows a running plan: each rule written out exactly as Chief reads it, what it has done, and every trade tied to the rule behind it. The real page is [/danger](https://chief.bumpwise.trade/danger). |
+| [Memory](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | Tap **Not this one** on a card and pick why: Not now, Too small, Holding long term, Wrong. Code turns the answer into a rule for later cards (Holding long term: no exit or trim cards for that token for 30 days). **Got it** keeps an information card away until something on it changes. [More](docs/features.md) |
+| [Always watching](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | **Chief caught this**: the sharp moves the watcher caught between checks, each with its cause. Chief checks a connected wallet every 4 hours, reads prices every minute, and on a 12% move within 15 minutes looks into it at once (trades, holders, news, sector, pool). **Alerts**, your standing orders in plain words, are checked on every run. |
+| [CoinGecko changing a decision](docs/coingecko.md#where-coingeckos-data-changes-a-decision) | A trade from the Trade tab or a card, or a Danger Zone buy, is refused when Jupiter's quote is more than 10% from CoinGecko's price; an exit card needs warning signs read from CoinGecko; a token with no CoinGecko coin page and a near-empty market is left out of the total. The sample plan below shows a buy not made for this reason. |
+| [Set your plan](https://chief.bumpwise.trade/danger/plan?mock=1&plan=running) (optional, real money; this link shows sample data) | Chief carrying out your own rules, written in a form or in your own words, from an account your wallet owns (at most $100 during the beta). The sample shows a running plan: each rule written out exactly as Chief reads it, what it has done, and every trade tied to the rule behind it. Under **Latest**, a buy it skipped says why: "LUMEN's quote was 14% from CoinGecko's price, more than the 10% allowed, so nothing was bought." The real page is [/danger](https://chief.bumpwise.trade/danger). [Step by step](docs/set-your-plan.md) |
+| [Follow Breakout](https://chief.bumpwise.trade/danger/breakout) (invite-only, real money) | Breakout, an AI trader by Bumpwise Traders, and its public record on paper. Chief copies each new Breakout trade that clears its checks into an account your wallet owns; the builder's own account has done so with real money since Dec 4. [Step by step](docs/follow-breakout.md) |
+| [Real trades on chain](docs/real-trades.md) | That account's 9 copied trades, each buy and sale linked on Solscan: each one signed only by the account's trading key and run through Squads, the swap guard and Jupiter. |
+| [The swap guard](https://solscan.io/account/35To1ASpyPs2baVuXvjAcrGCXvkjjAqY6fp9KzhKzSXZ) | A small Rust program on mainnet that checks every Danger Zone swap before and after it runs. Its upgrade authority is removed, so it can never change, and `scripts/guard-build.sh` rebuilds it byte for byte. [Its README](programs/swap-guard/README.md) |
+
+**Live, sample, paper or real money:**
+
+| What you see | What it is |
+|---|---|
+| The example wallets, and any wallet you paste | Real public wallets, read from CoinGecko and Helius; the page says when each look was made |
+| Any page with `?mock=1` | Sample data: made-up wallets, tokens and signatures; signing is simulated and nothing is sent |
+| Breakout's record | Paper trading: Bumpwise Traders' published trades, with no money behind them |
+| A Danger Zone account, and anything you sign | Real money on Solana mainnet, like the builder's own [follow account](docs/real-trades.md) |
 
 **Chief's own check (Dec 12, 2026).** We ran Chief's code on 50 public Solana wallets: the four example wallets of
 the time and 46 found through recent trades in CoinGecko pools. 13 traded like bots and 7 were nearly empty, which left
@@ -35,10 +51,14 @@ tokenized stock's own asset moving (2), a holding left out of the total or too b
 its cause (1). For the other 5, Chief says once that nothing stands out. `test/topFinding.table.test.ts` replays the
 rule on those 30 wallets' records.
 
+**An early beta.** On Dec 15 the Danger Zone showed 1 of its 25 plan accounts taken, and the builder's own account had
+copied 9 Breakout trades with real money ([on chain](docs/real-trades.md)).
+
 ## Contents
 
 - [Screenshots](#screenshots)
-- [What it does](#what-it-does)
+- [What it does](#what-it-does) · [How it differs from a dashboard](#how-chief-differs-from-a-wallet-dashboard)
+- [Who does what](#who-does-what): Claude, Chief's code, Solana · [How it fits together](#how-it-fits-together)
 - [How the CoinGecko API is used](#how-the-coingecko-api-is-used)
 - [How Solana is used](#how-solana-is-used)
 - [The Danger Zone](#the-danger-zone) (opt-in, real money, a beta)
@@ -46,6 +66,9 @@ rule on those 30 wallets' records.
 - [What's new since Dec 1](#whats-new-since-dec-1)
 - [Limits](#limits) · [If Chief shuts down](#if-chief-shuts-down) · [Licence](#licence)
 - More in `docs/`: [every feature, other services and how it's built](docs/features.md),
+  [every CoinGecko endpoint](docs/coingecko.md), [Solana in full](docs/solana.md),
+  [Set your plan](docs/set-your-plan.md) and [Follow Breakout](docs/follow-breakout.md) step by step,
+  [real trades on chain](docs/real-trades.md), [Dec 12 and 13 changes](docs/changelog.md),
   [limits in full](docs/limits.md), [deploying your own copy](docs/deploy.md),
   [HTTPS and browser protections](docs/security-headers.md), [receipts and the run fingerprint](docs/receipts.md),
   [the full shutdown plan](docs/shutdown.md)
@@ -87,84 +110,70 @@ From the live site, signed out, Dec 13, 2026 (wallet addresses blurred).
 The full list, with the cards, the Trade tab, standing orders, memory, receipts, the other services and how it's
 built: [docs/features.md](docs/features.md).
 
+## How Chief differs from a wallet dashboard
+
+A dashboard shows balances and prices. Chief reads the same wallet and says what they mean: one finding in dollars
+first (what you paid against what it's worth now, or the habit that cost money), why a token moved and everything it
+checked to find out, and a watch that comes back only when something needs you. Every number can be traced to the
+call it came from. Chief builds and checks a transaction, and you sign it; trading without asking is opt-in, inside
+limits on chain.
+
+## Who does what
+
+| | Does | Never |
+|---|---|---|
+| **Claude** (Sonnet 5.5, Haiku 5.5) | Sonnet chooses which of the cards code proposes are worth showing and words them, and writes the "since you last looked" brief and the "Your trading" lines. Haiku reads standing orders and plan rules written in plain words into fixed choices. | Writes a number (code fills in each one), an address or an amount; writes the headline findings; starts a trade |
+| **Chief's code** | Every figure and the headline findings, the habits, the cause of a move, the cards it proposes, every check on a quote or transaction, checking and running rules, sizing each Danger Zone trade | Trades on its own outside the Danger Zone |
+| **Solana** (Squads, the swap guard) | Only your wallet can withdraw or change the account; the trading key may only swap through Jupiter, USDC into a token and back, inside the account; the daily and per-swap limits on buys; the stop flag | Checks a price: code does that before each swap |
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  P["Your browser and wallet"] <--> W["Chief: a Cloudflare Worker and Durable Objects<br/>(an agent per wallet, the price watcher, the Danger Zone desks)"]
+  W --> CG["CoinGecko API: prices, wallets, pools, news"]
+  W --> C["Claude: wording, plain-word rules"]
+  W --> H["Helius: Solana reads and sending"]
+  W --> J["Jupiter: swap quotes"]
+  B["Bumpwise Traders: market read, Breakout's trades"] --> W
+  W -- "Danger Zone swaps, by the trading key" --> S["Squads smart account your wallet owns"]
+  S --> G["Swap guard"] --> JS["Jupiter swap"]
+```
+
 ## How the CoinGecko API is used
 
 CoinGecko is the agent's main data source. Every page's footer carries "Powered by CoinGecko API" with CoinGecko's
 logo. With `?inside=1`, every number on the page links back to the call it came from (turn on the **Sources** switch),
 and the run console lists each call under "Data by CoinGecko API".
 
-| Endpoint | What for |
-|---|---|
-| `/onchain/networks/solana/tokens/multi/{addresses}` | Price, liquidity and top pool of every token the wallet holds |
-| `/onchain/simple/networks/solana/token_price/{addresses}` | Price and 24-hour change for the holdings view, and the watcher's minute-by-minute checks (up to 100 tokens a call) |
-| WebSocket `stream.coingecko.com/v1` (`OnchainSimpleTokenPrice`) | Live prices while the page is open |
-| `/onchain/wallets/{address}/pnl` | What the wallet paid for what it holds: the headline "paid against now" finding, "paid on average" in a holding's answer, standing orders like "tell me if it's down 50% from what I paid", and the all-time win rate in "Your trading" (only tokens bought and then sold, and only when CoinGecko's answer covers every token; otherwise that line is left out) |
-| `/onchain/wallets/{address}/pnl` with `sort=unrealized_pnl_usd_desc` | A second page, held tokens first, when the first page (best realized first) was partial and left out a token the wallet still holds: a busy wallet's holdings still get their buy price |
-| `/onchain/networks/solana/wallets/{address}/trades` | "Your trading": the wallet's own swaps over the last 30 days (at most 5 pages of 300, once a day), for hold times, sales, buy-backs and adds to falling tokens; the same, read-only, for each example wallet |
-| `/coins/markets` | SOL's price and 24-hour change (CoinGecko's main market data for the coin, never an onchain pool's figure), and how the coin behind a wrapped token, or the other companies' tokens for a tokenized stock, moved over a day, a week and a month |
-| `/simple/price` | The prices of the other companies' tokens for a tokenized stock |
-| `/onchain/networks/solana/tokens/{address}/info` | Safety details (mint and freeze authority, top-10 holders, GeckoTerminal score), categories and holder count |
-| `/onchain/networks/solana/pools/multi/{addresses}`, `/pools/{pool}`, `/tokens/{address}/pools` | Pool liquidity, age and price moves, for the exit warning and the why |
-| `/onchain/networks/solana/pools/{pool}/trades` | Who traded in the last 24 hours: one wallet behind the move, big sells against big buys |
-| `/onchain/networks/solana/tokens/{address}/holders_chart` | Whether holders are arriving or leaving |
-| `/onchain/categories/{id}/pools` | Whether the token's whole sector moved |
-| `/onchain/networks/solana/pools/{pool}/liquidity_events` | Liquidity pulled from a pool |
-| `/onchain/networks/solana/pools/{pool}/ohlcv/{timeframe}` | Candles Claude may look at when deciding a card |
-| `/news`, `/insights` | Recent news and insights about a token |
-| `/search` | For a wrapped or bridged token, which coin it tracks (by symbol), to read that coin's news and insights |
-| `/rwas/issuers/list`, `/rwas/issuers/{id}`, `/rwas/list`, `/rwas/{id}` | Which holdings are tokenized stocks, ETFs or commodities, who issues them, CoinGecko's price for the asset, and the other companies' tokens for it |
+Onchain: token and pool details, simple token prices and the live WebSocket stream, the wallet's profit and loss and
+its trades, pool trades, holders over time, categories' pools, liquidity events and candles. Also `/coins/markets`,
+`/simple/price`, `/news`, `/insights`, `/search` and the tokenized-asset (`/rwas`) endpoints. Each endpoint and what
+it is for, the Danger Zone's included: [docs/coingecko.md](docs/coingecko.md).
 
-The Danger Zone uses the same client and the same daily budget:
+Where its data changes what Chief does ([in full](docs/coingecko.md#where-coingeckos-data-changes-a-decision)):
 
-| Endpoint | What for |
+| CoinGecko's figure | What Chief does with it |
 |---|---|
-| `/onchain/simple/networks/solana/token_price/{addresses}` | `PriceWatch`: one call a minute for the tokens every desk needs, for stop-losses, take-profits and the backstops |
-| `/onchain/networks/solana/tokens/multi/{addresses}`, `/tokens/{address}/info`, `/pools/multi/{addresses}` | The buy-side token checks before a copied or planned buy |
-| `/onchain/networks/solana/tokens/multi/{addresses}`, `/onchain/simple/.../token_price/{addresses}`, `/tokens/{address}/info`, `/pools/{pool}/ohlcv/hour` | The plan form's market panel: a token's name, logo, price and 7-day chart |
+| Its price, against Jupiter's quote | Refuses a trade from the Trade tab or a card, or a Danger Zone buy, when more than 10% apart |
+| Pool money, authorities, trust score, top-10 holders | Offers an exit card only on two or more warning signs |
+| No coin page, and pools far smaller than the holding | Leaves the holding out of the total |
+| The asset's price and its other tokens | Tells a tokenized stock's own move from its token's thin market |
+| A token's liquidity, age and holders | Refuses a plan's buy of a token whose market is too thin or too new |
 
 Answers every wallet can share (token details, pools, the tokenized-stock directory) are cached in one Durable Object.
 On Dec 13 the default example's look made 70 calls and spent 20 CoinGecko credits; a cached answer costs none.
 
 ## How Solana is used
 
-- **Reading the wallet:** every token account (Token and Token-2022, empty ones included) and the SOL balance, through
-  Helius RPC.
-- **Sign In With Solana,** with a signed-message fallback for wallets without it. Sessions are signed cookies, and
-  your wallet's keys never reach the server.
-- **Transactions you sign:** built on the server with `@solana/kit` and simulated first. They can:
-  - revoke a token approval;
-  - exit a position to USDC through Jupiter's route (with its address lookup tables);
-  - trade part of a holding against SOL or USDC from the Trade tab. For SOL, the server wraps and unwraps the SOL with
-    its own instructions around Jupiter's swap: one transfer of exactly the amount into your own wrapped-SOL account,
-    then closed back to you;
-  - close empty accounts, or burn dust worth under $1 and then close.
-
-  Each carries a memo receipt (`chief:v1 run=<id> h=<hash>`) tying it to the run that proposed it.
-- **Safety checks:** the transaction is checked when it's built and again when you tap, and the signed bytes are
-  compared with what was built before anything is sent. The checks allow:
-  - only the expected programs;
-  - nothing sent to anyone else, and no fees to us;
-  - no burn of anything worth $1 or more, or of anything without a price.
-
-  To build a card's transaction the page sends only the card's id; the Trade tab sends the token, the side and the
-  amount. Claude never writes an address or an amount: numbers are placeholders that code fills in. It does see token
-  addresses when it reads a standing order or a plan rule, so it can name the token you meant.
-- **The Danger Zone on chain** (`src/core/squads/`, `programs/swap-guard`):
-  - a [Squads](https://github.com/Squads-Protocol/smart-account-program) smart account whose only signer is your
-    wallet (threshold 1, no settings authority, no time lock), holding the USDC you put in;
-  - two Squads permissions for the account's one trading key (the Chief key for Follow Breakout, a key of its own for
-    each plan): buy (USDC into a token, through Jupiter's `shared_accounts_route_v2` only, into a token account the
-    account owns, with a daily USDC spending limit) and sell (a token back into the account's own USDC, never capped);
-  - the swap guard, a small Rust program, runs before and after every swap through either permission: the swap must be
-    a single known Jupiter swap, what it buys must arrive, a buy may not spend more than the per-swap maximum, and
-    nothing passes while the stop flag is raised. It is deployed on mainnet at
-    `35To1ASpyPs2baVuXvjAcrGCXvkjjAqY6fp9KzhKzSXZ` with its upgrade authority removed, and `scripts/guard-build.sh`
-    rebuilds it byte for byte ([its README](programs/swap-guard/README.md));
-  - the stop flag: a token account only your wallet can fill; while it holds anything, every swap is refused.
-
-  Your wallet signs setup, withdrawals, stop, limit changes and removing the key. The trading key signs swaps through
-  the two permissions, and for a plan, the return of its leftover fee SOL to your wallet (only to your wallet). Not
-  audited.
+- **Reading the wallet** through Helius RPC; **Sign In With Solana** to connect, and your wallet's keys never reach
+  the server.
+- **Transactions you sign:** revoke a token approval, exit to USDC, trade from the Trade tab, close empty accounts.
+  Each is built on the server with `@solana/kit`, simulated, checked when it's built and again when you tap (only the
+  expected programs, nothing sent to anyone else, no fees to us), and the signed bytes are compared with what was
+  built before anything is sent. Each carries a memo receipt tying it to the run that proposed it.
+- **The Danger Zone on chain:** a Squads smart account your wallet alone controls, two narrow permissions for its
+  trading key, the swap guard and a stop flag. In full: [docs/solana.md](docs/solana.md).
 
 ## The Danger Zone
 
@@ -183,6 +192,9 @@ signature each: the account's trading key holds two narrow permissions (buy and 
 program checks every swap, and the per-swap and daily limits and a stop flag live on chain (details under
 [How Solana is used](#how-solana-is-used)). Only your wallet can take money out. Chief charges no fee. Not audited: you
 can lose what you put in.
+
+Step by step: [Set your plan](docs/set-your-plan.md) · [Follow Breakout](docs/follow-breakout.md) ·
+[the builder's real trades on chain](docs/real-trades.md).
 
 ## Run it yourself
 
@@ -224,6 +236,15 @@ npx tsc --noEmit     # type check
 npm run test:chain   # the Danger Zone on a local copy of mainnet (needs Docker: starts Surfpool, builds the guard)
 ```
 
+The browser tests use the Chrome installed on the machine, and are skipped when there is none. To use Playwright's own
+Chromium instead (`--maxWorkers=2` runs fewer test files at once, for a smaller machine; `E2E_HEADED=1` shows the
+browser):
+
+```bash
+npx playwright-core install chromium
+E2E_BROWSER=chromium npm run test:e2e -- --maxWorkers=2
+```
+
 `npm run test:e2e` takes about 11 minutes and can stay silent until the end. Deploying your own copy, and the link
 preview card: [docs/deploy.md](docs/deploy.md).
 
@@ -234,29 +255,7 @@ side (the agent, the brief, the why, the cards and their transactions, the Trade
 trading", the watcher, limits and receipts, and the page), and the Danger Zone's app side (setup, the desks, plans
 and their rules, the owner's controls, the pages and their routes).
 
-**Dec 13** (live that day):
-- The home page shows the default example inside a phone, as that wallet's own page shows it: its total, today's
-  change, its strongest finding and its largest holdings, all from Chief's saved look, nothing made up.
-- Set your plan has a section on the home page, below the first screen, and its sample rules show on `/danger` before
-  any sign-in. An example wallet says what alerts are and how to set one.
-- A new default example: a mixed portfolio that holds its tokens. The Dec 12 default, an active trader, sold nearly
-  everything within a day.
-- The Danger Zone frames its two accounts apart: "Your own rules" (Set your plan) and "Copy a trader" (Follow
-  Breakout), each in its own panel, with both offered side by side before any sign-in.
-- A new demo video, recorded on the live site that day.
-
-**Dec 12** (live that day), most of it from Chief's own evaluation of 50 real wallets:
-- Every wallet now opens with its strongest real finding, in dollars (`src/core/topFinding.ts`).
-- A "why" line sits under a holding only when Chief found a cause. Three new causes: a brand-new pool, a day's trading
-  many times the money in the pool, and holders piling in.
-- A second profit-and-loss call (held tokens first) gives a busy wallet's holdings their buy price; the all-time win
-  rate counts only tokens bought and then sold.
-- A "Chief caught this" strip shows the sharp moves the watcher caught, with when and why.
-- The home page shows a real finding from a wallet Chief watches, in place of an illustration with made-up numbers.
-- New example wallets, each chosen for what Chief finds in it; the Danger Zone left the home page's first screen.
-- Fixes: no exit warning on a listed tokenized stock for its issuer's mint and freeze rights; the clean-up card shows
-  all the SOL sitting in empty accounts, not one transaction's share; a holding priced by a market with almost no
-  money in it is left out of the total; every wallet is checked on one schedule, every 4 hours.
+What changed on Dec 12 and 13, day by day: [docs/changelog.md](docs/changelog.md).
 
 Reused from the author's earlier private project of Nov 2026, "the follow build": a no-money test of following a trader
 from a Squads account, run only on a local copy of mainnet and never live.

@@ -46,7 +46,12 @@ Moved here from the README, which keeps a short version. Checked against the cod
   only on tokens you bought and then sold), each with its numbers and with SOL's own move alongside, and offers a
   matching standing order you can turn on. Never advice to buy or sell. The example wallets show theirs too, read-only,
   worded for "this wallet", with nothing to turn on. A wallet that trades like a bot gets one line saying so instead.
-- **Memory.** Set a card aside and say why, and the agent remembers. "Got it" sticks until something material changes.
+- **Memory.** Set a card aside with **Not this one** and tap why; code turns the answer into a rule
+  (`src/core/memory.ts`). Too small on a clean-up, exit or trim card raises that kind's size bar by half (approving one lowers it 10%); Holding
+  long term stops exit and trim cards for that token for 30 days; Not now pauses that kind of card for a day, Wrong for
+  a week. The rules show under "What Chief remembers" on your own wallet, where you can forget any of them. Claude may
+  give one as the reason for a card, but it never changes what code proposes. "Got it" on an information card keeps it
+  away until something material on it changes.
 - **Get SOL back, out of the way.** The SOL deposit sitting in empty token accounts waits behind the "Clean up" button
   (with its dollar amount) until you want it; you pick exactly which accounts go.
 - **The Danger Zone (opt-in, real money, a beta).** Chief trades for you from a separate account your wallet owns:
@@ -66,7 +71,8 @@ ids in each card's Why?, and the raw wallet or Solana error under a plain one. R
 - **Anthropic (Claude Sonnet 5.5 and Haiku 5.5):** Sonnet decides which cards are worth showing and words them (it may
   look up a token's details, its pool's candles and news while deciding), writes the "since you last looked" brief,
   and words the "Your trading" lines. Haiku reads standing orders and Danger Zone plan rules written in plain words
-  (picking from fixed lists that code checks field by field), and sorts the reason you give when you set a card aside.
+  (picking from fixed lists that code checks field by field). The reason you give when you set a card aside is one of
+  four choices you tap (Not now, Too small, Holding long term, Wrong); no model reads it.
   Numbers are placeholders that code fills in, and Claude's wording may hold no web address or domain name (only
   bumpwise.dev, which Chief credits itself). A high-severity revoke or exit card with $100 or more at stake is always
   shown, in plain wording if Claude left it out; it never pushes out a standing-order card. The headline findings are
