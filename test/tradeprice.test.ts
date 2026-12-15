@@ -2,8 +2,8 @@
 // and, once quoted, the price this trade gives per token. Never "$0" or a made-up dollar figure.
 import { describe, expect, it } from "vitest";
 import { holdingRows } from "../src/core/portfolio";
-import { holdingLine, tradePriceLine } from "../src/web/ui/TradePanel";
-import { money, tokenAmount, usd } from "../src/web/ui/format";
+import { priceLine, tradePriceLine } from "../src/web/ui/TradePanel";
+import { usd } from "../src/web/ui/format";
 import { addr, market, snapshot } from "./support/wallet";
 
 const NB = " ";
@@ -28,40 +28,37 @@ describe("the line at the top of the Trade tab", () => {
   );
   const row = (mint: string) => rows.find((r) => r.mint === mint)!;
 
-  it("shows the row's own figures: its price, its amount as the row writes it, and its value as the row writes it", () => {
+  it("shows the price the row is valued at, with how old it is, and nothing else", () => {
     const h = row(NOS);
-    const line = holdingLine(h, SIX_MIN_AGO, NOW);
-    expect(plain(line)).toBe("NOS price $0.2744 (6 min ago) · You hold 20,797 NOS, worth $5,706.73");
-    // The row prints tokenAmount(h.amount) and money(h.valueUsd): the very same strings.
-    expect(line).toContain(`${tokenAmount(h.amount)}${NB}NOS`);
-    expect(line).toContain(money(h.valueUsd));
-    expect(line).toContain(usd(h.priceUsd!));
+    const line = priceLine(h, SIX_MIN_AGO, NOW);
+    expect(plain(line)).toBe("NOS price $0.2744 (6 min ago)");
+    expect(line).toBe(`NOS price ${usd(h.priceUsd!)} (6${NB}min${NB}ago)`);
+    expect(h.valueUsd).toBe(Math.round(h.amount * h.priceUsd! * 100) / 100); // the row's value is its amount at this price
   });
 
-  it("a very small price keeps its digits, and its value is the row's", () => {
-    const h = row(TINY);
-    expect(plain(holdingLine(h, SIX_MIN_AGO, NOW))).toBe(`TINY price $0.00000123 (6 min ago) · You hold 1M TINY, worth ${money(h.valueUsd)}`);
-    expect(money(h.valueUsd)).toBe("$1.23");
+  it("a very small price keeps its digits", () => {
+    expect(plain(priceLine(row(TINY), SIX_MIN_AGO, NOW))).toBe("TINY price $0.00000123 (6 min ago)");
   });
 
-  it("a scaled holding: the shown amount times the price is the row's value, to the cent", () => {
+  it("a scaled holding: the price is per shown token, so the shown amount times it is the row's value, to the cent", () => {
     const h = row(XSTK);
     expect(h.uiScale).toBe(2);
     expect(h.amount).toBe(100);
     expect(h.amount * h.priceUsd!).toBeCloseTo(h.valueUsd!, 2);
-    expect(plain(holdingLine(h, SIX_MIN_AGO, NOW))).toBe("XSTK price $10.00 (6 min ago) · You hold 100 XSTK, worth $1,000.00");
+    expect(plain(priceLine(h, SIX_MIN_AGO, NOW))).toBe("XSTK price $10.00 (6 min ago)");
   });
 
   it("no price: says so in plain words, with no dollar figure at all (never $0)", () => {
     for (const priceUsd of [null, 0, Number.NaN]) {
-      const line = holdingLine({ symbol: "NOS", priceUsd, amount: 20_797.12, valueUsd: null }, SIX_MIN_AGO, NOW);
-      expect(plain(line)).toBe("No price for NOS right now · You hold 20,797 NOS");
+      const line = priceLine({ symbol: "NOS", priceUsd }, SIX_MIN_AGO, NOW);
+      expect(plain(line)).toBe("No price for NOS right now");
       expect(line).not.toContain("$");
     }
   });
 
-  it("no time for the look: the price is shown without an age", () => {
-    expect(plain(holdingLine(row(NOS), undefined, NOW))).toBe("NOS price $0.2744 · You hold 20,797 NOS, worth $5,706.73");
+  it("no time for the look: the price is shown without an age; no symbol: just Price", () => {
+    expect(plain(priceLine(row(NOS), undefined, NOW))).toBe("NOS price $0.2744");
+    expect(plain(priceLine({ symbol: null, priceUsd: 0.2744 }, SIX_MIN_AGO, NOW))).toBe("Price $0.2744 (6 min ago)");
   });
 });
 

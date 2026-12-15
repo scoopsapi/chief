@@ -11,7 +11,7 @@ import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
 import { Details } from "./kit";
-import { ago, money, tokenAmount, usd } from "./format";
+import { ago, money, usd } from "./format";
 import { feeLine, solPriceOf } from "./cardMoney";
 
 const QUOTE_LIFE_S = 60;
@@ -40,16 +40,14 @@ const NB = "\u00a0"; // keeps a number with its unit on one line
 const perToken = (n: number | null | undefined) => (n != null && Number.isFinite(n) && n > 0 ? usd(n) : null);
 
 /**
- * The line at the top of the Trade tab: the token's price and what the wallet holds of it, the very figures the
- * wallet's row shows (price, amount and value from the wallet's last look, `asOf`, so it says how old the price is).
- * "NOS price $0.2744 (6 min ago) · You hold 20,797 NOS, worth $5,706.00"; with no price, "No price for NOS right now".
+ * The line at the top of the Trade tab: the token's price, the very price the wallet's row is valued at (from the
+ * wallet's last look, `asOf`, so it says how old it is). "NOS price $0.2744 (6 min ago)"; with no price, "No price for
+ * NOS right now". What you hold of it is the sheet's own subtitle, on both tabs.
  */
-export function holdingLine(h: Pick<HoldingRow, "symbol" | "priceUsd" | "amount" | "valueUsd">, asOf: string | null | undefined, now = Date.now()): string {
+export function priceLine(h: Pick<HoldingRow, "symbol" | "priceUsd">, asOf: string | null | undefined, now = Date.now()): string {
   const price = perToken(h.priceUsd);
   const when = asOf && Number.isFinite(Date.parse(asOf)) ? ` (${ago(asOf, now).replace(/ /g, NB)})` : "";
-  const head = price ? `${h.symbol ? `${h.symbol} price` : "Price"} ${price}${when}` : `No price for ${h.symbol ?? "this token"} right now`;
-  const worth = price && h.valueUsd != null && Number.isFinite(h.valueUsd) ? `, worth ${money(h.valueUsd)}` : "";
-  return `${head} · You hold ${tokenAmount(h.amount)}${NB}${h.symbol ?? "tokens"}${worth}`;
+  return price ? `${h.symbol ? `${h.symbol} price` : "Price"} ${price}${when}` : `No price for ${h.symbol ?? "this token"} right now`;
 }
 
 /**
@@ -224,7 +222,7 @@ export function TradePanel({ h, onClose, onBusy }: { h: HoldingRow; onClose: () 
 
   return (
     <div className="trade" aria-label={`Trade ${sym}`}>
-      <p className="trade-price">{holdingLine(h, state?.portfolio?.asOf)}</p>
+      <p className="trade-price">{priceLine(h, state?.portfolio?.asOf)}</p>
       <div className="seg trade-tabs" role="tablist" aria-label="Sell or buy">
         {(["sell", "buy"] as const).map((s) => (
           <button key={s} role="tab" aria-selected={side === s} onClick={() => (setSide(s), setAmount(""), reset())}>
