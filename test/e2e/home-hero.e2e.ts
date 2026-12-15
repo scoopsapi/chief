@@ -8,7 +8,7 @@ import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEMO_WALLET } from "../../src/web/config";
 import { headlineOf, type Finding } from "../../src/web/findings";
-import { money, shortAddr } from "../../src/web/ui/format";
+import { money, pct, shortAddr, signedMoney } from "../../src/web/ui/format";
 import { splitHoldings } from "../../src/web/ui/spam";
 import { startChief, type Chief } from "./support/harness";
 import { openChrome } from "./support/chrome";
@@ -75,13 +75,17 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     const maxAge = Number(r.headers.get("cache-control")?.match(/^public, max-age=(\d+)$/)?.[1]);
     expect(maxAge).toBeGreaterThan(290);
     expect(maxAge).toBeLessThanOrEqual(300);
-    const body = (await r.json()) as { finding: { wallet: string; line: string; at: string | null; portfolio: { valueUsd: number | null; change24hPct: number | null; holdings: { mint: string; valueUsd: number | null }[] } | null } | null };
+    const body = (await r.json()) as { finding: { wallet: string; line: string; at: string | null; portfolio: { valueUsd: number | null; change24hPct: number | null; change24hUsd?: number | null; noChange24h?: number; holdings: { mint: string; valueUsd: number | null }[] } | null } | null };
     expect(body.finding).toEqual({ wallet: DEMO_WALLET, line: top, at: expect.any(String), portfolio: expect.any(Object) });
     // The portfolio is the saved one: the same total, change and holdings, and nothing the picture has no use for.
     const saved = s.portfolio!;
     const sent = body.finding!.portfolio!;
     expect(sent.valueUsd).toBe(saved.valueUsd);
     expect(sent.change24hPct).toBe(saved.change24hPct);
+    // Today's change in dollars (each holding's own, summed) and how many holdings have none: the phone's line is the page's.
+    expect(sent.change24hUsd).toBe(saved.change24hUsd);
+    expect(sent.noChange24h).toBe(saved.noChange24h);
+    expect("change24hUsd" in saved && "noChange24h" in saved).toBe(true);
     expect(sent.holdings.map((h) => [h.mint, h.valueUsd])).toEqual(saved.holdings.map((h) => [h.mint, h.valueUsd]));
     expect(JSON.stringify(sent)).not.toMatch(/callIds|maxSellRaw|avgBuyUsd":\d/);
     // Hidden rows are never sent: an empty list when the agent split them off, nothing otherwise.
@@ -121,8 +125,10 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     expect(phoneTotal).toBe(money(split.totalUsd));
     // Today's change, in dollars and percent, when the saved look has one.
     const chgLine = (await screen.locator(".rf-chg").innerText()).trim();
-    if (split.changePct !== null) expect(chgLine).toMatch(/^[−+-]?\$[\d,.]+ \([−+-]?[\d.]+%\) today$/);
-    else expect(chgLine).toBe("");
+    if (split.changePct !== null) {
+      expect(chgLine).toMatch(/^[−+-]?\$[\d,.]+ \([−+-]?[\d.]+%\) today$/);
+      expect(chgLine).toBe(`${signedMoney(split.todayUsd)} (${pct(split.changePct)}) today`);
+    } else expect(chgLine).toBe("");
     const shown = split.shown.filter((h) => h.valueUsd !== null).slice(0, 4);
     expect(shown.length).toBeGreaterThan(0);
     const listed = screen.locator(".rf-hold");
@@ -134,6 +140,8 @@ describe.skipIf(!chrome.available)("the home page's real finding", { timeout: 15
     await page.locator(".holdings-total").filter({ hasText: "$" }).waitFor({ timeout: 30_000 });
     // The wallet's own page says the same total the phone showed.
     expect(await page.locator(".holdings-total").innerText()).toBe(phoneTotal);
+    // And the same change today.
+    if (chgLine) expect((await page.locator(".hero-chg").innerText()).trim()).toBe(chgLine);
   });
 
   it("on a phone: the same card, inside the page's width", async () => {

@@ -43,10 +43,10 @@ export function maskSpam(text: string, symbols: Set<string>): string {
  * hidden tokens out of the total and its change (Portfolio.hidden); a look stored before it did is split here, by the
  * same rule (core/spam.ts isHidden: such a look's rows carry no reserve, so only spam by name is split off).
  */
-export function splitHoldings(p: Portfolio): { shown: HoldingRow[]; hidden: HoldingRow[]; totalUsd: number | null; changePct: number | null } {
-  if (p.hidden) return { shown: p.holdings, hidden: p.hidden, totalUsd: p.valueUsd, changePct: p.change24hPct };
+export function splitHoldings(p: Portfolio): { shown: HoldingRow[]; hidden: HoldingRow[]; totalUsd: number | null; changePct: number | null; todayUsd: number | null; leftOut: number } {
+  if (p.hidden) return { shown: p.holdings, hidden: p.hidden, ...today(p.valueUsd, p.change24hPct, p) };
   const hidden = p.holdings.filter((h) => isHidden(h));
-  if (!hidden.length) return { shown: p.holdings, hidden, totalUsd: p.valueUsd, changePct: p.change24hPct };
+  if (!hidden.length) return { shown: p.holdings, hidden, ...today(p.valueUsd, p.change24hPct, p) };
   const shown = p.holdings.filter((h) => !isHidden(h));
   const spamUsd = hidden.reduce((n, h) => n + (h.valueUsd ?? 0), 0);
   let now = 0;
@@ -56,8 +56,28 @@ export function splitHoldings(p: Portfolio): { shown: HoldingRow[]; hidden: Hold
     now += h.valueUsd;
     then += h.valueUsd / (1 + h.change24hPct / 100);
   }
-  return { shown, hidden, totalUsd: p.valueUsd != null ? Math.max(0, p.valueUsd - spamUsd) : null, changePct: then > 0 ? (now / then - 1) * 100 : null };
+  return { shown, hidden, ...today(p.valueUsd != null ? Math.max(0, p.valueUsd - spamUsd) : null, then > 0 ? (now / then - 1) * 100 : null) };
 }
+
+/**
+ * Today's change in dollars and percent, and how many counted holdings have none. A look stored since Dec 15 carries the
+ * dollar change (Portfolio.change24hUsd: each counted holding's own, summed, so one without a 24-hour change adds
+ * nothing); the percent is that change against the whole counted total, those holdings taken as unchanged (with every
+ * counted holding covered that is the stored percent, used as is). An older look: the dollar figure from the percent.
+ */
+function today(totalUsd: number | null, changePct: number | null, p: Pick<Portfolio, "change24hUsd" | "noChange24h"> = {}) {
+  const usd = p.change24hUsd;
+  const leftOut = p.noChange24h ?? 0;
+  if (totalUsd !== null && changePct !== null && typeof usd === "number" && Number.isFinite(usd)) {
+    if (leftOut === 0) return { totalUsd, changePct, todayUsd: usd, leftOut };
+    if (totalUsd - usd > 0) return { totalUsd, changePct: (usd / (totalUsd - usd)) * 100, todayUsd: usd, leftOut };
+  }
+  return { totalUsd, changePct, todayUsd: totalUsd !== null && changePct !== null ? totalUsd - totalUsd / (1 + changePct / 100) : null, leftOut: 0 };
+}
+
+/** The line under today's change when some counted holdings have no 24-hour change; null when none. */
+export const leftOutLine = (n: number): string | null =>
+  n === 1 ? "1 holding has no 24-hour change and is left out of today's move" : n > 1 ? `${n} holdings have no 24-hour change and are left out of today's move` : null;
 
 /** A hidden token as the page may name it: its short mint, never its own symbol. */
 export const hiddenName = (mint: string) => `${mint.slice(0, 4)}…${mint.slice(-4)}`;

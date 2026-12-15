@@ -465,7 +465,7 @@ async function handle(request: Request, env: AppEnv): Promise<Response> {
 /** The home page's real finding: which example it is from, its line, and when the agent made it, with that wallet's
  * saved portfolio (its total, today's change and its holdings, hidden ones apart) for the phone picture around it. */
 export type ExampleFinding = { wallet: string; line: string; at: string | null; portfolio: ExamplePortfolio | null };
-export type ExamplePortfolio = Pick<Portfolio, "asOf" | "valueUsd" | "change24hPct"> & { holdings: HoldingRow[]; hidden?: HoldingRow[] };
+export type ExamplePortfolio = Pick<Portfolio, "asOf" | "valueUsd" | "change24hPct" | "change24hUsd" | "noChange24h"> & { holdings: HoldingRow[]; hidden?: HoldingRow[] };
 
 /** The fields the home page's picture uses (and the spam split needs): never the trade-only ones or the call ids.
  * Hidden rows are never sent: when the agent already split them off (Portfolio.hidden), an empty list says so, and
@@ -486,7 +486,17 @@ const slimRow = (h: HoldingRow): HoldingRow => ({
   ...(h.coinListed !== undefined ? { coinListed: h.coinListed } : {}),
 });
 const examplePortfolio = (p: Portfolio | null | undefined): ExamplePortfolio | null =>
-  p ? { asOf: p.asOf, valueUsd: p.valueUsd, change24hPct: p.change24hPct, holdings: p.holdings.map(slimRow), ...(p.hidden ? { hidden: [] } : {}) } : null;
+  p
+    ? {
+        asOf: p.asOf,
+        valueUsd: p.valueUsd,
+        change24hPct: p.change24hPct,
+        ...(p.change24hUsd !== undefined ? { change24hUsd: p.change24hUsd } : {}),
+        ...(p.noChange24h !== undefined ? { noChange24h: p.noChange24h } : {}),
+        holdings: p.holdings.map(slimRow),
+        ...(p.hidden ? { hidden: [] } : {}),
+      }
+    : null;
 /** Kept this long per Worker instance (and by browsers and Cloudflare's cache, by the response's own header). */
 const EXAMPLE_FINDING_TTL_S = 300;
 /** A failed read, or no example with a finding saved yet (a fresh deploy): kept only this long, so the real one shows soon. */

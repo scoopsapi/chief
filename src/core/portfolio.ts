@@ -109,22 +109,32 @@ export function buildPortfolio(s: WalletSnapshot): Portfolio {
   const total = priced.reduce((n, r) => n + (r.valueUsd as number), 0);
 
   // 24 hours ago, from each holding's own 24-hour change (holdings without one are left out of both sides).
+  // The dollar change is each holding's own, summed before rounding: a holding without a change adds nothing to it.
   let now = 0;
   let then = 0;
+  let usd = 0;
+  let noChange = 0;
   for (const r of priced) {
-    if (!finite(r.change24hPct) || r.change24hPct <= -100) continue;
+    if (!finite(r.change24hPct) || r.change24hPct <= -100) {
+      noChange++;
+      continue;
+    }
     now += r.valueUsd as number;
     then += (r.valueUsd as number) / (1 + r.change24hPct / 100);
+    usd += (r.valueUsd as number) - (r.valueUsd as number) / (1 + r.change24hPct / 100);
   }
   // SOL's change comes from its own call (solChange24h), apart from the other holdings' batched one, so it can be
   // unknown while theirs are known. A day figure that silently left SOL out would be read as the whole wallet's (SOL is
   // usually most of it): with SOL priced and its change unknown, there is no day change. Other holdings without a
   // change are still left out of both sides, as before.
   const solUnknown = priced.some((r) => r.native && !finite(r.change24hPct));
+  const known = then > 0 && !solUnknown;
   return {
     asOf: s.asOf,
     valueUsd: priced.length ? round2(total) : null,
-    change24hPct: then > 0 && !solUnknown ? round2((now / then - 1) * 100) : null,
+    change24hPct: known ? round2((now / then - 1) * 100) : null,
+    change24hUsd: known ? round2(usd) : null,
+    noChange24h: noChange,
     holdings: listed,
     more: { count: rest.length, valueUsd: round2(rest.reduce((n, r) => n + (r.valueUsd as number), 0)) },
     unpriced: rows.filter((r) => !finite(r.valueUsd)).length,

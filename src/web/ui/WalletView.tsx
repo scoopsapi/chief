@@ -25,7 +25,7 @@ import { Change, Details, Sheet, SheetBusy, Skeleton, TokenLogo } from "./kit";
 import { Icon } from "./icons";
 import { cleanupLamportsOf, solPriceOf } from "./cardMoney";
 import { isSpam } from "../../core/spam";
-import { hiddenName, splitHoldings } from "./spam";
+import { hiddenName, leftOutLine, splitHoldings } from "./spam";
 import { tradingIsCurrent } from "../../core/tradingFresh";
 import { caughtOf, checkedOf, headlineOf } from "../findings";
 import { CaughtStrip, HeadlineFindings } from "./Headline";
@@ -163,7 +163,9 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const spamRows = split?.hidden ?? [];
   const totalUsd = split?.totalUsd ?? null;
   const changePct = split?.changePct ?? null;
-  const todayUsd = totalUsd != null && changePct != null ? totalUsd - totalUsd / (1 + changePct / 100) : null;
+  // Each counted holding's own change in dollars, summed (a holding without a 24-hour change adds nothing: spam.ts today).
+  const todayUsd = split?.todayUsd ?? null;
+  const leftOut = changePct !== null ? leftOutLine(split?.leftOut ?? 0) : null;
   // A hidden token can be traded too (after "Show anyway"), under its short mint, never its own name (spam or not, as the
   // hidden list shows it).
   const tradeRow = sheet?.kind === "trade" && sheet.mint ? [...(p?.holdings ?? []), ...spamRows].find((h) => h.mint === sheet.mint) : undefined;
@@ -323,6 +325,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
               </div>
             )}
             <p className="hero-chg">{p && changePct !== null ? <Change usd={todayUsd} pct={changePct} suffix="today" /> : <span className="muted">{p ? "No change to show today" : " "}</span>}</p>
+            {p && leftOut && <p className="hero-note hero-left-out">{leftOut}</p>}
             {spamRows.length > 0 && (
               <p className="hero-note">
                 Not counting {spamRows.length} hidden token{spamRows.length === 1 ? "" : "s"} (likely spam, or with almost no market to sell into)
