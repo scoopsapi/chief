@@ -1,7 +1,7 @@
-// The Trade tab's price lines on the real page, in Chrome: before anything is typed, the token's price and what you
-// hold of it, the very figures the wallet's row shows; after a quote, the price this trade gives per token. On a phone
+// The Trade tab's price lines on the real page, in Chrome: before anything is typed, the token's price and its age
+// (what you hold is the sheet's subtitle, on both tabs); after a quote, the price this trade gives per token. On a phone
 // (360 and 375 px) neither line is wider than the screen or breaks a number across two lines. A scaled Token-2022
-// holding (shown at twice its raw amount) shows its shown amount, at a price that gives the row's value.
+// holding (shown at twice its raw amount) shows the price per shown token, which gives the row's value.
 // Same setup as trade-page.e2e.ts (Chrome on this machine, skipped without it).
 import type { BrowserContext, Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -40,10 +40,10 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
   }
 
   const panel = () => page.locator(".trade").first();
-  /** The first holding row with a Trade link: its symbol, amount text and value text, as the row shows them. */
+  /** The first holding row with a Trade link, and its symbol. */
   async function firstTradable() {
     const r = page.locator(".holdings .holding").filter({ has: page.locator(".h-trade-btn") }).first();
-    return { r, sym: (await r.locator(".h-sym strong").innerText()).trim(), small: plain(await r.locator(".h-name small").innerText()), usd: (await r.locator(".h-usd").innerText()).trim() };
+    return { r, sym: (await r.locator(".h-sym strong").innerText()).trim() };
   }
 
   /** Every number in an element sits on one line (a number is "$0.2744", "20,797", "0.5%"...). */
@@ -72,14 +72,16 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
       await fresh(width, width > 600 ? 900 : 844);
       await page.goto(`${chief.url.origin}/?mock=1&w=${SAMPLE_WALLETS[0].address}`);
       await page.locator(".holdings-total").waitFor({ timeout: 20_000 });
-      const { r, sym, small, usd } = await firstTradable();
+      const { r, sym } = await firstTradable();
       await r.locator(".h-trade-btn").click();
       const top = panel().locator(".trade-price");
       await top.waitFor();
-      // The row's amount ("20,797 NOS") and value ("$5,706.73"), word for word, and a price per token.
+      // The price per token and its age, nothing else; what you hold is the sheet's subtitle ("You have N SYM ($X)").
       const line = plain(await top.innerText());
-      expect(line).toMatch(new RegExp(`^${sym} price \\$[\\d,.]+ \\((just now|\\d+ (s|min|h|d) ago)\\) · You hold `));
-      expect(line.endsWith(`You hold ${small}, worth ${usd}`)).toBe(true);
+      expect(line).toMatch(new RegExp(`^${sym} price \\$[\\d,.]+ \\((just now|\\d+ (s|min|h|d) ago)\\)$`));
+      const subtitle = page.locator(".sheet-sub");
+      expect(plain(await subtitle.innerText())).toMatch(new RegExp(`^You have [\\d,.]+ ${sym} \\(\\$[\\d,.]+\\)$`));
+      const held = await subtitle.innerText();
       expect(await panel().locator(".trade-rate").count()).toBe(0); // no quote yet
       if (width < 600) {
         expect(await numbersWrapped(".trade-price")).toEqual([]);
@@ -90,7 +92,7 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
       await panel().getByRole("button", { name: "Get quote" }).click();
       const rate = panel().locator(".trade-rate");
       await rate.waitFor({ timeout: 20_000 });
-      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}, 0\\.6% away from CoinGecko's price\\.$`));
+      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}\\.$`));
       expect(plain(await top.innerText())).toBe(line); // the top line stays as it was
       if (width < 600) {
         expect(await numbersWrapped(".trade-rate")).toEqual([]);
@@ -99,11 +101,12 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
 
       await panel().getByRole("tab", { name: `Buy more ${sym}` }).click();
       expect(plain(await top.innerText())).toBe(line); // the same line on Buy
+      expect(await subtitle.innerText()).toBe(held); // and the subtitle still says what you hold
       await panel().getByRole("button", { name: "SOL", exact: true }).click(); // the example wallets hold SOL, not USDC
       await panel().getByPlaceholder("Amount of SOL to spend").fill("0.01");
       await panel().getByRole("button", { name: "Get quote" }).click();
       await rate.waitFor({ timeout: 20_000 });
-      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}, 0\\.6% away from CoinGecko's price\\.$`));
+      expect(plain(await rate.innerText())).toMatch(new RegExp(`^This trade's price: \\$[\\d,.]+ per ${sym}\\.$`));
       if (width < 600) {
         expect(await numbersWrapped(".trade-price")).toEqual([]);
         expect(await numbersWrapped(".trade-rate")).toEqual([]);
@@ -130,10 +133,10 @@ describe.skipIf(!chrome.available)("the Trade tab's price lines", () => {
     expect((await x.locator(".h-usd").innerText()).trim()).toBe("$1,000.00");
     await x.locator(".h-trade-btn").click();
     // 100 shown × $10.00 = $1,000.00, the row's value: no gap between the shown amount and the price.
-    expect(plain(await panel().locator(".trade-price").innerText())).toMatch(/^XSTK price \$10\.00 \((just now|\d+ s ago)\) · You hold 100 XSTK, worth \$1,000\.00$/);
+    expect(plain(await panel().locator(".trade-price").innerText())).toMatch(/^XSTK price \$10\.00 \((just now|\d+ s ago)\)$/);
     await panel().getByPlaceholder("Amount of XSTK").fill("50");
     await panel().getByRole("button", { name: "Get quote" }).click();
-    // 500 USDC for 50 shown XSTK: $10.00 each. No gap words: the quote's gapPct leaves out the scale (it reads 100% here).
+    // 500 USDC for 50 shown XSTK: $10.00 each.
     await panel().locator(".trade-rate").waitFor({ timeout: 20_000 });
     expect(plain(await panel().locator(".trade-rate").innerText())).toBe("This trade's price: $10.00 per XSTK.");
   });
