@@ -1,5 +1,6 @@
 // The first thing read under a wallet's total: its strongest finding in big plain type, at most one more under it, and
-// "See all findings" when there are more. A wallet where the agent looked and found nothing says so once.
+// "See all findings" when there are more ("See trading habits" when the rest are in the trading habits). A wallet where
+// the agent looked and found nothing says so once.
 import { Fragment, useState, type ReactNode } from "react";
 import { wholeDollars } from "../../core/detectors/format";
 import type { Caught, Headline } from "../findings";
@@ -15,8 +16,9 @@ export function withDollars(line: string): ReactNode {
 }
 
 /**
- * onAll: when given, "See all findings" opens where the rest are (the trading habits fold) instead of growing this
- * list; the page passes it when the habits hold findings the headline doesn't show.
+ * onAll: when given, and this list has nothing more of its own to show, "See trading habits" opens where the rest are
+ * (the trading habits fold); the page passes it when the habits hold findings the headline doesn't show. With more of
+ * its own, "See all findings" grows this list in place ("Show fewer" folds it again).
  */
 export function HeadlineFindings({ headline, onAll }: { headline: Headline; onAll?: () => void }) {
   const [all, setAll] = useState(false);
@@ -47,7 +49,7 @@ export function HeadlineFindings({ headline, onAll }: { headline: Headline; onAl
         </button>
       ) : onAll ? (
         <button type="button" className="linklike hl-all" onClick={onAll}>
-          See all findings
+          See trading habits
         </button>
       ) : null}
     </section>

@@ -187,7 +187,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
   const caught = p ? caughtOf(state, own) : [];
   const reading = state?.trading?.status === "ok" && tradingIsCurrent(state.trading) ? state.trading : null;
   const firstFinding = reading?.findings[0]?.line ?? null;
-  // Habits the headline doesn't show: "See all findings" opens the habits fold, where they are.
+  // Habits the headline doesn't show: "See trading habits" opens the habits fold, where they are.
   // A habit is "in the headline" when a headline finding is of its kind (the engine words it its own way), or says it
   // in the same words (the trading reading's own line, as the stand-in headline shows it).
   const inHeadline = (f: { id: string; line: string }) => !!headline && !headline.quiet && headline.items.some((i) => i.kind === f.id || i.line === f.line);
@@ -199,7 +199,7 @@ export function WalletView({ me, onConnect, onMine }: { me: string | null; onCon
     d.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
   // Closed from the start, with its count and its first line (when the headline doesn't already say it): open, it would
-  // list the headline's own habit again. "See all findings" opens it.
+  // list the headline's own habit again. "See trading habits" opens it.
   // A reading with nothing in it: no fold on someone else's wallet (never "0 found"); the owner's says so in a plain line.
   const noHabits = !!reading && reading.findings.length === 0;
   const tradingFold = showTrading && !(noHabits && !own) && (

@@ -1,6 +1,6 @@
 // An example's first screen shows a finding, not a shrug: the agent's own strongest finding is the headline under the
 // total (a quiet one gives way to the status line while cards need the owner). Its habits stay closed, with their count
-// and first line (never the headline's own), so nothing the headline says is said again; "See all findings" opens them
+// and first line (never the headline's own), so nothing the headline says is said again; "See trading habits" opens them
 // (under the headline on a phone, in the side column on a desktop).
 // The owner's own wallet the same, in the owner's words, with the fold closed and no repeat of the headline in it. A bot:
 // no habits, so none leads. And what needs a decision is said once, by the page's own status line: the brief never
@@ -80,7 +80,7 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     }
   }
 
-  it("on a phone: the agent's own finding is the headline under the demo's total, worded for this wallet; its habits stay closed, and See all findings opens them", async () => {
+  it("on a phone: the agent's own finding is the headline under the demo's total, worded for this wallet; its habits stay closed, and See trading habits opens them", async () => {
     await standardWallet(world, DEMO_WALLET);
     ordinaryTrader(world, DEMO_WALLET);
     await fresh(375, 812);
@@ -126,8 +126,8 @@ describe.skipIf(!chrome.available)("an example's first screen", { timeout: 180_0
     expect(await fold().locator("summary .fold-sum").innerText()).toBe(`${all.length} found`);
     expect(await peek().count()).toBe(0);
     expect(await page.locator("main").innerText()).not.toContain(fallers.line);
-    // Two of them are findings the headline doesn't show: "See all findings" opens the habits, every one in them.
-    await headline().getByRole("button", { name: "See all findings" }).click();
+    // Two of them are findings the headline doesn't show: "See trading habits" opens the habits, every one in them.
+    await headline().getByRole("button", { name: "See trading habits" }).click();
     await expect.poll(() => fold().evaluate((e) => e.getBoundingClientRect().top), { timeout: 5_000 }).toBeLessThan(812);
     expect(await fold().evaluate((e) => (e as HTMLDetailsElement).open)).toBe(true);
     await fold().locator('section.trading[data-status="ok"]').waitFor();
