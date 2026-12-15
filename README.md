@@ -18,14 +18,21 @@ $26,153 for what it bought and still holds of 22 tokens, at its average buy pric
 
 No wallet, no sign-in, no key. The examples are real public wallets, so their figures change from day to day.
 
+**Three things to try:**
+
 | Open | What to look for |
 |---|---|
 | [The default example](https://chief.bumpwise.trade/?w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | The line under the total: the wallet's strongest finding, in dollars. Then tap **Why it moved** on a holding: the cause when Chief found one, and everything it checked. Its trading habits are beside it, in dollars. |
+| [The run console](https://chief.bumpwise.trade/?inside=1&w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | Every CoinGecko, Helius and Claude call behind that look, with its status, time and cost (on Dec 13: "70 calls · CoinGecko 20 cr · Helius 3 cr · Claude $0.012"). Turn on **Sources** in the header to trace a number to its call. |
+| [Chief acting, with sample data](https://chief.bumpwise.trade/?mock=1): tap **See an example wallet** | What Chief does once a wallet is yours, shown on made-up holdings with every signature simulated and nothing sent: tap **Trade** on a holding for a swap that is quoted and checked before you would sign, open **Alerts** for alerts written in plain words beside what Chief read each one as, and open the cards that need the owner. |
+
+**More, if you have time:**
+
+| Open | What to look for |
+|---|---|
 | [Costly trading habits](https://chief.bumpwise.trade/?w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | Open **This wallet's trading habits**: habits such as holding losers longer than winners, buying back after a losing sale or adding to tokens that kept falling, each with its dollar figures and SOL's own move over the same days. On your own wallet most come with an alert you can turn on, such as "Tell me if any single token grows past 30% of my wallet". Examples are read-only. |
 | [A tokenized stock](https://chief.bumpwise.trade/?w=845fgxjLvGpdW3Wj8A6t94NCgvSPhBqpmhujkS62igpv) | What it paid for the stock tokens it bought against what they're worth now, and a card with the issuer, the price against CoinGecko's price for the stock, and whether the US market is open. |
-| [The run console](https://chief.bumpwise.trade/?inside=1&w=48FZjmBsM1xpbwf2A36DWVLVJ6SkmAgmQca9y2NY2E6Q) | Every CoinGecko, Helius and Claude call behind that look, with its status, time and cost (on Dec 13: "70 calls · CoinGecko 20 cr · Helius 3 cr · Claude $0.012"). Turn on **Sources** in the header to trace a number to its call. |
 | [Any wallet](https://chief.bumpwise.trade): paste an address | Yours or anyone's, read-only, in about 25 seconds; three a day without signing in. |
-| [Chief acting, with sample data](https://chief.bumpwise.trade/?mock=1): tap **See an example wallet** | What Chief does once a wallet is yours, shown on made-up holdings with every signature simulated and nothing sent: tap **Trade** on a holding for a swap that is quoted and checked before you would sign, open **Alerts** for alerts written in plain words beside what Chief read each one as, and open the cards that need the owner. |
 | [Memory](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | Tap **Not this one** on a card: the sample asks what Chief should remember (Not now, Too small, Holding long term, Wrong). On a real wallet, code turns the answer into a rule for later cards (Holding long term: no exit or trim cards for that token for 30 days), and **Got it** keeps an information card away until something on it changes. [More](docs/features.md) |
 | [Always watching](https://chief.bumpwise.trade/?mock=1&w=MockDemoWa11et11111111111111111111111111111) (sample data) | **Chief caught this**: sharp moves Chief caught, with a cause where it found one (on the sample, "MOSSY +23% in 15 min" names the one wallet that bought; "BONK +9% in 30 min" gives none). On a real connected wallet Chief checks every 4 hours, reads prices every minute, and on a 12% move within 15 minutes looks into it at once (trades, holders, news, sector, pool). **Alerts**, your standing orders in plain words, are checked on every run. |
 | [CoinGecko changing a decision](docs/coingecko.md#where-coingeckos-data-changes-a-decision) | A trade from the Trade tab or a card, or a Danger Zone buy, is refused when Jupiter's quote is more than 10% from CoinGecko's price; an exit card needs warning signs read from CoinGecko; a token with no CoinGecko coin page and a near-empty market is left out of the total. The sample plan below shows a buy not made for this reason. |
