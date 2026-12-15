@@ -37,3 +37,26 @@ Moved here from the README's "What's new since Dec 1".
 - Fixes: no exit warning on a listed tokenized stock for its issuer's mint and freeze rights; the clean-up card shows
   all the SOL sitting in empty accounts, not one transaction's share; a holding priced by a market with almost no
   money in it is left out of the total; every wallet is checked on one schedule, every 4 hours.
+
+## What's new since Dec 1
+
+This repository's first commit is Dec 2, 2026, and its whole history is here. Built from then: Chief itself, the wallet
+side (the agent, the brief, the why, the cards and their transactions, the Trade tab, standing orders, "Your
+trading", the watcher, limits and receipts, and the page), and the Danger Zone's app side (setup, the desks, plans
+and their rules, the owner's controls, the pages and their routes).
+
+Reused from the author's earlier private project of Nov 2026, "the follow build": a no-money test of following a trader
+from a Squads account, run only on a local copy of mainnet and never live.
+- **Copied unchanged:** the swap guard, `programs/swap-guard` (only its first comment line and its package description
+  differ, as the commit that added it on Dec 3 records); `scripts/guard-build.sh` rebuilds the follow build's program
+  byte for byte.
+- **Adapted, then changed** (added on Dec 3 and changed since; each file's header, and the commit that added it, says
+  what came from where):
+  `src/core/follow/rules.ts` (sizing, token rules, the price rule, backstop values), `src/core/follow/desk.ts` (the
+  executor's buy and sell checks and the journal), `src/core/follow/tickets.ts` (events into tickets), the Squads
+  encoders in `src/core/squads/` (`bytes.ts`, `instructions.ts`, `policy.ts`), and the chain-test helpers in
+  `test/chain/support/fork.ts`.
+
+Outside data: Bumpwise Traders is the author's separate project. Chief reads its public file
+(`bumpwise.dev/data/site.json`) over HTTPS like any visitor, and, when configured, accepts a signed push of Breakout's
+trades whose sender is not in this repository.
