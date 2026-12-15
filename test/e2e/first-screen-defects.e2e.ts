@@ -122,7 +122,7 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     expect(await page.locator(".holding .tag-amber").count()).toBe(0);
   });
 
-  it("under the total: the headline and at most one more finding; the habits closed, never repeating the headline; Chief caught this stays", async () => {
+  it("under the total: the headline and the two more findings; the habits closed, never repeating the headline; Chief caught this stays", async () => {
     const at = new Date(Date.now() - 10 * 60_000).toISOString();
     // The live demo's three findings and its two catches (Dec 12).
     const items: Finding[] = [
@@ -134,7 +134,13 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     const caught: CaughtItem[] = [
       { kind: "move", at, runId: "r1", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BEAT", changePct: -14.6, windowMinutes: 15, usd: -31.68, why: "its market is brand new", cause: true },
     ];
-    await patch((x) => ({ ...x, findings: { at, items }, caught, trading: { ...x.trading!, findings: [...x.trading!.findings.filter((f) => f.id !== fallers.id), fallers] } }) as ChiefState);
+    let habits: { id: string; line: string }[] = [];
+    await patch((x) => {
+      habits = [...x.trading!.findings.filter((f) => f.id !== fallers.id), fallers];
+      return { ...x, findings: { at, items }, caught, trading: { ...x.trading!, findings: habits } } as ChiefState;
+    });
+    // Habits the headline doesn't show: then "See trading habits" opens them (WalletView's habitsBeyond).
+    const beyond = habits.some((f) => !items.some((i) => i.kind === f.id || i.line === f.line));
     for (const [w, h] of [
       [375, 812],
       [1440, 900],
@@ -143,18 +149,42 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
       const headline = page.locator(".hero .headline");
       await headline.locator(".hl-top").waitFor({ timeout: 20_000 });
       expect(await headline.locator(".hl-top").innerText()).toBe(items[0]!.line);
-      expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([items[1]!.line]);
+      expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([items[1]!.line, items[2]!.line]);
       expect(await page.locator(".hero section.caught .caught-line").count()).toBe(1);
+      // All three are shown: nothing grows in place.
+      expect(await headline.getByRole("button", { name: "See all findings" }).count()).toBe(0);
+      expect(await headline.getByRole("button", { name: "Show fewer" }).count()).toBe(0);
       // The habits fold is closed and its first screen says nothing the headline says.
       const fold = page.locator("details.works-trading");
       await fold.waitFor({ timeout: 20_000 });
       await page.waitForTimeout(1000);
       expect(await fold.evaluate((e) => (e as HTMLDetailsElement).open)).toBe(false);
       expect(await page.locator("body").innerText()).not.toContain(fallers.line);
-      // The rest is one tap away.
-      await headline.getByRole("button", { name: "See all findings" }).click();
-      expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([items[1]!.line, items[2]!.line]);
+      // The rest of the habits are one tap away.
+      expect(await headline.getByRole("button", { name: "See trading habits" }).count()).toBe(beyond ? 1 : 0);
+      if (beyond) {
+        await headline.getByRole("button", { name: "See trading habits" }).click();
+        await expect.poll(() => fold.evaluate((e) => (e as HTMLDetailsElement).open), { timeout: 5_000 }).toBe(true);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(w);
     }
+  });
+
+  it("a headline with more than three findings (the habits standing in, or the sample demo's four): See all findings grows it in place, Show fewer folds it", async () => {
+    const at = new Date(Date.now() - 10 * 60_000).toISOString();
+    const line = (n: number) => `Finding number ${n} about this wallet, in one plain sentence.`;
+    const items: Finding[] = [1, 2, 3, 4].map((n) => ({ kind: (["added_to_fallers", "move_cause", "hold_losers", "rebuy_after_loss"] as const)[n - 1], rule: 2, line: line(n), figures: [], at }));
+    await patch((x) => ({ ...x, findings: { at, items } }) as ChiefState);
+    await open(375, 812);
+    const headline = page.locator(".hero .headline");
+    await headline.locator(".hl-top").waitFor({ timeout: 20_000 });
+    expect(await headline.locator(".hl-top").innerText()).toBe(line(1));
+    expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([line(2), line(3)]);
+    await headline.getByRole("button", { name: "See all findings" }).click();
+    expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([line(2), line(3), line(4)]);
+    await headline.getByRole("button", { name: "Show fewer" }).click();
+    expect(await headline.locator(".hl-more li").allInnerTexts()).toEqual([line(2), line(3)]);
+    expect(await headline.getByRole("button", { name: "See all findings" }).count()).toBe(1);
   });
 
   it("the side line and the check-in list count the same check-ins the same way", async () => {
@@ -178,6 +208,44 @@ describe.skipIf(!chrome.available)("the example's first screen", { timeout: 180_
     const sub = (await proof.locator(".panel-sub").innerText()).trim();
     expect(sub).toBe(`4 check-ins since ${m![2]}: 1 regular check, 2 wake-ups on a sharp move and 1 other look. Each one looks at every holding.`);
     expect(await proof.locator(".runs li").count()).toBe(4);
+  });
+
+
+  it("a card whose figures are from an earlier look says so on its face, in its Why? footer's own sentence; one from this look does not", async () => {
+    // An open card kept from a look 30 hours ago (the agent keeps open cards while nothing material changes, and only
+    // their sale line follows today's prices), next to the cards from the current look.
+    const old = new Date(Date.now() - 30 * 3600_000).toISOString();
+    let aged = "";
+    await patch((x) => {
+      const c = x.cards.find((k) => k.status === "open")!;
+      aged = c.id;
+      const back = <T extends { asOf: string }>(f: T) => ({ ...f, asOf: old });
+      const caseFile = c.caseFile ? { ...c.caseFile, sections: c.caseFile.sections.map((sec) => ({ ...sec, facts: sec.facts.map(back) })) } : undefined;
+      return { ...x, cards: x.cards.map((k) => (k.id === aged ? { ...k, facts: k.facts.map(back), ...(caseFile ? { caseFile } : {}) } : k)) };
+    });
+    await open(375, 812);
+    const title = (await chief.state(DEMO_WALLET)).cards.find((c) => c.id === aged)!.title;
+    const cards = page.locator("article.card");
+    await cards.first().waitFor({ timeout: 30_000 });
+    let seen = 0;
+    for (const card of await cards.all()) {
+      if (!(await card.locator(".card-title").count())) continue;
+      const t = (await card.locator(".card-title").innerText()).trim();
+      if (t !== title) {
+        expect(await card.locator(".card-age").count(), t).toBe(0);
+        continue;
+      }
+      seen++;
+      // Right under the card's own sentence, before its dollar line when it has one.
+      expect(await card.locator(".card-age").innerText()).toBe("Data from 30 h ago, from CoinGecko.");
+      expect(await card.locator(".card-body + .card-age").count()).toBe(1);
+      if (await card.locator(".gets").count()) expect(await card.locator(".card-age + .gets").count()).toBe(1);
+      // The same sentence opens its Why? footer.
+      await card.locator(".card-why").click();
+      expect((await card.locator(".why-foot").innerText()).startsWith("Data from 30 h ago, from CoinGecko.")).toBe(true);
+    }
+    expect(seen).toBe(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   });
 
   it("raised no page errors", () => {

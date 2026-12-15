@@ -1,4 +1,4 @@
-// The first thing read under a wallet's total: its strongest finding in big plain type, at most one more under it, and
+// The first thing read under a wallet's total: its strongest finding in big plain type, at most two more under it, and
 // "See all findings" when there are more ("See trading habits" when the rest are in the trading habits). A wallet where
 // the agent looked and found nothing says so once.
 import { Fragment, useState, type ReactNode } from "react";
@@ -6,8 +6,10 @@ import { wholeDollars } from "../../core/detectors/format";
 import type { Caught, Headline } from "../findings";
 import { ago, clockDated } from "./format";
 
-/** The finding headline shows at most this many before "See all findings": the headline and one more line. */
-export const HEADLINE_SHOWN = 2;
+/** The finding headline shows at most this many before "See all findings": the headline and two more lines, all that
+ * the agent's own findings hold (MAX_FINDINGS in core/topFinding.ts). Only a longer list (the trading habits standing
+ * in for findings not saved yet, or the sample demo's four) has more to grow into. */
+export const HEADLINE_SHOWN = 3;
 
 /** A sentence with its dollar figures set in bold (whole dollars from $1,000 up), so the amount is what the eye lands on. */
 export function withDollars(line: string): ReactNode {
