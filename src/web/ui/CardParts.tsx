@@ -3,7 +3,7 @@
 import type { Card, CaseFile, Fact, StandingOrder } from "../../core/types";
 import { useChief } from "../live/ChiefProvider";
 import { FactChip, useFactText, useNow, useView } from "./shared";
-import { ago, clock, movePct, usd, windowText } from "./format";
+import { age, ago, clock, movePct, usd, windowText } from "./format";
 
 type Section = CaseFile["sections"][number];
 
@@ -14,6 +14,23 @@ export function urlOf(f: Fact): string | null {
   const u = (f as Fact & { url?: unknown }).url ?? f.value;
   return typeof u === "string" && /^https?:\/\/[^\s]+$/i.test(u) ? u : null;
 }
+
+/** The newest time among a card's facts: what its figures are as of (null when none says). One rule for the card's
+ * face and its "Why?" footer, so the two never disagree. */
+export function newestAsOf(facts: Fact[]): string | null {
+  return facts.reduce<string | null>((t, f) => (f.asOf && (!t || f.asOf > t) ? f.asOf : t), null);
+}
+/** "Data from 30 h ago, from CoinGecko.": how old a card's figures are (the "Why?" footer's sentence). */
+export function dataAgeLine(newest: string, now: number): string {
+  const a = age(newest, now);
+  return `Data from ${a === "just now" ? "just now" : `${a} ago`}, from CoinGecko.`;
+}
+/**
+ * A card's face says how old its figures are once the newest is older than this. Wallets are looked at every 4 hours,
+ * so a card from the current look never reaches it; an open card kept from an earlier look (its figures unchanged
+ * while its sale line is at today's prices) does.
+ */
+export const CARD_OLD_MS = 6 * 3600_000;
 
 /** Every fact a card shows: its own, then the case file's, without repeats. */
 export function allFacts(card: Card): Fact[] {

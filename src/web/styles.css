@@ -1806,6 +1806,12 @@
   font-size: 0.96rem;
   overflow-wrap: break-word;
 }
+/* Figures from an earlier look: the "Why?" footer's own sentence, on the face. */
+.card-age {
+  margin: 6px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
 .fact-plain {
   font-weight: 650;
   color: var(--ink);

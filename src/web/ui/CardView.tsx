@@ -13,7 +13,7 @@ import { errorText } from "../wallet";
 import { ErrorWhy } from "./ErrorWhy";
 import { refreshLimits } from "../limits";
 import { LimitNote } from "./Limits";
-import { allFacts, CaseFileView, isOurRule, OrderQuote, RwaSheet } from "./CardParts";
+import { allFacts, CARD_OLD_MS, CaseFileView, dataAgeLine, isOurRule, newestAsOf, OrderQuote, RwaSheet } from "./CardParts";
 import { cardMoney, lamportsUsd, solPriceOf } from "./cardMoney";
 import { money } from "./format";
 import { Details, SheetBusy } from "./kit";
@@ -94,6 +94,7 @@ export function CardView({ card: given, canAct, index, heading }: { card: Card; 
   const [busy, setBusy] = useState(false);
   const [seen, setSeen] = useState(false);
   const [picking, setPicking] = useState(false);
+  const now = useNow(60_000);
   const outcomeRef = useRef<HTMLDivElement | null>(null);
   // Inside a sheet (Clean up), a signature under way keeps the sheet from closing.
   const setSheetBusy = useContext(SheetBusy);
@@ -237,6 +238,9 @@ export function CardView({ card: given, canAct, index, heading }: { card: Card; 
   }
 
   const facts = allFacts(card);
+  // Figures from an earlier look say so on the face, under the card's sentence (the dollars beside them may be today's).
+  const newest = newestAsOf(facts);
+  const old = newest !== null && now - Date.parse(newest) > CARD_OLD_MS;
   const caseFile = card.kind === "insight" || card.caseFile ? card.caseFile : undefined;
   const m = cardMoney(card, holdings, solPrice, canAct ? "owner" : "other");
   const signText = pickable ? "Review and pick" : (m?.sign ?? "Sign");
@@ -259,6 +263,7 @@ export function CardView({ card: given, canAct, index, heading }: { card: Card; 
       )}
       {card.kind === "order" && <OrderQuote card={card} />}
       <p className="card-body">{parts.map((p, i) => (typeof p === "string" ? <span key={i}>{tidy(p)}</span> : <FactChip key={i} fact={{ ...p, display: tidy(p.display) }} onOpen={() => setWhy(true)} />))}</p>
+      {old && <p className="card-age">{dataAgeLine(newest, now)}</p>}
       {m && (
         <div className="gets">
           <span className="gets-k">{m.k}</span>
@@ -354,7 +359,7 @@ function WhyDrawer({ id, card, facts, caseFile, tidy, other }: { id: string; car
   const shown = facts.filter((f) => !isOurRule(f));
   const caseIds = new Set((caseFile?.sections ?? []).flatMap((x) => x.facts.map((f) => `${f.id}|${f.display}`)));
   const own = shown.filter((f) => !caseIds.has(`${f.id}|${f.display}`));
-  const newest = facts.reduce<string | null>((t, f) => (f.asOf && (!t || f.asOf > t) ? f.asOf : t), null);
+  const newest = newestAsOf(facts);
   return (
     <section className="why" id={id} aria-label="Why Chief suggests this">
       <p className="why-lead">{actionSummary(card, other)}</p>
@@ -393,7 +398,7 @@ function WhyDrawer({ id, card, facts, caseFile, tidy, other }: { id: string; car
         </p>
       )}
       <p className="why-foot">
-        {newest ? `Data from ${age(newest, now) === "just now" ? "just now" : `${age(newest, now)} ago`}, from CoinGecko. ` : ""}
+        {newest ? `${dataAgeLine(newest, now)} ` : ""}
         {card.wording === "template" ? "Plain wording today." : "Worded by Claude; every number filled in by Chief's code."}
         {card.action.type === "none" ? "" : ` Checked by Chief's safety rules when built, and again when ${other ? "its owner signs" : "you sign"}.`}
       </p>
