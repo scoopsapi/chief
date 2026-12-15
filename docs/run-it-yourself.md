@@ -6,7 +6,7 @@ laptop on Dec 12:
 
 ```bash
 npm install                 # about 10 s
-npm test                    # about 14 s: 1,213 unit tests, no network
+npm test                    # about 14 s: 1,226 unit tests, no network
 cp .env.example .dev.vars   # leave it empty to try it; add keys for real data
 npm run dev                 # http://localhost:5173
 ```
@@ -32,8 +32,8 @@ For real data, each feature needs its key in `.dev.vars` ([.env.example](../.env
 Tests:
 
 ```bash
-npm test             # 1,213 unit tests, no network (9 more need live keys and are skipped)
-npm run test:e2e     # 395 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
+npm test             # 1,226 unit tests, no network (9 more need live keys and are skipped)
+npm run test:e2e     # 396 end-to-end tests: the real Worker and agents in workerd, a fake outside world, and Chrome if installed
 npx tsc --noEmit     # type check
 npm run test:chain   # the Danger Zone on a local copy of mainnet (needs Docker: starts Surfpool, builds the guard)
 ```

@@ -6,14 +6,19 @@
 // simulation and its status are never touched.
 //
 // A card is left exactly as it is when this look has no candidate for it, when the candidate's facts are not the same
-// list (same ids, labels and units, in order: so {f3} still means what it meant), when its wording has a blank this look
-// can't fill, when a card worded by Claude was saved before blanks were kept, or when it is about one moment (an insight
-// with its case file, an order).
+// list (same ids, labels and units, in order: so {f3} still means what it meant), when a fact's words changed and not
+// only its figures ("2.4% above" to "2.4% below": the sentence around it was written for the first), when its wording
+// has a blank this look can't fill, when a card worded by Claude was saved before blanks were kept, or when it is about
+// one moment (an insight with its case file, an order).
 import { fill, PLACEHOLDER } from "./decide";
 import { templateCard } from "./templates";
 import type { Candidate, Card, CardViewer, Fact } from "./types";
 
-const sameList = (a: Fact[], b: Fact[]) => a.length === b.length && a.every((f, i) => f.id === b[i].id && f.label === b[i].label && f.unit === b[i].unit);
+/** A fact's display with its figures blanked: "$101.98" and "$94.85" are both "$#"; "2.4% above" and "2.4% below" differ. */
+export const wordsOfDisplay = (display: string) => display.replace(/\d[\d.,]*[KMBT]?/g, "#");
+
+const sameList = (a: Fact[], b: Fact[]) =>
+  a.length === b.length && a.every((f, i) => f.id === b[i].id && f.label === b[i].label && f.unit === b[i].unit && wordsOfDisplay(f.display) === wordsOfDisplay(b[i].display));
 
 /** Kinds whose figures follow the wallet as it is now. An insight or an order is about one moment and keeps its own. */
 const FOLLOWS_THE_LOOK: ReadonlySet<Card["kind"]> = new Set(["revoke", "exit", "rwa", "reclaim", "trim"]);

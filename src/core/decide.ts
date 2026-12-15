@@ -404,7 +404,11 @@ export function validateInbox(raw: SubmitInput, ctx: Ctx): { ok: true; value: Va
     const { allowed, values, fixed } = forEntry(e);
     const errs = [...checkText(rc.title, allowed, `${id} title`, LIMITS.title), ...checkText(rc.body, allowed, `${id} body`, LIMITS.body), ...otherVoice(rc.title, ctx, `${id} title`), ...otherVoice(rc.body, ctx, `${id} body`)];
     reasons.push(...errs);
-    if (!errs.length) cards.push({ entry: e, title: fill(rc.title as string, values), body: fill(rc.body as string, values), fill: { title: rc.title as string, body: rc.body as string, fixed } });
+    if (errs.length) continue;
+    // Kept with the card: its wording with the blanks, and only the fixed values that wording uses.
+    const used = new Set([...`${rc.title as string} ${rc.body as string}`.matchAll(PLACEHOLDER)].map((m) => m[1]));
+    const kept = Object.fromEntries(Object.entries(fixed).filter(([k]) => used.has(k)));
+    cards.push({ entry: e, title: fill(rc.title as string, values), body: fill(rc.body as string, values), fill: { title: rc.title as string, body: rc.body as string, fixed: kept } });
   }
 
   const headAllowed = new Set<string>(["cards", ...memKeys, ...ctx.runFacts.map((f) => f.id)]);

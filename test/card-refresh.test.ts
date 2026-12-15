@@ -3,7 +3,7 @@
 // out again each look and the sentence was not. The words are kept; the figures and the facts behind them move. The
 // card's action, simulation, id and status never change.
 import { describe, expect, it } from "vitest";
-import { canRefresh, refreshCards } from "../src/core/cardRefresh";
+import { canRefresh, refreshCards, wordsOfDisplay } from "../src/core/cardRefresh";
 import { cardSale } from "../src/core/cardSale";
 import { materialKey } from "../src/core/checkin";
 import { buildCtx, validateInbox, type DecideInput } from "../src/core/decide";
@@ -116,6 +116,29 @@ describe("a card is left exactly as it is when it can't be filled safely", () =>
     for (const c of [extra, relabelled, reunit, swapped]) expect(refreshCards([card], [c], "other")[0]).toBe(card);
   });
 
+  it("a fact whose words changed, not only its figures: \"2.4% above\" must never be filled with \"2.4% below\"", () => {
+    expect(wordsOfDisplay("$101.98")).toBe(wordsOfDisplay("$94.85"));
+    expect(wordsOfDisplay("$1,101.98")).toBe(wordsOfDisplay("$94.85"));
+    expect(wordsOfDisplay("31M JUP")).toBe(wordsOfDisplay("950.5K JUP"));
+    expect(wordsOfDisplay("0.0267 SOL")).toBe(wordsOfDisplay("1.2 SOL"));
+    expect(wordsOfDisplay("75%")).toBe(wordsOfDisplay("73.4%"));
+    expect(wordsOfDisplay("2.4% above")).not.toBe(wordsOfDisplay("2.4% below"));
+    expect(wordsOfDisplay("2.4% above")).not.toBe(wordsOfDisplay("the same, within 0.1%"));
+    expect(wordsOfDisplay("31M JUP")).not.toBe(wordsOfDisplay("31M WIF"));
+    expect(wordsOfDisplay("$5.00")).not.toBe(wordsOfDisplay("\u2212$5.00"));
+
+    const id = top10Id(then);
+    const above = { ...card, facts: card.facts.map((f) => (f.id === id ? { ...f, display: "2.4% above" } : f)) };
+    const below = { ...now, facts: now.facts.map((f) => (f.id === id ? { ...f, value: -2.4, display: "2.4% below" } : f)) };
+    expect(refreshCards([above], [below], "other")[0]).toBe(above);
+    // The same words with another figure are filled.
+    const stillAbove = { ...now, facts: now.facts.map((f) => (f.id === id ? { ...f, value: 1.1, display: "1.1% above" } : f)) };
+    expect(refreshCards([above], [stillAbove], "other")[0].body).toBe("This wallet's JUP is worth $100.00. The biggest ten holders own 1.1% above of it.");
+    // Plain wording too.
+    const plain = { ...above, wording: "template" as const, fill: undefined };
+    expect(refreshCards([plain], [below], "other")[0]).toBe(plain);
+  });
+
   it("a card Claude worded before blanks were kept, and a blank this look can't fill", () => {
     const { fill: _f, ...old } = card;
     expect(refreshCards([old], [now], "other")[0]).toBe(old);
@@ -144,6 +167,17 @@ describe("a card is left exactly as it is when it can't be filled safely", () =>
     expect(kept.simulation).toBe(card.simulation);
     expect(kept.severity).toBe(card.severity);
     expect(kept.id).toBe(card.id);
+  });
+});
+
+describe("what is kept with the card", () => {
+  it("only the fixed values its wording uses: a memory rule's words stay out of a card that doesn't cite them", () => {
+    const c = look(0.22, THEN).candidate;
+    const memory = [{ key: "note:one", value: null, why: "the person said to leave small things alone", createdAt: THEN }] as unknown as Parameters<typeof buildCtx>[0]["memory"];
+    const ctx = buildCtx({ candidates: [c], memory, portfolio: { valueUsd: 100, tokens: 1, skipped: 0, callIds: [], asOf: THEN }, viewer: "other", deps: {} as DecideInput["deps"] }, new Date(THEN));
+    const r = validateInbox({ headline: "{cards} worth a look", cards: [{ candidate_id: "c1", title: "Warning signs", body: `It is worth {${worthId(c)}}.` }], left_out: [] }, ctx);
+    if (!r.ok) throw new Error(r.reasons.join("; "));
+    expect(r.value.cards[0].fill).toEqual({ title: "Warning signs", body: `It is worth {${worthId(c)}}.`, fixed: {} });
   });
 });
 

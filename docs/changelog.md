@@ -14,7 +14,9 @@ Moved here from the README's "What's new since Dec 1".
 - In sample data, every holding answers "Why it moved": made-up numbers, judged by the same rules as a real wallet's.
 - A wallet's page shows all three of its findings under the total, and the link that opens the trading habits reads
   "See trading habits".
-- A card whose figures are from an earlier look says how old they are on its face, not only under "Why?".
+- A card kept from an earlier look shows the latest look's figures in its sentence, so it agrees with the sale line
+  under it (before, the sentence kept the dollars of the look that made the card). A card that can't be filled again
+  says how old its figures are on its face, not only under "Why?".
 - The README is a short page with three things to try first; everything else, the Danger Zone walkthroughs and the
   builder's real trades on chain included, is in `docs/`.
 
